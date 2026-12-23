@@ -4,4 +4,9 @@ Replace flat slides with actual animated 3D geometry, physically inspired materi
 
 Redis storyboard: 0–5s cinematic server-room reveal; 5–15s teal packets hit cache; 15–25s cache expiry and red packet surge; 25–35s database overload; 35–45s single coordinated fetch and waiting requests; final shot recovered system with concise takeaway. Transitions should follow the data flow, not obscure the technical meaning. Captions must remain legible on mobile.
 
-Acceptance: real depth and object motion, varied camera framing, accurate technical behavior, no static-slide fallback, no clipping, 45–60 seconds, 1080x1920 final, review before publishing. Status: specification only, renderer not implemented.
+Acceptance: real depth and object motion, varied camera framing, accurate technical behavior, no static-slide fallback, no clipping, 45–60 seconds, 1080x1920 final, review before publishing. Status: Blender implementation under review. Proof mode renders 288×512 at four samples and four frames per second. It is never eligible for upload.
+
+
+Use Python 3.11, FFmpeg with libass and Blender 4.3 (or bpy as in preview.yml). Run python -m unittest -v and python render.py --proof in a clean checkout. The workflow skips its runner unless FREE_ACTIONS_CONFIRMED is true. Confirm free minutes, storage and blocked overages before enabling. Full renders use python render.py on a local machine with sufficient time and disk. They render 720×1280 at 24 fps before 1080×1920 delivery. Review motion, technical accuracy, voice, licensing and timing on the final MP4.
+
+Private staging runs separately on a trusted machine with google-api-python-client and google-auth installed. Supply YT_AUTH_FILE pointing outside the repo to authorized user credentials with youtube.readonly and youtube.upload, YT_LEDGER pointing to a single persistent SQLite file, and REVIEWED_SHA256 for the exact approved MP4. Run python release.py. Reconcile any incomplete ledger row against Studio before retrying. No public visibility changes or social posts are made.

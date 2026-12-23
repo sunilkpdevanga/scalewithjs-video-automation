@@ -1,32 +1,39 @@
-name: Render preview
+name: Blender review
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - 'render.py'
-      - 'content/**'
-      - '.github/workflows/preview.yml'
+    paths: ['render.py', 'cinematic.py', 'test_pipeline.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
 permissions:
   contents: read
+concurrency:
+  group: proof-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    if: vars.FREE_ACTIONS_CONFIRMED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core libsndfile1
+      - run: python -m unittest -v
+      - run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1
       - run: |
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install kokoro==0.9.4 soundfile pillow numpy
-      - run: python render.py
-      - run: ffprobe -v error -show_entries format=duration:stream=width,height,codec_type -of json output/short.mp4
+          python -m pip install kokoro==0.9.4 'transformers<5' 'numpy<2' bpy==4.3.0
+      - run: python render.py --proof
       - uses: actions/upload-artifact@v4
         with:
-          name: preview-neural-voice
+          name: blender-review-${{ github.sha }}
+          if-no-files-found: error
           path: |
             output/short.mp4
             output/captions.srt
+            output/review.json
           retention-days: 1

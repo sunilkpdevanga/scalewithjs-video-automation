@@ -1,68 +1,142 @@
-import math, random
-from PIL import Image, ImageDraw, ImageFont
-W,H=720,1280
-def frames(scene, title, subtitle, duration):
-    font=lambda n: ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",n)
-    ft,fs,fl=font(42),font(23),font(18)
-    bg=Image.new("RGB",(W,H))
-    d=ImageDraw.Draw(bg)
-    for y in range(H):
-        k=max(0,1-abs(y-640)/640)
-        d.line((0,y,W,y),fill=(int(5+8*k),int(10+17*k),int(20+28*k)))
-    for frame in range(math.ceil(duration*30)):
-        t=frame/30; u=t/duration
-        angle=.22*math.sin(u*math.pi)+.10*math.sin(scene)
-        ca,sa=math.cos(angle),math.sin(angle)
-        def project(x,y,z):
-            X=x*ca-z*sa; Z=x*sa+z*ca
-            depth=12+Z-1.3*math.sin(u*math.pi)
-            return (360+X*650/depth,780-(y-1.2)*650/depth-Z*19)
-        im=bg.copy(); d=ImageDraw.Draw(im)
-        for n in range(-9,10):
-            d.line([project(n,0,-4),project(n,0,10)],fill=(21,43,61),width=1)
-        for n in range(-4,11):
-            d.line([project(-9,0,n),project(9,0,n)],fill=(21,43,61),width=1)
-        def rack(x,z,h,color):
-            p=[project(x+a,y,z+b) for y in (0,h) for a,b in ((-.65,-.45),(.65,-.45),(.65,.45),(-.65,.45))]
-            for face,col in [((0,1,5,4),(33,53,70)),((1,2,6,5),(17,29,43)),((4,5,6,7),(71,91,108))]:
-                d.polygon([p[j] for j in face],fill=col,outline=(88,115,135))
-            for j in range(1,int(h*5)):
-                y=j/5
-                d.line([project(x-.53,y,z-.46),project(x+.53,y,z-.46)],fill=(7,15,24),width=3)
-                q=project(x+.43,y+.04,z-.47)
-                d.ellipse((q[0]-2,q[1]-2,q[0]+2,q[1]+2),fill=color)
-        hot=scene in (2,3)
-        cyan=(40,230,240); red=(255,74,68); green=(65,245,160)
-        color=red if hot else green if scene>=4 else cyan
-        for z in (7,4):
-            for x in (-4,4): rack(x,z,3.4,(60,120,155))
-        nodes=[(-3,-2),(0,1),(3,-2),(0,5)]
-        for x,z in sorted(nodes,key=lambda p:-p[1]): rack(x,z,2.6,color if x==0 else cyan)
-        for a,b in [(nodes[0],nodes[1]),(nodes[2],nodes[1]),(nodes[1],nodes[3])]:
-            d.line([project(a[0],.5,a[1]),project(b[0],.5,b[1])],fill=(40,95,120),width=3)
-            count=14 if hot else 5
-            if a==nodes[1] and scene<2: continue
-            if a==nodes[1] and scene>=4: count=1
-            for j in range(count):
-                v=(t*(.7 if hot else .38)+j/count)%1
-                x=a[0]+(b[0]-a[0])*v; z=a[1]+(b[1]-a[1])*v
-                px,py=project(x,.5,z)
-                for radius,shade in [(9,tuple(c//5 for c in color)),(5,tuple(c//2 for c in color)),(3,color)]:
-                    d.ellipse((px-radius,py-radius,px+radius,py+radius),fill=shade)
-        for label,x,z in [("CLIENT",-3,-2),("CLIENT",3,-2),("REDIS",0,1),("DATABASE",0,5)]:
-            px,py=project(x,2.9,z)
-            d.text((px,py),label,font=fl,anchor="ms",fill=(210,235,245))
-        d.text((360,70),"SCALEWITHJS  /  BEYOND THE STACK",font=fl,anchor="mm",fill=cyan)
-        def centered(s,y,f):
-            line=""
-            for word in s.split():
-                test=(line+" "+word).strip()
-                if d.textlength(test,font=f)>650 and line:
-                    d.text((360,y),line,font=f,anchor="mt",fill="white"); y+=f.size+9; line=word
-                else: line=test
-            d.text((360,y),line,font=f,anchor="mt",fill="white")
-        centered(title,145,ft); centered(subtitle,1050,fs)
-        d.text((360,1190),"@scalewithjs",font=fl,anchor="mm",fill=cyan)
-        fade=min(1,t/.22,(duration-t)/.22)
-        if fade<1: im=Image.blend(Image.new("RGB",(W,H),(5,10,20)),im,max(0,fade))
-        yield im.tobytes()
+"""Blender background renderer. Coordinates run from clients (-Y) to storage (+Y)."""
+import bpy as b
+from mathutils import Vector
+import json, math, random, sys
+from pathlib import Path
+
+root = Path(sys.argv[-1]).resolve()
+cfg = json.loads((root/'shots.json').read_text())
+b.ops.wm.read_factory_settings(use_empty=True)
+s = b.context.scene
+s.render.engine = 'CYCLES'
+s.cycles.samples = cfg['samples']
+s.cycles.max_bounces = 3
+s.cycles.use_denoising = False
+s.render.use_persistent_data = True
+s.render.resolution_x = cfg['width']
+s.render.resolution_y = cfg['width']*16//9
+s.render.resolution_percentage = 100
+s.render.image_settings.file_format = 'PNG'
+s.world = b.data.worlds.new('Midnight')
+s.world.color = (.022,.04,.08)
+rng = random.Random(42)
+
+def material(name, rgb, power=0):
+    m = b.data.materials.new(name)
+    m.use_nodes = True
+    node = m.node_tree.nodes.get('Principled BSDF')
+    node.inputs['Base Color'].default_value = (*rgb,1)
+    node.inputs['Metallic'].default_value = .68
+    node.inputs['Roughness'].default_value = .27
+    if power:
+        node.inputs['Emission Color'].default_value = (*rgb,1)
+        node.inputs['Emission Strength'].default_value = power
+    return m
+
+steel = material('Titanium',(.16,.23,.32))
+dark = material('Obsidian',(.026,.049,.085))
+blue = material('Hit',(.015,.63,1),4)
+red = material('Miss',(1,.052,.009),5)
+mint = material('Shared',(.04,1,.46),4)
+gold = material('Disk',(1,.42,.065),3)
+
+cache = {}
+def shape(pos, size, mat, kind='box', bevel=.035):
+    key = (size,kind,bevel,mat.name)
+    if key in cache:
+        o = cache[key].copy()
+        o.data = o.data.copy()
+        s.collection.objects.link(o)
+        o.location = pos
+        return o
+    if kind == 'box':
+        b.ops.mesh.primitive_cube_add(size=1, location=pos)
+    elif kind == 'disk':
+        b.ops.mesh.primitive_cylinder_add(vertices=64, radius=.5, depth=1, location=pos)
+    else:
+        b.ops.mesh.primitive_ico_sphere_add(subdivisions=2,radius=.5,location=pos)
+    o = b.context.object
+    o.scale = size
+    b.ops.object.transform_apply(location=False,rotation=False,scale=True)
+    o.data.materials.append(mat)
+    if bevel and kind != 'dot':
+        mod = o.modifiers.new('Edge highlights','BEVEL')
+        mod.width = bevel
+        mod.segments = 3
+    cache[key] = o
+    return o
+
+def aim(o,target):
+    o.rotation_euler = (Vector(target)-o.location).to_track_quat('-Z','Y').to_euler()
+
+for pos, color, power, size in [
+    ((-4,-3,7),(.48,.78,1),950,5),((3,5,5),(1,.36,.12),1250,3),
+    ((4,-1,3),(.12,.39,1),520,2)]:
+    b.ops.object.light_add(type='AREA',location=pos)
+    light = b.context.object
+    light.data.color,light.data.energy,light.data.size = color,power,size
+    aim(light,(0,0,1))
+b.ops.object.camera_add()
+cam = s.camera = b.context.object
+cam.data.lens = 47
+cam.data.dof.use_dof = True
+cam.data.dof.aperture_fstop = 2.2
+shape((0,0,-.15),(80,80,.3),dark)
+for x in [-4,4]:
+    for y in range(3,12,2):
+        shape((x,y,2), (1.6,1.8,4),steel)
+        for i in range(10):
+            shape((x*.795,y,.24+i*.39),(.05,1.62,.30),dark,bevel=.012)
+            shape((x*.785,y+.55,.24+i*.39),(.04,.25,.045),blue,bevel=0)
+for i in range(4):
+    shape((0,2.35,.35+i*.67),(2.1,2.1,.63),steel,'disk')
+    shape((0,2.35,.57+i*.67),(2.13,2.13,.055),gold,'disk')
+strips = []
+for i in range(3):
+    shape((0,-.65,.32+i*.52),(2.35,1.55,.49),steel)
+    shape((0,-1.43,.32+i*.52),(2.19,.05,.36),dark)
+    strips.append(shape((0,-1.47,.32+i*.52),(1.85,.03,.065),blue))
+for i in range(-3,4):
+    shape((i*.63,-4,.05),(.035,5,.05),steel,bevel=0)
+packets = [shape((0,0,0),(.14,.32,.14),blue) for _ in range(42)]
+dust = [(shape((0,0,0),(.022,)*3,gold,'dot'),rng.uniform(-3,3),
+         rng.uniform(-4,5),rng.random()*5) for _ in range(58)]
+s.use_nodes = True
+tree = s.node_tree
+glow = tree.nodes.new('CompositorNodeGlare')
+glow.glare_type = 'FOG_GLOW'
+glow.quality = 'HIGH'
+glow.size = 6
+tree.links.new(tree.nodes.get('Render Layers').outputs[0],glow.inputs[0])
+tree.links.new(glow.outputs[0],tree.nodes.get('Composite').inputs[0])
+
+def pose(index,u,t):
+    state = [blue,blue,red,red,mint,mint][index]
+    for strip in strips:
+        strip.data.materials[0] = state
+    for j,o in enumerate(packets):
+        lane = j%7-3
+        phase = (t*.45+j//7/6+abs(lane)*.027)%1
+        outbound = index >= 2 and phase>.59
+        o.hide_render = outbound and index>=4 and (lane!=0 or j//7!=0)
+        y = -5.6+phase*(7 if index>=2 else 4.1)
+        x = lane*.63*min(1,max(.14,(-y-.45)/2))
+        o.location = (x,y,.55+(1.65*math.exp(-((y+.55)/1.95)**2) if index>=2 else 0))
+        o.data.materials[0] = state if outbound else blue
+    for o,x,y,z in dust:
+        o.location = (x+.13*math.sin(t+z),y,(z+t*.21)%5)
+    angle,height,radius,focus = [
+        (-.52,6,10,0),(.33,3.2,8,-.7),(-.28,8,7,0),
+        (.87,4,7,1.65),(-.7,9,7,0),(.17,5,10,0)][index]
+    ease = u*u*(3-2*u)
+    angle += (ease-.5)*.53
+    radius -= 1.1*ease
+    target = Vector((0,focus,1))
+    cam.location = (radius*math.sin(angle),focus-radius*math.cos(angle),height+.5-u)
+    aim(cam,target)
+    cam.data.dof.focus_distance = (cam.location-target).length
+
+for frame,index,u,t in cfg['frames']:
+    pose(index,u,t)
+    s.render.filepath = str(root/f'{frame:05}.png')
+    b.ops.render.render(write_still=True)

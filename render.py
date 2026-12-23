@@ -1,47 +1,137 @@
-import json, subprocess, pathlib, sys, wave
-from cinematic import frames, W, H
-from PIL import Image, ImageDraw, ImageFont
-from kokoro import KPipeline
-import numpy as np
-import soundfile as sf
-pipeline = KPipeline(lang_code='a', repo_id='hexgrad/Kokoro-82M')
-P=pathlib.Path
-out=P("output"); out.mkdir(exist_ok=True)
-topic=json.loads(P(sys.argv[1] if len(sys.argv)>1 else "content/stampede.json").read_text())
-def run(*args): subprocess.run(args,check=True)
-def font(n): return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",n)
-def wrap(draw,s,f,width):
-    lines=[]; line=""
-    for word in s.split():
-        test=(line+" "+word).strip()
-        if draw.textlength(test,font=f)>width and line: lines.append(line); line=word
-        else: line=test
-    return lines+[line]
-def center(draw,s,y,f,color):
-    for line in wrap(draw,s,f,940):
-        draw.text((540,y),line,font=f,fill=color,anchor="mt"); y+=f.size+12
-    return y
-segments=[]; elapsed=0; captions=[]
-for i,(title,subtitle,narration) in enumerate(topic["scenes"]):
-    wav=out/f"{i}.wav"
-    chunks=[audio for _,_,audio in pipeline(narration, voice="af_heart", speed=1.08)]
-    if not chunks: raise RuntimeError("Neural narration returned no audio")
-    raw=out/f"{i}-raw.wav"
-    sf.write(str(raw),np.concatenate(chunks),24000,subtype="PCM_16")
-    run("ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(raw),"-af","loudnorm=I=-16:TP=-2:LRA=7","-ar","48000","-ac","1","-c:a","pcm_s16le",str(wav))
-    with wave.open(str(wav)) as w: duration=w.getnframes()/w.getframerate()
-    mp4=out/f"{i}.mp4"
-    proc=subprocess.Popen(["ffmpeg","-hide_banner","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}","-r","30","-i","pipe:0","-i",str(wav),"-vf","scale=1080:1920","-t",str(duration),"-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p","-c:a","aac","-ar","48000",str(mp4)],stdin=subprocess.PIPE)
-    try:
-        for frame in frames(i,title,subtitle,duration): proc.stdin.write(frame)
-    finally:
-        proc.stdin.close()
-        if proc.wait(): raise RuntimeError("Cinematic encode failed")
-    segments.append("file '"+mp4.name+"'")
-    captions.append((elapsed,elapsed+duration,narration)); elapsed+=duration
-(out/"concat.txt").write_text("\n".join(segments))
-run("ffmpeg","-hide_banner","-loglevel","error","-y","-f","concat","-safe","0","-i",str(out/"concat.txt"),"-c","copy",str(out/"short.mp4"))
-def stamp(t):
-    ms=round(t*1000); return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
-(out/"captions.srt").write_text("\n\n".join(f"{i+1}\n{stamp(a)} --> {stamp(b)}\n{s}" for i,(a,b,s) in enumerate(captions))+"\n")
-print("Narration seconds:",elapsed)
+"""Render one episode with a single audio clock and a single AAC encode."""
+import argparse
+import shutil
+import sys
+import hashlib
+import json
+import math
+from pathlib import Path
+import subprocess
+import textwrap
+import wave
+
+def run(*args):
+    subprocess.run(list(map(str,args)),check=True)
+
+def phrases(text):
+    # Keep punctuation with its clause and avoid very short trailing cues.
+    words = text.split()
+    while words:
+        n = math.ceil(len(words)/math.ceil(len(words)/9))
+        cut = next((i for i in range(4,min(len(words)-2,10))
+                    if words[i-1].endswith(('.',',','?','!'))),n)
+        yield ' '.join(words[:cut])
+        words = words[cut:]
+
+def narrate(out,scenes):
+    from kokoro import KPipeline
+    import numpy as np
+    pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
+    cues,edges,parts = [],[0],[]
+    count = 0
+    for _,_,script in scenes:
+        for phrase in phrases(script):
+            audio = np.concatenate([np.asarray(a) for _,_,a in
+                                    pipeline(phrase,voice='af_heart',speed=1.08)])
+            if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
+                raise ValueError('Invalid Kokoro audio')
+            parts.append(audio)
+            cues.append((count,count+len(audio),phrase))
+            count += len(audio)
+        edges.append(count)
+    # Adjust tempo once across the episode, including every cue boundary.
+    tempo = count/(24000*53)
+    if not .8 <= tempo <= 1.35:
+        raise ValueError('Revise the script for natural speed')
+    with wave.open(str(out/'raw.wav'),'wb') as w:
+        w.setparams((1,2,24000,0,'NONE','NONE'))
+        w.writeframes((np.clip(np.concatenate(parts),-1,1)*32767).astype('<i2').tobytes())
+    run('ffmpeg','-v','error','-y','-i',out/'raw.wav','-af',
+        f'atempo={tempo},loudnorm=I=-16:TP=-2:LRA=7','-ar',48000,out/'voice.wav')
+    with wave.open(str(out/'voice.wav')) as w:
+        scale = w.getnframes()/w.getframerate()/count
+    return [t*scale for t in edges],[(a*scale,b*scale,p) for a,b,p in cues]
+
+def clock(t,srt=False):
+    k = 1000 if srt else 100
+    sec,frac = divmod(round(t*k),k)
+    base = f'{sec//3600:02}:{sec//60%60:02}:{sec%60:02}'
+    return base+(f',{frac:03}' if srt else f'.{frac:02}')
+
+def compose(out,scenes,edges,cues,fps):
+    (out/'captions.srt').write_text('\n\n'.join(
+        f'{i}\n{clock(a,True)} --> {clock(b,True)}\n{p}'
+        for i,(a,b,p) in enumerate(cues,1))+'\n')
+    ass = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Main,DejaVu Sans,57,&H00FFFFFF,&H0,&H00150D05,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,40,40,20,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    def line(a,b,y,size,color,p):
+        if any(c in p for c in '{}'):
+            raise ValueError('Invalid subtitle')
+        return (f'Dialogue: 0,{clock(a)},{clock(b)},Main,,0,0,0,,'
+                rf'{{\pos(507,{y})\fs{size}\c&H{color}&\fad(80,90)}}'+p+'\n')
+    for i,(title,detail,_) in enumerate(scenes):
+        a,b = edges[i:i+2]
+        ass += line(a,b,209,33,'FFDE59',f'SCALEWITHJS    /    {i+1:02}   —   06')
+        ass += line(a,b,302,66,'FFFFFF',title)
+        ass += line(a,b,385,42,'FFDE59',detail)
+    for a,b,p in cues:
+        ass += line(a,b,1430,54,'FFFFFF',r'\N'.join(textwrap.wrap(p,26)))
+    (out/'overlay.ass').write_text(ass)
+    fades = ""
+    for t in edges[1:-1]:
+        fades += f",eq=brightness='-0.42*max(0,1-abs(t-{t})/0.19)':eval=frame"
+    vf = ('hqdn3d=9:7:4:4,fps=30,scale=1080:1920:flags=lanczos'+fades+
+          f',ass={out}/overlay.ass,format=yuv420p')
+    run('ffmpeg','-v','error','-y','-framerate',fps,'-i',out/'%05d.png',
+        '-i',out/'voice.wav','-vf',vf,'-t',edges[-1],'-c:v','libx264',
+        '-preset','veryfast','-crf',17,'-c:a','aac','-b:a','160k',
+        '-movflags','+faststart',out/'short.mp4')
+
+def verify(out):
+    video = out/'short.mp4'
+    info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams',
+                                               '-of','json',video]))['streams']
+    v,a = info
+    if (v['width'],v['height'],v['codec_name'],a['codec_name'])!=(1080,1920,'h264','aac'):
+        raise ValueError('Wrong media format')
+    if not 45<=float(v['duration'])<=60 or abs(float(v['duration'])-float(a['duration']))>.1:
+        raise ValueError('Duration or sync outside tolerance')
+    log = subprocess.run(['ffmpeg','-v','info','-xerror','-i',video,'-vf',
+        'blackdetect=d=0.6,freezedetect=d=1.5','-af','silencedetect=n=-45dB:d=1.5',
+        '-f','null','-'],capture_output=True,text=True,check=True).stderr
+    if any(k in log for k in ['black_start:', 'freeze_start:', 'silence_start:']):
+        raise ValueError('Possible blank, frozen or silent section')
+    return hashlib.sha256(video.read_bytes()).hexdigest()
+
+if __name__=='__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--proof',action='store_true')
+    args = parser.parse_args()
+    out = Path('output')
+    out.mkdir(exist_ok=False)
+    topic = json.loads(Path('content/stampede.json').read_text())
+    scenes = topic['scenes']
+    edges,cues = narrate(out,scenes)
+    fps,width,samples = (4,288,4) if args.proof else (24,720,16)
+    frames = []
+    for n in range(math.ceil(edges[-1]*fps)):
+        t = n/fps
+        i = max(j for j,x in enumerate(edges) if x<=t)
+        frames.append([n,i,(t-edges[i])/(edges[i+1]-edges[i]),t])
+    (out/'shots.json').write_text(json.dumps(dict(width=width,samples=samples,frames=frames)))
+    if shutil.which('blender'):
+        run('blender','-b','--factory-startup','--python-exit-code',1,'-P','cinematic.py','--',out)
+    else:
+        run(sys.executable,'cinematic.py',out)
+    compose(out,scenes,edges,cues,fps)
+    digest = verify(out)
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=args.proof,
+        topic=topic,edges=edges),indent=2))
