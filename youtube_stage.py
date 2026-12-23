@@ -49,6 +49,7 @@ def download(artifact,digest,folder):
     if verify(folder)!=digest:
         raise ValueError('Video changed during validation')
     print('Verified review artifact',artifact,digest)
+    return run
 
 def upload(folder,digest,env):
     if (env.get('GITHUB_EVENT_NAME')!='workflow_dispatch' or
