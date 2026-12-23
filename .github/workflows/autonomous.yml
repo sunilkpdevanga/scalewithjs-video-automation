@@ -1,0 +1,45 @@
+name: Autonomous episode candidate
+on:
+  schedule:
+    - cron: '30 2 * * *'
+    - cron: '30 7 * * *'
+    - cron: '30 14 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: autonomous-candidate
+  cancel-in-progress: false
+jobs:
+  generate:
+    if: vars.AUTONOMOUS_CANDIDATES == 'true' && vars.FREE_ACTIONS_CONFIRMED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install local inference engine
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
+          sh /tmp/install-ollama.sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:11434/api/tags; then break; fi
+            sleep 2
+          done
+          ollama pull qwen2.5:3b
+      - name: Generate unique candidate
+        run: python episode_generator.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ github.run_id }}
+          path: |
+            candidate.json
+            trend-evidence.json
+          if-no-files-found: error
+          retention-days: 1
