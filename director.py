@@ -172,6 +172,7 @@ if __name__=='__main__':
     from render import narrate
     parser=argparse.ArgumentParser()
     parser.add_argument('--topic',type=Path,default=Path('content/stampede.json'))
+    parser.add_argument('--speed',type=float,default=1.08)
     parser.add_argument('--rules',type=Path)
     parser.add_argument('--audio',type=Path)
     parser.add_argument('--words',type=Path)
@@ -179,7 +180,11 @@ if __name__=='__main__':
     parser.add_argument('--out',type=Path,default=Path('output'))
     parser.add_argument('--reference',action='store_true')
     args=parser.parse_args()
+    if not .85<=args.speed<=1.25:
+        parser.error('Speed must be between 0.85 and 1.25')
     topic=json.loads(args.topic.read_text())
+    if args.rules is None and topic.get('rules'):
+        args.rules=args.topic.parent/topic['rules']
     args.out.mkdir(exist_ok=args.reference)
     short=not args.natural_duration
     if args.audio or args.words:
@@ -191,6 +196,10 @@ if __name__=='__main__':
     elif args.reference:
         edges,cues=reference_track(args.out,topic['scenes'])
     else:
-        edges,cues=narrate(args.out,topic['scenes'],short=short)
+        from outro import body
+        scenes=[list(s) for s in topic['scenes']]
+        scenes[-1][2]=body(scenes[-1][2])
+        edges,cues=narrate(args.out,scenes,short=short,speed=args.speed)
+        topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else None
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)

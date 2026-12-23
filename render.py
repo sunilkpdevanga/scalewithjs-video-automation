@@ -68,7 +68,13 @@ def highlights(cues):
                 n += len(parts)
             yield start,stop,r'\N'.join(rows)
 
-def narrate(out,scenes,short=True):
+def tempo_for(seconds,short):
+    # Keep natural speech when it fits. Reserve four seconds for the outro.
+    if not short:
+        return 1.0
+    return seconds/min(55.5,max(41.5,seconds))
+
+def narrate(out,scenes,short=True,speed=1.08):
     from kokoro import KPipeline
     import numpy as np
     pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
@@ -76,7 +82,7 @@ def narrate(out,scenes,short=True):
     count = 0
     for _,_,script in scenes:
         for phrase in phrases(script):
-            results = list(pipeline(phrase,voice='af_heart',speed=1.08))
+            results = list(pipeline(phrase,voice='af_heart',speed=speed))
             audio = np.concatenate([np.asarray(r.audio) for r in results])
             words = aligned_words(phrase,results,count)
             if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
@@ -86,7 +92,7 @@ def narrate(out,scenes,short=True):
             count += len(audio)
         edges.append(count)
     # Adjust tempo once across the episode, including every cue boundary.
-    tempo = count/(24000*53) if short else 1.0
+    tempo = tempo_for(count/24000,short)
     if not .8 <= tempo <= 1.35:
         raise ValueError('Revise the script for natural speed')
     with wave.open(str(out/'raw.wav'),'wb') as w:

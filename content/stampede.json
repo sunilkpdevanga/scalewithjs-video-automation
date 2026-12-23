@@ -1,4 +1,5 @@
 {
+  "rules": "commerce.json",
   "id": "cache-stampede",
   "title": "Why Redis alone cannot prevent a cache stampede #Shorts",
   "description": "Cache stampedes, request coalescing and distributed coordination explained. #Redis #SystemDesign #ScaleWithJS",
