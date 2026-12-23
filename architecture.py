@@ -12,6 +12,9 @@ RED=(255,103,76)
 AMBER=(255,191,81)
 GRAY=(105,127,151)
 TAGS={
+ 'retry':['exponential backoff','retry with jitter'],
+ 'replica':['read replica','read replicas'],
+ 'limit':['rate limiter','rate limiting'],
  'hit':['cache hit','cached response','served from cache','redis holds'],
  'burst':['cache stampede','duplicate queries','database overload','without coordination'],
  'single':['request coalescing','single flight','coalesce requests','one shared fetch'],
@@ -62,6 +65,28 @@ def graph(kind):
         link(source,middle,CYAN)
         for node in list(nodes)[2:]:
             link(middle,node,GREEN)
+    elif kind=='retry':
+        row(-3.45,['Clients'],'clients',CYAN)
+        row(0,['Retry timer'],'server',AMBER)
+        row(3.06,['API'],'server',GREEN)
+        link('Clients','Retry timer',CYAN)
+        link('Retry timer','API',GREEN)
+    elif kind=='replica':
+        row(-3.45,['API'],'server',CYAN)
+        row(0,['Primary'],'disk',AMBER)
+        row(3.06,['Replica A','Replica B'],'disk',GREEN)
+        link('API','Primary',AMBER)
+        for replica in ['Replica A','Replica B']:
+            link('Primary',replica,GREEN)
+            link('API',replica,CYAN)
+    elif kind=='limit':
+        row(-3.45,['Clients'],'clients',CYAN)
+        row(0,['Rate limiter'],'server',AMBER)
+        row(3.06,['API','Rejected'],'server',GREEN)
+        nodes['Rejected']=(*nodes['Rejected'][:3],RED)
+        link('Clients','Rate limiter',CYAN)
+        link('Rate limiter','API',GREEN)
+        link('Rate limiter','Rejected',RED)
     elif kind=='edge':
         row(3.06,['Origin'],'server',AMBER)
         row(0,['Edge A','Edge B','Edge C'],'disk',GREEN)
