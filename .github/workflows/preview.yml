@@ -1,0 +1,26 @@
+name: Render preview
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'render.py'
+      - 'content/**'
+      - '.github/workflows/preview.yml'
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core python3-pil
+      - run: /usr/bin/python3 render.py
+      - run: ffprobe -v error -show_entries format=duration:stream=width,height,codec_type -of json output/short.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: |
+            output/short.mp4
+            output/captions.srt
+          retention-days: 1
