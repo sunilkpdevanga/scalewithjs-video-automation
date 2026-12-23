@@ -7,7 +7,7 @@ on:
         description: Render the full HD episode
         default: false
   pull_request:
-    paths: ['architecture.py', 'director.py', 'test_director.py', 'commerce.cpp', 'shop_assets.py', 'story_engine.py', 'master.py', 'raster.cpp', 'timing.json', 'export_scene.py', 'render.py', 'cinematic.py', 'test_pipeline.py', 'soundtrack.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
+    paths: ['outro.py', 'architecture.py', 'director.py', 'test_director.py', 'commerce.cpp', 'shop_assets.py', 'story_engine.py', 'master.py', 'raster.cpp', 'timing.json', 'export_scene.py', 'render.py', 'cinematic.py', 'test_pipeline.py', 'soundtrack.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
 permissions:
   contents: read
 concurrency:

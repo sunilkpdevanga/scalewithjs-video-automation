@@ -161,6 +161,8 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     graphics(out,edges,cues,events)
     mix(out,edges)
     edit(out,plans,assets)
+    from outro import finalize
+    finalize(out,cues)
     digest=verify(out,short=short)
     (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges),indent=2))
 

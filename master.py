@@ -135,5 +135,7 @@ if __name__=='__main__':
     edges,cues=(reference_track if args.reference else narrate)(out,topic['scenes'])
     plates(out,edges)
     finish(out,edges,cues)
+    from outro import finalize
+    finalize(out,cues)
     digest=verify(out)
     (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=False,topic=topic,edges=edges),indent=2))

@@ -78,3 +78,13 @@ class ArchitectureTests(unittest.TestCase):
         first=render_frame('single',.16)
         self.assertEqual(first.size,(1080,1920))
         self.assertNotEqual(first.tobytes(),render_frame('single',.48).tobytes())
+
+class OutroTests(unittest.TestCase):
+    def test_closing_line(self):
+        from outro import CTA,body,cutoff
+        self.assertEqual(CTA,'Subscribe to ScaleWithJS YouTube channel for more')
+        for ending in ['Follow ScaleWithJS.',CTA,CTA+'. '+CTA]:
+            self.assertEqual(body('Keep this. '+ending),'Keep this.')
+        self.assertEqual(body('Follow the request.'),'Follow the request.')
+        self.assertIsNone(cutoff(cues(['Ordinary sentence'])))
+        self.assertEqual(cutoff([(0,3,[(0,1,'End.'),(1.2,2,'Follow'),(2,3,'ScaleWithJS.')])]),1.1)

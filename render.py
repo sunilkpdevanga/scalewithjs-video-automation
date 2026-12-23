@@ -180,6 +180,8 @@ if __name__=='__main__':
     else:
         run(sys.executable,'cinematic.py',out)
     compose(out,scenes,edges,cues,fps)
+    from outro import finalize
+    finalize(out,cues)
     digest = verify(out)
     (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=args.proof,
         topic=topic,edges=edges),indent=2))
