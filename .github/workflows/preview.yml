@@ -14,9 +14,9 @@ on:
         description: Exact reviewed MP4 SHA-256 (upload modes only)
         type: string
       topic:
-        description: Episode JSON filename in content
+        description: Explicit test fixture only; leave blank to render a fresh queued episode
         type: string
-        default: stampede.json
+        default: ''
       speed:
         description: Kokoro speed multiplier (0.85 to 1.25)
         type: string
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      TOPIC: ${{ inputs.topic || vars.VIDEO_TOPIC || 'stampede.json' }}
+      TOPIC: ${{ inputs.topic || '' }}
       SPEED: ${{ inputs.speed || vars.NARRATION_SPEED || '1.08' }}
       OMP_NUM_THREADS: '2'
       PYTHONUNBUFFERED: '1'
@@ -46,6 +46,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Require fresh queued episode for production renders
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git diff --name-only HEAD^ HEAD | grep -Fxq queue/current.json || { echo 'No new episode queued'; exit 1; }
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'Manual rendering disabled to prevent repeated episodes. Queue a fresh episode through the scheduled content task.'
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -59,7 +67,7 @@ jobs:
         run: python -m unittest -v
       - name: Render narration-directed Full HD Short
         run: |
-          file="content/$TOPIC"
+          file="content/${TOPIC:-stampede.json}"
           if [[ "$GITHUB_EVENT_NAME" == push ]] && git diff --name-only HEAD^ HEAD | grep -Fxq queue/current.json; then
             file=queue/current.json
           fi
