@@ -25,7 +25,7 @@ on:
     paths: ['*.py', '*.cpp', 'timing.json', 'content/**', '.github/workflows/preview.yml']
   push:
     branches: [main]
-    paths: ['content/**']
+    paths: ['content/**', 'queue/current.json']
 permissions:
   contents: read
 concurrency:
@@ -45,6 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -57,7 +58,12 @@ jobs:
       - name: Test narration timing, architecture and private staging
         run: python -m unittest -v
       - name: Render narration-directed Full HD Short
-        run: python director.py --topic "content/$TOPIC" --speed "$SPEED"
+        run: |
+          file="content/$TOPIC"
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && git diff --name-only HEAD^ HEAD | grep -Fxq queue/current.json; then
+            file=queue/current.json
+          fi
+          python director.py --topic "$file" --speed "$SPEED"
       - name: Verify final streams and render manifest
         run: |
           python audit_video.py

@@ -183,7 +183,7 @@ if __name__=='__main__':
     if not .85<=args.speed<=1.25:
         parser.error('Speed must be between 0.85 and 1.25')
     topic=json.loads(args.topic.read_text())
-    if args.rules is None and topic.get('rules'):
+    if args.rules is None and isinstance(topic.get('rules'),str):
         args.rules=args.topic.parent/topic['rules']
     args.out.mkdir(exist_ok=args.reference)
     short=not args.natural_duration
@@ -201,5 +201,5 @@ if __name__=='__main__':
         scenes[-1][2]=body(scenes[-1][2])
         edges,cues=narrate(args.out,scenes,short=short,speed=args.speed)
         topic['narration_speed']=args.speed
-    rules=json.loads(args.rules.read_text()) if args.rules else None
+    rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
