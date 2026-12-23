@@ -50,3 +50,19 @@ class CaptionTests(unittest.TestCase):
         rows = list(highlights([(24000,37000,words)]))
         self.assertEqual(rows[0][1],rows[1][0])
         self.assertIn('FFDE59&}hit.',rows[1][2])
+
+class MasterTests(unittest.TestCase):
+    def test_reference_covers_script(self):
+        times = json.loads(Path('timing.json').read_text())
+        script = json.loads(Path('content/stampede.json').read_text())['scenes']
+        self.assertEqual(sum(len(t)-1 for t in times),sum(len(s[2].split()) for s in script))
+        flat = [t for line in times for t in line]
+        self.assertEqual(sorted(set(flat)),flat)
+        self.assertLess(flat[-1],52.3)
+
+    def test_timing_locked_to_recording(self):
+        from master import reference_track
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder/'voice.wav').write_bytes(b'other')
+            self.assertRaises(ValueError,reference_track,folder,[])

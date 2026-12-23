@@ -12,3 +12,9 @@ Use Python 3.11, FFmpeg with libass and Blender 4.3 (or bpy as in preview.yml). 
 Private staging runs separately on a trusted machine with google-api-python-client and google-auth installed. Supply YT_AUTH_FILE pointing outside the repo to authorized user credentials with youtube.readonly and youtube.upload, YT_LEDGER pointing to a single persistent SQLite file, and REVIEWED_SHA256 for the exact approved MP4. Run python release.py. Reconcile any incomplete ledger row against Studio before retrying. No public visibility changes or social posts are made.
 
 The updated cut uses an aisle fly-through, animated banking and focal length, roughness maps, coated surfaces, particle bursts and a 48 kHz procedural mix. Kokoro token times drive grouped ASS word highlights and individual SRT cues. Missing alignment blocks output. The short transition test used hand-timed reference audio. Confirm generated timing on the full episode before release.
+
+## Full HD master
+
+Use python master.py in a clean checkout for native 1080 × 1920 at 24 fps. The full HD path uses Blender 4.3 to evaluate meshes and camera animation, then a C++17 OpenMP CPU rasterizer for shading, planar reflections and bloom. It requires g++, FFmpeg with libass, DejaVu fonts and the Kokoro dependencies from the workflow. Use only a trusted locally generated model.bin with the internal raster executable. The default narration path uses model timestamps.
+
+The manually timed cache-stampede take can be rendered with python master.py --reference and the exact original 48 kHz mono recording in output/voice.wav. Its hash is checked before using timing.json. Keep private recordings outside version control. Workflow dispatch supports a master checkbox and retains the billing guard. Neither mode publishes.

@@ -121,6 +121,12 @@ for side in (-1,1):
         shape((side*1.06,-1.47,.32+i*.52),(.06,.07,.22),steel)
         for j in range(7):
             shape((side*1.18,-1.24+.19*j,.32+i*.52),(.02,.08,.28),dark)
+for side in [-1,1]:
+    for row in range(16):
+        shape((side*.78,-1.26+row*.08,1.608),(.52,.039,.01),dark,bevel=.003)
+    for z in range(3):
+        for k in range(3):
+            shape((side*(.77+.064*k),-1.47,.43+.52*z),(.032,.025,.03),gold,bevel=.004)
 for j in range(12):
     a = j*math.pi/6
     shape((.89*math.sin(a),2.35+.89*math.cos(a),2.685),(.07,.07,.04),dark,'disk')
@@ -172,9 +178,13 @@ def pose(index,u,t):
         # Travel down the aisle, then rise above the incoming packets.
         cam.location = (.7*math.sin(u*math.pi),-13.5+8.6*(1-(1-u)**2),1.4+2.1*ease)
         target = Vector((0,-.5,1.1))
+    if index in (2,4):
+        cam.location.x = max(-2.55,cam.location.x)
+    if index==5:
+        cam.location.x = min(2.52,cam.location.x)
     if index==3:
-        cam.location.x = min(cam.location.x,2.65)
-        cam.location.y = min(cam.location.y,-1.8)
+        cam.location.x = 3.9-1.9*ease
+        cam.location.y = -3.8+.74*ease
     # Bank into the cut and settle on the next subject, with a lens push.
     bank = max(0,1-min(u,1-u)*20)**3
     cam.data.lens = (34 if index==0 else 47)+bank*8
@@ -182,7 +192,11 @@ def pose(index,u,t):
     cam.rotation_euler.rotate_axis('Z',bank*(.16 if u>.5 else -.16))
     cam.data.dof.focus_distance = (cam.location-target).length
 
-for frame,index,u,t in cfg['frames']:
+if cfg.get('bake'):
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from export_scene import bake
+    bake(b,root,cfg,pose,cam)
+for frame,index,u,t in ([] if cfg.get('bake') else cfg['frames']):
     pose(index,u,t)
     s.render.filepath = str(root/f'{frame:05}.png')
     b.ops.render.render(write_still=True)
