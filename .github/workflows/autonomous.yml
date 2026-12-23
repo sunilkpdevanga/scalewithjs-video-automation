@@ -5,6 +5,8 @@ on:
     - cron: '30 7 * * *'
     - cron: '30 14 * * *'
   workflow_dispatch:
+  pull_request:
+    paths: ['episode_generator.py', 'trend_discovery.py', '.github/workflows/autonomous.yml', 'test_episode_generator.py']
 permissions:
   contents: read
 concurrency:
@@ -12,9 +14,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   generate:
-    if: vars.AUTONOMOUS_CANDIDATES == 'true' && vars.FREE_ACTIONS_CONFIRMED == 'true'
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || vars.AUTONOMOUS_CANDIDATES == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Test candidate validation
+        run: python -m unittest test_episode_generator -v
       - name: Install local inference engine
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
@@ -35,11 +39,30 @@ jobs:
           ollama pull qwen2.5:3b
       - name: Generate unique candidate
         run: python episode_generator.py
+      - name: Install rendering dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' bpy==4.3.0
+      - name: Render and audit candidate
+        env:
+          OMP_NUM_THREADS: '2'
+        run: |
+          python director.py --topic candidate.json
+          python audit_video.py
+          ffmpeg -v error -xerror -i output/short.mp4 -f null -
+          cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-${{ github.run_id }}
           path: |
             candidate.json
             trend-evidence.json
+            output/short.mp4
+            output/captions.srt
+            output/direction.json
+            output/review.json
+            output/summary.md
           if-no-files-found: error
           retention-days: 1
