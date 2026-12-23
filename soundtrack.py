@@ -1,0 +1,30 @@
+"""Original deterministic sound cues generated at the voice sample rate."""
+import wave
+
+def mix(out,edges):
+    import numpy as np
+    with wave.open(str(out/'voice.wav')) as f:
+        if (f.getframerate(),f.getnchannels(),f.getsampwidth())!=(48000,1,2):
+            raise ValueError('Expected 48k mono PCM16')
+        voice = np.frombuffer(f.readframes(f.getnframes()),'<i2')/32768.
+    rng = np.random.default_rng(27)
+    t = np.arange(len(voice))/48000
+    tau = np.pi*2
+    bed = .008*np.sin(tau*66*t)*(.7+.3*np.sin(tau*.3*t))
+    for i,edge in enumerate(edges[:-1]):
+        left,right = max(0,int((edge-.36)*48000)),min(len(t),int((edge+.85)*48000))
+        x = t[left:right]-edge
+        y = np.maximum(x,0)
+        hiss = np.convolve(rng.normal(size=len(x)),np.ones(20)/20,'same')
+        air = .12*hiss*np.exp(-((x+.04)/.15)**2)
+        impact = .056*np.sin(tau*(55*y+1.9*(1-np.exp(-32*y))))*np.exp(-7*y)
+        ping = .016*np.sin(tau*[528,660,396,330,792,660][i]*y)*np.exp(-11*y)
+        bed[left:right] += air+impact+ping
+    # Duck the sound bed under speech using the local voice envelope.
+    energy = np.cumsum(np.r_[0.,np.pad(abs(voice),(1200,1199))])
+    gain = .95/(1+12*(energy[2400:]-energy[:-2400])/2400)
+    mixed = voice+bed*gain*np.clip(np.minimum(t,t[-1]-t)*8,0,1)
+    mixed *= min(1,.89/max(.001,np.max(abs(mixed))))
+    with wave.open(str(out/'mix.wav'),'wb') as f:
+        f.setparams((1,2,48000,0,'NONE','NONE'))
+        f.writeframes((mixed*32767).astype('<i2').tobytes())

@@ -2,7 +2,7 @@ name: Blender review
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['render.py', 'cinematic.py', 'test_pipeline.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
+    paths: ['render.py', 'cinematic.py', 'test_pipeline.py', 'soundtrack.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
 permissions:
   contents: read
 concurrency:

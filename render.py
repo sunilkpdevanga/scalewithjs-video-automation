@@ -1,5 +1,6 @@
 """Render one episode with a single audio clock and a single AAC encode."""
 import argparse
+from soundtrack import mix
 import shutil
 import sys
 import hashlib
@@ -23,6 +24,50 @@ def phrases(text):
         yield ' '.join(words[:cut])
         words = words[cut:]
 
+def aligned_words(phrase,results,offset):
+    # Preserve script spelling and punctuation. Abort on an unmatched model token.
+    words = phrase.split()
+    normalize = lambda x: ''.join(c for c in x.casefold() if c.isalnum())
+    times = []
+    pending = ''
+    for result in results:
+        for token in result.tokens or []:
+            letters = normalize(token.text)
+            if not letters:
+                continue
+            if not pending:
+                if token.start_ts is None or len(times)>=len(words):
+                    raise ValueError('Missing word start')
+                start = offset+round(24000*token.start_ts)
+            pending += letters
+            if pending==normalize(words[len(times)]):
+                if token.end_ts is None:
+                    raise ValueError('Missing word end')
+                end = offset+round(24000*token.end_ts)
+                times.append((start,end,words[len(times)]))
+                pending = ''
+        offset += len(result.audio)
+    if pending or len(times)!=len(words):
+        raise ValueError('Kokoro token mismatch')
+    return times
+
+def highlights(cues):
+    for a,b,words in cues:
+        for i,(start,end,_) in enumerate(words):
+            stop = words[i+1][0] if i+1<len(words) else b
+            if not a<=start<stop<=b:
+                raise ValueError('Invalid word timing')
+            text = ' '.join(w for _,_,w in words)
+            rows = textwrap.wrap(text,26)
+            n = 0
+            for j,row in enumerate(rows):
+                parts = row.split()
+                if n<=i<n+len(parts):
+                    parts[i-n] = r'{\c&HFFDE59&}'+parts[i-n]+r'{\c&HFFFFFF&}'
+                rows[j] = ' '.join(parts)
+                n += len(parts)
+            yield start,stop,r'\N'.join(rows)
+
 def narrate(out,scenes):
     from kokoro import KPipeline
     import numpy as np
@@ -31,12 +76,13 @@ def narrate(out,scenes):
     count = 0
     for _,_,script in scenes:
         for phrase in phrases(script):
-            audio = np.concatenate([np.asarray(a) for _,_,a in
-                                    pipeline(phrase,voice='af_heart',speed=1.08)])
+            results = list(pipeline(phrase,voice='af_heart',speed=1.08))
+            audio = np.concatenate([np.asarray(r.audio) for r in results])
+            words = aligned_words(phrase,results,count)
             if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
                 raise ValueError('Invalid Kokoro audio')
             parts.append(audio)
-            cues.append((count,count+len(audio),phrase))
+            cues.append((count,count+len(audio),words))
             count += len(audio)
         edges.append(count)
     # Adjust tempo once across the episode, including every cue boundary.
@@ -50,7 +96,7 @@ def narrate(out,scenes):
         f'atempo={tempo},loudnorm=I=-16:TP=-2:LRA=7','-ar',48000,out/'voice.wav')
     with wave.open(str(out/'voice.wav')) as w:
         scale = w.getnframes()/w.getframerate()/count
-    return [t*scale for t in edges],[(a*scale,b*scale,p) for a,b,p in cues]
+    return [t*scale for t in edges],[(a*scale,b*scale,[(x*scale,y*scale,w) for x,y,w in p]) for a,b,p in cues]
 
 def clock(t,srt=False):
     k = 1000 if srt else 100
@@ -61,7 +107,7 @@ def clock(t,srt=False):
 def compose(out,scenes,edges,cues,fps):
     (out/'captions.srt').write_text('\n\n'.join(
         f'{i}\n{clock(a,True)} --> {clock(b,True)}\n{p}'
-        for i,(a,b,p) in enumerate(cues,1))+'\n')
+        for i,(a,b,p) in enumerate((word for _,_,group in cues for word in group),1))+'\n')
     ass = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -82,16 +128,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ass += line(a,b,209,33,'FFDE59',f'SCALEWITHJS    /    {i+1:02}   —   06')
         ass += line(a,b,302,66,'FFFFFF',title)
         ass += line(a,b,385,42,'FFDE59',detail)
-    for a,b,p in cues:
-        ass += line(a,b,1430,54,'FFFFFF',r'\N'.join(textwrap.wrap(p,26)))
+    for a,b,p in highlights(cues):
+        ass += (f'Dialogue: 1,{clock(a)},{clock(b)},Main,,0,0,0,,'
+                rf'{{\pos(507,1430)\fs54}}'+p+'\n')
+    mix(out,edges)
     (out/'overlay.ass').write_text(ass)
     fades = ""
     for t in edges[1:-1]:
-        fades += f",eq=brightness='-0.42*max(0,1-abs(t-{t})/0.19)':eval=frame"
-    vf = ('hqdn3d=9:7:4:4,fps=30,scale=1080:1920:flags=lanczos'+fades+
+        fades += f",eq=brightness='0.15*max(0,1-abs(t-{t})/0.10)':eval=frame"
+    vf = (f'hqdn3d=9:7:4:4,fps={24 if fps==24 else 30},scale=1080:1920:flags=lanczos'+fades+
           f',ass={out}/overlay.ass,format=yuv420p')
     run('ffmpeg','-v','error','-y','-framerate',fps,'-i',out/'%05d.png',
-        '-i',out/'voice.wav','-vf',vf,'-t',edges[-1],'-c:v','libx264',
+        '-i',out/'mix.wav','-vf',vf,'-t',edges[-1],'-c:v','libx264',
         '-preset','veryfast','-crf',17,'-c:a','aac','-b:a','160k',
         '-movflags','+faststart',out/'short.mp4')
 

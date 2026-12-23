@@ -11,7 +11,7 @@ s = b.context.scene
 s.render.engine = 'CYCLES'
 s.cycles.samples = cfg['samples']
 s.cycles.max_bounces = 3
-s.cycles.use_denoising = False
+s.cycles.use_denoising = getattr(b.app.build_options,'openimagedenoise',False)
 s.render.use_persistent_data = True
 s.render.resolution_x = cfg['width']
 s.render.resolution_y = cfg['width']*16//9
@@ -28,6 +28,16 @@ def material(name, rgb, power=0):
     node.inputs['Base Color'].default_value = (*rgb,1)
     node.inputs['Metallic'].default_value = .68
     node.inputs['Roughness'].default_value = .27
+    if not power:
+        # Slight roughness variation breaks up perfect mirror reflections.
+        noise = m.node_tree.nodes.new('ShaderNodeTexNoise')
+        noise.inputs['Scale'].default_value = 80
+        ramp = m.node_tree.nodes.new('ShaderNodeMapRange')
+        ramp.inputs['To Min'].default_value = .09 if name=='Obsidian' else .18
+        ramp.inputs['To Max'].default_value = .32
+        m.node_tree.links.new(noise.outputs['Fac'],ramp.inputs['Value'])
+        m.node_tree.links.new(ramp.outputs[0],node.inputs['Roughness'])
+        node.inputs['Coat Weight'].default_value = .35
     if power:
         node.inputs['Emission Color'].default_value = (*rgb,1)
         node.inputs['Emission Strength'].default_value = power
@@ -98,7 +108,24 @@ for i in range(3):
     strips.append(shape((0,-1.47,.32+i*.52),(1.85,.03,.065),blue))
 for i in range(-3,4):
     shape((i*.63,-4,.05),(.035,5,.05),steel,bevel=0)
+# Drives, ventilation slots, recessed status LEDs and overhead practicals.
+for side in (-1,1):
+    shape((side*2.86,3,4.5),(.09,15,.08),blue)
+    for y in (-11,-8,-5):
+        x = side*3.95
+        shape((x,y,2.25),(1.6,2.8,4.5),dark)
+        for z in range(6):
+            shape((side*3.12,y,.42+.71*z),(.08,2.6,.57),steel)
+            shape((side*3.06,y,.42+.71*z),(.05,2.1,.045),blue)
+    for i in range(3):
+        shape((side*1.06,-1.47,.32+i*.52),(.06,.07,.22),steel)
+        for j in range(7):
+            shape((side*1.18,-1.24+.19*j,.32+i*.52),(.02,.08,.28),dark)
+for j in range(12):
+    a = j*math.pi/6
+    shape((.89*math.sin(a),2.35+.89*math.cos(a),2.685),(.07,.07,.04),dark,'disk')
 packets = [shape((0,0,0),(.14,.32,.14),blue) for _ in range(42)]
+sparks = [shape((0,0,0),(.055,)*3,blue,'dot') for _ in range(54)]
 dust = [(shape((0,0,0),(.022,)*3,gold,'dot'),rng.uniform(-3,3),
          rng.uniform(-4,5),rng.random()*5) for _ in range(58)]
 s.use_nodes = True
@@ -123,6 +150,14 @@ def pose(index,u,t):
         x = lane*.63*min(1,max(.14,(-y-.45)/2))
         o.location = (x,y,.55+(1.65*math.exp(-((y+.55)/1.95)**2) if index>=2 else 0))
         o.data.materials[0] = state if outbound else blue
+    for j,o in enumerate(sparks):
+        age = (t*2.7+j*.173)%1
+        direction = j*2.4
+        radius = age*(.22+.08*(j%5))
+        o.location = (radius*math.cos(direction),-1.54-radius*.65,
+                      .8+radius*math.sin(direction)+1.3*age-1.1*age**2)
+        o.scale = (1-age,)*3
+        o.data.materials[0] = state
     for o,x,y,z in dust:
         o.location = (x+.13*math.sin(t+z),y,(z+t*.21)%5)
     angle,height,radius,focus = [
@@ -133,7 +168,18 @@ def pose(index,u,t):
     radius -= 1.1*ease
     target = Vector((0,focus,1))
     cam.location = (radius*math.sin(angle),focus-radius*math.cos(angle),height+.5-u)
+    if index==0:
+        # Travel down the aisle, then rise above the incoming packets.
+        cam.location = (.7*math.sin(u*math.pi),-13.5+8.6*(1-(1-u)**2),1.4+2.1*ease)
+        target = Vector((0,-.5,1.1))
+    if index==3:
+        cam.location.x = min(cam.location.x,2.65)
+        cam.location.y = min(cam.location.y,-1.8)
+    # Bank into the cut and settle on the next subject, with a lens push.
+    bank = max(0,1-min(u,1-u)*20)**3
+    cam.data.lens = (34 if index==0 else 47)+bank*8
     aim(cam,target)
+    cam.rotation_euler.rotate_axis('Z',bank*(.16 if u>.5 else -.16))
     cam.data.dof.focus_distance = (cam.location-target).length
 
 for frame,index,u,t in cfg['frames']:

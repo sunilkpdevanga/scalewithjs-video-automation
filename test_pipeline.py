@@ -36,3 +36,17 @@ class Tests(unittest.TestCase):
             self.assertRaises(sqlite3.IntegrityError,attempt)
             client.upload.assert_called_once()
             self.assertEqual(client.upload.call_args.args[1]['status']['privacyStatus'],'private')
+
+class CaptionTests(unittest.TestCase):
+    def test_alignment(self):
+        from types import SimpleNamespace as Token
+        from render import aligned_words, highlights
+        tokens = [Token(text='Cache',start_ts=0,end_ts=.3),
+                  Token(text='hit',start_ts=.35,end_ts=.5)]
+        results = [Token(tokens=tokens,audio=range(14000))]
+        words = aligned_words('Cache hit.',results,24000)
+        self.assertEqual(words,[(24000,31200,'Cache'),(32400,36000,'hit.')])
+        self.assertRaises(ValueError,aligned_words,'Cache miss.',results,0)
+        rows = list(highlights([(24000,37000,words)]))
+        self.assertEqual(rows[0][1],rows[1][0])
+        self.assertIn('FFDE59&}hit.',rows[1][2])
