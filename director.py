@@ -35,7 +35,7 @@ def timeline(cues,duration,rules):
         if events and start<=events[-1]['start']:
             raise ValueError('Overlapping scene triggers')
         events.append(dict(start=start,at=at,shot=rule['shot'],phrase=' '.join(x[0] for x in words[cursor:cursor+size]),
-                           label=rule.get('label',''),detail=rule.get('detail',''),color=rule.get('color','FFE363')))
+                           topology=rule.get('topology'),label=rule.get('label',''),detail=rule.get('detail',''),color=rule.get('color','FFE363')))
         cursor+=size
     if not events or events[0]['start']>1:
         raise ValueError('No visual for opening. Supply a matching scene rule.')
@@ -93,9 +93,12 @@ def materialize(out,events,edges,assets):
     from master import plates
     from render import run
     plans=schedule(out,events)
-    missing=set(plans)-set(hardware)-{'commerce'}-set(assets)
+    missing=set(plans)-set(hardware)-{'commerce','architecture'}-set(assets)
     if missing:
         raise ValueError('No renderer or licensed clip for '+str(sorted(missing)))
+    if 'architecture' in plans:
+        from architecture import render_clip
+        render_clip(out,events)
     if 'commerce' in plans:
         run(sys.executable,'shop_assets.py',out)
         run('g++','-std=c++17','-O3','-ffast-math','-march=native','-fopenmp','commerce.cpp','-o',out/'store')
@@ -124,7 +127,9 @@ def edit(out,plans,assets):
             readers['commerce']=reader(out/'phones.mkv','commerce')
         if set(plans)&set(hardware):
             readers['servers']=reader(out/'plates.mkv','servers')
-        for name in set(plans)-set(hardware)-{'commerce'}:
+        if 'architecture' in plans:
+            readers['architecture']=reader(out/'architecture.mkv','architecture')
+        for name in set(plans)-set(hardware)-{'commerce','architecture'}:
             readers[name]=reader(assets[name],name)
         encoder=stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-y',*video,'-i','pipe:0',
             '-i',out/'mix.wav','-vf',f'ass={out}/master.ass,fade=t=out:st={len(plans)/24-.27}:d=0.25',
@@ -148,7 +153,9 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     from soundtrack import mix
     from render import verify
     from story_engine import automatic
-    events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'))
+    events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
+    from architecture import select
+    select(events,cues,topic)
     assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
     plans=materialize(out,events,edges,assets)
     graphics(out,edges,cues,events)

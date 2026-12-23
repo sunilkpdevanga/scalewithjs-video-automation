@@ -1,0 +1,222 @@
+"""Narration-selected, perspective-projected 3D system diagrams."""
+import math
+from functools import lru_cache
+import subprocess
+from pathlib import Path
+
+# Nodes are ordered from the far row to the near row. Directed edge tuples
+# describe real traffic, never a Redis-to-database automatic refresh.
+CYAN=(75,216,255)
+GREEN=(85,248,180)
+RED=(255,103,76)
+AMBER=(255,191,81)
+GRAY=(105,127,151)
+TAGS={
+ 'hit':['cache hit','cached response','served from cache','redis holds'],
+ 'burst':['cache stampede','duplicate queries','database overload','without coordination'],
+ 'single':['request coalescing','single flight','coalesce requests','one shared fetch'],
+ 'lock':['distributed lock','lock holder','across instances'],
+ 'balance':['load balancer','load balancing','round robin'],
+ 'jobs':['message queue','job queue','asynchronous workers','queue consumers'],
+ 'edge':['content delivery network','cdn','edge cache']
+}
+def graph(kind):
+    nodes={}
+    edges=[]
+    def row(y,items,style,color):
+        for n,label in enumerate(items):
+            x=(n-(len(items)-1)/2)*(2.54 if len(items)==3 else 3.3)
+            nodes[label]=(x,y,style,color)
+    def link(a,b,color):
+        edges.append((a,b,color))
+    apps=['API 1','API 2','API 3']
+    if kind in ('hit','burst','single','lock'):
+        hot=kind=='burst'
+        shared=kind in ('single','lock')
+        if kind=='hit':
+            row(3.06,['Redis','DB idle'],'disk',CYAN)
+            nodes['DB idle']=(*nodes['DB idle'][:3],GRAY)
+        else:
+            row(3.06,['Database'],'disk',RED if hot else GREEN)
+        if shared:
+            apps=['Wait 1','Lock holder' if kind=='lock' else 'Leader','Wait 2']
+        row(0,apps,'server',RED if hot else CYAN)
+        row(-3.45,['Clients'],'clients',CYAN)
+        for i,app in enumerate(apps):
+            link('Clients',app,CYAN)
+            if kind=='hit':
+                link(app,'Redis',CYAN)
+            elif hot or i==1:
+                link(app,'Database',RED if hot else GREEN)
+            else:
+                nodes[app]=(*nodes[app][:3],AMBER)
+        if shared:
+            nodes[apps[1]]=(*nodes[apps[1]][:3],GREEN)
+    elif kind in ('balance','jobs'):
+        queue=kind=='jobs'
+        source='Producer' if queue else 'Clients'
+        middle='Queue' if queue else 'Balancer'
+        row(-3.45,[source],'clients',CYAN)
+        row(0,[middle],'disk' if queue else 'server',AMBER)
+        row(3.06,apps if not queue else ['Worker 1','Worker 2','Worker 3'],'server',GREEN)
+        link(source,middle,CYAN)
+        for node in list(nodes)[2:]:
+            link(middle,node,GREEN)
+    elif kind=='edge':
+        row(3.06,['Origin'],'server',AMBER)
+        row(0,['Edge A','Edge B','Edge C'],'disk',GREEN)
+        row(-3.45,['Clients'],'clients',CYAN)
+        for node in ['Edge A','Edge B','Edge C']:
+            link('Origin',node,AMBER)
+            link(node,'Clients',GREEN)
+    else:
+        raise ValueError('No topology: '+kind)
+    return nodes,edges
+
+def select(events,cues,topic):
+    """Preserve narrative footage. Switch only on explicit design concepts."""
+    import re
+    enabled=topic.get('architecture',True)
+    if not enabled:
+        return
+    for event in events:
+        if event['shot'] not in {'aisle','cache','miss','load','share','recover','architecture'}:
+            continue
+        phrase=' '.join(w for _,_,group in cues for a,b,w in group
+                        if event['start']<=a<event['end']).casefold()
+        phrase=' '.join(re.findall(r'\w+',phrase))
+        kind=event.get('topology')
+        if not kind:
+            matches=[(len(tag),k) for k,tags in TAGS.items() for tag in tags
+                     if ' '+tag+' ' in ' '+phrase+' ']
+            if matches:
+                kind=max(matches)[1]
+        if kind:
+            graph(kind)
+            event.update(shot='architecture',topology=kind)
+
+def tint(c,f):
+    return tuple(min(255,int(k*f)) for k in c)
+
+@lru_cache(maxsize=1)
+def backdrop():
+    from PIL import Image
+    import numpy as np
+    y,x=np.ogrid[:1920,:1080]
+    light=np.exp(-((x-517)/662)**2-((y-927)/674)**2)
+    return Image.fromarray(np.stack([5+10*light,10+24*light,22+36*light],axis=2).astype('uint8'))
+
+@lru_cache(maxsize=8)
+def font(size):
+    from PIL import ImageFont
+    return ImageFont.truetype('DejaVuSans-Bold.ttf',size)
+
+def render_frame(kind,u):
+    from PIL import ImageDraw,Image,ImageFilter,ImageChops
+    nodes,edges=graph(kind)
+    canvas=backdrop().copy()
+    draw=ImageDraw.Draw(canvas)
+    bloom=Image.new('RGB',(360,640))
+    glow=ImageDraw.Draw(bloom)
+    theta=.21*math.sin((u-.5)*2.5)
+    ca,sa=math.cos(theta),math.sin(theta)
+    def project(x,y,z=0):
+        h=x*sa+y*ca
+        r=(1870+60*u)/(15+.665*h-.747*z)
+        return (round(525+r*(x*ca-y*sa)),round(911-r*(.747*h+.665*z)))
+    def path(points,color,width=3,bright=False):
+        p=[project(*v) for v in points]
+        draw.line(p,fill=color,width=width,joint='curve')
+        if bright:
+            glow.line([(a//3,b//3) for a,b in p],fill=color,width=max(3,width//3+2))
+    def face(points,color):
+        draw.polygon([project(*v) for v in points],fill=color)
+    def solid(x,y,z,w,d,h,c):
+        corners=[(x+i*w/2,y+j*d/2) for i,j in [(-1,-1),(1,-1),(1,1),(-1,1)]]
+        top=[(*a,z+h) for a in corners]
+        for i in (1,3,0,2):
+            a,b=corners[i],corners[(i+1)%4]
+            face([(*a,z),(*b,z),(*b,z+h),(*a,z+h)],tint(c,[.52,.34,.22,.36][i]))
+        face(top,c)
+        path(top+[top[0]],tint(c,1.32),2)
+    def disk(x,y,z,c):
+        def ring(height):
+            return [(x+.83*math.cos(i*math.pi/32),y+.83*math.sin(i*math.pi/32),height) for i in range(65)]
+        a,b=ring(z),ring(z+.27)
+        for i in range(64):
+            if math.sin((i+.5)*math.pi/32+theta)<0:
+                face([a[i],a[i+1],b[i+1],b[i]],tint((76,107,142),.42+.58*math.cos(i*.1+1.1)**6))
+        face(b,(48,73,107))
+        path(b,c,4,True)
+    for i in range(-14,15):
+        path([(i,-8,0),(i,10,0)],(24,50,73),2)
+        path([(-8,i,0),(8,i,0)],(24,50,73),2)
+    for k,(src,dst,c) in enumerate(edges):
+        x,y,*_=nodes[src]
+        a,b,*_=nodes[dst]
+        def point(q):
+            return (x+(a-x)*q,y+(b-y)*q,.13+.25*math.sin(q*math.pi))
+        steps=[point(j/30) for j in range(31)]
+        path(steps,(5,14,27),17)
+        path(steps,tint(c,.56),5,True)
+        # The shared read leaves the leader exactly once. Waiting nodes
+        # never issue independent reads.
+        once=kind in ('single','lock') and dst=='Database'
+        n=3 if kind=='burst' and dst=='Database' else 1
+        for j in range(n):
+            t=(u-.18)/.48 if once else (u*2.25+k*.21+j/n)%1
+            if not 0<t<1:
+                continue
+            path([point(max(0,t-.13)),point(t)],c,13,True)
+            px,py=project(*point(t))
+            draw.ellipse((px-8,py-8,px+8,py+8),fill='white')
+    labels=[]
+    for label,(x,y,style,c) in sorted(nodes.items(),key=lambda n:-n[1][1]):
+        solid(x,y,0,1.86,1.54,.13,(41,66,93))
+        solid(x,y,.13,1.72,1.42,.045,c)
+        solid(x,y,.175,1.76,1.46,.12,(69,93,122))
+        if style=='disk':
+            for j in range(3):
+                disk(x,y,.31+.32*j,c)
+        elif style=='clients':
+            for j in range(-1,2):
+                xx=x+j*.54
+                solid(xx,y,.32,.48,.98,.11,(138,170,196))
+                solid(xx,y,.44,.425,.92,.025,(12,29,52))
+                solid(xx,y,.475,.35,.65,.012,tint(c,.75))
+        else:
+            for j in range(3):
+                z=.31+j*.31
+                solid(x,y,z,1.44,1.13,.27,(97,127,158))
+                path([(x-.62,y-.572,z+.12),(x+.6,y-.572,z+.12)],(9,20,35),12)
+                path([(x-.56,y-.58,z+.12),(x+.18,y-.58,z+.12)],c,5,True)
+        px,py=project(x,y-.86,0)
+        if y>3:
+            px,py=project(x,y+.78,1.38)
+            py-=36
+        labels.append((px,py+26,label.strip(),c))
+    canvas=ImageChops.add(canvas,bloom.filter(ImageFilter.GaussianBlur(6)).resize(canvas.size))
+    draw=ImageDraw.Draw(canvas)
+    for x,y,txt,color in labels:
+        f=font(36 if len(txt)<9 else 32)
+        w=round(draw.textlength(txt,font=f)/2)+18
+        draw.rounded_rectangle((x-w,y-29,x+w,y+29),14,fill=(5,15,27),outline=tint(color,.72),width=2)
+        draw.text((x,y-1),txt,font=f,anchor='mm',fill=(239,247,255))
+    return canvas
+
+def render_clip(out,events,fps=24):
+    jobs=[]
+    for e in events:
+        if e['shot']=='architecture':
+            for i in range(math.ceil(e['start']*fps),math.ceil(e['end']*fps)):
+                jobs.append((e['topology'],(i/fps-e['start'])/(e['end']-e['start'])))
+    if not jobs:
+        return
+    with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
+        '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
+        '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
+        for kind,u in jobs:
+            p.stdin.write(render_frame(kind,u).tobytes())
+        p.stdin.close()
+        if p.wait():
+            raise RuntimeError('Architecture render failed')

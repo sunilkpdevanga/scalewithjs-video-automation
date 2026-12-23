@@ -44,3 +44,37 @@ class DirectorTests(unittest.TestCase):
         self.assertEqual(len(events),22)
         self.assertEqual(next(e['shot'] for e in events if e['start']<=24.2<e['end']),'load')
         self.assertEqual(next(e['shot'] for e in events if e['start']<=8.4<e['end']),'crowd')
+
+class ArchitectureTests(unittest.TestCase):
+    def test_read_paths(self):
+        from architecture import graph
+        for kind,count in [('hit',0),('burst',3),('single',1),('lock',1)]:
+            nodes,edges=graph(kind)
+            self.assertTrue(all(a in nodes and b in nodes for a,b,_ in edges))
+            reads=[a for a,b,_ in edges if b.startswith(('Database','DB'))]
+            self.assertEqual(len(reads),count)
+            self.assertFalse(any(a.startswith('Wait') for a in reads))
+
+    def test_selection(self):
+        from architecture import select
+        lines=['A load balancer','A message queue','The CDN','A shopper taps']
+        with TemporaryDirectory() as tmp:
+            events=automatic(Path(tmp),cues(lines),12)
+            select(events,cues(lines),{})
+            self.assertEqual([e['topology'] for e in events],['balance','jobs','edge',None])
+            self.assertEqual(events[-1]['shot'],'tap')
+
+    def test_context_and_opt_out(self):
+        from architecture import select
+        line=cues(['request coalescing'])
+        event=dict(shot='share',start=0,end=3)
+        select([event],line,{'architecture':False})
+        self.assertEqual(event['shot'],'share')
+        select([event],line,{})
+        self.assertEqual(event['topology'],'single')
+
+    def test_actual_animation(self):
+        from architecture import render_frame
+        first=render_frame('single',.16)
+        self.assertEqual(first.size,(1080,1920))
+        self.assertNotEqual(first.tobytes(),render_frame('single',.48).tobytes())

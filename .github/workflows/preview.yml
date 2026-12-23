@@ -7,7 +7,7 @@ on:
         description: Render the full HD episode
         default: false
   pull_request:
-    paths: ['director.py', 'test_director.py', 'commerce.cpp', 'shop_assets.py', 'story_engine.py', 'master.py', 'raster.cpp', 'timing.json', 'export_scene.py', 'render.py', 'cinematic.py', 'test_pipeline.py', 'soundtrack.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
+    paths: ['architecture.py', 'director.py', 'test_director.py', 'commerce.cpp', 'shop_assets.py', 'story_engine.py', 'master.py', 'raster.cpp', 'timing.json', 'export_scene.py', 'render.py', 'cinematic.py', 'test_pipeline.py', 'soundtrack.py', 'release.py', 'content/**', '.github/workflows/preview.yml']
 permissions:
   contents: read
 concurrency:
@@ -25,13 +25,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m unittest -v
       - run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1
       - run: |
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' bpy==4.3.0
+      - run: python -m unittest -v
       - if: ${{ !inputs.master }}
         run: python render.py --proof
       - if: inputs.master

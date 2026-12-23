@@ -53,11 +53,14 @@ catalog={
  'resolved':['product page','watch listing','product listing']
 }
 
-def automatic(out,cues,duration,library=None):
+def automatic(out,cues,duration,library=None,diagrams=True):
     library=library or {}
+    from architecture import TAGS
     options={k:dict(tags=tags) for k,tags in catalog.items()}
+    if diagrams:
+        options.update({'arch_'+k:dict(tags=v) for k,v in TAGS.items()})
     for name,entry in library.items():
-        if name in options or name in ('commerce','servers'):
+        if name in options or name.startswith('arch_') or name in ('commerce','servers','architecture'):
             raise ValueError('Reserved scene name '+name)
         if not entry.get('tags') or not entry.get('path'):
             raise ValueError('Each custom scene needs tags and a clip path')
@@ -81,9 +84,15 @@ def automatic(out,cues,duration,library=None):
             continue
         shot=scores.most_common(1)[0][0]
         entry=options[shot]
-        if events and events[-1]['shot']==shot and a-events[-1]['start']<5:
+        if shot.startswith('arch_'):
+            kind=shot[5:]
+            shot='architecture'
+            entry=dict(title={'balance':'Load balancing','jobs':'Message queue','edge':'CDN delivery','hit':'Cache hit','single':'One shared fetch','lock':'Distributed lock','burst':'Duplicate reads'}[kind])
+        else:
+            kind=None
+        if events and events[-1]['shot']==shot and events[-1].get('topology')==kind and a-events[-1]['start']<5:
             continue
-        events.append(dict(start=max(0,a-.08),at=a,phrase=text,shot=shot,
+        events.append(dict(start=max(0,a-.08),at=a,phrase=text,shot=shot,topology=kind,
                            label=entry.get('title',shot.replace('_',' ').capitalize()),
                            detail=entry.get('detail',''),color='FFE363'))
     (out/'missing-scenes.json').write_text(json.dumps(gaps,indent=2,ensure_ascii=False))
