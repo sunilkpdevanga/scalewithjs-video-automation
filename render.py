@@ -1,5 +1,9 @@
 import json, subprocess, pathlib, sys, wave
 from PIL import Image, ImageDraw, ImageFont
+from kokoro import KPipeline
+import numpy as np
+import soundfile as sf
+pipeline = KPipeline(lang_code='a', repo_id='hexgrad/Kokoro-82M')
 P=pathlib.Path
 out=P("output"); out.mkdir(exist_ok=True)
 topic=json.loads(P(sys.argv[1] if len(sys.argv)>1 else "content/stampede.json").read_text())
@@ -18,7 +22,12 @@ def center(draw,s,y,f,color):
     return y
 segments=[]; elapsed=0; captions=[]
 for i,(title,subtitle,narration) in enumerate(topic["scenes"]):
-    wav=out/f"{i}.wav"; run("espeak-ng","-v","en-us","-s","165","-w",str(wav),narration)
+    wav=out/f"{i}.wav"
+    chunks=[audio for _,_,audio in pipeline(narration, voice="af_heart", speed=1.08)]
+    if not chunks: raise RuntimeError("Neural narration returned no audio")
+    raw=out/f"{i}-raw.wav"
+    sf.write(str(raw),np.concatenate(chunks),24000,subtype="PCM_16")
+    run("ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(raw),"-af","loudnorm=I=-16:TP=-2:LRA=7","-ar","48000","-ac","1","-c:a","pcm_s16le",str(wav))
     with wave.open(str(wav)) as w: duration=w.getnframes()/w.getframerate()
     im=Image.new("RGB",(1080,1920),"#0b1220"); d=ImageDraw.Draw(im)
     center(d,"SCALEWITHJS  /  BEYOND THE STACK",100,font(34),"#60a5fa")
