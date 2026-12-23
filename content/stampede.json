@@ -1,0 +1,37 @@
+{
+  "id": "cache-stampede",
+  "title": "Why Redis alone cannot prevent a cache stampede #Shorts",
+  "description": "Cache stampedes, request coalescing and distributed coordination explained. #Redis #SystemDesign #ScaleWithJS",
+  "scenes": [
+    [
+      "CACHE STAMPEDE",
+      "One expired key. Thousands of requests.",
+      "Imagine thousands of users requesting the same popular product. Everything is fast while Redis holds the cached response."
+    ],
+    [
+      "CACHE HIT",
+      "Clients → Redis",
+      "Each request reads the cached product. Your database barely notices the traffic, and response times stay low."
+    ],
+    [
+      "CACHE MISS",
+      "The key expires",
+      "Then the key expires. Concurrent requests all see a cache miss before any one of them finishes rebuilding the value."
+    ],
+    [
+      "DATABASE PRESSURE",
+      "Many identical queries",
+      "Without coordination, each request can query the database independently. This sudden burst can exhaust connections and increase latency."
+    ],
+    [
+      "COALESCE REQUESTS",
+      "One fetch. Many waiters.",
+      "Use request coalescing so one worker fetches the value while others wait. Across instances, coordinate with a carefully designed distributed lock."
+    ],
+    [
+      "DESIGN FOR FAILURE",
+      "Timeouts + jitter + stale data",
+      "Bound the wait, handle lock failures, and consider stale while revalidate and randomized expiry. Redis is a cache, not automatic stampede protection. Follow ScaleWithJS."
+    ]
+  ]
+}
