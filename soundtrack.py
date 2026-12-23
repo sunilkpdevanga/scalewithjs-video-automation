@@ -19,7 +19,7 @@ def mix(out,edges):
         # Scene-specific minor/major harmonics, gently pulsed under speech.
         seg = slice(int(edge*48000),int(edges[i+1]*48000))
         z = t[seg]-edge
-        root = [110,146.83,98,82.41,130.81,110][i]
+        root = [110,146.83,98,82.41,130.81,110][i%6]
         env = np.clip(np.minimum(z,edges[i+1]-edge-z)*3,0,1)
         for ratio in (1,1.5,2.4 if i in (2,3) else 2.5):
             bed[seg] += .006*env*np.sin(tau*root*ratio*z)*(.68+.32*np.sin(tau*.6*z))
@@ -27,7 +27,7 @@ def mix(out,edges):
         bed[seg] += .015*env*np.sin(tau*(root*3*beat+1.7*(1-np.exp(-18*beat))))*np.exp(-15*beat)
         air = .085*hiss*np.exp(-((x+.04)/.15)**2)
         impact = .056*np.sin(tau*(55*y+1.9*(1-np.exp(-32*y))))*np.exp(-7*y)
-        ping = .016*np.sin(tau*[528,660,396,330,792,660][i]*y)*np.exp(-11*y)
+        ping = .016*np.sin(tau*[528,660,396,330,792,660][i%6]*y)*np.exp(-11*y)
         bed[left:right] += air+impact+ping
     # Duck the sound bed under speech using the local voice envelope.
     energy = np.cumsum(np.r_[0.,np.pad(abs(voice),(1200,1199))])

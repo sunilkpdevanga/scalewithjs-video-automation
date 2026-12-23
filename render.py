@@ -68,7 +68,7 @@ def highlights(cues):
                 n += len(parts)
             yield start,stop,r'\N'.join(rows)
 
-def narrate(out,scenes):
+def narrate(out,scenes,short=True):
     from kokoro import KPipeline
     import numpy as np
     pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
@@ -86,7 +86,7 @@ def narrate(out,scenes):
             count += len(audio)
         edges.append(count)
     # Adjust tempo once across the episode, including every cue boundary.
-    tempo = count/(24000*53)
+    tempo = count/(24000*53) if short else 1.0
     if not .8 <= tempo <= 1.35:
         raise ValueError('Revise the script for natural speed')
     with wave.open(str(out/'raw.wav'),'wb') as w:
@@ -143,14 +143,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         '-preset','veryfast','-crf',17,'-c:a','aac','-b:a','160k',
         '-movflags','+faststart',out/'short.mp4')
 
-def verify(out):
+def verify(out,short=True):
     video = out/'short.mp4'
     info = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams',
                                                '-of','json',video]))['streams']
     v,a = info
     if (v['width'],v['height'],v['codec_name'],a['codec_name'])!=(1080,1920,'h264','aac'):
         raise ValueError('Wrong media format')
-    if not 45<=float(v['duration'])<=60 or abs(float(v['duration'])-float(a['duration']))>.1:
+    if (short and not 45<=float(v['duration'])<=60) or abs(float(v['duration'])-float(a['duration']))>.1:
         raise ValueError('Duration or sync outside tolerance')
     log = subprocess.run(['ffmpeg','-v','info','-xerror','-i',video,'-vf',
         'blackdetect=d=0.6,freezedetect=d=1.5','-af','silencedetect=n=-45dB:d=1.5',

@@ -19,7 +19,7 @@ def reference_track(out,scenes):
         raise ValueError('Incomplete captions')
     return [0,7.896,15.029,22.404,31.171,40.838,52.30],cues
 
-def graphics(out,edges,cues):
+def graphics(out,edges,cues,events=None):
     ass = r"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -47,16 +47,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           'Requests arrive before the refill.','Identical queries compete for connections.',
           'Other requests wait for the result.','Limit waits and stagger expirations.']
     colors=['FFE363']*2+['6686FF']*2+['C9FF63']*2
-    for i,(a,b) in enumerate(zip(edges,edges[1:])):
-        col=colors[i]
+    if events is None:
+        events=[dict(start=a,end=b,label=titles[i],detail=subs[i],color=colors[i])
+                for i,(a,b) in enumerate(zip(edges,edges[1:]))]
+    for i,event in enumerate(events):
+        a,b=event['start'],event['end']
+        col=event['color']
+        title=event['label']
+        detail=event['detail']
+        if any(c in title+detail for c in '{}\\\n\r'):
+            raise ValueError('Invalid on-screen text')
+        size=min(85,round(1480/max(1,len(title))))
         bar(a,b,76,169,42,8,col)
         add(a,b,rf'\an4\pos(141,173)\fs32\fsp3\1c&H{col}&','BEYOND THE STACK')
-        add(a,b,r'\an6\pos(937,173)\fs30\fnDejaVu Sans Mono\c&HF5EAE3&',f'0{i+1} / 06')
-        add(a,b,rf'\an4\move(76,301,76,272,0,380)\fad(140,110)\fs{86 if i!=3 else 76}\shad2',titles[i])
-        add(a,b,r'\an4\pos(79,362)\fad(260,120)\fs42\b0\shad2\c&HFAEDE0&',subs[i])
-        for j in range(6):
-            bar(a,b,77+144*j,443,132,5,col if j<=i else '756452','00' if j<=i else '47')
-    add(0,edges[-1],r'\an4\pos(82,1570)\fs32\fsp1\shad2','@ScaleWithJS')
+        add(a,b,r'\an6\pos(937,173)\fs30\fnDejaVu Sans Mono\c&HF5EAE3&',f'{i+1:02} / {len(events):02}')
+        add(a,b,rf'\an4\move(76,291,76,258,0,210)\fad(80,65)\fs{size}\shad2',title)
+        add(a,b,r'\an4\pos(79,340)\fad(105,60)\fs40\b0\shad2\c&HFAEDE0&',detail)
+        bar(a,b,77,405,863,5,'756452','47')
+        bar(a,b,77,405,int(863*(i+1)/len(events)),5,col)
+    add(0,edges[-1],r'\an4\pos(82,1664)\fs32\fsp1\shad2','@ScaleWithJS')
     def groups(words):
         if len(' '.join(w for _,_,w in words))<=25:
             yield words
@@ -69,24 +78,31 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         srt.append(f'{len(srt)+1}\n{clock(a,True)} --> {clock(b,True)}\n'+' '.join(w for _,_,w in words))
         for group in groups(words):
             start,stop=group[0][0],group[-1][1]
-            bar(start,stop,64,1344,880,121,'150D06','20')
-            bar(start,stop,64,1344,7,121,'FFE363')
+            bar(start,stop,64,1480,880,121,'150D06','20')
+            bar(start,stop,64,1480,7,121,'FFE363')
             for j,(x,y,word) in enumerate(group):
                 label=' '.join(r'{\c&HFFE363&}'+w+r'{\c&HFFFFFF&}' if k==j else w
                                for k,(_,_,w) in enumerate(group))
                 size=58 if sum(len(w)+1 for _,_,w in group)<=23 else 52
                 add(x,group[j+1][0] if j+1<len(group) else stop,
-                    rf'\pos(504,1404)\fs{size}',label,2)
+                    rf'\pos(504,1540)\fs{size}',label,2)
     (out/'master.ass').write_text(ass)
     (out/'captions.srt').write_text('\n\n'.join(srt)+'\n')
 
-def plates(out,edges):
+def plates(out,edges,events=None):
     import subprocess
     frames=[]
     for n in range(math.ceil(edges[-1]*24)):
         t=n/24
         i=max(i for i,x in enumerate(edges) if x<=t)
-        frames.append([n,i,(t-edges[i])/(edges[i+1]-edges[i]),t])
+        if events:
+            from director import hardware
+            e=next(event for event in events if event['start']<=t<event['end'])
+            if e['shot'] not in hardware:
+                continue
+            frames.append([len(frames),hardware[e['shot']],(t-e['start'])/(e['end']-e['start']),t])
+        else:
+            frames.append([n,i,(t-edges[i])/(edges[i+1]-edges[i]),t])
     (out/'shots.json').write_text(json.dumps(dict(frames=frames,width=1080,samples=16,bake=True)))
     import shutil,sys
     if shutil.which('blender'):
