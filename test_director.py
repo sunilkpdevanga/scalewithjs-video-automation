@@ -88,3 +88,12 @@ class OutroTests(unittest.TestCase):
         self.assertEqual(body('Follow the request.'),'Follow the request.')
         self.assertIsNone(cutoff(cues(['Ordinary sentence'])))
         self.assertEqual(cutoff([(0,3,[(0,1,'End.'),(1.2,2,'Follow'),(2,3,'ScaleWithJS.')])]),1.1)
+
+class ChannelPronunciationTests(unittest.TestCase):
+    def test_brand_is_one_spoken_token(self):
+        from outro import spoken_cta, CTA
+        fake=lambda text:(text.lower(),[])
+        self.assertEqual(spoken_cta(fake),'subscribe to scalewithjayess youtube channel for more.')
+        self.assertEqual(CTA.split()[2],'ScaleWithJS')
+        with self.assertRaises(ValueError):
+            spoken_cta(lambda text:('scale, with jay ess',[]))

@@ -7,7 +7,7 @@ Redis storyboard: 0–5s cinematic server-room reveal; 5–15s teal packets hit 
 Acceptance: real depth and object motion, varied camera framing, accurate technical behavior, no static-slide fallback, no clipping, 45–60 seconds, 1080x1920 final, review before publishing. Status: Blender implementation under review. Proof mode renders 288×512 at four samples and four frames per second. It is never eligible for upload.
 
 
-Use Python 3.11, FFmpeg with libass and Blender 4.3 (or bpy as in preview.yml). Run python -m unittest -v and python render.py --proof in a clean checkout. The workflow skips its runner unless FREE_ACTIONS_CONFIRMED is true. Confirm free minutes, storage and blocked overages before enabling. Full renders use python render.py on a local machine with sufficient time and disk. They render 720×1280 at 24 fps before 1080×1920 delivery. Review motion, technical accuracy, voice, licensing and timing on the final MP4.
+Use Python 3.11, FFmpeg with libass and Blender 4.3 (or bpy as in preview.yml). Run python -m unittest -v and python render.py --proof in a clean checkout. Keep paid overages blocked. Set FREE_ACTIONS_CONFIRMED to false to pause the workflow. Full renders use python render.py on a local machine with sufficient time and disk. They render 720×1280 at 24 fps before 1080×1920 delivery. Review motion, technical accuracy, voice, licensing and timing on the final MP4.
 
 Private staging runs separately on a trusted machine with google-api-python-client and google-auth installed. Supply YT_AUTH_FILE pointing outside the repo to authorized user credentials with youtube.readonly and youtube.upload, YT_LEDGER pointing to a single persistent SQLite file, and REVIEWED_SHA256 for the exact approved MP4. Run python release.py. Reconcile any incomplete ledger row against Studio before retrying. No public visibility changes or social posts are made.
 
@@ -17,7 +17,7 @@ The updated cut uses an aisle fly-through, animated banking and focal length, ro
 
 Use python master.py in a clean checkout for native 1080 × 1920 at 24 fps. The full HD path uses Blender 4.3 to evaluate meshes and camera animation, then a C++17 OpenMP CPU rasterizer for shading, planar reflections and bloom. It requires g++, FFmpeg with libass, DejaVu fonts and the Kokoro dependencies from the workflow. Use only a trusted locally generated model.bin with the internal raster executable. The default narration path uses model timestamps.
 
-The manually timed cache-stampede take can be rendered with python master.py --reference and the exact original 48 kHz mono recording in output/voice.wav. Its hash is checked before using timing.json. Keep private recordings outside version control. Workflow dispatch supports a master checkbox and retains the billing guard. Neither mode publishes.
+The manually timed cache-stampede take can be rendered with python master.py --reference and the exact original 48 kHz mono recording in output/voice.wav. Its hash is checked before using timing.json. Keep private recordings outside version control. Workflow dispatch uses the full director and accepts topic and speed inputs. Neither mode publishes.
 
 ## Narration-directed rendering
 
@@ -32,3 +32,9 @@ Without --rules the director scores spoken phrases against the built-in scene ca
 The director matches phrases within eligible technical shots by word timestamps. It leaves product, phone and custom footage intact. Cache hits, independent reads, a shared fetch, distributed locks, load balancing, message queues and CDN delivery each have an explicit directed graph in architecture.py. The animated perspective renderer draws representative nodes and traffic paths. Node counts illustrate the mechanism and do not report production metrics.
 
 Set architecture to false in the topic to disable automatic diagrams. For editorial control, set topology on a technical rule to hit, burst, single, lock, balance, jobs or edge. The director records selected topologies and scene boundaries in direction.json. Review routing semantics against the script before staging. An unfamiliar topic needs a corresponding graph or another visual.
+
+## GitHub Actions
+
+ScaleWithJS HD video renders the narration-directed Full HD version on same-repository PR changes to the pipeline or content, and on content changes pushed to main. Once the workflow is on the default branch, manual runs accept a topic filename relative to content and a Kokoro speed from 0.85 to 1.25. VIDEO_TOPIC and NARRATION_SPEED set defaults for event-driven runs. A topic can declare a rules filename relative to its own directory. Without a rules file, the catalog selects clips and diagrams by matching spoken phrases.
+
+The director measures Kokoro timings per word. It keeps the selected pace for a body of 41.5 to 55.5 seconds, adjusts out-of-range durations within bounded limits, and reserves four seconds for the subscription line. Motion uses the time elapsed within each shot. The job stops if it cannot match narration, assemble the timeline, verify the media, or confirm the closing line. A successful run retains the review ZIP for one day. Check short.mp4, captions.srt, direction.json, review.json and summary.md before approval. There is no publishing step.

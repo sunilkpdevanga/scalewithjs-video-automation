@@ -53,12 +53,20 @@ def card(out):
         if p.wait():
             raise RuntimeError('End card render failed')
 
+def spoken_cta(g2p):
+    """One continuous phoneme sequence for the channel name."""
+    before,after=CTA.split('ScaleWithJS')
+    name=''.join(g2p('Scale with Jay Ess')[0].split())
+    if not name or any(p in name for p in ',;.!?'):
+        raise ValueError('Unexpected break in ScaleWithJS pronunciation')
+    return ' '.join((g2p(before.strip())[0].strip(),name,g2p(after.strip()+'.')[0].strip()))
+
 def voice(out):
     import numpy as np
     from kokoro import KPipeline
     pipeline=KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
     samples=np.concatenate([np.asarray(a) for _,_,a in
-        pipeline('Subscribe to Scale With Jay Ess YouTube channel for more.',voice='af_heart',speed=1.08)])
+        pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=1.08)])
     if not np.isfinite(samples).all() or max(abs(samples))<.01:
         raise ValueError('Missing CTA voice')
     with wave.open(str(out/'closing.wav'),'wb') as w:
