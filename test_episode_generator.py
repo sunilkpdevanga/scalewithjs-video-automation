@@ -32,3 +32,9 @@ class CandidateTests(unittest.TestCase):
         candidate["rules"][0]["when"]=["not spoken anywhere"]
         with self.assertRaisesRegex(ValueError,"Unmatched"):
             validate(candidate,[])
+
+    def test_numeric_id(self):
+        candidate=self.candidate()
+        candidate["id"]=123
+        with self.assertRaisesRegex(ValueError,"Invalid episode ID"):
+            validate(candidate,[])
