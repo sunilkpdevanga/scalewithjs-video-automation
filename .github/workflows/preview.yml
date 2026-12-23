@@ -1,0 +1,64 @@
+name: ScaleWithJS HD video
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: Episode JSON filename in content
+        type: string
+        default: stampede.json
+      speed:
+        description: Kokoro speed multiplier (0.85 to 1.25)
+        type: string
+        default: '1.08'
+  pull_request:
+    paths: ['*.py', '*.cpp', 'timing.json', 'content/**', '.github/workflows/preview.yml']
+  push:
+    branches: [main]
+    paths: ['content/**']
+permissions:
+  contents: read
+concurrency:
+  group: scale-video-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  render:
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TOPIC: ${{ inputs.topic || vars.VIDEO_TOPIC || 'stampede.json' }}
+      SPEED: ${{ inputs.speed || vars.NARRATION_SPEED || '1.08' }}
+      OMP_NUM_THREADS: '2'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU rendering tools
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' bpy==4.3.0
+      - name: Test narration timing, architecture and private staging
+        run: python -m unittest -v
+      - name: Render narration-directed Full HD Short
+        run: python director.py --topic "content/$TOPIC" --speed "$SPEED"
+      - name: Verify final streams and render manifest
+        run: |
+          python audit_video.py
+          cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            output/short.mp4
+            output/captions.srt
+            output/direction.json
+            output/review.json
+            output/summary.md
+          retention-days: 1

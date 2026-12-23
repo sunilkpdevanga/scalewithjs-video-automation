@@ -1,0 +1,121 @@
+"""Channel-wide closing line, applied before the final review hash."""
+from pathlib import Path
+import re
+import subprocess
+import wave
+
+CTA="Subscribe to ScaleWithJS YouTube channel for more"
+CARD=4.0
+
+def body(script):
+    return re.sub(r'(?i)(?:\s*(?:follow\s+scalewithjs|'+re.escape(CTA)+r')[.! ]*)+$','',script).strip()
+
+def card(out):
+    from PIL import Image,ImageDraw,ImageFont
+    import numpy as np
+    y,x=np.ogrid[:1920,:1080]
+    light=np.exp(-((x-515)/680)**2-((y-749)/615)**2)
+    bg=Image.fromarray(np.stack([4+9*light,10+32*light,22+48*light],axis=-1).astype('uint8'))
+    def font(size):
+        return ImageFont.truetype('DejaVuSans-Bold.ttf',size)
+    def smooth(x):
+        t=max(0,min(1,x))
+        return t*t*(3-2*t)
+    with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
+            '-s','1080x1920','-r','24','-i','-','-c:v','libx264','-crf','13','-preset','veryfast',
+            '-pix_fmt','yuv420p',out/'card.mp4'],stdin=subprocess.PIPE) as p:
+        for i in range(round(CARD*24)):
+            t=i/24
+            im=bg.copy()
+            d=ImageDraw.Draw(im)
+            for j in range(3):
+                r=166+113*((t*.34+j/3)%1)
+                d.ellipse((540-r,608-r,540+r,608+r),outline=(14,61,84),width=3)
+            for j in range(20):
+                px=45+(j*173)%988
+                py=170+(j*399-t*49)%1510
+                d.ellipse((px,py,px+4,py+4),fill='#338298')
+            d.text((540,250),'B E Y O N D   T H E   S T A C K',font=font(32),fill='#9bb8ca',anchor='mm')
+            a=smooth(t/.32)
+            w=round((118+14*t)*a)+1
+            if w>4:
+                d.rounded_rectangle((540-w,608-w*.71,540+w,608+w*.71),radius=w*.31,fill='#ff253d')
+                d.polygon([(540-w*.2,608-w*.33),(540+w*.35,608),(540-w*.2,608+w*.33)],fill='white')
+            lines=[('Subscribe to',890,67,'#f8fafc'),('ScaleWithJS',1032,124,'#61e6ff'),('YouTube channel for more',1176,60,'#f8fafc')]
+            assert ' '.join(x[0] for x in lines)==CTA
+            for j,(s,h,size,c) in enumerate(lines):
+                u=smooth((t-.06*j)/.31)
+                if u:
+                    d.text((540,h+42*(1-u)),s,font=font(size),fill=c,anchor='mm')
+            d.rounded_rectangle((390,1320,390+300*smooth(t/CARD),1327),3,fill='#59e7f7')
+            p.stdin.write(im.tobytes())
+        p.stdin.close()
+        if p.wait():
+            raise RuntimeError('End card render failed')
+
+def spoken_cta(g2p):
+    """One continuous phoneme sequence for the channel name."""
+    before,after=CTA.split('ScaleWithJS')
+    name=''.join(g2p('Scale with Jay Ess')[0].split())
+    if not name or any(p in name for p in ',;.!?'):
+        raise ValueError('Unexpected break in ScaleWithJS pronunciation')
+    return ' '.join((g2p(before.strip())[0].strip(),name,g2p(after.strip()+'.')[0].strip()))
+
+def voice(out):
+    import numpy as np
+    from kokoro import KPipeline
+    pipeline=KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
+    samples=np.concatenate([np.asarray(a) for _,_,a in
+        pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=1.08)])
+    if not np.isfinite(samples).all() or max(abs(samples))<.01:
+        raise ValueError('Missing CTA voice')
+    with wave.open(str(out/'closing.wav'),'wb') as w:
+        w.setparams((1,2,24000,0,'NONE','NONE'))
+        w.writeframes((samples*(.84*32767/max(abs(samples)))).astype('<i2').tobytes())
+
+def close(out,*,end=None,recording=None):
+    from render import clock
+    out=Path(out)
+    path=out/'short.mp4'
+    if end is None:
+        end=float(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+            'format=duration','-of','default=nw=1:nk=1',path]))
+    if recording is None:
+        voice(out)
+        recording=out/'closing.wav'
+    with wave.open(str(recording)) as w:
+        pace=max(1,w.getnframes()/w.getframerate()/(CARD-.25))
+    card(out)
+    filters=(f'[0:v]trim=end={end},setpts=PTS-STARTPTS,fps=24,setsar=1[v];'
+             f'[0:a]atrim=end={end},asetpts=PTS-STARTPTS,aresample=48000,afade=t=out:st={end-.1}:d=0.1[a];'
+             f'[2:a]atempo={pace},aresample=48000,adelay=100,apad,atrim=end={CARD}[speech];'
+             '[v][a][1:v][speech]concat=n=2:v=1:a=1[video][audio]')
+    subprocess.run(['ffmpeg','-v','error','-y','-i',path,'-i',out/'card.mp4','-i',recording,
+        '-filter_complex',filters,'-map','[video]','-map','[audio]','-c:v','libx264',
+        '-crf','15','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k',
+        '-movflags','+faststart',out/'closed.mp4'],check=True)
+    srt=out/'captions.srt'
+    blocks=[b for b in srt.read_text().strip().split('\n\n') if b and b.splitlines()[1].split(' --> ')[0]<clock(end,True)]
+    if blocks:
+        last=blocks[-1].splitlines()
+        if last[1].split(' --> ')[1]>clock(end,True):
+            last[1]=last[1].split(' --> ')[0]+' --> '+clock(end,True)
+            last[2:]=[body(' '.join(last[2:]))]
+            blocks[-1]='\n'.join(last)
+    blocks.append(f'{len(blocks)+1}\n{clock(end,True)} --> {clock(end+CARD,True)}\n{CTA}')
+    srt.write_text('\n\n'.join(blocks)+'\n')
+    (out/'closed.mp4').replace(path)
+
+def cutoff(cues):
+    """Remove a previous channel sign-off, even if it crosses caption groups."""
+    words=[(a,b,w) for _,_,group in cues for a,b,w in group]
+    full=' '.join(w for _,_,w in words)
+    keep=len(body(full).split())
+    if body(full)==full.strip():
+        return None
+    if not keep:
+        raise ValueError('The episode needs content before the subscription prompt')
+    return (words[keep-1][1]+words[keep][0])/2
+
+def finalize(out,cues):
+    close(out,end=cutoff(cues))

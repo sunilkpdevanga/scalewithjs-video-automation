@@ -1,0 +1,205 @@
+"""Narration-first timeline. A cue is triggered by spoken words, never an episode number."""
+import json
+import math
+import re
+from pathlib import Path
+
+def tokens(text):
+    return re.findall(r"[^\W_]+",text.casefold())
+
+def timeline(cues,duration,rules):
+    words=[]
+    previous=0
+    for _,_,group in cues:
+        for start,end,text in group:
+            if not previous<=start<end<=duration+.04:
+                raise ValueError('Invalid or nonmonotonic word times')
+            for part in tokens(text):
+                words.append((part,start,end))
+            previous=start
+    events=[]
+    cursor=0
+    while cursor<len(words):
+        matches=[]
+        for rule in rules:
+            for phrase in rule['when']:
+                key=tokens(phrase)
+                if key and key==[word[0] for word in words[cursor:cursor+len(key)]]:
+                    matches.append((len(key),rule))
+        if not matches:
+            cursor+=1
+            continue
+        size,rule=max(matches,key=lambda item:item[0])
+        at=words[cursor][1]
+        start=max(0,at-rule.get('lead',.10))
+        if events and start<=events[-1]['start']:
+            raise ValueError('Overlapping scene triggers')
+        events.append(dict(start=start,at=at,shot=rule['shot'],phrase=' '.join(x[0] for x in words[cursor:cursor+size]),
+                           topology=rule.get('topology'),label=rule.get('label',''),detail=rule.get('detail',''),color=rule.get('color','FFE363')))
+        cursor+=size
+    if not events or events[0]['start']>1:
+        raise ValueError('No visual for opening. Supply a matching scene rule.')
+    events[0]['start']=0
+    for k,event in enumerate(events):
+        event['end']=events[k+1]['start'] if k+1<len(events) else duration
+        if event['end']-event['start']>8:
+            raise ValueError('Uncovered narration after '+event['phrase'])
+    return events
+
+def pose(event,t):
+    u=(t-event['start'])/(event['end']-event['start'])
+    ease=u*u*(3-2*u)
+    shot=event['shot']
+    if shot=='product':
+        return (1,t,u,5.5-.54*ease,.54-.93*ease,.22-.28*ease,-1,0)
+    if shot in ('crowd','queue','release'):
+        dist=7*(31**(math.sin(math.pi*u)**2)) if shot=='crowd' else 16+12*ease
+        waiting={'queue':1,'release':max(0,1-1.33*ease),'crowd':0}[shot]
+        return (2,t,u,dist,-.28+.48*ease,.31,-1,waiting)
+    if shot in ('tap','instant','delay','resolved'):
+        touch=.25+1.7*(u-.62) if shot=='tap' else -1
+        waiting={'instant':max(0,1-u*5),'delay':1,'tap':0,'resolved':0}[shot]
+        return (0,t,u,6.28-.58*ease,-.28+.46*ease,.22,max(.01,touch) if shot=='tap' else -1,waiting)
+    return None
+
+def schedule(out,events,fps=24):
+    plans=[]
+    current=0
+    with (out/'shopping.txt').open('w') as f:
+        for n in range(math.ceil(events[-1]['end']*fps)):
+            t=n/fps
+            while current+1<len(events) and t>=events[current+1]['start']:
+                current+=1
+            scene=events[current]
+            position=pose(scene,t)
+            if position:
+                print(*position,file=f)
+                plans.append('commerce')
+            else:
+                plans.append(scene['shot'])
+    (out/'direction.json').write_text(json.dumps(events,indent=2))
+    return plans
+
+hardware={'aisle':0,'cache':1,'miss':2,'load':3,'share':4,'recover':5}
+
+def sequence(plans):
+    from itertools import groupby
+    for key,group in groupby(plans):
+        yield key,len(list(group))
+
+def materialize(out,events,edges,assets):
+    """Render each scene family in chronological order, then interleave streams."""
+    import subprocess,sys
+    from master import plates
+    from render import run
+    plans=schedule(out,events)
+    missing=set(plans)-set(hardware)-{'commerce','architecture'}-set(assets)
+    if missing:
+        raise ValueError('No renderer or licensed clip for '+str(sorted(missing)))
+    if 'architecture' in plans:
+        from architecture import render_clip
+        render_clip(out,events)
+    if 'commerce' in plans:
+        run(sys.executable,'shop_assets.py',out)
+        run('g++','-std=c++17','-O3','-ffast-math','-march=native','-fopenmp','commerce.cpp','-o',out/'store')
+        with subprocess.Popen([out/'store',out,out/'shopping.txt'],stdout=subprocess.PIPE) as p:
+            subprocess.run(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24','-s','1080x1920','-r','24','-i','-','-c:v','libx264','-preset','ultrafast','-crf','9','-pix_fmt','yuv444p',out/'phones.mkv'],stdin=p.stdout,check=True)
+            if p.wait():
+                raise RuntimeError('Store renderer failed')
+    if any(x in hardware for x in plans):
+        plates(out,edges,events)
+    return plans
+
+def edit(out,plans,assets):
+    from contextlib import ExitStack
+    import subprocess
+    video=['-f','rawvideo','-pix_fmt','yuv420p','-s','1080x1920','-r','24']
+    with ExitStack() as stack:
+        from collections import Counter
+        counts=Counter('servers' if name in hardware else name for name in plans)
+        def reader(path,name):
+            path=Path(path).resolve(strict=True)
+            return stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-threads','2','-i',path,
+                '-vf','fps=24,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920',
+                '-frames:v',str(counts[name]),*video,'pipe:1'],stdout=subprocess.PIPE))
+        readers={}
+        if 'commerce' in plans:
+            readers['commerce']=reader(out/'phones.mkv','commerce')
+        if set(plans)&set(hardware):
+            readers['servers']=reader(out/'plates.mkv','servers')
+        if 'architecture' in plans:
+            readers['architecture']=reader(out/'architecture.mkv','architecture')
+        for name in set(plans)-set(hardware)-{'commerce','architecture'}:
+            readers[name]=reader(assets[name],name)
+        encoder=stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-y',*video,'-i','pipe:0',
+            '-i',out/'mix.wav','-vf',f'ass={out}/master.ass,fade=t=out:st={len(plans)/24-.27}:d=0.25',
+            '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-b:a','192k','-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
+        size=1080*1920*3//2
+        for name in plans:
+            source='servers' if name in hardware else name
+            frame=readers[source].stdout.read(size)
+            if len(frame)!=size:
+                raise ValueError('Missing or short source for '+source)
+            encoder.stdin.write(frame)
+        encoder.stdin.close()
+        if encoder.wait():
+            raise RuntimeError('Encoding failed')
+        for process in readers.values():
+            if process.wait():
+                raise RuntimeError('Scene decode failed')
+
+def direct(out,topic,rules,edges,cues,assets,short=True):
+    from master import graphics
+    from soundtrack import mix
+    from render import verify
+    from story_engine import automatic
+    events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
+    from architecture import select
+    select(events,cues,topic)
+    assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
+    plans=materialize(out,events,edges,assets)
+    graphics(out,edges,cues,events)
+    mix(out,edges)
+    edit(out,plans,assets)
+    from outro import finalize
+    finalize(out,cues)
+    digest=verify(out,short=short)
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges),indent=2))
+
+if __name__=='__main__':
+    import argparse
+    from master import reference_track
+    from render import narrate
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--topic',type=Path,default=Path('content/stampede.json'))
+    parser.add_argument('--speed',type=float,default=1.08)
+    parser.add_argument('--rules',type=Path)
+    parser.add_argument('--audio',type=Path)
+    parser.add_argument('--words',type=Path)
+    parser.add_argument('--natural-duration',action='store_true')
+    parser.add_argument('--out',type=Path,default=Path('output'))
+    parser.add_argument('--reference',action='store_true')
+    args=parser.parse_args()
+    if not .85<=args.speed<=1.25:
+        parser.error('Speed must be between 0.85 and 1.25')
+    topic=json.loads(args.topic.read_text())
+    if args.rules is None and topic.get('rules'):
+        args.rules=args.topic.parent/topic['rules']
+    args.out.mkdir(exist_ok=args.reference)
+    short=not args.natural_duration
+    if args.audio or args.words:
+        if not args.audio or not args.words or args.reference:
+            parser.error('Supply --audio and --words together without --reference')
+        from story_engine import imported
+        edges,cues=imported(args.out,args.audio,args.words)
+        short=False
+    elif args.reference:
+        edges,cues=reference_track(args.out,topic['scenes'])
+    else:
+        from outro import body
+        scenes=[list(s) for s in topic['scenes']]
+        scenes[-1][2]=body(scenes[-1][2])
+        edges,cues=narrate(args.out,scenes,short=short,speed=args.speed)
+        topic['narration_speed']=args.speed
+    rules=json.loads(args.rules.read_text()) if args.rules else None
+    direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
