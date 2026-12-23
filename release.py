@@ -1,4 +1,4 @@
-"""Private staging only. Keep credentials and the durable ledger off PR runners."""
+"""Private staging only. Never expose OAuth credentials to PR jobs."""
 import hashlib
 import json
 import os
@@ -13,7 +13,7 @@ def package(topic):
         raise ValueError('Missing editorial package')
     return {
         'title':'One Redis key expires. Why does your database spike? #Shorts',
-        'description':('A cache stampede in 53 seconds. See how request coalescing '
+        'description':('Why a hot product can overload your database. See how request coalescing '
                        'changes the number of database reads.\n\nBeyond the Stack • ScaleWithJS'
                        '\nAI narration with original Blender animation.\n#Redis #SystemDesign'),
         'question':'How would you handle a slow refresh when stale prices are unsafe?',
@@ -32,12 +32,15 @@ def stage(folder,ledger,approval,client):
     copy = package(topic)
     if client.channel()!=CHANNEL:
         raise ValueError('Wrong channel')
+    marker='scalewithjs-'+digest
+    if client.already_uploaded(marker) is True:
+        raise ValueError('Already uploaded. Review the existing video in Studio.')
     with sqlite3.connect(ledger) as db:
         db.execute('CREATE TABLE IF NOT EXISTS uploads(topic TEXT PRIMARY KEY, digest TEXT UNIQUE, video TEXT)')
         db.execute('INSERT INTO uploads VALUES (?,?,NULL)',(topic['id'],digest))
         db.commit()  # uncertain network outcomes require reconciliation, never blind retry
         result = client.upload(folder/'short.mp4',dict(
-            snippet=dict(title=copy['title'],description=copy['description'],categoryId='28'),
+            snippet=dict(title=copy['title'],description=copy['description'],categoryId='28',tags=['ScaleWithJS','Redis','System Design',marker]),
             status=dict(privacyStatus='private',selfDeclaredMadeForKids=False)))
         if result['status']['privacyStatus']!='private' or result['snippet']['channelId']!=CHANNEL:
             raise RuntimeError('Reconcile upload in Studio')
@@ -48,18 +51,42 @@ class YouTube:
     def __init__(self):
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
-        creds = Credentials.from_authorized_user_file(os.environ['YT_AUTH_FILE'])
+        if os.getenv('YOUTUBE_OAUTH_JSON'):
+            info=json.loads(os.environ.pop('YOUTUBE_OAUTH_JSON'))
+            creds=Credentials.from_authorized_user_info({k:info[k] for k in
+                ('client_id','client_secret','refresh_token')})
+        else:
+            creds=Credentials.from_authorized_user_file(os.environ['YT_AUTH_FILE'])
         self.api = build('youtube','v3',credentials=creds,cache_discovery=False)
 
     def channel(self):
-        channels = self.api.channels().list(part='id',mine=True).execute()['items']
+        channels = self.api.channels().list(part='id,contentDetails',mine=True).execute()['items']
         channel, = channels
+        self.playlist=channel['contentDetails']['relatedPlaylists']['uploads']
         return channel['id']
+
+    def already_uploaded(self,marker):
+        page=None
+        while True:
+            data=self.api.playlistItems().list(part='contentDetails',playlistId=self.playlist,
+                maxResults=50,pageToken=page).execute()
+            ids=[x['contentDetails']['videoId'] for x in data['items']]
+            if ids:
+                videos=self.api.videos().list(part='snippet',id=','.join(ids)).execute()
+                if any(marker in x['snippet'].get('tags',[]) for x in videos['items']):
+                    return True
+            page=data.get('nextPageToken')
+            if not page:
+                return False
 
     def upload(self,path,body):
         from googleapiclient.http import MediaFileUpload
-        return self.api.videos().insert(part='snippet,status',body=body,notifySubscribers=False,
-            media_body=MediaFileUpload(str(path),mimetype='video/mp4',resumable=True)).execute()
+        result=self.api.videos().insert(part='snippet,status',body=body,notifySubscribers=False,
+            media_body=MediaFileUpload(str(path),mimetype='video/mp4',resumable=True)).execute(num_retries=0)
+        rows=self.api.videos().list(part='snippet,status',id=result['id']).execute()['items']
+        if len(rows)!=1 or rows[0]['id']!=result['id'] or rows[0]['status'].get('uploadStatus') in {'failed','rejected','deleted'}:
+            raise RuntimeError('Check YouTube Studio before retrying')
+        return rows[0]
 
 if __name__=='__main__':
     print(stage(Path('output'),os.environ['YT_LEDGER'],os.environ['REVIEWED_SHA256'],YouTube()))

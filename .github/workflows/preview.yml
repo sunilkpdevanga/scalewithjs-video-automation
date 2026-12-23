@@ -2,6 +2,17 @@ name: ScaleWithJS HD video
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Render or use a previously reviewed artifact
+        type: choice
+        options: [render, check-upload, upload-private]
+        default: render
+      artifact_id:
+        description: Reviewed GitHub artifact ID (upload modes only)
+        type: string
+      reviewed_sha256:
+        description: Exact reviewed MP4 SHA-256 (upload modes only)
+        type: string
       topic:
         description: Episode JSON filename in content
         type: string
@@ -18,11 +29,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: scale-video-${{ github.ref }}
-  cancel-in-progress: true
+  group: scale-video-${{ inputs.operation || github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ inputs.operation != 'upload-private' }}
 jobs:
   render:
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && github.head_ref != 'feature/youtube-private-staging' && (!inputs.operation || inputs.operation == 'render') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -52,6 +63,7 @@ jobs:
           python audit_video.py
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        id: review_artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
@@ -62,3 +74,48 @@ jobs:
             output/review.json
             output/summary.md
           retention-days: 1
+      - name: Record artifact ID for private staging
+        run: echo "Review artifact ID \`${{ steps.review_artifact.outputs.artifact-id }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  youtube:
+    name: Validate reviewed Short and optionally stage privately
+    if: >-
+      vars.FREE_ACTIONS_CONFIRMED != 'false' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        (inputs.operation == 'check-upload' || inputs.operation == 'upload-private')) ||
+       (github.event_name == 'pull_request' && github.head_ref == 'feature/youtube-private-staging' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      ARTIFACT_ID: ${{ github.event_name == 'pull_request' && '17690756581' || inputs.artifact_id }}
+      REVIEWED_SHA256: ${{ github.event_name == 'pull_request' && '976f0053a626fc3c0cf909fc77fa62117372b4e60bae637a7c2b9352177fdef0' || inputs.reviewed_sha256 }}
+      OPERATION: ${{ inputs.operation || 'check-upload' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install verification and YouTube dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          python -m pip install pillow 'numpy<2' 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
+      - name: Test upload safeguards without credentials
+        run: python -m unittest -v
+      - name: Verify the GitHub artifact and approved video bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python youtube_stage.py check
+          echo "Checked artifact $ARTIFACT_ID and reviewed SHA-256 $REVIEWED_SHA256." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload to ScaleWithJS privately
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'upload-private'
+        env:
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+        run: python youtube_stage.py upload
