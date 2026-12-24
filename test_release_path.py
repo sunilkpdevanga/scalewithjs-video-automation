@@ -1,0 +1,57 @@
+"""Replay the scheduled artifact contract with no secrets or network."""
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+from daily_publish import CHANNEL, publish, verify_source, validate, IST, datetime
+from episode_generator import validate as script_hash
+import test_episode_generator as fixtures
+from youtube_stage import REPO, FILES, download
+
+class Contract(unittest.TestCase):
+    def test_three_scheduled_artifacts(self):
+        for hour in (8,13,20):
+            with self.subTest(hour=hour),tempfile.TemporaryDirectory() as tmp:
+                folder=Path(tmp)/'approved'
+                slot=f'2026-12-24-{hour:02}'
+                topic=dict(fixtures.CandidateTests().candidate(),slot=slot,source_url='example')
+                digest=hashlib.sha256(b'movie').hexdigest()
+                review=dict(topic=topic,proof=False,sha256=digest)
+                record=dict(episode=topic,slot=slot,sha256=digest,title=topic['title'],
+                    description=topic['description'],source='a'*40,channel=CHANNEL,visibility='public',
+                    audio_reviewed=True,visuals_reviewed=True,rights_checked=True,metadata_reviewed=True,
+                    artifact_id='123')
+                validate(record,datetime(2026,12,24,hour,30,tzinfo=IST))
+                evidence=dict(selected=dict(source='example'),script_sha256=script_hash(topic,[]))
+                z=BytesIO()
+                with ZipFile(z,'w') as archive:
+                    archive.writestr('review.json',json.dumps(review))
+                    archive.writestr('trend-evidence.json',json.dumps(evidence))
+                    archive.writestr('short.mp4',b'movie')
+                    for name in FILES-{'short.mp4','review.json'}:
+                        archive.writestr(name,b'test')
+                data=z.getvalue()
+                meta=dict(expired=False,size_in_bytes=len(data),workflow_run=dict(id=42),
+                    name='ScaleWithJS-HD-42-1',digest='sha256:'+hashlib.sha256(data).hexdigest())
+                run=dict(id=42,head_sha='a'*40,head_branch='main',event='schedule',
+                    head_repository=dict(full_name=REPO),path='.github/workflows/autonomous.yml',conclusion='success')
+                with patch('youtube_stage.api',side_effect=[json.dumps(meta),json.dumps(run),data]), \
+                     patch('youtube_stage.audit'),patch('youtube_stage.verify',return_value=digest):
+                    self.assertEqual(download('123',digest,folder,scheduled=True),run)
+                with patch('episode_generator.history',return_value=[]):
+                    verify_source(run,record,folder)
+                    self.assertRaises(ValueError,verify_source,dict(run,event='pull_request'),record,folder)
+                    self.assertRaises(ValueError,verify_source,run,dict(record,episode={}),folder)
+                client=Mock()
+                client.channel.return_value=CHANNEL
+                client.already_uploaded.return_value=False
+                client.upload.return_value=dict(id='ABCDEFGHIJK',snippet=dict(channelId=CHANNEL),
+                                                status=dict(privacyStatus='public'))
+                self.assertEqual(publish(folder,record,client),'ABCDEFGHIJK')
+                client.already_uploaded.return_value=True
+                self.assertRaises(ValueError,publish,folder,record,client)
+                client.upload.assert_called_once()

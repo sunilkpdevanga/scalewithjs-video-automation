@@ -42,3 +42,25 @@ def discover():
 if __name__ == "__main__":
     print(json.dumps(discover(), indent=2))
 
+
+def rank(trends, previous, now=None):
+    """Prefer fresh, active discussions and rotate topics across releases."""
+    now=time.time() if now is None else now
+    seen={p.get('source_url') for p in previous}
+    recent=sorted(previous,key=lambda p:p.get('slot',''),reverse=True)[:6]
+    ranked=[]
+    for t in trends:
+        age=(now-t['timestamp'])/3600
+        if not 0<=age<=168 or t['source'] in seen or t['score']<5:
+            continue
+        overlap=sum(p.get('concept')==t['concept'] for p in recent)
+        relevance=1.4 if any(w in t['title'].lower() for w in
+            ('payment','outage','shopping','login','video','slow','traffic','delay','ticket','chat')) else 1
+        score=t['score']*relevance/((1+age/12)**1.25*(1+overlap)**2)
+        ranked.append(dict(t,priority=round(score,4)))
+        seen.add(t['source'])
+    ranked.sort(key=lambda t:t['priority'],reverse=True)
+    first={}
+    for t in ranked:
+        first.setdefault(t['concept'],t)
+    return list(first.values())+[t for t in ranked if t!=first[t['concept']]]

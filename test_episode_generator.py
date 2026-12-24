@@ -81,3 +81,40 @@ class ScheduledTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError,'Duplicate slot',validate,old,saved)
                 changed=dict(old,slot='2026-12-24-13',title='Different title',id='other')
                 self.assertRaisesRegex(ValueError,'Duplicate',validate,changed,saved)
+
+    def test_rank_active_novel_topics(self):
+        from trend_discovery import rank
+        def trend(name,age,score,kind='retry'):
+            return dict(source=name,timestamp=700000-age*3600,title=name,score=score,concept=kind)
+        rows=[trend('old',180,5000),trend('seen',1,400),trend('inactive',0,1),
+              trend('slow payments',1,70,'limit'),trend('prior',120,120),
+              trend('second',3,25,'limit')]
+        self.assertEqual([t['source'] for t in rank(rows,[dict(source_url='seen')],700000)],
+                         ['slow payments','prior','second'])
+
+    def test_generated_beat_timing(self):
+        from episode_generator import KEYS,compile_episode
+        from director import timeline
+        draft=dict(zip(KEYS,[f'{key} begins when a shopper loads another page in the store' for key in KEYS]))
+        draft['title']='What makes a store slow?'
+        for kind in ('limit','retry','replica'):
+            episode=compile_episode(draft,kind,'2026-12-24-08')
+            validate(episode,[])
+            for seconds in (3.9,5.4):
+                cues=[(i*seconds,(i+1)*seconds,[(i*seconds,(i+1)*seconds,draft[k])])
+                      for i,k in enumerate(KEYS)]
+                events=timeline(cues,seconds*10,episode['rules'])
+                self.assertEqual(len(events),10)
+                self.assertEqual(events[0]['shot'],'tap')
+                self.assertEqual(events[-1]['shot'],'resolved')
+                self.assertEqual(events[4]['topology'],kind)
+                self.assertAlmostEqual(events[4]['at'],4*seconds)
+
+    def test_undersized_draft_adds_specific_context(self):
+        from episode_generator import KEYS,compile_episode,NAMES
+        draft={key:f'{key} begins when the user opens the app' for key in KEYS}
+        draft['title']='Why did the app slow down?'
+        for kind in NAMES:
+            topic=compile_episode(draft,kind,'2026-12-24-08')
+            validate(topic,[])
+            self.assertGreater(len(topic['rules']),10)
