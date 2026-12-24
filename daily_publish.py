@@ -14,8 +14,9 @@ IST=timezone(timedelta(hours=5,minutes=30))
 
 def validate(record,now):
     slot=record['slot']
-    start=datetime.strptime(slot,'%Y-%m-%d-%H').replace(tzinfo=IST)
-    if start.hour not in (8,13,20) or not start<=now<start+timedelta(hours=4):
+    manual=re.fullmatch(r'(\d{4}-\d{2}-\d{2}-\d{2})-manual-([1-9][0-9]*)',slot)
+    start=datetime.strptime(manual[1] if manual else slot,'%Y-%m-%d-%H').replace(tzinfo=IST)
+    if (not manual and start.hour not in (8,13,20)) or not start<=now<start+timedelta(hours=4):
         raise ValueError('Outside current IST release window')
     if record['channel']!=CHANNEL or record['visibility']!='public':
         raise ValueError('Unexpected destination')
@@ -77,8 +78,11 @@ def publish(folder,record,client):
 
 def verify_source(run,record,folder):
     scheduled='episode' in record
+    event='workflow_dispatch' if scheduled and '-manual-' in record['slot'] else ('schedule' if scheduled else 'push')
+    if event=='workflow_dispatch' and not record['slot'].endswith('-manual-'+str(run['id'])):
+        raise ValueError('Wrong manual run')
     if (run['head_sha']!=record['source'] or run['head_branch']!='main'
-            or run['event']!=('schedule' if scheduled else 'push')):
+            or run['event']!=event):
         raise ValueError('Untrusted source')
     topic=check(folder,record)
     if scheduled:

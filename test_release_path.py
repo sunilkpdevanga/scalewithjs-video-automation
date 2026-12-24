@@ -14,10 +14,14 @@ from youtube_stage import REPO, FILES, download
 
 class Contract(unittest.TestCase):
     def test_three_scheduled_artifacts(self):
-        for hour in (8,13,20):
+        for hour in (8,13,20,11):
             with self.subTest(hour=hour),tempfile.TemporaryDirectory() as tmp:
                 folder=Path(tmp)/'approved'
                 slot=f'2026-12-24-{hour:02}'
+                if hour==11:
+                    from episode_generator import run_slot
+                    slot=run_slot(datetime(2026,12,24,11,31,tzinfo=IST),dict(GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ID="42"))
+                    self.assertEqual(slot,"2026-12-24-11-manual-42")
                 topic=dict(fixtures.CandidateTests().candidate(),slot=slot,source_url='example')
                 digest=hashlib.sha256(b'movie').hexdigest()
                 review=dict(topic=topic,proof=False,sha256=digest)
@@ -37,7 +41,7 @@ class Contract(unittest.TestCase):
                 data=z.getvalue()
                 meta=dict(expired=False,size_in_bytes=len(data),workflow_run=dict(id=42),
                     name='ScaleWithJS-HD-42-1',digest='sha256:'+hashlib.sha256(data).hexdigest())
-                run=dict(id=42,head_sha='a'*40,head_branch='main',event='schedule',
+                run=dict(id=42,head_sha='a'*40,head_branch='main',event='workflow_dispatch' if hour==11 else 'schedule',
                     head_repository=dict(full_name=REPO),path='.github/workflows/autonomous.yml',conclusion='success')
                 with patch('youtube_stage.api',side_effect=[json.dumps(meta),json.dumps(run),data]), \
                      patch('youtube_stage.audit'),patch('youtube_stage.verify',return_value=digest):
@@ -50,6 +54,9 @@ class Contract(unittest.TestCase):
                     self.assertRaises(ValueError,download,'123',digest,folder,scheduled=True,active_id='43')
                 with patch('episode_generator.history',return_value=[]):
                     verify_source(run,record,folder)
+                    if hour==11:
+                        self.assertRaises(ValueError,verify_source,dict(run,id=43),record,folder)
+                        self.assertRaises(ValueError,verify_source,dict(run,event="schedule"),record,folder)
                     self.assertRaises(ValueError,verify_source,dict(run,event='pull_request'),record,folder)
                     self.assertRaises(ValueError,verify_source,run,dict(record,episode={}),folder)
                 client=Mock()
