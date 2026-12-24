@@ -5,11 +5,19 @@ from pathlib import Path
 SHAPES=["box","cylinder","cone","sphere","ring"]
 PALETTE=["ivory","steel","charcoal","amber","blue","teal","red","green","wood"]
 vec={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}
-# Compact integer rows limit CPU decoding time on the free runner.
+# Force the model to choose named components. Avoid position-dependent codes.
+component=dict(shape=dict(type="string",enum=SHAPES),color=dict(type="string",enum=PALETTE),
+               center=vec,size=vec,angles=vec,moving=dict(type="boolean"))
 schema=dict(type="object",required=["parts","axis","pivot","action"],additionalProperties=False,
-    properties=dict(parts=dict(type="array",minItems=4,maxItems=9,items=dict(
-        type="array",minItems=12,maxItems=12,items={"type":"integer"})),
-        axis={"enum":["X","Y","Z"]},pivot=vec,action={"enum":["spin","swing","slide","lift"]}))
+    properties=dict(parts=dict(type="array",minItems=4,maxItems=7,items=dict(
+        type="object",properties=component,required=list(component),additionalProperties=False)),
+        axis={"type":"string","enum":["X","Y","Z"]},pivot=vec,
+        action={"type":"string","enum":["spin","swing","slide","lift"]}))
+
+
+def scaled(raw):
+    parts=[dict(p,center=[v/100 for v in p["center"]],size=[v/100 for v in p["size"]]) for p in raw["parts"]]
+    return validate(dict(parts=parts,axis=raw["axis"],pivot=[n/100 for n in raw["pivot"]],action=raw["action"]))
 
 
 def decode(raw):
@@ -110,14 +118,13 @@ def design(term,shots):
     from episode_generator import model_json
     context=" ".join(w for shot in shots for w,t in shot["words"])[:300]
     prompt=("Design a recognizable scale model of "+term+" in Blender. Spoken context: "+json.dumps(context)+
-        ". Use 5-8 touching shapes, overall height 150, Z up, looking from negative Y. "
-        "Every row is [shape,color,centerX,centerY,centerZ,width,depth,height,rotX,rotY,rotZ,moving]. "
-        "Shape codes: 0 box, 1 vertical cylinder, 2 tapered cone, 3 sphere, 4 ring. "
-        "Colors: 0 white,1 steel,2 black,3 gold,4 blue,5 teal,6 red,7 green,8 wood. "
-        "Example stationary base [1,2,0,0,5,80,80,10,0,0,0,0]. Min dimension 3. "
-        "Angles in degrees. moving=1 only on the moving mechanism, 0 elsewhere. "
-        "Pick its pivot coordinates and rotation axis. For rigid models lift one component off.")
-    return decode(model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema))
+        ". Use five touching shapes. Overall size 150 cm, Z up, viewer at negative Y. "
+        "Use centimeters. center and pivot are XYZ coordinates. size is full width depth height before rotation, "
+        "minimum dimension 3. Angles in degrees. Cylinder and cone point up. "
+        "Set moving true only on one part and choose its physical pivot. Use lift for a rigid object's lid. "
+        "Example stationary base: "+json.dumps(dict(shape="cylinder",color="steel",center=[0,0,5],
+        size=[80,80,10],angles=[0,0,0],moving=False)))
+    return scaled(model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema))
 
 
 def segment(bake,start,count,dest):

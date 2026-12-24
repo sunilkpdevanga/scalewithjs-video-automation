@@ -25,6 +25,11 @@ class ModelTests(unittest.TestCase):
         model.return_value=dict(axis="Z",pivot=[0,0,130],action="spin",
             parts=[[1,2,0,0,5,80,80,10,0,0,0,0],[2,0,0,0,60,50,50,100,0,0,0,0],
                    [1,6,0,0,115,40,40,10,0,0,0,0],[0,3,0,0,130,20,32,20,0,0,0,1]])
+        model.return_value=assembly.decode(model.return_value)
+        for p in model.return_value["parts"]:
+            for k in ("center","size"):
+                p[k]=[v*100 for v in p[k]]
+        model.return_value["pivot"]=[0,0,130]
         assembly.design("lighthouse",[dict(words=[["flashes",1.2]])])
         self.assertIn("lighthouse",model.call_args.args[0])
         self.assertIn("flashes",model.call_args.args[0])
