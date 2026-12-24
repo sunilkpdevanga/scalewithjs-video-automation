@@ -61,9 +61,52 @@ def turbine():
     return dict(axis="Y",action="spin",pivot=[0,-.36,2.3],parts=parts)
 
 
+def lamp():
+    # Hinged task light. Rotate the shade, bulb and hood around the same pin.
+    return decode(dict(axis="Y",pivot=[0,0,147],action="swing",parts=[
+        [1,2,-22,0,4,86,78,8,0,0,0,0],
+        [1,3,-22,0,9,74,68,3,0,0,0,0],
+        [1,2,-22,0,12,72,66,5,0,0,0,0],
+        [1,1,-42,0,55,7,7,92,0,-25,0,0],
+        [1,2,-61,0,96,19,19,20,90,0,0,0],
+        [1,3,-61,-11,96,10,10,4,90,0,0,0],
+        [1,1,-30,0,122,7,7,82,0,50,0,0],
+        [1,2,0,0,147,19,19,19,90,0,0,0],
+        [1,3,0,-11,147,10,10,4,90,0,0,0],
+        [1,2,8,0,139,20,20,22,0,-45,0,1],
+        [2,5,25,0,122,61,61,37,0,-45,0,1],
+        [4,3,38,0,109,62,62,6,0,-45,0,1],
+        [3,0,38,0,109,26,26,26,0,0,0,1]]))
+
+
+def aircraft():
+    # Propeller, spinner and tips turn as a unit around the longitudinal axis.
+    return decode(dict(axis="Y",pivot=[0,-99,52],action="spin",parts=[
+        [3,3,0,0,52,51,195,46,0,0,0,0],
+        [3,2,0,-8,69,36,74,33,0,0,0,0],
+        [1,1,0,-83,52,43,43,24,90,0,0,0],
+        [0,3,0,-14,48,257,46,9,0,0,0,0],
+        [0,6,123,-14,48,12,46,10,0,0,0,0],
+        [0,6,-123,-14,48,12,46,10,0,0,0,0],
+        [0,6,0,77,52,91,25,7,0,0,0,0],
+        [0,6,0,77,70,7,30,42,-23,0,0,0],
+        [3,6,0,-104,52,20,24,20,0,0,0,1],
+        [3,2,0,-99,52,11,6,93,0,0,0,1],
+        [3,0,0,-99,94,6,6,10,0,0,0,1],
+        [3,0,0,-99,10,6,6,10,0,0,0,1],
+        [1,1,-20,-25,29,5,5,43,0,21,0,0],
+        [1,1,20,-25,29,5,5,43,0,-21,0,0],
+        [1,2,-27,-25,12,24,24,10,0,90,0,0],
+        [1,2,27,-25,12,24,24,10,0,90,0,0]]))
+
+
 def design(term,shots):
     if term in ("wind turbine","wind turbines"):
         return turbine()
+    if term in ("desk lamp","task lamp","reading lamp"):
+        return lamp()
+    if term in ("toy airplane","toy plane","propeller plane","model airplane"):
+        return aircraft()
     from episode_generator import model_json
     context=" ".join(w for shot in shots for w,t in shot["words"])[:300]
     prompt=("Design a recognizable scale model of "+term+" in Blender. Spoken context: "+json.dumps(context)+

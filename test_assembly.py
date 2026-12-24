@@ -51,3 +51,9 @@ class ModelTests(unittest.TestCase):
             render_world_clip(out,events,records=records)
             record["frames"]=23
             self.assertRaises(ValueError,sm.audit_sources,topic,events)
+
+    def test_reusable_mechanisms(self):
+        for subject,action in [("task lamp","swing"),("propeller plane","spin"),("wind turbines","spin")]:
+            recipe=assembly.validate(assembly.design(subject,[]))
+            self.assertEqual(recipe["action"],action)
+        self.assertRaises(ValueError,assembly.decode,dict(parts=[[77]*12]))

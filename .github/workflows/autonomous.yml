@@ -36,8 +36,9 @@ jobs:
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_subject_media test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -47,37 +48,6 @@ jobs:
         with:
           name: test-only
           path: contract.txt
-          retention-days: 1
-      - name: Test Blender assemblies without publishing
-        if: github.event_name == 'pull_request'
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg
-          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
-          sh /tmp/install-ollama.sh
-          ollama serve >/tmp/server.log 2>&1 &
-          sleep 4
-          ollama pull qwen2.5:3b > /tmp/pull.log 2>&1
-          pip install -q torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q pillow 'transformers<5'
-          python -u - <<'PY'
-          from assembly import *
-          folder=Path("lab")
-          for term in ("desk lamp","toy airplane"):
-              try:
-                  r=create(term,[dict(first=0,stop=48,at=0,words=[[term,0]],subject="media:"+term)],folder)
-                  print("Accepted",term,r["score"])
-              except Exception as e:
-                  print("Rejected",term,type(e).__name__,str(e)[:160])
-              if (folder/"assembly.json").exists(): print("Parts",(folder/"assembly.json").read_text()[:2500])
-              if (folder/"sample.bin").exists():
-                  subprocess.run(f"lab/world lab/sample.bin | ffmpeg -loglevel error -y -f rawvideo -s 1080x1920 -pix_fmt rgb24 -i - -vf crop=1080:1080,scale=480:480 -frames:v 1 '{term}.jpg'",shell=True,check=True)
-                  (folder/"sample.bin").unlink()
-          PY
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
-        with:
-          name: mesh-check
-          path: '*.jpg'
           retention-days: 1
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
