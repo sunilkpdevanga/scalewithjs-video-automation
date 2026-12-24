@@ -62,7 +62,7 @@ jobs:
                           i=row.get('imageinfo',[{}])[0]
                           if i.get('mime')!='image/jpeg': continue
                           m=i['extmetadata']
-                          print('Match',bool(sm.candidate(row,q)),row['title'][:38],i['width'],[sm.clean(m.get(k,{}).get('value',''))[:55] for k in ['LicenseShortName','LicenseUrl','Restrictions','Artist']])
+                          print('Match',i['url'][:140],i['mime'],i['height'],i['size'],bool(sm.candidate(row,q)),row['title'][:38],i['width'],[sm.clean(m.get(k,{}).get('value',''))[:55] for k in ['LicenseShortName','LicenseUrl','Restrictions','Artist']])
                   except Exception as e: print('Reason',repr(e))
           PY
       - name: Identify IST slot
