@@ -95,7 +95,7 @@ class ScheduledTests(unittest.TestCase):
     def test_generated_beat_timing(self):
         from episode_generator import KEYS,compile_episode
         from director import timeline
-        draft=dict(zip(KEYS,[f'{key} begins when a shopper loads another page in the store' for key in KEYS]))
+        draft=dict(zip(KEYS,[f'{key} begins when a shopper selects a watch in the sale' for key in KEYS]))
         draft['title']='What makes a store slow?'
         for kind in ('limit','retry','replica'):
             episode=compile_episode(draft,kind,'2026-12-24-08')
@@ -118,3 +118,15 @@ class ScheduledTests(unittest.TestCase):
             topic=compile_episode(draft,kind,'2026-12-24-08')
             validate(topic,[])
             self.assertGreater(len(topic['rules']),10)
+
+    def test_no_false_trend_or_watch(self):
+        from trend_discovery import relevant
+        from episode_generator import KEYS,compile_episode
+        self.assertFalse(relevant('An unrelated headline','edge'))
+        self.assertTrue(relevant('Where does a CDN store files?', 'edge'))
+        draft={key:f'{key} begins when servers store photos in the app' for key in KEYS}
+        draft['title']='Why are my photos slow?'
+        rules=compile_episode(draft,'edge','2026-12-24-13')['rules']
+        self.assertTrue(all(r['shot']=='architecture' for r in rules))
+        self.assertEqual(rules[0]['device'],'waiting')
+        self.assertEqual(rules[-1]['device'],'ready')

@@ -1,26 +1,31 @@
 """Discover recent developer discussions without paid APIs."""
+import re
 import json
 import time
 import urllib.parse
 import urllib.request
 
 CONCEPTS = {
-    "retry": ("exponential backoff", "retry storm"),
-    "limit": ("rate limiting", "rate limiter"),
-    "replica": ("read replica", "database replication"),
-    "jobs": ("message queue", "background jobs", "async worker", "task queue"),
-    "balance": ("load balancing", "load balancer", "traffic spike"),
-    "edge": ("cdn", "edge cache", "content delivery"),
+    "retry": ("exponential backoff", "retry storm", "retries", "backoff"),
+    "limit": ("rate limiting", "rate limiter", "rate limits", "429"),
+    "replica": ("read replica", "database replication", "replication", "replicas"),
+    "jobs": ("message queue", "background jobs", "async worker", "task queue", "queues", "job queue"),
+    "balance": ("load balancing", "load balancer", "traffic spike", "load balancers"),
+    "edge": ("cdn", "edge cache", "content delivery", "cloudflare", "CDNs"),
     "lock": ("distributed lock", "concurrency", "race condition"),
-    "hit": ("redis", "cache hit", "caching"),
+    "hit": ("redis", "cache hit", "caching", "cache"),
 }
+
+def relevant(title,concept):
+    return any(re.search(r"(?<!\w)"+re.escape(term)+r"(?!\w)",title,re.I)
+               for term in CONCEPTS[concept])
 
 def discover():
     cutoff = int(time.time()) - 7 * 86400
     results = []
     for concept, terms in CONCEPTS.items():
         for term in terms:
-            query = urllib.parse.urlencode(dict(query=term, tags="story",
+            query = urllib.parse.urlencode(dict(query=term, tags="story",restrictSearchableAttributes="title",
                 numericFilters=f"created_at_i>{cutoff}", hitsPerPage=10))
             req = urllib.request.Request("https://hn.algolia.com/api/v1/search?" + query,
                 headers={"User-Agent": "ScaleWithJS trend research"})
@@ -30,7 +35,7 @@ def discover():
             except (OSError, ValueError, KeyError):
                 continue
             for hit in hits:
-                if not hit.get("title") or not hit.get("objectID"):
+                if not hit.get("title") or not hit.get("objectID") or not relevant(hit["title"],concept):
                     continue
                 results.append(dict(concept=concept, title=hit["title"],
                     source="https://news.ycombinator.com/item?id=" + hit["objectID"],

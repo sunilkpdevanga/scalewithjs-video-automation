@@ -36,6 +36,8 @@ def timeline(cues,duration,rules):
             raise ValueError('Overlapping scene triggers')
         events.append(dict(start=start,at=at,shot=rule['shot'],phrase=' '.join(x[0] for x in words[cursor:cursor+size]),
                            topology=rule.get('topology'),label=rule.get('label',''),detail=rule.get('detail',''),color=rule.get('color','FFE363')))
+        if rule.get('device') in {'waiting','ready'}:
+            events[-1]['device']=rule['device']
         cursor+=size
     if not events or events[0]['start']>1:
         raise ValueError('No visual for opening. Supply a matching scene rule.')

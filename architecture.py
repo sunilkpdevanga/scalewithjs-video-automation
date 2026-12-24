@@ -280,16 +280,18 @@ def render_clip(out,events,fps=24):
                 t=i/fps
                 active=next((labels for at,labels in reversed(e.get('focus',[]))
                              if 0<=t-at<1.3),())
-                # Keep camera and packets continuous across adjacent phrases.
+                # Keep camera movement continuous across adjacent phrases.
                 jobs.append((e['topology'],(t-e['start'])/(e['end']-e['start']),
-                             active,.20*math.sin(t*.49)))
+                             active,.20*math.sin(t*.49),e.get('device')))
     if not jobs:
         return
     with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
         '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
-        for kind,u,active,angle in jobs:
-            p.stdin.write(render_frame(kind,u,active,angle).tobytes())
+        from device_view import phone
+        for kind,u,active,angle,device in jobs:
+            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle)
+            p.stdin.write(frame.tobytes())
         p.stdin.close()
         if p.wait():
             raise RuntimeError('Architecture render failed')
