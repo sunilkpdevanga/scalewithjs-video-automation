@@ -102,6 +102,9 @@ if __name__=='__main__':
         video=publish(folder,record,YouTube())
         url='https://www.youtube.com/shorts/'+video
         print('Public visibility confirmed',url)
+        if os.getenv('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+                output.write(f'video_id={video}\n')
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as summary:
             summary.write(f'[Public Short]({url})\n')
     else:
