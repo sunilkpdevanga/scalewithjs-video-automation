@@ -142,6 +142,19 @@ def assemble(recipe):
     bpy.context.view_layer.update()
     corners=[obj.matrix_world@Vector(c) for obj in made for c in obj.bound_box]
     low,high=[Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min,max)]
+    # Discard isolated components before animation. A small gap allows for joints.
+    gap=.045*max(high-low)
+    bounds=[]
+    for obj in made:
+        points=[obj.matrix_world@Vector(v) for v in obj.bound_box]
+        bounds.append([(min(p[i] for p in points),max(p[i] for p in points)) for i in range(3)])
+    connected={0}
+    while len(connected)<len(bounds):
+        neighbors={j for i in connected for j,b in enumerate(bounds)
+                   if all(max(a,c)<=min(b1,d)+gap for (a,b1),(c,d) in zip(bounds[i],b))}
+        if not neighbors-connected:
+            raise ValueError("Detached model components")
+        connected.update(neighbors)
     scale=2.65/max(high-low)
     center=Vector(((low.x+high.x)/2,(low.y+high.y)/2,low.z))
     for obj in made:

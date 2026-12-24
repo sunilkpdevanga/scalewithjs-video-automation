@@ -197,13 +197,29 @@ def prepare(plan,folder):
     subjects=sorted({s["subject"] for s in plan if s["subject"].startswith(PREFIX)})
     if len(subjects)>6:
         raise ValueError("Limit each Short to six external subjects")
-    return {key:resolve(key[len(PREFIX):],folder) for key in subjects}
+    from assembly import create
+    records={}
+    for key in subjects:
+        term=key[len(PREFIX):]
+        shots=[s for s in plan if s["subject"]==key]
+        if folder is not None and not re.search(r"\b(person|people|scientists?|researchers?|patients?|doctors?|children|workers?|women|men|plants?)\b",term):
+            try:
+                records[key]=create(term,shots,folder)
+                print("Verified Blender model",term,records[key]["score"],flush=True)
+                continue
+            except (OSError,ValueError,KeyError,TypeError,IndexError,subprocess.SubprocessError) as exc:
+                print("Using documentary search for",term,type(exc).__name__,flush=True)
+        records[key]=resolve(term,folder)
+    return records
 
 
 def attribution(records):
+    models=[r["term"] for r in records.values() if "recipe" in r]
+    note=("\n\nIllustrative 3D models by ScaleWithJS: "+", ".join(models)) if models else ""
+    records={k:r for k,r in records.items() if "recipe" not in r}
     if not records:
-        return ""
-    return "\n\nIllustrative footage and photos (cropped, retimed or annotated):\n"+"\n".join(
+        return note
+    return note+"\n\nIllustrative footage and photos (cropped, retimed or annotated):\n"+"\n".join(
         f"{r['term']} — {r['author']} {r['license']} {r['page']}" for r in records.values())
 
 
@@ -252,7 +268,16 @@ def audit_sources(topic,events):
     for key,record in records.items():
         if (key!=PREFIX+phrase(record["term"]) or not re.fullmatch("[a-f0-9]{64}",record["sha256"])
                 or not math.isfinite(record["score"]) or record["score"]<21
-                or not record["page"].startswith("https://commons.wikimedia.org/wiki/File:")
+                ):
+            raise ValueError("Unverified visual")
+        if "recipe" in record:
+            from assembly import validate
+            validate(record["recipe"])
+            count=sum(c["stop"]-c["first"] for event in events for c in event.get("cuts",[]) if c["subject"]==key)
+            if count!=record["frames"] or count<2:
+                raise ValueError("Incomplete model timeline")
+            continue
+        if (not record["page"].startswith("https://commons.wikimedia.org/wiki/File:")
                 or not re.fullmatch(r"https://creativecommons.org/(?:licenses/by/(?:2\.0|2\.5|3\.0|4\.0)|publicdomain/zero/1\.0)/",record["license"])):
             raise ValueError("Unverified documentary asset")
     if records and attribution(records) not in topic["description"]:

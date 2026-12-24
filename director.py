@@ -186,6 +186,10 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
         records=prepare(plan,out/"world-plates")
         if records:
             topic["visual_sources"]=records
+            for event in events:
+                for cut in event.get("cuts",[]):
+                    if "recipe" in records.get(cut["subject"],{}):
+                        cut["model"]=True
         topic["description"]=topic.get("description","")+credits(plan)+attribution(records)
     plans=materialize(out,events,edges,assets,records)
     graphics(out,edges,cues,events)

@@ -65,6 +65,7 @@ def render_world_clip(out, events, fps=24, records=None):
         raise ValueError("No world frames")
     (folder/"motion.json").write_text(json.dumps(plan,indent=2))
     total = sum(s["stop"]-s["first"] for s in plan)
+    offsets={}
     with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
             "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
@@ -75,7 +76,21 @@ def render_world_clip(out, events, fps=24, records=None):
             if prop.startswith(PREFIX):
                 if not records or prop not in records:
                     raise ValueError("Unverified visual insert")
-                render_insert(folder,records[prop],sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
+                record=records[prop]
+                length=sum(s["stop"]-s["first"] for s in shots)
+                if "recipe" in record:
+                    from assembly import segment
+                    import hashlib
+                    source=folder/record["file"]
+                    if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
+                        raise ValueError("Blender track changed after verification")
+                    part=folder/"active.bin"
+                    first=offsets.get(prop,0)
+                    segment(source,first,length,part)
+                    offsets[prop]=first+length
+                    subprocess.run([exe,part],stdout=encoder.stdin,check=True)
+                else:
+                    render_insert(folder,record,length,fps,encoder.stdin)
                 continue
             if prop in SOURCES:
                 film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
