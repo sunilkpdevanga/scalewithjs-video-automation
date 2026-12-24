@@ -272,7 +272,7 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None):
 
 def model_json(prompt, seed, schema):
     body = json.dumps(dict(model="qwen2.5:3b",prompt=prompt,stream=False,format=schema,
-                           options=dict(temperature=.65,seed=seed,num_predict=700))).encode()
+                           options=dict(temperature=.65,seed=seed,num_predict=2200 if "parts" in schema.get("properties",{}) else 700))).encode()
     req = urllib.request.Request("http://127.0.0.1:11434/api/generate",data=body,headers={"Content-Type":"application/json"})
     with urllib.request.urlopen(req,timeout=120) as response:
         return json.loads(json.load(response)["response"])

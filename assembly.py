@@ -1,0 +1,114 @@
+"""Constrained model recipes. Only vetted Blender operations can consume the data."""
+import json, math, hashlib, struct, subprocess
+from pathlib import Path
+
+SHAPES=["box","cylinder","cone","sphere","ring"]
+PALETTE=["ivory","steel","charcoal","amber","blue","teal","red","green","wood"]
+vec={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}
+fields=dict(shape={"enum":SHAPES},color={"enum":PALETTE},center=vec,size=vec,angles=vec,
+            moving={"type":"boolean"})
+schema=dict(type="object",required=["parts","axis","pivot","action"],additionalProperties=False,
+    properties=dict(parts=dict(type="array",minItems=4,maxItems=12,items=dict(
+        type="object",required=list(fields),properties=fields,additionalProperties=False)),
+        axis={"enum":["X","Y","Z"]},pivot=vec,action={"enum":["spin","swing","slide","lift"]}))
+
+
+def validate(recipe):
+    def check(v,low,high):
+        if not isinstance(v,list) or len(v)!=3 or not all(type(x) in (int,float) and low<=x<=high for x in v):
+            raise ValueError("Bad vector")
+    if recipe["axis"] not in ("X","Y","Z") or recipe["action"] not in ("spin","swing","slide","lift"):
+        raise ValueError("Unknown rig")
+    check(recipe["pivot"],-3,3)
+    parts=recipe["parts"]
+    if not 4<=len(parts)<=24:
+        raise ValueError("Part count")
+    for p in parts:
+        if p["shape"] not in SHAPES or p["color"] not in PALETTE or type(p["moving"])!=bool:
+            raise ValueError("Unknown component")
+        check(p["center"],-4,4)
+        check(p["size"],.015,5)
+        check(p["angles"],-360,360)
+    if len({tuple(p["center"]) for p in parts})<3 or len({p["moving"] for p in parts})!=2:
+        raise ValueError("No articulated assembly")
+    return recipe
+
+
+def turbine():
+    parts=[]
+    def add(shape,color,pos,size,angles=(0,0,0),moving=False):
+        parts.append(dict(shape=shape,color=color,center=list(pos),size=list(size),angles=list(angles),moving=moving))
+    add("cylinder","steel",(0,0,.07),(.57,.57,.14))
+    add("cylinder","amber",(0,0,.2),(.26,.26,.2))
+    add("cone","ivory",(0,0,1.27),(.22,.22,2.12))
+    add("box","ivory",(0,.04,2.3),(.28,.68,.26))
+    add("box","teal",(0,.28,2.43),(.22,.13,.05))
+    add("sphere","amber",(0,-.38,2.3),(.3,.29,.3))
+    for a in (0,120,240):
+        t=math.radians(a)
+        for r,width,length,color in [(.29,.123,.4,"ivory"),(.74,.087,.54,"ivory"),(1.05,.073,.1,"red")]:
+            add("box",color,(r*math.sin(t),-.36,2.3+r*math.cos(t)),(width,.052,length),(0,a,12),True)
+    return dict(axis="Y",action="spin",pivot=[0,-.36,2.3],parts=parts)
+
+
+def design(term,shots):
+    if term in ("wind turbine","wind turbines"):
+        return turbine()
+    from episode_generator import model_json
+    context=" ".join(w for shot in shots for w,t in shot["words"])[:300]
+    prompt=("Design a recognizable scale model of "+term+" in Blender. Spoken context: "+json.dumps(context)+
+        ". Return only JSON. Use 6 to 10 joined parts with accurate proportions. Units: overall size 2. "
+        "Z up, viewer at negative Y. center XYZ, size full XYZ before rotation, angles XYZ degrees. "
+        "Cylinders and cones stand on Z. All sizes >=0.03. Set moving true only for the parts of one "
+        "mechanism. Choose a physical axis and pivot for that mechanism. For a rigid object use lift "
+        "to show how one piece fits onto its base. No labels.")
+    return model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema)
+
+
+def segment(bake,start,count,dest):
+    with bake.open("rb") as f:
+        objects,total=struct.unpack("ii",f.read(8))
+        if not 0<=start<start+count<=total:
+            raise ValueError("Bad animation range")
+        for _ in range(objects):
+            f.seek(16,1)
+            f.seek(36*struct.unpack("i",f.read(4))[0],1)
+        offset=f.tell()
+        stride=52+48*objects
+        f.seek(8)
+        header=f.read(offset-8)
+        f.seek(offset+start*stride)
+        dest.write_bytes(struct.pack("ii",objects,count)+header+f.read(count*stride))
+
+
+def build(term,shots,folder,recipe):
+    from world_plates import verify_motion
+    root=Path(__file__).resolve().parent
+    folder.mkdir(parents=True,exist_ok=True)
+    track=folder/"assembly.json"
+    track.write_text(json.dumps(dict(shots=shots,plan=shots,fps=24,recipe=validate(recipe))))
+    bake=folder/(term.replace(" ","-")+".bin")
+    subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",root/"real_world_scene.py",
+                    "--","assembly",track,bake],check=True,timeout=60)
+    verify_motion(bake,shots)
+    exe=folder/"world"
+    if not exe.exists():
+        subprocess.run(["g++","-std=c++17","-O3",root/"world.cpp","-o",exe],check=True)
+    return bake
+
+
+def create(term,shots,folder):
+    from PIL import Image
+    from subject_media import verify_pixels
+    recipe=validate(design(term,shots))
+    bake=build(term,shots,folder,recipe)
+    images=[]
+    total=sum(s["stop"]-s["first"] for s in shots)
+    preview=folder/"sample.bin"
+    for i in (0,total//2,total-1):
+        segment(bake,i,1,preview)
+        rgb=subprocess.check_output([folder/"world",preview],timeout=10)
+        images.append(Image.frombytes("RGB",(1080,1920),rgb).crop((0,420,1080,1500)).resize((336,336)))
+    score=verify_pixels(images,term)
+    return dict(term=term,recipe=recipe,score=score,file=bake.name,frames=total,
+                sha256=hashlib.sha256(bake.read_bytes()).hexdigest())

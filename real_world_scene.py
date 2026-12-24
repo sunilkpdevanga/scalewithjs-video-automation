@@ -111,7 +111,52 @@ def molecule():
                 rail.rotation_euler=(q-p).to_track_quat("Z","Y").to_euler()
 
 
+def assemble(recipe):
+    colors=dict(ivory=(.86,.88,.83),steel=(.32,.4,.51),charcoal=(.024,.035,.048),
+        amber=(.95,.43,.04),blue=(.02,.15,.55),teal=(.01,.56,.51),red=(.82,.045,.02),
+        green=(.055,.38,.08),wood=(.48,.22,.075))
+    made=[]
+    for part in recipe["parts"]:
+        loc=part["center"]
+        size=part["size"]
+        mat=paint(part["color"],colors[part["color"]],.29,.32)
+        kind=part["shape"]
+        if kind=="box":
+            obj=box("Panel",loc,size,mat,min(size)*.14)
+        else:
+            if kind=="sphere":
+                bpy.ops.mesh.primitive_uv_sphere_add(location=loc)
+            elif kind=="ring":
+                bpy.ops.mesh.primitive_torus_add(location=loc,minor_radius=.13)
+            elif kind=="cone":
+                bpy.ops.mesh.primitive_cone_add(location=loc,radius2=.47)
+            else:
+                bpy.ops.mesh.primitive_cylinder_add(location=loc)
+            obj=bpy.context.object
+            obj.dimensions=size
+            bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
+            obj.data.materials.append(mat)
+        obj.rotation_euler=[math.radians(v) for v in part["angles"]]
+        obj["mobile"]=part["moving"]
+        made.append(obj)
+    bpy.context.view_layer.update()
+    corners=[obj.matrix_world@Vector(c) for obj in made for c in obj.bound_box]
+    low,high=[Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min,max)]
+    scale=2.65/max(high-low)
+    center=Vector(((low.x+high.x)/2,(low.y+high.y)/2,low.z))
+    for obj in made:
+        obj.location=(obj.location-center)*scale
+        obj.scale*=scale
+    recipe["pivot"]=(Vector(recipe["pivot"])-center)*scale
+    recipe["target"]=(high.z-low.z)*scale*.5
+    box("Plinth",(0,0,-.16),(22,22,.3),paint("Slate",(.025,.05,.084)))
+    cylinder("Display",(0,0,-.085),1.83,.16,paint("Base",(.07,.12,.16)))
+    cylinder("Light strip",(0,0,-.04),1.835,.022,paint("Trim",(.05,.84,.72)))
+    bpy.context.view_layer.update()
+
+
 def bake(scene, camera, prop, track, output):
+    rig=track.get("recipe")
     shots, fps = track["shots"], track["fps"]
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
     def cue(*keys):
@@ -157,10 +202,25 @@ def bake(scene, camera, prop, track, output):
                 level=1-progress if reverse else progress
                 broken=ease((t-fall)/.85)*(1-ease((t-min(restore,reopen))/1.15))
                 water=.52*ease((t-rise)/1.5)*(1-ease((t-brace)/2))
+                if rig:
+                    from mathutils import Matrix
+                    axis=rig["axis"]
+                    phase=(t-shot["at"])
+                    rot={"spin":phase*2.6,"swing":.46*math.sin(phase*3)}.get(rig["action"],0)
+                    spin=Matrix.Rotation(rot,3,axis)
+                    shift=Vector((0,0,0))
+                    if rig["action"]=="lift":
+                        shift.z=.45*(1-ease(u))
+                    elif rig["action"]=="slide":
+                        shift["XYZ".index(axis)]=.28*math.sin(phase*3)
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p
-                    if prop=="helix" and not n.startswith("Background"):
+                    if rig:
+                        if o.get("mobile"):
+                            o.location=rig["pivot"]+spin@(p-rig["pivot"])+shift
+                            o.rotation_euler=(spin@rotations[i]).to_euler()
+                    elif prop=="helix" and not n.startswith("Background"):
                         from mathutils import Matrix
                         spin=Matrix.Rotation(t*1.45,3,"Z")
                         o.location=spin@p
@@ -229,6 +289,11 @@ def bake(scene, camera, prop, track, output):
                     distance=(7.5,6,5.7,7.4)[index%4]*(1-.13*u)
                     height=(6.5,4.3,3.3,8)[index%4]
                     target=.93-.44*broken
+                if rig:
+                    angle=.54-.72*ease(u)+.12*math.sin(t)
+                    target=rig["target"]
+                    height=target+1.6-.65*u
+                    distance=8.25-.86*ease(u)
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
@@ -250,10 +315,13 @@ def render(prop, track, output):
     green = paint("Leaves", (.08,.23,.069), .8)
     white = paint("Painted lines", (.82,.86,.81), .51)
     indoor = prop in {"phone","money","power"}
-    if prop not in {"bridge","helix"}:
+    data=json.loads(Path(track).read_text())
+    if prop not in {"bridge","helix","assembly"}:
         box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)
 
-    if prop == "helix":
+    if prop=="assembly":
+        assemble(data["recipe"])
+    elif prop == "helix":
         molecule()
     elif prop == "bridge":
         bridge_set(asphalt, concrete, warm, white, blue, glass, black, green)
@@ -328,14 +396,14 @@ def render(prop, track, output):
             cylinder("Terminal", (x,0,1.06), .095,.19,silver)
         for i in range(6):
             box("Charge",(-.25+i*.1,-.5,.70),(.074,.02,.22),warm,.005)
-    elif prop not in {"bridge","helix"}:
+    elif prop not in {"bridge","helix","assembly"}:
         raise ValueError("Unsupported real-world scene")
 
     camera_data = bpy.data.cameras.new("Portrait lens")
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)
     scene.collection.objects.link(camera)
-    bake(scene,camera,prop,json.loads(Path(track).read_text()),output)
+    bake(scene,camera,prop,data,output)
 
 
 if __name__ == "__main__":
