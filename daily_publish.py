@@ -12,7 +12,7 @@ from youtube_stage import REPO,download,validate_inputs
 
 IST=timezone(timedelta(hours=5,minutes=30))
 
-def validate(record,now):
+def validate_release(record,now):
     slot=record['slot']
     manual=re.fullmatch(r'(\d{4}-\d{2}-\d{2}-\d{2})-manual-([1-9][0-9]*)',slot)
     start=datetime.strptime(manual[1] if manual else slot,'%Y-%m-%d-%H').replace(tzinfo=IST)
@@ -20,12 +20,15 @@ def validate(record,now):
         raise ValueError('Outside current IST release window')
     if record['channel']!=CHANNEL or record['visibility']!='public':
         raise ValueError('Unexpected destination')
-    if any(record.get(k) is not True for k in ('audio_reviewed','visuals_reviewed','rights_checked','metadata_reviewed')):
-        raise ValueError('Missing editorial review')
     validate_inputs(record['artifact_id'],record['sha256'])
     if not re.fullmatch('[0-9a-f]{40}',record['source']):
         raise ValueError('Invalid source commit')
     return record
+
+def validate(record,now):
+    if any(record.get(k) is not True for k in ('audio_reviewed','visuals_reviewed','rights_checked','metadata_reviewed')):
+        raise ValueError('Missing editorial review')
+    return validate_release(record,now)
 
 def request(env):
     if (env.get('GITHUB_REPOSITORY')!=REPO or env.get('GITHUB_EVENT_NAME')!='push'

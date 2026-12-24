@@ -1,12 +1,13 @@
-import base64
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import scheduled_release as sr
 from daily_publish import CHANNEL
 
-class Review(unittest.TestCase):
+class ScheduledRelease(unittest.TestCase):
     def test_only_main_schedule(self):
         env = dict(GITHUB_REPOSITORY=sr.REPO, GITHUB_EVENT_NAME="schedule",
                    GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1",
@@ -17,18 +18,33 @@ class Review(unittest.TestCase):
         for key,value in [("GITHUB_EVENT_NAME","pull_request"),("GITHUB_RUN_ATTEMPT","2")]:
             self.assertRaises(ValueError, sr.context, {**env,key:value})
 
-    @patch.dict("os.environ", VIDEO_SLOT="2026-12-24-13")
-    @patch("scheduled_release.subprocess.check_output", return_value=b"")
-    @patch("scheduled_release.api")
-    def test_record(self, api, log):
-        source = "a"*40
-        record = dict(source=source, slot="2026-12-24-13", channel=CHANNEL, visibility="public",
-                      artifact_id="42", sha256="f"*64, episode={}, audio_reviewed=True,
-                      visuals_reviewed=True, metadata_reviewed=True, rights_checked=True)
-        api.return_value = json.dumps(dict(content=base64.b64encode(json.dumps(record).encode()).decode()))
-        commit = dict(parents=[dict(sha=source)], files=[dict(filename="reviews/2026-12-24-13.json",status="added",sha="b"*40)])
-        now = sr.datetime(2026,12,24,13,30,tzinfo=sr.IST)
-        self.assertEqual(sr.approved(commit,source,"42",now), record)
-        self.assertRaises(ValueError,sr.approved,commit,source,"43",now)
-        log.return_value=b"prior"
-        self.assertRaises(ValueError,sr.approved,commit,source,"42",now)
+    def test_prepares_same_run_artifact_for_direct_publication(self):
+        source, digest, slot = "a" * 40, "f" * 64, "2026-12-24-13"
+        env = dict(GITHUB_REPOSITORY=sr.REPO, GITHUB_EVENT_NAME="schedule",
+                   GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_SHA=source, ARTIFACT_ID="42", GITHUB_RUN_ID="71",
+                   VIDEO_SLOT=slot, RENDER_SHA256=digest)
+        topic = dict(title="A new Short", description="An explanation", slot=slot)
+        run = dict(event="schedule")
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            record_path = folder / "verified-record.json"
+            (folder / "review.json").write_text(json.dumps(dict(topic=topic)))
+            with (patch.object(sr, "FOLDER", folder), patch.object(sr, "RECORD", record_path),
+                  patch.object(sr, "download", return_value=run) as download,
+                  patch.object(sr, "verify_source") as verify,
+                  patch.object(sr, "datetime", wraps=sr.datetime) as clock):
+                clock.now.return_value = sr.datetime(2026, 12, 24, 13, 30, tzinfo=sr.IST)
+                sr.prepare(env)
+                record = json.loads(record_path.read_text())
+                self.assertEqual(record["episode"], topic)
+                self.assertEqual(record["channel"], CHANNEL)
+                self.assertEqual(record["visibility"], "public")
+                self.assertNotIn("audio_reviewed", record)
+                download.assert_called_once_with("42", digest, folder, scheduled=True, active_id="71")
+                verify.assert_called_once_with(run, record, folder)
+                record_path.unlink()
+                run["event"] = "workflow_dispatch"
+                with self.assertRaisesRegex(ValueError, "Trigger mismatch"):
+                    sr.prepare(env)
+                self.assertFalse(record_path.exists())
