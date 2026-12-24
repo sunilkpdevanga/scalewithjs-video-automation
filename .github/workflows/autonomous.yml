@@ -36,8 +36,9 @@ jobs:
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_subject_media test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
