@@ -1,5 +1,5 @@
 """Constrained model recipes. Only vetted Blender operations can consume the data."""
-import json, math, hashlib, struct, subprocess
+import sys, json, math, hashlib, struct, subprocess
 from pathlib import Path
 
 SHAPES=["box","cylinder","cone","sphere","ring"]
@@ -202,10 +202,11 @@ def build(term,shots,folder,recipe):
     subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",root/"real_world_scene.py",
                     "--","assembly",track,bake],check=True,timeout=60)
     verify_motion(bake,shots)
-    exe=folder/"world"
-    if not exe.exists():
-        subprocess.run(["g++","-std=c++17","-O3",root/"world.cpp","-o",exe],check=True)
     return bake
+
+
+def studio_command(path):
+    return [sys.executable,Path(__file__).with_name("studio.py"),path]
 
 
 def create(term,shots,folder):
@@ -218,7 +219,7 @@ def create(term,shots,folder):
     preview=folder/"sample.bin"
     for i in (0,total//2,total-1):
         segment(bake,i,1,preview)
-        rgb=subprocess.check_output([folder/"world",preview],timeout=10)
+        rgb=subprocess.check_output(studio_command(preview),timeout=30)
         images.append(Image.frombytes("RGB",(1080,1920),rgb).crop((0,420,1080,1500)).resize((336,336)))
     score=verify_pixels(images,term)
     return dict(term=term,recipe=recipe,score=score,file=bake.name,frames=total,

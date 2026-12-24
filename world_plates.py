@@ -79,7 +79,7 @@ def render_world_clip(out, events, fps=24, records=None):
                 record=records[prop]
                 length=sum(s["stop"]-s["first"] for s in shots)
                 if "recipe" in record:
-                    from assembly import segment
+                    from assembly import segment, studio_command
                     import hashlib
                     source=folder/record["file"]
                     if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
@@ -88,7 +88,7 @@ def render_world_clip(out, events, fps=24, records=None):
                     first=offsets.get(prop,0)
                     segment(source,first,length,part)
                     offsets[prop]=first+length
-                    subprocess.run([exe,part],stdout=encoder.stdin,check=True)
+                    subprocess.run(studio_command(part),stdout=encoder.stdin,check=True)
                 else:
                     render_insert(folder,record,length,fps,encoder.stdin)
                 continue
