@@ -130,3 +130,21 @@ class VisualSchemaTests(unittest.TestCase):
         self.assertEqual([p[1] for p in story_props(label_spoken_props(draft))], ["road","water","vehicle"])
         with self.assertRaises(ValueError):
             assemble_draft(dict(raw,input_subject="The unknown"))
+
+    def test_short_repeated_subjects_repaired_without_overwriting_good_beats(self):
+        from episode_generator import infer, ANCHORS
+        raw = dict.fromkeys(KEYS, "People notice a change in their daily routine")
+        raw.update({k+"_subject":"The street" for k in ANCHORS})
+        raw.update(title="What changed?", payoff="Everyone now knows what to do when the next storm comes")
+        def model(prompt, seed, schema):
+            if seed == 1:
+                return raw
+            props = schema["properties"]
+            self.assertNotIn("payoff", props)
+            self.assertFalse(set(props["input_subject"]["enum"]) & set(props["result_subject"]["enum"]))
+            return {k: v["enum"][0] if "enum" in v else "changes the way that people make important decisions about where to go today"
+                    for k,v in props.items()}
+        with patch("episode_generator.model_json", side_effect=model):
+            data = infer("test", 1)
+        self.assertEqual(data["payoff"], raw["payoff"])
+        self.assertEqual(len({data[k].split()[1] for k in ANCHORS}), 3)
