@@ -48,6 +48,8 @@ def timeline(cues,duration,rules):
     events[0]['start']=0
     for k,event in enumerate(events):
         event['end']=events[k+1]['start'] if k+1<len(events) else duration
+        if event['shot']=='real_world':
+            event['spoken']=[[w,t] for w,t,_ in words if event['start']<=t<event['end']]
         if event['end']-event['start']>8:
             raise ValueError('Uncovered narration after '+event['phrase'])
     return events
@@ -221,3 +223,4 @@ if __name__=='__main__':
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
+

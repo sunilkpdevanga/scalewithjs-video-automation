@@ -148,3 +148,47 @@ class VisualSchemaTests(unittest.TestCase):
             data = infer("test", 1)
         self.assertEqual(data["payoff"], raw["payoff"])
         self.assertEqual(len({data[k].split()[1] for k in ANCHORS}), 3)
+
+
+class MotionTests(unittest.TestCase):
+    def test_action_after_sixth_word_survives_and_cuts_match(self):
+        from world_plates import motion_plan
+        line = "the bridge over the river suddenly collapsed traffic later resumed".split()
+        cues = [(0, 4, [(i*.35,i*.35+.30,w) for i,w in enumerate(line)])]
+        rules = [dict(when=[w],shot="real_world",prop=p,active_prop=w)
+                 for w,p in (("the bridge","water"),("traffic","road"))]
+        events = timeline(cues,4,rules)
+        first,second = motion_plan(events)
+        self.assertEqual([first["subject"],second["subject"]],["bridge","bridge"])
+        self.assertAlmostEqual(dict(first["words"])["collapsed"],2.1)
+        self.assertEqual(first["stop"],second["first"])
+        self.assertEqual(second["stop"],96)
+
+    def test_spoken_noun_overrides_repeated_prop_and_excludes_diagram(self):
+        from world_plates import motion_plan
+        plan=list(motion_plan([dict(shot="real_world",prop="road",spoken=[["phone",.25]],
+                                   at=.25,start=0,end=1.01),dict(shot="architecture")]))
+        self.assertEqual([(s["subject"],s["stop"]) for s in plan],[("phone",25)])
+
+    def test_unrelated_story_is_rejected(self):
+        from episode_generator import check_subject
+        draft=dict.fromkeys(KEYS,"A bridge over a river collapsed, leaving drivers stranded.")
+        with self.assertRaisesRegex(ValueError,"headline"):
+            check_subject(draft,[dict(title="Mistletoe claims world record for largest genome ever assembled"),
+                                 dict(title="Mistletoe genome sequenced")])
+
+    def test_camera_change_alone_fails_motion_gate(self):
+        import struct
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from world_plates import verify_motion
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/"world.bin"
+            shots=[dict(first=0,stop=2)]
+            header=struct.pack("ii",1,2)+bytes(20)
+            frames=bytes(100)+bytes([1])*52+bytes(48)
+            path.write_bytes(header+frames)
+            with self.assertRaisesRegex(ValueError,"Camera-only"):
+                verify_motion(path,shots)
+            path.write_bytes(header+frames[:-4]+struct.pack("f",1))
+            verify_motion(path,shots)

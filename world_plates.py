@@ -1,39 +1,83 @@
-"""Build a camera-cut stream from story-specific Blender plates."""
+"""Compile timed speech into Blender action tracks, then rasterize every frame."""
+import json
 import math
 from pathlib import Path
+import struct
 import subprocess
+from itertools import groupby
+
+
+def motion_plan(events, fps=24):
+    from episode_generator import PROPS
+    subjects = {word.rstrip("s"): key for key, nouns in PROPS.items() for word in nouns}
+    subjects.update(driver="vehicle", traffic="road", rainfall="water", runoff="water",
+                    flooding="water", charging="power", paid="money")
+    shots = [e for e in events if e["shot"] == "real_world"]
+    bridge = any(w in ("bridge", "bridges") for e in shots for w, _ in e["spoken"])
+    for e in shots:
+        words = e["spoken"]
+        subject = next((subjects[w.rstrip("s")] for w, _ in words if w.rstrip("s") in subjects), e["prop"])
+        if bridge and subject in ("vehicle", "water", "road"):
+            subject = "bridge"
+        first, stop = (math.ceil(e[key]*fps) for key in ("start","end"))
+        if stop > first:
+            yield dict(subject=subject, first=first, stop=stop, words=words, at=e["at"])
+
+
+def verify_motion(bake, shots):
+    """Inspect world transforms independently of camera motion and encoding."""
+    with bake.open("rb") as stream:
+        objects, frames = struct.unpack("ii",stream.read(8))
+        if frames != sum(s["stop"]-s["first"] for s in shots) or objects < 1:
+            raise ValueError("Bad Blender frame manifest")
+        for _ in range(objects):
+            stream.seek(16,1)  # RGB, gloss
+            triangles, = struct.unpack("i",stream.read(4))
+            stream.seek(36*triangles,1)
+        for shot in shots:
+            first = None
+            moved = False
+            count = shot["stop"]-shot["first"]
+            for _ in range(count):
+                stream.seek(52,1)  # camera and focal length
+                transforms = stream.read(objects*48)
+                if len(transforms) != objects*48:
+                    raise ValueError("Truncated animation")
+                if first is None:
+                    first = transforms
+                moved |= transforms != first
+            if count > 1 and not moved:
+                raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
 def render_world_clip(out, events, fps=24):
-    plates = (out / "world-plates").resolve()
-    plates.mkdir(exist_ok=True)
-    scene_script = Path(__file__).with_name("real_world_scene.py").resolve()
-    shots = [event for event in events if event["shot"] == "real_world"]
-    images = {}
-    for event in shots:
-        prop = event["prop"]
-        if prop not in images:
-            path = plates / f"plate-{len(images)}.png"
-            subprocess.run(["blender", "-b", "-t", "2", "--python-exit-code", "1",
-                            "--python", scene_script, "--", prop, "900", path], check=True)
-            images[prop] = path
-    names = []
-    for index, event in enumerate(shots):
-        frames = math.ceil(event["end"]*fps) - math.ceil(event["start"]*fps)
-        if frames <= 0:
-            continue
-        name = f"shot-{index:03}.mp4"
-        names.append(name)
-        zoom = f"1.02+.10*on/{max(1,frames-1)}" if index % 2 == 0 else f"1.14-.08*on/{max(1,frames-1)}"
-        filter_graph = (
-            f"hqdn3d=1.5:1.5:0:0,scale=1800:3200,zoompan=z='{zoom}':"
-            f"x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={frames}:s=1080x1920:fps={fps}"
-        )
-        subprocess.run(["ffmpeg","-y","-v","error","-filter_threads","2","-i",images[event["prop"]],
-                        "-vf",filter_graph,"-frames:v",str(frames),"-an","-c:v","libx264",
-                        "-preset","ultrafast","-crf","15","-pix_fmt","yuv420p","-threads","2",
-                        plates / name], check=True)
-    index = plates / "concat.txt"
-    index.write_text("".join(f"file '{name}'\n" for name in names))
-    subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","1","-i",index,
-                    "-c","copy",out/"real-world.mp4"], check=True)
+    folder = (out / "world-plates").resolve()
+    folder.mkdir(exist_ok=True)
+    src = Path(__file__).resolve().parent
+    exe = folder / "world"
+    subprocess.run(["g++","-std=c++17","-O3",src/"world.cpp","-o",exe],check=True)
+    plan = list(motion_plan(events, fps))
+    if not plan:
+        raise ValueError("No world frames")
+    (folder/"motion.json").write_text(json.dumps(plan,indent=2))
+    total = sum(s["stop"]-s["first"] for s in plan)
+    with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+            "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
+            "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
+            out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
+        for prop, group in groupby(plan, key=lambda s:s["subject"]):
+            track = folder/"track.json"
+            shots = list(group)
+            track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan)))
+            bake = folder/"world.bin"
+            subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
+                            src/"real_world_scene.py","--",prop,track,bake],check=True)
+            verify_motion(bake, shots)
+            subprocess.run([exe,bake],stdout=encoder.stdin,check=True)
+        encoder.stdin.close()
+        if encoder.wait():
+            raise RuntimeError("World encode failed")
+    count = subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
+        "-show_entries","stream=nb_frames","-of","csv=p=0",out/"real-world.mp4"])
+    if int(count) != total:
+        raise ValueError("Incomplete animated world stream")
