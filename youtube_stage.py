@@ -21,13 +21,13 @@ def validate_inputs(artifact,digest):
 def api(path):
     return subprocess.check_output(['gh','api',f'repos/{REPO}/'+path])
 
-def download(artifact,digest,folder):
+def download(artifact,digest,folder,*,scheduled=False):
     validate_inputs(artifact,digest)
     route=f'actions/artifacts/{artifact}'
     meta=json.loads(api(route))
     run=json.loads(api('actions/runs/'+str(meta['workflow_run']['id'])))
     if (meta['expired'] or meta['size_in_bytes']>400_000_000 or
-        run['conclusion']!='success' or run['path']!='.github/workflows/preview.yml' or
+        run['conclusion']!='success' or run['path']!=('.github/workflows/autonomous.yml' if scheduled else '.github/workflows/preview.yml') or
         run['head_repository']['full_name']!=REPO or
         not re.fullmatch(f"ScaleWithJS-HD-{run['id']}-[0-9]+",meta['name'])):
         raise ValueError('Expected a nonexpired artifact from a successful ScaleWithJS HD run')
@@ -35,11 +35,12 @@ def download(artifact,digest,folder):
     if meta.get('digest')!='sha256:'+hashlib.sha256(data).hexdigest():
         raise ValueError('Artifact archive digest mismatch')
     from io import BytesIO
+    expected=FILES | ({"trend-evidence.json"} if scheduled else set())
     with ZipFile(BytesIO(data)) as z:
-        if set(z.namelist())!=FILES or len(z.infolist())!=len(FILES):
+        if set(z.namelist())!=expected or len(z.infolist())!=len(expected):
             raise ValueError('Unexpected review archive')
         folder.mkdir()
-        for name in FILES:
+        for name in expected:
             if z.getinfo(name).file_size>(400_000_000 if name=='short.mp4' else 2_000_000):
                 raise ValueError('Invalid artifact size')
             (folder/name).write_bytes(z.read(name))

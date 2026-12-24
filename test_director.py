@@ -82,8 +82,8 @@ class ArchitectureTests(unittest.TestCase):
 class OutroTests(unittest.TestCase):
     def test_closing_line(self):
         from outro import CTA,body,cutoff
-        self.assertEqual(CTA,'Subscribe to ScaleWithJS YouTube channel for more')
-        for ending in ['Follow ScaleWithJS.',CTA,CTA+'. '+CTA]:
+        self.assertEqual(CTA,'Subscribe to ScaleWithJS YouTubeChannel for more')
+        for ending in ['Follow ScaleWithJS.','Subscribe to ScaleWithJS YouTube channel for more.',CTA,CTA+'. '+CTA]:
             self.assertEqual(body('Keep this. '+ending),'Keep this.')
         self.assertEqual(body('Follow the request.'),'Follow the request.')
         self.assertIsNone(cutoff(cues(['Ordinary sentence'])))
@@ -93,7 +93,7 @@ class ChannelPronunciationTests(unittest.TestCase):
     def test_brand_is_one_spoken_token(self):
         from outro import spoken_cta, CTA
         fake=lambda text:(text.lower(),[])
-        self.assertEqual(spoken_cta(fake),'subscribe to scalewithjayess youtube channel for more.')
-        self.assertEqual(CTA.split()[2],'ScaleWithJS')
+        self.assertEqual(spoken_cta(fake),'subscribe to scalewithjayess youtubechannel for more.')
+        self.assertEqual(CTA.split()[2:4],['ScaleWithJS','YouTubeChannel'])
         with self.assertRaises(ValueError):
             spoken_cta(lambda text:('scale, with jay ess',[]))

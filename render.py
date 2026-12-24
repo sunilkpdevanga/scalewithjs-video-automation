@@ -74,14 +74,22 @@ def tempo_for(seconds,short):
         return 1.0
     return seconds/min(55.5,max(41.5,seconds))
 
-def narrate(out,scenes,short=True,speed=1.08):
+def sentences(script):
+    import re
+    for line in re.split(r'(?<=[.!?])\s+',script.strip()):
+        if len(line.split())<=25:
+            yield line
+        else:
+            yield from phrases(line)
+
+def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
     pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
     cues,edges,parts = [],[0],[]
     count = 0
     for _,_,script in scenes:
-        for phrase in phrases(script):
+        for phrase in (sentences if whole_sentences else phrases)(script):
             results = list(pipeline(phrase,voice='af_heart',speed=speed))
             audio = np.concatenate([np.asarray(r.audio) for r in results])
             words = aligned_words(phrase,results,count)

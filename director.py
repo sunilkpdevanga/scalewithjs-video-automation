@@ -36,6 +36,8 @@ def timeline(cues,duration,rules):
             raise ValueError('Overlapping scene triggers')
         events.append(dict(start=start,at=at,shot=rule['shot'],phrase=' '.join(x[0] for x in words[cursor:cursor+size]),
                            topology=rule.get('topology'),label=rule.get('label',''),detail=rule.get('detail',''),color=rule.get('color','FFE363')))
+        if rule.get('device') in {'waiting','ready'}:
+            events[-1]['device']=rule['device']
         cursor+=size
     if not events or events[0]['start']>1:
         raise ValueError('No visual for opening. Supply a matching scene rule.')
@@ -159,7 +161,12 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
     plans=materialize(out,events,edges,assets)
     graphics(out,edges,cues,events)
-    mix(out,edges)
+    if topic.get('slot'):
+        # Keep scheduled narration clean without adding a synthetic music bed.
+        from shutil import copyfile
+        copyfile(out/'voice.wav',out/'mix.wav')
+    else:
+        mix(out,edges)
     edit(out,plans,assets)
     from outro import finalize
     finalize(out,cues)
@@ -199,7 +206,7 @@ if __name__=='__main__':
         from outro import body
         scenes=[list(s) for s in topic['scenes']]
         scenes[-1][2]=body(scenes[-1][2])
-        edges,cues=narrate(args.out,scenes,short=short,speed=args.speed)
+        edges,cues=narrate(args.out,scenes,short=short,speed=args.speed,whole_sentences=bool(topic.get("slot")))
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)

@@ -4,11 +4,11 @@ import re
 import subprocess
 import wave
 
-CTA="Subscribe to ScaleWithJS YouTube channel for more"
+CTA="Subscribe to ScaleWithJS YouTubeChannel for more"
 CARD=4.0
 
 def body(script):
-    return re.sub(r'(?i)(?:\s*(?:follow\s+scalewithjs|'+re.escape(CTA)+r')[.! ]*)+$','',script).strip()
+    return re.sub(r'(?i)(?:\s*(?:follow\s+scalewithjs|'+re.escape(CTA).replace('YouTubeChannel',r'YouTube\s*Channel')+r')[.! ]*)+$','',script).strip()
 
 def card(out):
     from PIL import Image,ImageDraw,ImageFont
@@ -41,7 +41,7 @@ def card(out):
             if w>4:
                 d.rounded_rectangle((540-w,608-w*.71,540+w,608+w*.71),radius=w*.31,fill='#ff253d')
                 d.polygon([(540-w*.2,608-w*.33),(540+w*.35,608),(540-w*.2,608+w*.33)],fill='white')
-            lines=[('Subscribe to',890,67,'#f8fafc'),('ScaleWithJS',1032,124,'#61e6ff'),('YouTube channel for more',1176,60,'#f8fafc')]
+            lines=[('Subscribe to',890,67,'#f8fafc'),('ScaleWithJS',1032,124,'#61e6ff'),('YouTubeChannel for more',1176,60,'#f8fafc')]
             assert ' '.join(x[0] for x in lines)==CTA
             for j,(s,h,size,c) in enumerate(lines):
                 u=smooth((t-.06*j)/.31)
@@ -55,11 +55,14 @@ def card(out):
 
 def spoken_cta(g2p):
     """One continuous phoneme sequence for the channel name."""
-    before,after=CTA.split('ScaleWithJS')
+    before,after=CTA.split('ScaleWithJS YouTubeChannel')
     name=''.join(g2p('Scale with Jay Ess')[0].split())
     if not name or any(p in name for p in ',;.!?'):
         raise ValueError('Unexpected break in ScaleWithJS pronunciation')
-    return ' '.join((g2p(before.strip())[0].strip(),name,g2p(after.strip()+'.')[0].strip()))
+    channel=''.join(g2p('YouTube channel')[0].split())
+    if not channel or any(p in channel for p in ',;.!?'):
+        raise ValueError('Unexpected break in YouTubeChannel pronunciation')
+    return ' '.join((g2p(before.strip())[0].strip(),name,channel,g2p(after.strip()+'.')[0].strip()))
 
 def voice(out):
     import numpy as np

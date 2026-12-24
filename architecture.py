@@ -12,6 +12,9 @@ RED=(255,103,76)
 AMBER=(255,191,81)
 GRAY=(105,127,151)
 TAGS={
+ 'retry':['exponential backoff','retry with jitter'],
+ 'replica':['read replica','read replicas'],
+ 'limit':['rate limiter','rate limiting'],
  'hit':['cache hit','cached response','served from cache','redis holds'],
  'burst':['cache stampede','duplicate queries','database overload','without coordination'],
  'single':['request coalescing','single flight','coalesce requests','one shared fetch'],
@@ -62,6 +65,28 @@ def graph(kind):
         link(source,middle,CYAN)
         for node in list(nodes)[2:]:
             link(middle,node,GREEN)
+    elif kind=='retry':
+        row(-3.45,['Clients'],'clients',CYAN)
+        row(0,['Retry timer'],'server',AMBER)
+        row(3.06,['API'],'server',GREEN)
+        link('Clients','Retry timer',CYAN)
+        link('Retry timer','API',GREEN)
+    elif kind=='replica':
+        row(-3.45,['API'],'server',CYAN)
+        row(0,['Primary'],'disk',AMBER)
+        row(3.06,['Replica A','Replica B'],'disk',GREEN)
+        link('API','Primary',AMBER)
+        for replica in ['Replica A','Replica B']:
+            link('Primary',replica,GREEN)
+            link('API',replica,CYAN)
+    elif kind=='limit':
+        row(-3.45,['Clients'],'clients',CYAN)
+        row(0,['Rate limiter'],'server',AMBER)
+        row(3.06,['API','Rejected'],'server',GREEN)
+        nodes['Rejected']=(*nodes['Rejected'][:3],RED)
+        link('Clients','Rate limiter',CYAN)
+        link('Rate limiter','API',GREEN)
+        link('Rate limiter','Rejected',RED)
     elif kind=='edge':
         row(3.06,['Origin'],'server',AMBER)
         row(0,['Edge A','Edge B','Edge C'],'disk',GREEN)
@@ -92,7 +117,22 @@ def select(events,cues,topic):
             if matches:
                 kind=max(matches)[1]
         if kind:
-            graph(kind)
+            nodes,_=graph(kind)
+            # Track the actual spoken noun, independent of the sentence length.
+            focus=[]
+            for _,_,group in cues:
+                for at,_,word in group:
+                    if not event['start']<=at<event['end']:
+                        continue
+                    noun=re.sub('[^a-z]','',word.lower()).rstrip('s')
+                    if len(noun)<3:
+                        continue
+                    hits=[label for label in nodes if noun in
+                          [part.rstrip('s') for part in label.lower().split()]]
+                    if hits:
+                        focus.append([round(at,4),hits])
+            if focus:
+                event['focus']=focus
             event.update(shot='architecture',topology=kind)
 
 def tint(c,f):
@@ -111,14 +151,32 @@ def font(size):
     from PIL import ImageFont
     return ImageFont.truetype('DejaVuSans-Bold.ttf',size)
 
-def render_frame(kind,u):
+def packet_progress(kind,src,dst,u,index):
+    if kind=='retry':
+        return u/.27 if src=='Clients' else (u-.63)/.34
+    if kind=='replica':
+        if dst=='Primary':
+            return u/.22
+        if src=='Primary':
+            return (u-.22)/.31
+        return (u-.54-.09*(index%3))/.27
+    if kind=='limit':
+        phase=(2*u)%1
+        if src=='Clients':
+            return phase/.44
+        if (dst=='Rejected') != (u>=.5):
+            return -1
+        return (phase-.44)/.54
+    return (u*2.25+index*.21)%1
+
+def render_frame(kind,u,focus=(),angle=None):
     from PIL import ImageDraw,Image,ImageFilter,ImageChops
     nodes,edges=graph(kind)
     canvas=backdrop().copy()
     draw=ImageDraw.Draw(canvas)
     bloom=Image.new('RGB',(360,640))
     glow=ImageDraw.Draw(bloom)
-    theta=.21*math.sin((u-.5)*2.5)
+    theta=.21*math.sin((u-.5)*2.5) if angle is None else angle
     ca,sa=math.cos(theta),math.sin(theta)
     def project(x,y,z=0):
         h=x*sa+y*ca
@@ -164,7 +222,7 @@ def render_frame(kind,u):
         once=kind in ('single','lock') and dst=='Database'
         n=3 if kind=='burst' and dst=='Database' else 1
         for j in range(n):
-            t=(u-.18)/.48 if once else (u*2.25+k*.21+j/n)%1
+            t=(u-.18)/.48 if once else ((u*2.25+k*.21+j/n)%1 if n>1 else packet_progress(kind,src,dst,u,k))
             if not 0<t<1:
                 continue
             path([point(max(0,t-.13)),point(t)],c,13,True)
@@ -172,6 +230,16 @@ def render_frame(kind,u):
             draw.ellipse((px-8,py-8,px+8,py+8),fill='white')
     labels=[]
     for label,(x,y,style,c) in sorted(nodes.items(),key=lambda n:-n[1][1]):
+        if kind=='retry' and label=='Retry timer' and .27<=u<=.63:
+            remaining=round(48*(.63-u)/.36)
+            if remaining:
+                path([(x+1.32*math.cos(j*math.pi/24),y+1.32*math.sin(j*math.pi/24),.08)
+                      for j in range(remaining+1)],AMBER,8,True)
+        if label in focus:
+            for radius in (1.14,1.26):
+                path([(x+radius*math.cos(j*math.pi/24),y+radius*math.sin(j*math.pi/24),.08)
+                      for j in range(49)],(255,225,108),5,True)
+            c=(255,225,108)
         solid(x,y,0,1.86,1.54,.13,(41,66,93))
         solid(x,y,.13,1.72,1.42,.045,c)
         solid(x,y,.175,1.76,1.46,.12,(69,93,122))
@@ -209,14 +277,21 @@ def render_clip(out,events,fps=24):
     for e in events:
         if e['shot']=='architecture':
             for i in range(math.ceil(e['start']*fps),math.ceil(e['end']*fps)):
-                jobs.append((e['topology'],(i/fps-e['start'])/(e['end']-e['start'])))
+                t=i/fps
+                active=next((labels for at,labels in reversed(e.get('focus',[]))
+                             if 0<=t-at<1.3),())
+                # Keep camera movement continuous across adjacent phrases.
+                jobs.append((e['topology'],(t-e['start'])/(e['end']-e['start']),
+                             active,.20*math.sin(t*.49),e.get('device')))
     if not jobs:
         return
     with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
         '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
-        for kind,u in jobs:
-            p.stdin.write(render_frame(kind,u).tobytes())
+        from device_view import phone
+        for kind,u,active,angle,device in jobs:
+            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle)
+            p.stdin.write(frame.tobytes())
         p.stdin.close()
         if p.wait():
             raise RuntimeError('Architecture render failed')
