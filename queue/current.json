@@ -1,0 +1,151 @@
+{
+  "slot": "2026-12-24-08",
+  "id": "pizza-order-read-replica-lag",
+  "concept": "replica",
+  "source_url": "https://news.ycombinator.com/item?id=50955262",
+  "title": "You Paid. Why Is Your Pizza Order Missing? #Shorts",
+  "description": "Your pizza order is confirmed, but the order history is empty. Follow a database write from the primary to its read replicas and see how an app can show your latest purchase immediately. An illustrative system design scenario with AI narration and original 3D animation. Subscribe to ScaleWithJS for more. #SystemDesign #Databases #Shorts",
+  "scenes": [
+    [
+      "Problem",
+      "Replica lag",
+      "You paid for dinner. So why is your order history empty? You refresh the page, and suddenly your order appears. The culprit could be a delay called replication lag."
+    ],
+    [
+      "Solution",
+      "Replica lag",
+      "Busy apps can spread requests across database copies called read replicas. When you tap buy, the primary database saves your order."
+    ],
+    [
+      "How it works",
+      "Replica lag",
+      "The primary sends that change to its replicas. But the app can confirm your purchase before every copy catches up. Ask a replica too soon, and your new order is missing. The fix? Read from the primary right after checkout. Other shoppers can still browse using the replicas. Now your pizza shows up on the first try. The order was there. The copy was late."
+    ]
+  ],
+  "rules": [
+    {
+      "when": [
+        "You paid for dinner. So"
+      ],
+      "label": "Order missing?",
+      "detail": "Order history",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "6686FF",
+      "device": "waiting"
+    },
+    {
+      "when": [
+        "You refresh the page, and"
+      ],
+      "label": "Refresh",
+      "detail": "Checkout confirmed",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "6686FF",
+      "device": "waiting"
+    },
+    {
+      "when": [
+        "The culprit could be a"
+      ],
+      "label": "Two different reads",
+      "detail": "One order, two views",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "6686FF"
+    },
+    {
+      "when": [
+        "Busy apps can spread requests"
+      ],
+      "label": "Read replicas",
+      "detail": "Copies share the work",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "FFE363"
+    },
+    {
+      "when": [
+        "When you tap buy, the"
+      ],
+      "label": "Save the order",
+      "detail": "Write to the primary",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "FFE363"
+    },
+    {
+      "when": [
+        "The primary sends that change"
+      ],
+      "label": "Copy the change",
+      "detail": "Replication begins",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "FFE363"
+    },
+    {
+      "when": [
+        "But the app can confirm"
+      ],
+      "label": "A race against time",
+      "detail": "Confirmation can arrive first",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "FFE363"
+    },
+    {
+      "when": [
+        "Ask a replica too soon,"
+      ],
+      "label": "An older answer",
+      "detail": "The copy is behind",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "FFE363"
+    },
+    {
+      "when": [
+        "The fix? Read from the"
+      ],
+      "label": "Read your own write",
+      "detail": "Ask the primary first",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "C9FF63"
+    },
+    {
+      "when": [
+        "Other shoppers can still browse"
+      ],
+      "label": "Share the load",
+      "detail": "Send other reads to copies",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "C9FF63"
+    },
+    {
+      "when": [
+        "Now your pizza shows up"
+      ],
+      "label": "Pizza found",
+      "detail": "Order confirmed",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "C9FF63",
+      "device": "ready"
+    },
+    {
+      "when": [
+        "The order was there. The"
+      ],
+      "label": "One order",
+      "detail": "One order, one pizza",
+      "shot": "architecture",
+      "topology": "replica",
+      "color": "C9FF63",
+      "device": "ready"
+    }
+  ]
+}
