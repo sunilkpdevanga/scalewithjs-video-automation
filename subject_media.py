@@ -58,7 +58,7 @@ def clean(value):
 
 def candidate(row,term):
     info=row["imageinfo"][0]
-    url=info["url"]
+    url=info["url"].partition("?")[0]
     if not re.fullmatch(r"https://upload\.wikimedia\.org/wikipedia/commons/[a-f0-9]/[a-f0-9]{2}/[^/?#]+",url):
         return
     video=info["mime"]=="video/webm"
@@ -172,3 +172,55 @@ def resolve(term,folder):
                 print("Rejected",term,type(exc).__name__,str(exc)[:100],flush=True)
         time.sleep(1)
     raise ValueError("No eligible verified visual for "+term)
+
+
+def matches(words, terms):
+    """Longest exact noun phrase wins. Never split 'wind turbine' at 'wind'."""
+    tokens=[w for w,_ in words]
+    result={}
+    for term in sorted(set(terms),key=lambda x:-len(x.split())):
+        parts=phrase(term).split()
+        for i in range(len(tokens)-len(parts)+1):
+            if tokens[i:i+len(parts)]==parts and not any(j in result for j in range(i,i+len(parts))):
+                result[i]=PREFIX+term
+                for j in range(i+1,i+len(parts)):
+                    result[j]=None
+    return result
+
+
+def prepare(plan,folder):
+    subjects=sorted({s["subject"] for s in plan if s["subject"].startswith(PREFIX)})
+    if len(subjects)>6:
+        raise ValueError("Limit each Short to six external subjects")
+    return {key:resolve(key[len(PREFIX):],folder) for key in subjects}
+
+
+def attribution(records):
+    if not records:
+        return ""
+    return "\n\nIllustrative footage and photos (cropped, retimed or annotated):\n"+"\n".join(
+        f"{r['term']} — {r['author']} {r['license']} {r['page']}" for r in records.values())
+
+
+def render_insert(folder,record,count,fps,pipe):
+    path=folder/record["file"]
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=record["sha256"]:
+        raise ValueError("Asset changed after verification")
+    duration=count/fps
+    if record["video"]:
+        rate=max(1,duration/record["span"])
+        args=["-ss","0.1","-t",str(record["span"])]
+        graph=(f"setpts=(PTS-STARTPTS)*{rate},fps={fps},tpad=stop_mode=clone:stop_duration=0.12,"
+               "scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080")
+    else:
+        # Keep the complete square subject in view, reveal a separate macro detail.
+        args=["-loop","1","-framerate",str(fps)]
+        graph=("scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,"
+               "split=2[base][detail];"
+               f"[detail]crop=292:188:x='220+348*min(1,t/{duration})':y=402,"
+               "scale=420:270:flags=lanczos,drawbox=x=0:y=0:w=iw:h=ih:t=4:color=0x79F4D8[zoom];"
+               "[base][zoom]overlay=x='630+470*max(0,1-t/0.45)':y=20")
+    graph+=",setsar=1,pad=1080:1920:0:420:color=0x06101C"
+    subprocess.run(["ffmpeg","-nostdin","-v","error","-xerror","-filter_threads","2",*args,"-i",path,
+                    "-an","-map","0:v:0","-vf",graph,"-frames:v",str(count),"-pix_fmt","rgb24",
+                    "-f","rawvideo","pipe:1"],stdout=pipe,check=True,timeout=120)
