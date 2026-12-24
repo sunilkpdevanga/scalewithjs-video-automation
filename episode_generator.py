@@ -216,8 +216,19 @@ def scheduled_slot(now, cron):
         raise ValueError("Missed slot")
     return start.strftime("%Y-%m-%d-%H")
 
+def run_slot(now, env):
+    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        run = env["GITHUB_RUN_ID"]
+        if not re.fullmatch("[1-9][0-9]*", run):
+            raise ValueError("Invalid manual run")
+        return now.astimezone(IST).strftime("%Y-%m-%d-%H-manual-") + run
+    if env["GITHUB_EVENT_NAME"] != "schedule":
+        raise ValueError("Unexpected trigger")
+    return scheduled_slot(now, env["CRON"])
+
+
 if __name__ == "__main__":
     import os
     now=datetime.now(IST)
     cron=os.getenv("SCHEDULE")
-    generate(scheduled_slot(now,cron) if cron else now.strftime("%Y-%m-%d-%H"))
+    generate(os.getenv("VIDEO_SLOT") or (scheduled_slot(now,cron) if cron else now.strftime("%Y-%m-%d-%H")))
