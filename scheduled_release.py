@@ -13,9 +13,12 @@ RECORD = Path("verified-record.json")
 
 
 def context(env):
-    if (env["GITHUB_REPOSITORY"] != REPO or env["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch")
+    if (env["GITHUB_REPOSITORY"] != REPO or env["GITHUB_EVENT_NAME"] not in ("schedule", "workflow_dispatch", "push")
             or env["GITHUB_REF"] != "refs/heads/main" or env["GITHUB_RUN_ATTEMPT"] != "1"):
         raise ValueError("Only first-attempt main runs can publish")
+    if env["GITHUB_EVENT_NAME"] == "push":
+        from slot_guard import validate_request
+        validate_request(env,env["VIDEO_SLOT"])
     return env["GITHUB_SHA"], env["ARTIFACT_ID"], env["GITHUB_RUN_ID"]
 
 
@@ -30,7 +33,7 @@ def prepare(env):
                   visibility="public", title=topic["title"], description=topic["description"],
                   sha256=digest, source=source, artifact_id=artifact)
     validate_release(record, datetime.now(IST))
-    verify_source(run, record, FOLDER)
+    verify_source(run, record, FOLDER, slot_request=run["event"]=="push")
     evidence = json.loads((FOLDER / "trend-evidence.json").read_text())
     verify_evidence(evidence["selected"], topic, datetime.now(IST).timestamp())
     RECORD.write_text(json.dumps(record))
@@ -53,3 +56,4 @@ if __name__ == "__main__":
             output.write(f"video_id={video}\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write(f"[Public Short]({url})\n")
+

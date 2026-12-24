@@ -44,10 +44,11 @@ class ScheduledRelease(unittest.TestCase):
                 self.assertEqual(record["visibility"], "public")
                 self.assertNotIn("audio_reviewed", record)
                 download.assert_called_once_with("42", digest, folder, scheduled=True, active_id="71")
-                verify.assert_called_once_with(run, record, folder)
+                verify.assert_called_once_with(run, record, folder, slot_request=False)
                 verify_evidence.assert_called_once_with({"source": "fixture"}, topic, clock.now.return_value.timestamp())
                 record_path.unlink()
                 run["event"] = "workflow_dispatch"
                 with self.assertRaisesRegex(ValueError, "Trigger mismatch"):
                     sr.prepare(env)
                 self.assertFalse(record_path.exists())
+

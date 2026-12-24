@@ -29,7 +29,7 @@ def download(artifact,digest,folder,*,scheduled=False,active_id=None):
     trusted = run['conclusion']=='success'
     if active_id is not None:
         trusted = (scheduled and str(run['id'])==active_id and run['status']=='in_progress'
-                   and run['event'] in ('schedule','workflow_dispatch') and run['run_attempt']==1
+                   and run['event'] in ('schedule','workflow_dispatch','push') and run['run_attempt']==1
                    and meta['name']==f"ScaleWithJS-HD-{active_id}-1")
     if (meta['expired'] or meta['size_in_bytes']>400_000_000 or
         not trusted or run['path']!=('.github/workflows/autonomous.yml' if scheduled else '.github/workflows/preview.yml') or
@@ -82,3 +82,4 @@ if __name__=='__main__':
         upload(folder,digest,os.environ)
     else:
         raise ValueError('Unsupported operation')
+
