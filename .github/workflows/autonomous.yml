@@ -36,7 +36,7 @@ jobs:
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -m pip install 'numpy<2'
           python -m unittest test_episode_generator test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
@@ -84,7 +84,7 @@ jobs:
         if: steps.slot.outputs.slot != ''
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y --no-install-recommends blender ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
+          sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2'
       - name: Render and audit candidate

@@ -54,6 +54,12 @@ class ModelTests(unittest.TestCase):
             topic=dict(visual_sources=records,description=sm.attribution(records))
             sm.audit_sources(topic,events)
             render_world_clip(out,events,records=records)
+            # Check actual decoded images as well as the Blender transforms.
+            decoded=subprocess.check_output(["ffmpeg","-v","error","-i",out/"real-world.mp4",
+                "-vf","crop=1080:1080:0:420,scale=90:90","-pix_fmt","gray","-f","rawvideo","-"])
+            self.assertEqual(len(decoded),24*8100)
+            self.assertGreater(max(decoded)-min(decoded),100)
+            self.assertGreater(sum(abs(a-b)>15 for a,b in zip(decoded[:8100],decoded[-8100:])),80)
             record["frames"]=23
             self.assertRaises(ValueError,sm.audit_sources,topic,events)
 
