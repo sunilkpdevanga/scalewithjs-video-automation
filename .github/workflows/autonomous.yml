@@ -1,26 +1,25 @@
 name: ScaleWithJS daily Short
 on:
-  push:
-    branches: [main]
-    paths: ['reviews/*.json']
   schedule:
     - cron: '30 2 * * *'
     - cron: '30 7 * * *'
     - cron: '30 14 * * *'
   pull_request:
-    paths: ['*.py', '.github/workflows/autonomous.yml']
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: scale-short-${{ github.event_name }}-${{ github.ref }}
+  group: scale-short-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  short:
-    name: ${{ github.event_name == 'push' && 'Publish reviewed artifact' || 'Render and verify HD Short' }}
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'schedule' || github.event_name == 'push') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
+  generate:
+    name: 1. Trending 3D video and email
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+      hour: ${{ steps.slot.outputs.hour }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,22 +28,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Check delivery-only changes without rendering another video
-        id: scope
+      - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          changes=$(git diff --name-only "$BASE" HEAD)
-          if ! grep -Evq '^(notify_stage[.]py|test_notify_stage[.]py|daily_publish[.]py|[.]github/workflows/(preview|autonomous|daily-public)[.]yml)$' <<< "$changes"; then
-            python3 -m unittest test_notify_stage test_daily_public test_release_path test_episode_generator -v
-            echo "receipts=true" >> "$GITHUB_OUTPUT"
-          fi
+          python -m unittest test_episode_generator test_notify_stage -v
+          echo "$GITHUB_SHA" > contract.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        id: fixture
+        with:
+          name: test-only
+          path: contract.txt
+          retention-days: 1
+      - name: Identify IST slot
+        if: github.event_name == 'schedule'
+        id: slot
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          python -c 'import os,datetime,episode_generator as e; print("hour="+e.scheduled_slot(datetime.datetime.now(e.IST),os.environ["CRON"])[-2:])' >> "$GITHUB_OUTPUT"
       - name: Test candidate validation
-        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        if: github.event_name == 'schedule'
         run: python -m unittest test_episode_generator -v
       - name: Install local inference engine
-        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        if: github.event_name == 'schedule'
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
@@ -55,21 +62,21 @@ jobs:
           done
           ollama pull qwen2.5:3b
       - name: Generate unique candidate
-        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        if: github.event_name == 'schedule'
         env:
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           python episode_generator.py
           ollama stop qwen2.5:3b
       - name: Install rendering dependencies
-        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        if: github.event_name == 'schedule'
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2'
       - name: Render and audit candidate
-        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        if: github.event_name == 'schedule'
         env:
           OMP_NUM_THREADS: '2'
         run: |
@@ -80,7 +87,7 @@ jobs:
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        if: github.event_name == 'schedule'
         id: artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
@@ -101,26 +108,54 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.artifact.outputs.artifact-id }}
         run: python notify_stage.py render
+
+  publish:
+    name: 2. Public YouTube upload and email
+    needs: generate
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && (github.event_name == 'pull_request' || (vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.generate.outputs.artifact != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      ARTIFACT_ID: ${{ needs.generate.outputs.artifact }}
+      SLOT_HOUR: ${{ needs.generate.outputs.hour }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: test-only
+          path: handoff
+      - name: Verify handoff and simulate publication without credentials
+        if: github.event_name == 'pull_request'
+        run: |
+          test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
+          python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release -v
       - name: Install dependencies
-        if: github.event_name == 'push'
+        if: github.event_name == 'schedule'
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg
           python -m pip install 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
       - name: Validate approved main render and exact episode
-        if: github.event_name == 'push'
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python daily_publish.py check
+        run: python scheduled_release.py check
       - name: Release the reviewed Short on ScaleWithJS
-        if: github.event_name == 'push'
+        if: github.event_name == 'schedule'
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         id: release
-        run: python daily_publish.py publish
+        run: python scheduled_release.py publish
 
       - name: Email public receipt
-        if: github.event_name == 'push'
+        if: github.event_name == 'schedule'
         continue-on-error: true
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

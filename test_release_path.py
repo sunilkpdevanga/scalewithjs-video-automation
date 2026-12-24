@@ -42,6 +42,12 @@ class Contract(unittest.TestCase):
                 with patch('youtube_stage.api',side_effect=[json.dumps(meta),json.dumps(run),data]), \
                      patch('youtube_stage.audit'),patch('youtube_stage.verify',return_value=digest):
                     self.assertEqual(download('123',digest,folder,scheduled=True),run)
+                active=dict(run,status='in_progress',run_attempt=1,conclusion=None)
+                with patch('youtube_stage.api',side_effect=[json.dumps(meta),json.dumps(active),data]), \
+                     patch('youtube_stage.audit'),patch('youtube_stage.verify',return_value=digest):
+                    self.assertEqual(download('123',digest,folder.parent/'active',scheduled=True,active_id='42'),active)
+                with patch('youtube_stage.api',side_effect=[json.dumps(meta),json.dumps(active)]):
+                    self.assertRaises(ValueError,download,'123',digest,folder,scheduled=True,active_id='43')
                 with patch('episode_generator.history',return_value=[]):
                     verify_source(run,record,folder)
                     self.assertRaises(ValueError,verify_source,dict(run,event='pull_request'),record,folder)
