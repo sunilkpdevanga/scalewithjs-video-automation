@@ -206,7 +206,7 @@ if __name__=='__main__':
         from outro import body
         scenes=[list(s) for s in topic['scenes']]
         scenes[-1][2]=body(scenes[-1][2])
-        edges,cues=narrate(args.out,scenes,short=short,speed=args.speed)
+        edges,cues=narrate(args.out,scenes,short=short,speed=args.speed,whole_sentences=bool(topic.get("slot")))
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)

@@ -7,13 +7,13 @@ import urllib.request
 
 CONCEPTS = {
     "retry": ("exponential backoff", "retry storm", "retries", "backoff"),
-    "limit": ("rate limiting", "rate limiter", "rate limits", "429"),
+    "limit": ("rate limiting", "rate limiter", "rate limits", "HTTP 429"),
     "replica": ("read replica", "database replication", "replication", "replicas"),
     "jobs": ("message queue", "background jobs", "async worker", "task queue", "queues", "job queue"),
     "balance": ("load balancing", "load balancer", "traffic spike", "load balancers"),
-    "edge": ("cdn", "edge cache", "content delivery", "cloudflare", "CDNs"),
+    "edge": ("cdn", "edge cache", "content delivery", "CDNs"),
     "lock": ("distributed lock", "concurrency", "race condition"),
-    "hit": ("redis", "cache hit", "caching", "cache"),
+    "hit": ("cache hit", "caching", "cache"),
 }
 
 def relevant(title,concept):

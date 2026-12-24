@@ -130,3 +130,15 @@ class ScheduledTests(unittest.TestCase):
         self.assertTrue(all(r['shot']=='architecture' for r in rules))
         self.assertEqual(rules[0]['device'],'waiting')
         self.assertEqual(rules[-1]['device'],'ready')
+
+    def test_brand_alone_is_not_a_topic(self):
+        from trend_discovery import relevant
+        self.assertFalse(relevant('Cloudflare updates AI policy','edge'))
+        self.assertFalse(relevant('Redis announces security changes','hit'))
+        self.assertTrue(relevant('Replicas speed up vector search','replica'))
+
+    def test_whole_sentences(self):
+        from render import sentences
+        lines=['Data travels from your phone to the server and back.',
+               'A nearby copy can save a trip to the origin.']
+        self.assertEqual(list(sentences(' '.join(lines))),lines)
