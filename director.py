@@ -38,6 +38,8 @@ def timeline(cues,duration,rules):
                            topology=rule.get('topology'),label=rule.get('label',''),detail=rule.get('detail',''),color=rule.get('color','FFE363')))
         if rule.get('device') in {'waiting','ready'}:
             events[-1]['device']=rule['device']
+        if rule.get('props'):
+            events[-1].update(props=rule['props'],active_prop=rule['active_prop'])
         cursor+=size
     if not events or events[0]['start']>1:
         raise ValueError('No visual for opening. Supply a matching scene rule.')

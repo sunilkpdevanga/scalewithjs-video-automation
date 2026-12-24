@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from daily_publish import CHANNEL, IST, datetime, validate_release, verify_source, publish, YouTube
+from news_discovery import verify_evidence
 from youtube_stage import REPO, download
 
 FOLDER = Path("approved")
@@ -30,6 +31,8 @@ def prepare(env):
                   sha256=digest, source=source, artifact_id=artifact)
     validate_release(record, datetime.now(IST))
     verify_source(run, record, FOLDER)
+    evidence = json.loads((FOLDER / "trend-evidence.json").read_text())
+    verify_evidence(evidence["selected"], topic, datetime.now(IST).timestamp())
     RECORD.write_text(json.dumps(record))
 
 
