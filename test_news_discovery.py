@@ -106,6 +106,7 @@ class NewsTests(unittest.TestCase):
                              ("visual_problem", "visual_mechanism", "visual_response")}),3)
         with (patch("episode_generator.history", return_value=[]),
               patch("episode_generator.discover_verified", return_value=ranked),
+              patch("episode_generator.subject_choices",return_value=[]),
               patch("episode_generator.infer", side_effect=[TimeoutError(), {}, draft]) as infer,
               patch("episode_generator.Path.write_text") as write):
             generate("2026-12-24-08")

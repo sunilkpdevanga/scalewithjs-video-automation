@@ -61,6 +61,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             from documentary import SOURCES
             label = "DNA  /  3D MODEL" if cut["subject"]=="helix" else (
                 SOURCES[cut["subject"]][3].upper() if cut["subject"] in SOURCES else "")
+            if cut["subject"].startswith("media:"):
+                label="ILLUSTRATION  /  "+cut["subject"][6:].upper()
             if label:
                 add(cut["first"]/24,cut["stop"]/24,
                     r'\an4\pos(72,1418)\fs29\fsp2\shad2\c&HFAEDE0&',label)

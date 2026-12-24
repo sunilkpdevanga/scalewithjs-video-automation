@@ -40,12 +40,16 @@ def cut_plan(event, fallback, fps, subjects=None):
     first,stop = [math.ceil(event[k]*fps) for k in ("start","end")]
     if stop <= first:
         return
+    from subject_media import matches
+    exact = matches(words,event.get("subjects",[]))
     cuts = [(first, fallback, event["at"])]
     for i, (word, time) in enumerate(words):
-        kind = subject(words,i)
+        if i in exact and exact[i] is None:
+            continue
+        kind = exact.get(i) or subject(words,i)
         if not kind and word not in LOOKUP and subjects and fallback!="bridge":
             kind=subjects.get(word.rstrip("s"))
-        if kind and kind not in LOOKUP.values() and time-cuts[-1][0]/fps < .85:
+        if i not in exact and kind and kind not in LOOKUP.values() and time-cuts[-1][0]/fps < .85:
             continue
         if not kind or kind==cuts[-1][1]:
             continue

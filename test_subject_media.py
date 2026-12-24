@@ -1,0 +1,61 @@
+import unittest
+from unittest.mock import patch
+import subject_media as sm
+from world_plates import motion_plan
+from episode_generator import subject_choices
+
+
+def row(license="CC BY 4.0"):
+    meta=dict(Artist="Author",LicenseShortName=license, LicenseUrl="https://creativecommons.org/licenses/by/4.0/")
+    return dict(title="File:Wind turbine.jpg",imageinfo=[dict(
+        url="https://upload.wikimedia.org/wikipedia/commons/7/77/Wind_turbine.jpg",
+        mime="image/jpeg",width=3000,height=2000,size=123456,
+        extmetadata={key:dict(value=value) for key,value in meta.items()})])
+
+
+class SubjectLibrary(unittest.TestCase):
+    def test_eligibility(self):
+        self.assertIsNotNone(sm.candidate(row(),"wind turbine"))
+        for lic in ("CC BY-SA 4.0","CC BY-NC 4.0","All rights reserved","GFDL"):
+            self.assertIsNone(sm.candidate(row(lic),"wind turbine"))
+        self.assertIsNone(sm.candidate(row(),"telescope"))
+        r=row()
+        r["imageinfo"][0]["url"]="https://example.org/injected.jpg"
+        self.assertIsNone(sm.candidate(r,"wind turbine"))
+
+    def test_precise_phrase(self):
+        event=dict(start=0,end=6,shot="real_world",prop="power",at=0,subjects=["wind turbine","turbine"],
+                   spoken=[["power",0],["wind",1.6],["turbine",2],["battery",4]])
+        plan=list(motion_plan([event]))
+        self.assertEqual([(s["subject"],s["first"]) for s in plan],
+                         [("power",0),("media:wind turbine",39),("power",96)])
+
+    @patch("episode_generator.model_json")
+    def test_only_terms_from_reports(self, model):
+        model.return_value={"subjects":["elephant","unknown","https://url","wind turbine","phone"]}
+        self.assertEqual(subject_choices([dict(title="Elephant passes wind turbine and phone")],1),
+                         ["elephant","wind turbine"])
+
+    @patch("subject_media.resolve",side_effect=ValueError("No eligible visual"))
+    def test_missing_subject_blocks(self,resolve):
+        self.assertRaises(ValueError,sm.prepare,[dict(subject="media:elephant")],None)
+
+    def test_tracking_and_audit(self):
+        item=row()
+        item["imageinfo"][0]["url"]+="?utm_source=en.wikipedia.org"
+        record=sm.candidate(item,"wind turbine")
+        self.assertNotIn("?",record["url"])
+        events=[dict(cuts=[dict(subject="media:wind turbine")])]
+        records={"media:wind turbine":dict(record,term="wind turbine",sha256="a"*64,score=25)}
+        topic=dict(visual_sources=records,description=sm.attribution(records))
+        sm.audit_sources(topic,events)
+        self.assertRaises(ValueError,sm.audit_sources,dict(topic,description=""),events)
+        self.assertRaises(ValueError,sm.audit_sources,{},events)
+
+    @patch("subject_media.read",return_value=b'{}')
+    def test_category_fallback(self,read):
+        sm.query("volcano","category")
+        self.assertIn("Category%3AVolcanoes",read.call_args.args[0])
+        item=row()
+        item["title"]="File:Volcanoes in Hawaii.jpg"
+        self.assertIsNotNone(sm.candidate(item,"volcano"))

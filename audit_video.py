@@ -11,6 +11,8 @@ def audit(out):
     video=out/'short.mp4'
     review=json.loads((out/'review.json').read_text())
     events=json.loads((out/'direction.json').read_text())
+    from subject_media import audit_sources
+    audit_sources(review["topic"],events)
     captions=(out/'captions.srt').read_text()
     streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',video]))['streams']
     v,a=streams

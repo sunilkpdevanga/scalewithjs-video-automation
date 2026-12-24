@@ -41,6 +41,11 @@ def query(subject,mode):
     if mode=="article":
         host="en.wikipedia.org"
         params.update(generator="images",titles=subject,redirects=1,gimlimit=32)
+    elif mode=="category":
+        host="commons.wikimedia.org"
+        plural=subject if subject.endswith("s") else subject+("es" if subject.endswith(("o","ch","sh","x")) else "s")
+        params.update(generator="categorymembers",gcmtitle="Category:"+plural.capitalize(),
+                      gcmtype="file",gcmlimit=45)
     else:
         host="commons.wikimedia.org"
         params.update(generator="search",gsrnamespace=6,gsrlimit=18,
@@ -83,7 +88,7 @@ def candidate(row,term):
             return
     else:
         return
-    tokens=lambda s:{w.rstrip("s") for w in re.findall("[a-z]+",s.lower())}
+    tokens=lambda s:{(w[:-2] if w.endswith("oes") else w.rstrip("s")) for w in re.findall("[a-z]+",s.lower())}
     if not tokens(term)<=tokens(name+" "+field("ImageDescription")[:300]):
         return
     return dict(url=url,author=author,license=license_url,video=video,
@@ -145,7 +150,7 @@ def resolve(term,folder):
     term=phrase(term)
     folder.mkdir(parents=True,exist_ok=True)
     seen=set()
-    for mode in ("video","article","bitmap"):
+    for mode in ("video","article","bitmap","category"):
         try:
             rows=query(term,mode)
         except (OSError,ValueError):
@@ -224,3 +229,19 @@ def render_insert(folder,record,count,fps,pipe):
     subprocess.run(["ffmpeg","-nostdin","-v","error","-xerror","-filter_threads","2",*args,"-i",path,
                     "-an","-map","0:v:0","-vf",graph,"-frames:v",str(count),"-pix_fmt","rgb24",
                     "-f","rawvideo","pipe:1"],stdout=pipe,check=True,timeout=120)
+
+
+def audit_sources(topic,events):
+    records=topic.get("visual_sources",{})
+    used={cut["subject"] for event in events for cut in event.get("cuts",[])
+          if cut["subject"].startswith(PREFIX)}
+    if used!=set(records):
+        raise ValueError("Missing or unused documentary source")
+    for key,record in records.items():
+        if (key!=PREFIX+phrase(record["term"]) or not re.fullmatch("[a-f0-9]{64}",record["sha256"])
+                or not math.isfinite(record["score"]) or record["score"]<21
+                or not record["page"].startswith("https://commons.wikimedia.org/wiki/File:")
+                or not re.fullmatch(r"https://creativecommons.org/(?:licenses/by/(?:2\.0|2\.5|3\.0|4\.0)|publicdomain/zero/1\.0)/",record["license"])):
+            raise ValueError("Unverified documentary asset")
+    if records and attribution(records) not in topic["description"]:
+        raise ValueError("Missing documentary credits")

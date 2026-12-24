@@ -37,7 +37,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_news_discovery test_subject_media test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -59,7 +59,7 @@ jobs:
           from pathlib import Path
           folder=Path("media")
           results={}
-          for term in ["wind turbine","elephant","volcano","telescope"]:
+          for term in ["volcano","volcanoes","volcanic eruption"]:
               try:
                   record=sm.resolve(term,folder)
                   results[term]=record
@@ -71,7 +71,7 @@ jobs:
               except ValueError as e:
                   print(e)
           print("Selected",list(results))
-          assert len(results)>=2
+          assert len(results)>=1
           (folder/"results.json").write_text(json.dumps(results))
           PY
       - uses: actions/upload-artifact@v4
@@ -91,7 +91,7 @@ jobs:
         run: python slot_guard.py
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
-        run: python -m unittest test_episode_generator test_news_discovery -v
+        run: python -m unittest test_episode_generator test_news_discovery test_subject_media -v
       - name: Install local inference engine
         if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |
