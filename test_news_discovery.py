@@ -1,9 +1,10 @@
 from datetime import datetime, timezone
 from email.utils import formatdate
 import unittest
+from unittest.mock import patch
 
 from director import timeline
-from episode_generator import KEYS, compile_episode, validate
+from episode_generator import KEYS, compile_episode, generate, label_spoken_props, validate
 from news_discovery import parse_feed, verified_stories, verify_evidence
 
 
@@ -83,3 +84,32 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(hybrid["rules"][0]["shot"], "real_world")
         self.assertEqual(hybrid["rules"][-1]["shot"], "real_world")
         self.assertEqual([rule["topology"] for rule in hybrid["rules"] if rule["shot"] == "architecture"], ["retry"])
+
+    def test_inference_retry_keeps_the_verified_story_and_derives_labels(self):
+        report_a = article("BBC", "www.bbc.com", "rain", "Heavy rain floods Mumbai streets during morning commute")
+        report_b = article("The Hindu", "www.thehindu.com", "rain", "Heavy rain floods Mumbai streets during rush hour")
+        ranked = verified_stories([report_a,report_b], [], NOW)
+        lines = [
+            "Heavy rain covered the street before people could leave home",
+            "People had to turn back when the pavement disappeared underwater",
+            "Fast runoff reached a low spot where water collects naturally",
+            "A wider drain can carry water away from the crossing",
+            "Engineers also need somewhere for the extra flow to go",
+            "A planted area can hold some runoff for a while",
+            "That storage slows the flow before it reaches a bottleneck",
+            "Drivers should turn their car around when the road floods",
+            "The water can hide missing pavement and make steering unreliable",
+            "A dry route is safer than guessing what lies underneath",
+        ]
+        draft = dict(zip(KEYS, lines), title="Why does a street flood so quickly?")
+        self.assertEqual(len({label_spoken_props(draft)[key] for key in
+                             ("visual_problem", "visual_mechanism", "visual_response")}),3)
+        with (patch("episode_generator.history", return_value=[]),
+              patch("episode_generator.discover_verified", return_value=ranked),
+              patch("episode_generator.infer", side_effect=[TimeoutError(), {}, draft]) as infer,
+              patch("episode_generator.Path.write_text") as write):
+            generate("2026-12-24-08")
+        self.assertEqual(infer.call_count,3)
+        self.assertIn("Return the requested JSON fields",infer.call_args.args[0])
+        self.assertEqual(write.call_count,2)
+        self.assertIn(report_a["source"],write.call_args_list[0].args[0])
