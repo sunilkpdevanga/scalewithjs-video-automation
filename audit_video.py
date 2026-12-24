@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 from outro import CTA
+from render import EXPORT_RATE
 
 def audit(out):
     video=out/'short.mp4'
@@ -28,6 +29,14 @@ def audit(out):
         last=event['end']
     if abs(last+4-duration)>.15:
         raise ValueError('Scene clock does not match video')
+    if review['topic'].get('slot'):
+        if int(a['sample_rate']) != EXPORT_RATE:
+            raise ValueError('Expected 48 kHz narration audio')
+        silence = subprocess.run(['ffmpeg','-v','info','-i',video,'-vn',
+            '-af',f'atrim=end={last},silencedetect=n=-43dB:d=0.65','-f','null','-'],
+            capture_output=True,text=True,check=True).stderr
+        if 'silence_start:' in silence:
+            raise ValueError('Narration has an extended quiet section')
     designs=[e['topology'] for e in events if e.get('topology')]
     (out/'summary.md').write_text(f"""## ScaleWithJS private review
 

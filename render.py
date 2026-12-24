@@ -11,6 +11,11 @@ import subprocess
 import textwrap
 import wave
 
+SOURCE_RATE = 24000
+EXPORT_RATE = 48000
+VOICE_BITRATE = '256k'
+VOICE_FILTER = 'highpass=f=70,loudnorm=I=-16:TP=-2:LRA=7'
+
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
 
@@ -82,6 +87,35 @@ def sentences(script):
         else:
             yield from phrases(line)
 
+
+def tighten_phrase(audio, words, *, first=False):
+    """Remove measured silence and remap the spoken-word timings."""
+    import numpy as np
+
+    if not words or any(not 0 <= a < b <= len(audio) for a,b,_ in words):
+        raise ValueError('Invalid phrase timing')
+    audible = np.flatnonzero(abs(audio) > .004)
+    if not audible.size:
+        raise ValueError('Silent narration phrase')
+    keep_start = max(0,min(words[0][0],int(audible[0]))-round(.04*SOURCE_RATE))
+    keep_end = min(len(audio),max(words[-1][1],int(audible[-1])+1)+round(.05*SOURCE_RATE))
+    cuts = [(0,keep_start)]
+    pad = round(.12*SOURCE_RATE)
+    for (_,end,_),(start,_,_) in zip(words,words[1:]):
+        left,right = end+pad,start-pad
+        if right-left > .15*SOURCE_RATE and np.max(abs(audio[left:right])) <= .004:
+            cuts.append((left,right))
+    cuts.append((keep_end,len(audio)))
+    parts = [audio[previous_end:start] for (_,previous_end),(start,_) in zip(cuts,cuts[1:])]
+    gap = 0 if first else round(.065*SOURCE_RATE)
+    if gap:
+        parts.insert(0,np.zeros(gap,dtype=audio.dtype))
+
+    def translate(sample):
+        return sample + gap - sum(end-start for start,end in cuts if end <= sample)
+
+    return np.concatenate(parts),[(translate(a),translate(b),word) for a,b,word in words]
+
 def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
@@ -92,22 +126,25 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
         for phrase in (sentences if whole_sentences else phrases)(script):
             results = list(pipeline(phrase,voice='af_heart',speed=speed))
             audio = np.concatenate([np.asarray(r.audio) for r in results])
-            words = aligned_words(phrase,results,count)
             if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
                 raise ValueError('Invalid Kokoro audio')
+            words = aligned_words(phrase,results,0)
+            if whole_sentences:
+                audio,words = tighten_phrase(audio,words,first=count==0)
+            words = [(a+count,b+count,word) for a,b,word in words]
             parts.append(audio)
             cues.append((count,count+len(audio),words))
             count += len(audio)
         edges.append(count)
     # Adjust tempo once across the episode, including every cue boundary.
-    tempo = tempo_for(count/24000,short)
+    tempo = tempo_for(count/SOURCE_RATE,short)
     if not .8 <= tempo <= 1.35:
         raise ValueError('Revise the script for natural speed')
     with wave.open(str(out/'raw.wav'),'wb') as w:
-        w.setparams((1,2,24000,0,'NONE','NONE'))
+        w.setparams((1,2,SOURCE_RATE,0,'NONE','NONE'))
         w.writeframes((np.clip(np.concatenate(parts),-1,1)*32767).astype('<i2').tobytes())
     run('ffmpeg','-v','error','-y','-i',out/'raw.wav','-af',
-        f'atempo={tempo},loudnorm=I=-16:TP=-2:LRA=7','-ar',48000,out/'voice.wav')
+        f'atempo={tempo},{VOICE_FILTER}','-ar',EXPORT_RATE,out/'voice.wav')
     with wave.open(str(out/'voice.wav')) as w:
         scale = w.getnframes()/w.getframerate()/count
     return [t*scale for t in edges],[(a*scale,b*scale,[(x*scale,y*scale,w) for x,y,w in p]) for a,b,p in cues]

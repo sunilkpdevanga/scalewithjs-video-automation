@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from trend_discovery import CONCEPTS, relevant
+from trend_discovery import CONCEPTS
 
 BBC = "https://feeds.bbci.co.uk/news/"
 GUARDIAN = "https://www.theguardian.com/"
@@ -138,7 +138,10 @@ def verified_stories(items, previous, now):
         prominence = sum(1 / (1 + row["position"] / 8) for row in independent.values())
         repeat = sum(episode.get("category") == topic for episode in previous[-6:])
         score = (prominence + matches[0][0]) / ((1 + age / 24) * (1 + repeat / 2))
-        concept = next((kind for kind in CONCEPTS if relevant(title, kind)), "story")
+        concept = next((kind for kind, terms in CONCEPTS.items()
+                        if any(re.search(r"\b" + re.escape(term) + r"\b", title, re.I)
+                               for term in terms if " " in term or term in {"CDN", "CDNs", "caching"})),
+                       "story")
         candidates.append(dict(primary, concept=concept, category=topic,
                                corroboration=list(independent.values()), priority=round(score, 4)))
     candidates.sort(key=lambda row: (-row["priority"], row["source"]))

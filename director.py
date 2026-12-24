@@ -40,6 +40,8 @@ def timeline(cues,duration,rules):
             events[-1]['device']=rule['device']
         if rule.get('props'):
             events[-1].update(props=rule['props'],active_prop=rule['active_prop'])
+        if rule.get('prop'):
+            events[-1].update(prop=rule['prop'],active_prop=rule['active_prop'])
         cursor+=size
     if not events or events[0]['start']>1:
         raise ValueError('No visual for opening. Supply a matching scene rule.')
@@ -97,12 +99,15 @@ def materialize(out,events,edges,assets):
     from master import plates
     from render import run
     plans=schedule(out,events)
-    missing=set(plans)-set(hardware)-{'commerce','architecture'}-set(assets)
+    missing=set(plans)-set(hardware)-{'commerce','architecture','real_world'}-set(assets)
     if missing:
         raise ValueError('No renderer or licensed clip for '+str(sorted(missing)))
     if 'architecture' in plans:
         from architecture import render_clip
         render_clip(out,events)
+    if 'real_world' in plans:
+        from world_plates import render_world_clip
+        render_world_clip(out,events)
     if 'commerce' in plans:
         run(sys.executable,'shop_assets.py',out)
         run('g++','-std=c++17','-O3','-ffast-math','-march=native','-fopenmp','commerce.cpp','-o',out/'store')
@@ -117,6 +122,7 @@ def materialize(out,events,edges,assets):
 def edit(out,plans,assets):
     from contextlib import ExitStack
     import subprocess
+    from render import EXPORT_RATE, VOICE_BITRATE
     video=['-f','rawvideo','-pix_fmt','yuv420p','-s','1080x1920','-r','24']
     with ExitStack() as stack:
         from collections import Counter
@@ -133,11 +139,14 @@ def edit(out,plans,assets):
             readers['servers']=reader(out/'plates.mkv','servers')
         if 'architecture' in plans:
             readers['architecture']=reader(out/'architecture.mkv','architecture')
-        for name in set(plans)-set(hardware)-{'commerce','architecture'}:
+        if 'real_world' in plans:
+            readers['real_world']=reader(out/'real-world.mp4','real_world')
+        for name in set(plans)-set(hardware)-{'commerce','architecture','real_world'}:
             readers[name]=reader(assets[name],name)
         encoder=stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-y',*video,'-i','pipe:0',
             '-i',out/'mix.wav','-vf',f'ass={out}/master.ass,fade=t=out:st={len(plans)/24-.27}:d=0.25',
-            '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-b:a','192k','-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
+            '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-ar',str(EXPORT_RATE),
+            '-b:a',VOICE_BITRATE,'-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
         size=1080*1920*3//2
         for name in plans:
             source='servers' if name in hardware else name
