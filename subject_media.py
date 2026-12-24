@@ -8,6 +8,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
 from functools import lru_cache
 from pathlib import Path
 
@@ -35,6 +36,34 @@ def read(url,limit):
         return data
 
 
+class VisualUnavailable(ValueError):
+    """No verified asset after all sources. Only this permits changing story."""
+
+
+def search_payload(url):
+    for delay in (1,3,None):
+        try:
+            payload=json.loads(read(url,2_000_000))
+            code=payload.get("error",{}).get("code")
+            if code not in {"cirrussearch-too-busy-error","maxlag","ratelimited","readonly"} or delay is None:
+                return payload
+        except urllib.error.HTTPError as exc:
+            if exc.code not in {429,500,502,503,504} or delay is None:
+                raise
+            code=exc.code
+            retry=(exc.headers or {}).get("Retry-After")
+            if retry:
+                if not retry.isdigit() or int(retry)>12:
+                    raise
+                delay=max(delay,int(retry))
+        except (TimeoutError,urllib.error.URLError,ConnectionError,json.JSONDecodeError):
+            if delay is None:
+                raise
+            code="connection or malformed response"
+        print("Retry visual search",code,"in",delay,"seconds",flush=True)
+        time.sleep(delay)
+
+
 def query(subject,mode):
     params=dict(action="query",format="json",prop="imageinfo",iiprop="url|size|mime|extmetadata",
                 iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|Restrictions|ImageDescription")
@@ -51,7 +80,7 @@ def query(subject,mode):
         params.update(generator="search",gsrnamespace=6,gsrlimit=18,
                       gsrsearch='"'+subject+'" filetype:'+mode)
     url="https://"+host+"/w/api.php?"+urllib.parse.urlencode(params)
-    payload=json.loads(read(url,2_000_000))
+    payload=search_payload(url)
     if "error" in payload:
         print("Visual search",mode,payload["error"].get("code"),flush=True)
     return payload.get("query",{}).get("pages",{}).values()
@@ -176,7 +205,7 @@ def resolve(term,folder):
             except (OSError,ValueError,subprocess.SubprocessError) as exc:
                 print("Rejected",term,type(exc).__name__,str(exc)[:100],flush=True)
         time.sleep(1)
-    raise ValueError("No eligible verified visual for "+term)
+    raise VisualUnavailable("No eligible verified visual for "+term)
 
 
 def matches(words, terms):

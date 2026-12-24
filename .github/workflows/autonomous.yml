@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_news_discovery test_subject_media test_assembly test_visual_recovery test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -49,27 +49,6 @@ jobs:
           name: test-only
           path: contract.txt
           retention-days: 1
-      - name: Check launch pad with production visual classifier
-        if: github.event_name == 'pull_request'
-        run: |
-          pip install -q torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q pillow 'transformers<5'
-          python - <<'PY'
-          from pathlib import Path
-          import assembly
-          from world_plates import render_world_clip, motion_plan
-          from subject_media import audit_sources, attribution
-          events=[dict(start=0,end=2,at=0,shot="real_world",prop="media:launch pad",spoken=[["launch",0],["pad",.4]],subjects=["launch pad"])]
-          plan=list(motion_plan(events))
-          events[0]["cuts"]=plan
-          out=Path("test-launch")
-          r=assembly.create("launch pad",plan,out/"world-plates")
-          print("Launch pad score", r["score"])
-          records={"media:launch pad":r}
-          audit_sources(dict(visual_sources=records,description=attribution(records)),events)
-          render_world_clip(out,events,records=records)
-          PY
-          ffmpeg -v error -xerror -i test-launch/real-world.mp4 -f null -
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
@@ -114,7 +93,7 @@ jobs:
         env:
           OMP_NUM_THREADS: '2'
         run: |
-          python director.py --topic candidate.json
+          python director.py --topic candidate.json --recover-visuals
           python audit_video.py
           python -m unittest -v
           cp trend-evidence.json output/

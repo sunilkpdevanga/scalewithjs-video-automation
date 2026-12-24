@@ -205,22 +205,9 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     digest=verify(out,short=short)
     (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges),indent=2))
 
-if __name__=='__main__':
-    import argparse
+def render_topic(args):
     from master import reference_track
     from render import narrate
-    parser=argparse.ArgumentParser()
-    parser.add_argument('--topic',type=Path,default=Path('content/stampede.json'))
-    parser.add_argument('--speed',type=float,default=1.08)
-    parser.add_argument('--rules',type=Path)
-    parser.add_argument('--audio',type=Path)
-    parser.add_argument('--words',type=Path)
-    parser.add_argument('--natural-duration',action='store_true')
-    parser.add_argument('--out',type=Path,default=Path('output'))
-    parser.add_argument('--reference',action='store_true')
-    args=parser.parse_args()
-    if not .85<=args.speed<=1.25:
-        parser.error('Speed must be between 0.85 and 1.25')
     topic=json.loads(args.topic.read_text())
     if args.rules is None and isinstance(topic.get('rules'),str):
         args.rules=args.topic.parent/topic['rules']
@@ -242,3 +229,46 @@ if __name__=='__main__':
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
+
+
+
+def render_candidate(args):
+    from subject_media import VisualUnavailable
+    if not args.recover_visuals:
+        return render_topic(args)
+    if (args.topic!=Path("candidate.json") or args.out!=Path("output") or args.audio or args.words
+            or args.reference or args.natural_duration or args.rules or args.out.exists()):
+        raise ValueError("Visual recovery requires a fresh generated candidate")
+    try:
+        return render_topic(args)
+    except VisualUnavailable as exc:
+        print(f"::warning::{exc}. Trying one different corroborated story.",flush=True)
+    from episode_generator import generate
+    from tempfile import TemporaryDirectory
+    first=json.loads(args.topic.read_text())
+    # Isolate narration, timing and media from the rejected candidate.
+    with TemporaryDirectory(dir=".") as rejected:
+        args.out.rename(Path(rejected)/"previous")
+    generate(first["slot"],exclude_sources=first["news_sources"])
+    replacement=json.loads(args.topic.read_text())
+    if replacement["slot"]!=first["slot"] or set(first["news_sources"]) & set(replacement["news_sources"]):
+        raise ValueError("Replacement must be a different story in the same slot")
+    return render_topic(args)
+
+
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--topic',type=Path,default=Path('content/stampede.json'))
+    parser.add_argument('--speed',type=float,default=1.08)
+    parser.add_argument('--rules',type=Path)
+    parser.add_argument('--audio',type=Path)
+    parser.add_argument('--words',type=Path)
+    parser.add_argument('--natural-duration',action='store_true')
+    parser.add_argument('--out',type=Path,default=Path('output'))
+    parser.add_argument('--reference',action='store_true')
+    parser.add_argument('--recover-visuals',action='store_true')
+    args=parser.parse_args()
+    if not .85<=args.speed<=1.25:
+        parser.error('Speed must be between 0.85 and 1.25')
+    render_candidate(args)
