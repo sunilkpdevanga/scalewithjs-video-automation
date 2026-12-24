@@ -41,6 +41,8 @@ def timeline(cues,duration,rules):
         if rule.get('props'):
             events[-1].update(props=rule['props'],active_prop=rule['active_prop'])
         if rule.get('prop'):
+            if rule.get("subjects"):
+                events[-1]["subjects"]=rule["subjects"]
             events[-1].update(prop=rule['prop'],active_prop=rule['active_prop'])
         cursor+=size
     if not events or events[0]['start']>1:
@@ -95,7 +97,7 @@ def sequence(plans):
     for key,group in groupby(plans):
         yield key,len(list(group))
 
-def materialize(out,events,edges,assets):
+def materialize(out,events,edges,assets,records=None):
     """Render each scene family in chronological order, then interleave streams."""
     import subprocess,sys
     from master import plates
@@ -109,7 +111,7 @@ def materialize(out,events,edges,assets):
         render_clip(out,events)
     if 'real_world' in plans:
         from world_plates import render_world_clip
-        render_world_clip(out,events)
+        render_world_clip(out,events,records=records)
     if 'commerce' in plans:
         run(sys.executable,'shop_assets.py',out)
         run('g++','-std=c++17','-O3','-ffast-math','-march=native','-fopenmp','commerce.cpp','-o',out/'store')
@@ -172,6 +174,7 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     from architecture import select
     select(events,cues,topic)
     assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
+    records={}
     if any(e["shot"]=="real_world" for e in events):
         from documentary import credits
         from world_plates import motion_plan
@@ -179,8 +182,12 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
         for e in events:
             if e["shot"]=="real_world":
                 e["cuts"]=[s for s in plan if math.ceil(e["start"]*24)<=s["first"]<math.ceil(e["end"]*24)]
-        topic["description"]=topic.get("description","")+credits(plan)
-    plans=materialize(out,events,edges,assets)
+        from subject_media import prepare, attribution
+        records=prepare(plan,out/"world-plates")
+        if records:
+            topic["visual_sources"]=records
+        topic["description"]=topic.get("description","")+credits(plan)+attribution(records)
+    plans=materialize(out,events,edges,assets,records)
     graphics(out,edges,cues,events)
     if topic.get('slot'):
         # Keep scheduled narration clean without adding a synthetic music bed.

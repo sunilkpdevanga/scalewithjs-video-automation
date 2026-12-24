@@ -37,7 +37,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_news_discovery test_subject_media test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -57,7 +57,7 @@ jobs:
         run: python slot_guard.py
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
-        run: python -m unittest test_episode_generator test_news_discovery -v
+        run: python -m unittest test_episode_generator test_news_discovery test_subject_media -v
       - name: Install local inference engine
         if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |

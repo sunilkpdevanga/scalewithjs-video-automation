@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 from itertools import groupby
+from subject_media import matches, PREFIX, render_insert
 from documentary import SOURCES, cut_plan, film, LOOKUP, subject as specific_subject
 
 
@@ -19,6 +20,8 @@ def motion_plan(events, fps=24):
         words = e["spoken"]
         candidates=[specific_subject(words,i) if w in LOOKUP else subjects.get(w.rstrip("s"))
                     for i,(w,_) in enumerate(words)]
+        for i,key in matches(words,e.get("subjects",[])).items():
+            candidates[i]=key
         subject = next((c for c in candidates if c), e["prop"])
         if bridge and subject in ("vehicle", "water", "road"):
             subject = "bridge"
@@ -51,7 +54,7 @@ def verify_motion(bake, shots):
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
-def render_world_clip(out, events, fps=24):
+def render_world_clip(out, events, fps=24, records=None):
     folder = (out / "world-plates").resolve()
     folder.mkdir(exist_ok=True)
     src = Path(__file__).resolve().parent
@@ -69,6 +72,11 @@ def render_world_clip(out, events, fps=24):
         for prop, group in groupby(plan, key=lambda s:s["subject"]):
             track = folder/"track.json"
             shots = list(group)
+            if prop.startswith(PREFIX):
+                if not records or prop not in records:
+                    raise ValueError("Unverified visual insert")
+                render_insert(folder,records[prop],sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
+                continue
             if prop in SOURCES:
                 film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
                 continue
