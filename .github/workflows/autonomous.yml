@@ -48,6 +48,17 @@ jobs:
           name: test-only
           path: contract.txt
           retention-days: 1
+      - name: Measure Commons subject coverage
+        if: github.event_name == 'pull_request'
+        run: |
+          python - <<'PY'
+          import urllib.request,urllib.parse,json
+          for q in ['wind turbine','elephant','volcano','telescope']:
+              p=dict(action='query',format='json',generator='search',gsrnamespace=6,gsrlimit=12,gsrsearch=q+' filetype:bitmap',prop='imageinfo',iiprop='url|size|mime|extmetadata',iiextmetadatafilter='LicenseShortName|LicenseUrl|Artist')
+              req=urllib.request.Request('https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode(p),headers={'User-Agent':'ScaleWithJS/1.0 (https://github.com/sunilkpdevanga)'})
+              r=json.load(urllib.request.urlopen(req,timeout=20))
+              print('Coverage',q,[(row['title'][:42],row['imageinfo'][0]['extmetadata'].get('LicenseShortName',{}).get('value')) for row in r['query']['pages'].values()])
+          PY
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
