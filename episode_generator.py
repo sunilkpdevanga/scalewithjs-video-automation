@@ -466,9 +466,9 @@ def check_subject(data, reports):
         raise ValueError("Use at least two specific headline terms in narration and cover both reports")
 
 
-def generate(slot):
+def generate(slot, excluded=()):
     previous = history()
-    trends = discover_verified(previous)
+    trends = [t for t in discover_verified(previous) if t["source"] not in excluded]
     if not trends:
         generation_summary("No recent story matched two independent publishers. No video was rendered.")
         raise ValueError("No recent story corroborated by two publishers; skipping this slot")
