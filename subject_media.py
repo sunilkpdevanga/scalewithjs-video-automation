@@ -1,0 +1,174 @@
+"""Resolve only concrete spoken noun phrases to checked documentary inserts."""
+import hashlib
+import html
+import json
+import math
+import re
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from functools import lru_cache
+from pathlib import Path
+
+PREFIX="media:"
+AGENT="ScaleWithJS/1.0 (https://github.com/sunilkpdevanga)"
+BLOCKED=re.compile(r"\b(nude|nudity|porn|naked|sexual|gore|corpse|blood|dead|injury|suicide|execution|logo|cartoon|animation|rendering|diagram|map|screenshot|illustration|painting|poster|drawing|music|concert|song|children|child|portrait|selfie|celebrity|watermark)\b",re.I)
+
+
+def phrase(value):
+    value=" ".join(value.lower().split())
+    if (not re.fullmatch(r"[a-z]{2,18}(?: [a-z]{2,18}){0,2}",value)
+            or len(value)>25 or BLOCKED.search(value)):
+        raise ValueError("Choose a safe concrete noun phrase of up to three words")
+    return value
+
+
+def read(url,limit):
+    req=urllib.request.Request(url,headers={"User-Agent":AGENT})
+    with urllib.request.urlopen(req,timeout=18) as resp:
+        if urllib.parse.urlsplit(resp.url).netloc!=urllib.parse.urlsplit(url).netloc:
+            raise ValueError("Unexpected redirect")
+        data=resp.read(limit+1)
+        if len(data)>limit:
+            raise ValueError("Over media limit")
+        return data
+
+
+def query(subject,mode):
+    params=dict(action="query",format="json",prop="imageinfo",iiprop="url|size|mime|extmetadata",
+                iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|Restrictions|ImageDescription")
+    if mode=="article":
+        host="en.wikipedia.org"
+        params.update(generator="images",titles=subject,redirects=1,gimlimit=32)
+    else:
+        host="commons.wikimedia.org"
+        params.update(generator="search",gsrnamespace=6,gsrlimit=18,
+                      gsrsearch='"'+subject+'" filetype:'+mode)
+    url="https://"+host+"/w/api.php?"+urllib.parse.urlencode(params)
+    payload=json.loads(read(url,2_000_000))
+    if "error" in payload:
+        print("Visual search",mode,payload["error"].get("code"),flush=True)
+    return payload.get("query",{}).get("pages",{}).values()
+
+
+def clean(value):
+    return " ".join(re.sub("<[^>]*>"," ",html.unescape(value)).split())
+
+
+def candidate(row,term):
+    info=row["imageinfo"][0]
+    url=info["url"]
+    if not re.fullmatch(r"https://upload\.wikimedia\.org/wikipedia/commons/[a-f0-9]/[a-f0-9]{2}/[^/?#]+",url):
+        return
+    video=info["mime"]=="video/webm"
+    if (not video and info["mime"]!="image/jpeg" or min(info["width"],info["height"])<(720 if video else 1080)
+            or info["size"]>(28_000_000 if video else 12_000_000)
+            or info["width"]*info["height"]>(9_000_000 if video else 42_000_000)):
+        return
+    meta=info["extmetadata"]
+    def field(key):
+        return clean(meta.get(key,{}).get("value",""))
+    name=row["title"].removeprefix("File:")
+    author=field("Artist")
+    lic=field("LicenseShortName")
+    if (field("Restrictions") or not 1<=len(author)<=100 or re.search(r"[<>@]|https?://",author)
+            or BLOCKED.search(re.sub(r"[_-]"," ",name+" "+field("ImageDescription")))):
+        return
+    if lic=="CC0":
+        license_url="https://creativecommons.org/publicdomain/zero/1.0/"
+    elif re.fullmatch(r"CC BY (?:2\.0|2\.5|3\.0|4\.0)",lic):
+        license_url="https://creativecommons.org/licenses/by/"+lic.split()[-1]+"/"
+        if field("LicenseUrl").replace("http:","https:").rstrip("/")!=license_url.rstrip("/"):
+            return
+    else:
+        return
+    tokens=lambda s:{w.rstrip("s") for w in re.findall("[a-z]+",s.lower())}
+    if not tokens(term)<=tokens(name+" "+field("ImageDescription")[:300]):
+        return
+    return dict(url=url,author=author,license=license_url,video=video,
+                page="https://commons.wikimedia.org/wiki/File:"+urllib.parse.quote(name.replace(" ","_"),safe=""),
+                title_match=tokens(term)<=tokens(name))
+
+
+@lru_cache(maxsize=1)
+def classifier():
+    import torch
+    from transformers import CLIPModel,CLIPProcessor
+    torch.set_num_threads(2)
+    name="openai/clip-vit-base-patch32"
+    return CLIPModel.from_pretrained(name).eval(),CLIPProcessor.from_pretrained(name)
+
+
+def verify_pixels(images,term):
+    import torch
+    model,processor=classifier()
+    prompts=["a documentary photograph of "+term, "a different object", "a drawing or text or logo",
+             "a nude person","a disturbing violent scene","a portrait of a person"]
+    data=processor(images=images,text=prompts,padding=True,return_tensors="pt")
+    with torch.inference_mode():
+        scores=model(**data).logits_per_image
+    # Require the target to win on every sampled crop as well as an absolute floor.
+    if not bool(((scores[:,0]>=21)&(scores[:,0]>scores[:,1:].max(dim=1).values+1)).all()):
+        raise ValueError("Visual does not clearly depict "+term)
+    return round(scores[:,0].min().item(),2)
+
+
+def inspect(path,video,term):
+    from PIL import Image
+    if video:
+        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format",
+                        "-of","json",path],timeout=10))
+        if len(info["streams"])!=1 or info["streams"][0]["codec_name"] not in ("vp8","vp9","av1"):
+            raise ValueError("Use silent video only")
+        duration=float(info["format"]["duration"])
+        if not 3<=duration<=300:
+            raise ValueError("Unsupported clip length")
+        span=min(8,duration-.4)
+        images=[]
+        for pos in (.05,.5,.95):
+            pixels=subprocess.check_output(["ffmpeg","-loglevel","error","-ss",str(.1+pos*span),
+                "-i",path,"-an","-frames:v","1","-vf","scale=336:336:force_original_aspect_ratio=increase,crop=336:336",
+                "-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
+            images.append(Image.frombytes("RGB",(336,336),pixels))
+    else:
+        span=0
+        with Image.open(path,formats=["JPEG"]) as im:
+            if im.width*im.height>42_000_000 or min(im.size)<1080:
+                raise ValueError("Unsafe or undersized photograph")
+            from PIL import ImageOps
+            images=[ImageOps.fit(ImageOps.exif_transpose(im).convert("RGB"),(336,336))]
+    return span,verify_pixels(images,term)
+
+
+def resolve(term,folder):
+    term=phrase(term)
+    folder.mkdir(parents=True,exist_ok=True)
+    seen=set()
+    for mode in ("video","article","bitmap"):
+        try:
+            rows=query(term,mode)
+        except (OSError,ValueError):
+            continue
+        options=[]
+        for row in rows:
+            try:
+                entry=candidate(row,term)
+            except (KeyError,TypeError,IndexError):
+                continue
+            if entry and entry["url"] not in seen:
+                options.append(entry)
+        for entry in sorted(options,key=lambda e:(e["video"],e["title_match"]),reverse=True)[:3]:
+            seen.add(entry["url"])
+            try:
+                data=read(entry["url"],28_000_000 if entry["video"] else 12_000_000)
+                digest=hashlib.sha256(data).hexdigest()
+                path=folder/(digest+(".webm" if entry["video"] else ".jpg"))
+                path.write_bytes(data)
+                span,score=inspect(path,entry["video"],term)
+                print("Verified",term,entry["page"],score,flush=True)
+                return dict(entry,sha256=digest,file=path.name,term=term,span=span,score=score)
+            except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                print("Rejected",term,type(exc).__name__,str(exc)[:100],flush=True)
+        time.sleep(1)
+    raise ValueError("No eligible verified visual for "+term)
