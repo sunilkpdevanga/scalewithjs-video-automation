@@ -21,13 +21,18 @@ def validate_inputs(artifact,digest):
 def api(path):
     return subprocess.check_output(['gh','api',f'repos/{REPO}/'+path])
 
-def download(artifact,digest,folder,*,scheduled=False):
+def download(artifact,digest,folder,*,scheduled=False,active_id=None):
     validate_inputs(artifact,digest)
     route=f'actions/artifacts/{artifact}'
     meta=json.loads(api(route))
     run=json.loads(api('actions/runs/'+str(meta['workflow_run']['id'])))
+    trusted = run['conclusion']=='success'
+    if active_id is not None:
+        trusted = (scheduled and str(run['id'])==active_id and run['status']=='in_progress'
+                   and run['event']=='schedule' and run['run_attempt']==1
+                   and meta['name']==f"ScaleWithJS-HD-{active_id}-1")
     if (meta['expired'] or meta['size_in_bytes']>400_000_000 or
-        run['conclusion']!='success' or run['path']!=('.github/workflows/autonomous.yml' if scheduled else '.github/workflows/preview.yml') or
+        not trusted or run['path']!=('.github/workflows/autonomous.yml' if scheduled else '.github/workflows/preview.yml') or
         run['head_repository']['full_name']!=REPO or
         not re.fullmatch(f"ScaleWithJS-HD-{run['id']}-[0-9]+",meta['name'])):
         raise ValueError('Expected a nonexpired artifact from a successful ScaleWithJS HD run')
