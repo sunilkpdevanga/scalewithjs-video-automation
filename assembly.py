@@ -5,12 +5,22 @@ from pathlib import Path
 SHAPES=["box","cylinder","cone","sphere","ring"]
 PALETTE=["ivory","steel","charcoal","amber","blue","teal","red","green","wood"]
 vec={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}
-fields=dict(shape={"enum":SHAPES},color={"enum":PALETTE},center=vec,size=vec,angles=vec,
-            moving={"type":"boolean"})
+# Compact integer rows limit CPU decoding time on the free runner.
 schema=dict(type="object",required=["parts","axis","pivot","action"],additionalProperties=False,
-    properties=dict(parts=dict(type="array",minItems=4,maxItems=12,items=dict(
-        type="object",required=list(fields),properties=fields,additionalProperties=False)),
+    properties=dict(parts=dict(type="array",minItems=4,maxItems=9,items=dict(
+        type="array",minItems=12,maxItems=12,items={"type":"integer"})),
         axis={"enum":["X","Y","Z"]},pivot=vec,action={"enum":["spin","swing","slide","lift"]}))
+
+
+def decode(raw):
+    parts=[]
+    for row in raw["parts"]:
+        shape,color,x,y,z,w,d,h,rx,ry,rz,moving=row
+        if not (0<=shape<len(SHAPES) and 0<=color<len(PALETTE) and moving in (0,1)):
+            raise ValueError("Bad part indices")
+        parts.append(dict(shape=SHAPES[shape],color=PALETTE[color],center=[x/100,y/100,z/100],
+                          size=[w/100,d/100,h/100],angles=[rx,ry,rz],moving=bool(moving)))
+    return validate(dict(parts=parts,axis=raw["axis"],pivot=[n/100 for n in raw["pivot"]],action=raw["action"]))
 
 
 def validate(recipe):
@@ -57,12 +67,14 @@ def design(term,shots):
     from episode_generator import model_json
     context=" ".join(w for shot in shots for w,t in shot["words"])[:300]
     prompt=("Design a recognizable scale model of "+term+" in Blender. Spoken context: "+json.dumps(context)+
-        ". Return only JSON. Use 6 to 10 joined parts with accurate proportions. Units: overall size 2. "
-        "Z up, viewer at negative Y. center XYZ, size full XYZ before rotation, angles XYZ degrees. "
-        "Cylinders and cones stand on Z. All sizes >=0.03. Set moving true only for the parts of one "
-        "mechanism. Choose a physical axis and pivot for that mechanism. For a rigid object use lift "
-        "to show how one piece fits onto its base. No labels.")
-    return model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema)
+        ". Use 5-8 touching shapes, overall height 150, Z up, looking from negative Y. "
+        "Every row is [shape,color,centerX,centerY,centerZ,width,depth,height,rotX,rotY,rotZ,moving]. "
+        "Shape codes: 0 box, 1 vertical cylinder, 2 tapered cone, 3 sphere, 4 ring. "
+        "Colors: 0 white,1 steel,2 black,3 gold,4 blue,5 teal,6 red,7 green,8 wood. "
+        "Example stationary base [1,2,0,0,5,80,80,10,0,0,0,0]. Min dimension 3. "
+        "Angles in degrees. moving=1 only on the moving mechanism, 0 elsewhere. "
+        "Pick its pivot coordinates and rotation axis. For rigid models lift one component off.")
+    return decode(model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema))
 
 
 def segment(bake,start,count,dest):
