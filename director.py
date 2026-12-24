@@ -122,6 +122,7 @@ def materialize(out,events,edges,assets):
 def edit(out,plans,assets):
     from contextlib import ExitStack
     import subprocess
+    from render import EXPORT_RATE, VOICE_BITRATE
     video=['-f','rawvideo','-pix_fmt','yuv420p','-s','1080x1920','-r','24']
     with ExitStack() as stack:
         from collections import Counter
@@ -144,7 +145,8 @@ def edit(out,plans,assets):
             readers[name]=reader(assets[name],name)
         encoder=stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-y',*video,'-i','pipe:0',
             '-i',out/'mix.wav','-vf',f'ass={out}/master.ass,fade=t=out:st={len(plans)/24-.27}:d=0.25',
-            '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-b:a','192k','-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
+            '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-ar',str(EXPORT_RATE),
+            '-b:a',VOICE_BITRATE,'-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
         size=1080*1920*3//2
         for name in plans:
             source='servers' if name in hardware else name

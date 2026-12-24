@@ -77,7 +77,7 @@ def voice(out):
         w.writeframes((samples*(.84*32767/max(abs(samples)))).astype('<i2').tobytes())
 
 def close(out,*,end=None,recording=None):
-    from render import clock
+    from render import EXPORT_RATE, VOICE_BITRATE, VOICE_FILTER, clock
     out=Path(out)
     path=out/'short.mp4'
     if end is None:
@@ -89,13 +89,16 @@ def close(out,*,end=None,recording=None):
     with wave.open(str(recording)) as w:
         pace=max(1,w.getnframes()/w.getframerate()/(CARD-.25))
     card(out)
+    mix=out/'mix.wav'
+    original=['-i',mix] if mix.is_file() else []
+    body_audio='[3:a]' if original else '[0:a]'
     filters=(f'[0:v]trim=end={end},setpts=PTS-STARTPTS,fps=24,setsar=1[v];'
-             f'[0:a]atrim=end={end},asetpts=PTS-STARTPTS,aresample=48000,afade=t=out:st={end-.1}:d=0.1[a];'
-             f'[2:a]atempo={pace},aresample=48000,adelay=100,apad,atrim=end={CARD}[speech];'
+             f'{body_audio}atrim=end={end},asetpts=PTS-STARTPTS,aresample={EXPORT_RATE},afade=t=out:st={end-.1}:d=0.1[a];'
+             f'[2:a]atempo={pace},{VOICE_FILTER},aresample={EXPORT_RATE},adelay=100,apad,atrim=end={CARD}[speech];'
              '[v][a][1:v][speech]concat=n=2:v=1:a=1[video][audio]')
-    subprocess.run(['ffmpeg','-v','error','-y','-i',path,'-i',out/'card.mp4','-i',recording,
+    subprocess.run(['ffmpeg','-v','error','-y','-i',path,'-i',out/'card.mp4','-i',recording,*original,
         '-filter_complex',filters,'-map','[video]','-map','[audio]','-c:v','libx264',
-        '-crf','15','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k',
+        '-crf','15','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-ar',str(EXPORT_RATE),'-b:a',VOICE_BITRATE,
         '-movflags','+faststart',out/'closed.mp4'],check=True)
     srt=out/'captions.srt'
     blocks=[b for b in srt.read_text().strip().split('\n\n') if b and b.splitlines()[1].split(' --> ')[0]<clock(end,True)]
