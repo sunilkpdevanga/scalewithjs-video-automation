@@ -155,7 +155,36 @@ def upright(term):
     add("ring","amber",height-4,2.2*radius,2,True)
     add("cylinder","amber",height+20,1.07*radius,2,True)
     return scaled(dict(parts=parts,action="swing",axis="Y",pivot=[0,0,height+4]))
-PRESETS={"wind turbine":turbine,"wind turbines":turbine,
+def launch_pad():
+    # An illustrative orbital launch stand. The service gantry retracts
+    # horizontally, leaving the stack stationary on the launch mount.
+    return dict(gantry=True,**decode(dict(axis="X",pivot=[0,0,0],action="slide",parts=[
+        [0,2,0,0,6,156,108,12,0,0,0,0],
+        [0,1,0,0,14,142,96,5,0,0,0,0],
+        [1,2,12,0,23,55,55,14,0,0,0,0],
+        [1,3,12,0,30,47,47,4,0,0,0,0],
+        [1,2,12,0,37,26,26,10,0,0,0,0],
+        [1,0,12,0,95,28,28,108,0,0,0,0],
+        [1,2,12,0,149,29,29,15,0,0,0,0],
+        [1,0,12,0,173,28,28,34,0,0,0,0],
+        [2,0,12,0,204,28,28,28,0,0,0,0],
+        [3,0,12,0,218,13,13,13,0,0,0,0],
+        [1,6,12,0,122,29,29,7,0,0,0,0],
+        [0,1,-41,6,99,19,21,165,0,0,0,0],
+        [0,2,-41,-5,96,12,3,156,0,0,0,0],
+        [1,6,-41,6,192,4,4,28,0,0,0,0],
+        [0,3,-41,6,181,28,26,5,0,0,0,0],
+        [0,3,-41,6,59,28,26,5,0,0,0,0],
+        [0,3,-41,6,93,28,26,5,0,0,0,0],
+        [0,6,-20,0,168,39,10,7,0,0,0,1],
+        [0,1,-20,0,161,41,6,4,0,-18,0,1],
+        [0,6,-20,0,111,39,10,7,0,0,0,1],
+        [0,1,-20,0,104,41,6,4,0,-18,0,1]])))
+
+
+LAUNCH_TERMS={"launch pad","launch pads","launchpad","launch tower","rocket","rockets",
+              "space rocket","launch vehicle","orbital rocket"}
+PRESETS={**dict.fromkeys(LAUNCH_TERMS,launch_pad),"wind turbine":turbine,"wind turbines":turbine,
          "desk lamp":lamp,"task lamp":lamp,"reading lamp":lamp,
          "toy airplane":aircraft,"toy plane":aircraft,"propeller plane":aircraft,"model airplane":aircraft}
 
@@ -221,6 +250,6 @@ def create(term,shots,folder):
         segment(bake,i,1,preview)
         rgb=subprocess.check_output(studio_command(preview),timeout=30)
         images.append(Image.frombytes("RGB",(1080,1920),rgb).crop((0,420,1080,1500)).resize((336,336)))
-    score=verify_pixels(images,term)
+    score=verify_pixels(images,"rocket on a launch pad" if term in LAUNCH_TERMS else term)
     return dict(term=term,recipe=recipe,score=score,file=bake.name,frames=total,
                 sha256=hashlib.sha256(bake.read_bytes()).hexdigest())

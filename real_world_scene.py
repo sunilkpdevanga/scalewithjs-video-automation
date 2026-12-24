@@ -225,7 +225,7 @@ def bake(scene, camera, prop, track, output):
                     if rig["action"]=="lift":
                         shift.z=.45*(1-ease(u))
                     elif rig["action"]=="slide":
-                        shift["XYZ".index(axis)]=.28*math.sin(phase*3)
+                        shift["XYZ".index(axis)]=(-.34*ease(u) if rig.get("gantry") else .28*math.sin(phase*3))
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p

@@ -49,6 +49,27 @@ jobs:
           name: test-only
           path: contract.txt
           retention-days: 1
+      - name: Check launch pad with production visual classifier
+        if: github.event_name == 'pull_request'
+        run: |
+          pip install -q torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q pillow 'transformers<5'
+          python - <<'PY'
+          from pathlib import Path
+          import assembly
+          from world_plates import render_world_clip, motion_plan
+          from subject_media import audit_sources, attribution
+          events=[dict(start=0,end=2,at=0,shot="real_world",prop="media:launch pad",spoken=[["launch",0],["pad",.4]],subjects=["launch pad"])]
+          plan=list(motion_plan(events))
+          events[0]["cuts"]=plan
+          out=Path("test-launch")
+          r=assembly.create("launch pad",plan,out/"world-plates")
+          print("Launch pad score", r["score"])
+          records={"media:launch pad":r}
+          audit_sources(dict(visual_sources=records,description=attribution(records)),events)
+          render_world_clip(out,events,records=records)
+          PY
+          ffmpeg -v error -xerror -i test-launch/real-world.mp4 -f null -
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
