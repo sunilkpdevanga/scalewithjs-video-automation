@@ -2,7 +2,6 @@ from datetime import datetime, timezone
 from email.utils import formatdate
 import unittest
 
-from architecture import graph
 from director import timeline
 from episode_generator import KEYS, compile_episode, validate
 from news_discovery import parse_feed, verified_stories, verify_evidence
@@ -73,7 +72,14 @@ class NewsTests(unittest.TestCase):
         cues = [(i*5, (i+1)*5, [(i*5, (i+1)*5, line)]) for i, line in enumerate(lines)]
         events = timeline(cues, 50, episode["rules"])
         self.assertEqual({event["active_prop"] for event in events}, {"Street", "Drain", "Car"})
-        self.assertEqual([node[2] for node in graph("story", events[0]["props"])[0].values()],
-                         ["road", "water", "vehicle"])
+        self.assertEqual({event["prop"] for event in events}, {"road", "water", "vehicle"})
+        self.assertTrue(all(event["shot"] == "real_world" for event in events))
         with self.assertRaisesRegex(ValueError, "own story beat"):
             compile_episode(dict(draft, visual_problem="drain"), "story", "slot", "Climate and environment")
+        with self.assertRaisesRegex(ValueError, "Name the software concept"):
+            compile_episode(draft, "story", "slot", "Technology", diagram="retry")
+        software = dict(draft, input="A new warning explains how retries can overwhelm the service")
+        hybrid = compile_episode(software, "story", "slot", "Technology", diagram="retry")
+        self.assertEqual(hybrid["rules"][0]["shot"], "real_world")
+        self.assertEqual(hybrid["rules"][-1]["shot"], "real_world")
+        self.assertEqual([rule["topology"] for rule in hybrid["rules"] if rule["shot"] == "architecture"], ["retry"])
