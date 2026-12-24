@@ -1,5 +1,6 @@
 """Blender scene plates for the objects named in a news episode."""
-import math
+import math, json, struct
+from array import array
 from pathlib import Path
 import sys
 
@@ -44,23 +45,168 @@ def aim(obj, target):
     obj.rotation_euler = (Vector(target) - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def render(prop, width, output):
+def bridge_set(asphalt, concrete, warm, white, blue, glass, black, green):
+    river = paint("River", (.014,.31,.42))
+    box("River", (0,0,-.25), (23,18,.52), river)
+    for k in range(65):
+        box("Current", ((k*2.71)%10-5,(k*.71)%3.8-1.9,.018), (.15+.04*(k%6),.018,.01),
+            white if k%4==0 else blue,.004)
+    for s in (-1,1):
+        box("Bank",(0,s*13,.13),(48,22,.46),green)
+        box("Approach",(0,s*12.38,.78),(1.8,22,.86),asphalt)
+        for x in (-.71,.71):
+            box("Pier",(x,s*1.47,.56),(.27,.42,1.14),concrete)
+            box("Brace",(x,s*.99,.54),(.22,.26,1.07),warm)
+        for i in range(5):
+            box("Stripe",(0,s*(1.7+i*.62),1.22),(.045,.3,.014),white)
+        for i in range(14):
+            x=(-1)**i*(1.55+i*.35)
+            y=s*(2.55+.48*(i%3)+i//6*2.15)
+            cylinder("Pine",(x,y,.94),.058,1.2,concrete)
+            bpy.ops.mesh.primitive_cone_add(vertices=10,radius1=.37,depth=1.15,location=(x,y,1.41))
+            bpy.context.object.data.materials.append(green)
+    box("Span",(0,0,1.1),(1.8,2.76,.22),asphalt)
+    for i in range(-2,3):
+        box("Span stripe",(0,i*.56,1.22),(.04,.24,.01),white)
+    for x in (-.86,.86):
+        box("Span rail",(x,0,1.42),(.055,2.75,.055),warm)
+        for i in range(-4,5):
+            box("Span post",(x,i*.32,1.31),(.05,.05,.22),white)
+        box("Span girder",(x,0,.953),(.1,2.74,.16),warm)
+    for i in range(18):
+        box("Spray",(0,0,0),(.05,.045,.14),white,.015)
+    for j in range(4):
+        s=(-1)**j
+        x,y=.42*s,s*(2.03+j//2*1.25)
+        name=f"Auto{j}"
+        box(name,(x,y,1.43),(.54,.96,.25),[warm,blue,white,warm][j],.075)
+        box(name,(x,y,1.6),(.44,.54,.2),glass,.08)
+        for side in (-1,1):
+            box(name,(x+side*.17,y-.48*s,1.45),(.12,.025,.054),white)
+            for dy in (-.29,.29):
+                cylinder(name,(x+side*.25,y+dy,1.32),.104,.068,black,(0,math.pi/2,0))
+
+
+def bake(scene, camera, prop, track, output):
+    shots, fps = track["shots"], track["fps"]
+    actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
+    def cue(*keys):
+        return next((t for w,t in actions if w in keys),1e6)
+    fall = cue("collapse","collapsed","collapses","broke")
+    rise = cue("rise","rising","rose","flooded","overflow")
+    brace = cue("reinforced","reinforcing","reinforce","built","rebuild")
+    restore = cue("restored","rebuilt","repaired","fixed","repairing","reinforcing")
+    if restore < fall:
+        restore = 1e6
+    reopen = cue("reopened","reopens","reopen","resumed")
+    def ease(x):
+        x=max(0,min(1,x))
+        return x*x*(3-2*x)
+    def matrix(obj):
+        return [c for col in obj.matrix_world.col for c in col[:3]]
+    objects = [o for o in scene.objects if o.type=="MESH"]
+    base = [(o,o.location.copy()) for o in objects]
+    graph=bpy.context.evaluated_depsgraph_get()
+    with open(output,"wb") as stream:
+        def floats(values):
+            array("f",values).tofile(stream)
+        stream.write(struct.pack("ii",len(objects),sum(s["stop"]-s["first"] for s in shots)))
+        for obj in objects:
+            shader=obj.data.materials[0].node_tree.nodes.get("Principled BSDF")
+            floats([255*c**.46 for c in shader.inputs["Base Color"].default_value[:3]])
+            floats([1-shader.inputs["Roughness"].default_value])
+            mesh=obj.evaluated_get(graph).data
+            mesh.calc_loop_triangles()
+            stream.write(struct.pack("i",len(mesh.loop_triangles)))
+            floats(c for tri in mesh.loop_triangles for v in tri.vertices for c in mesh.vertices[v].co)
+        for index,shot in enumerate(shots):
+            text={w for w,t in shot["words"]}
+            reverse=bool(text & {"drop","drops","lost","down","empty","drain","fall","decrease","spent","paid"})
+            at=next((t for w,t in shot["words"] if w in {
+                "tap","taps","pay","paid","stop","stops","rises","rise","fall","drops","opens",
+                "floods","charges","lost","drain","turn","grows","drive","moves"}),shot["at"])
+            for frame in range(shot["first"],shot["stop"]):
+                t=frame/fps
+                u=(frame-shot["first"])/(shot["stop"]-shot["first"])
+                progress=ease((t-at)/max(.45,shot["stop"]/fps-at))
+                level=1-progress if reverse else progress
+                broken=ease((t-fall)/.85)*(1-ease((t-min(restore,reopen))/1.15))
+                water=.52*ease((t-rise)/1.5)*(1-ease((t-brace)/2))
+                for i,(o,p) in enumerate(base):
+                    n=o.name
+                    o.location=p
+                    if prop=="bridge":
+                        if n.startswith("Span"):
+                            angle=broken*.56
+                            o.rotation_euler.x=angle
+                            o.location.y=p.y*math.cos(angle)-(p.z-1.1)*math.sin(angle)
+                            o.location.z=1.1-.96*broken+p.y*math.sin(angle)+(p.z-1.1)*math.cos(angle)
+                        elif n.startswith("Spray"):
+                            flight=(t-fall-.55-(i%4)*.05)/.85
+                            o.location=(math.sin(i*2)*(.65+flight*.64),-.8+math.cos(i)*flight,
+                                        4*flight*(1-flight)*(1+i%5*.22) if 0<flight<1 else -2)
+                        elif n.startswith("Brace"):
+                            stage=(p.x>0)*2+(p.y>0)
+                            o.location.z-=1.3*(1-ease((t-brace-stage*.65)/1.15))
+                        elif n.startswith("Auto"):
+                            travel=min(5,max(0,fall+.55-t)) if fall<100 else 0
+                            if fall>100 and reopen>100:
+                                travel=3-(t*1.6)%9
+                            o.location.y+=(-1)**int(n[4])*(travel-2.45*max(0,t-reopen-.9))
+                            if o.location.y*(-1)**int(n[4]) < -6:
+                                o.location.y=(-1)**int(n[4])*(6-(6-o.location.y*(-1)**int(n[4]))%12)
+                        elif n.startswith(("River","Current")):
+                            o.location.z+=water
+                            if n.startswith("Current"):
+                                o.location.x=(p.x+t*(1.3+i%4*.23))%10-5
+                    elif n.startswith(("Car body","Cabin","Tyre","Hub","Headlight")):
+                        if prop=="road":
+                            o.location.y+=3.4-5.8*ease((progress-.21)/.79) if not reverse else 3.4-1.25*progress
+                        else:
+                            o.location.y+=2.5-(2.5 if text & {"stop","stops","stopped"} else 5)*progress
+                        if n.startswith(("Tyre","Hub")):
+                            o.rotation_euler.x=progress*16
+                    elif n.startswith("Rain"):
+                        o.location.z=(i*.74-4.7*t)%3 if text & {"rain","rainfall","raining","storm"} else -1
+                    elif n.startswith("Standing water"):
+                        o.scale.x=o.scale.y=.36+1.8*level+.045*math.sin(t*6+i)
+                    elif n.startswith("Coin"):
+                        height=0 if p.z < .30 else max(0,1-(level*1.55-int(n.split(".")[-1] if "." in n else 0)*.058)*2)
+                        o.location.z+=height*2.2
+                    elif n.startswith("Screen content"):
+                        o.location.y+=.26*(level-.5)
+                        o.scale.x=.24+.76*ease(progress*2-p.y)
+                    elif n.startswith("Charge"):
+                        o.scale.z=.02+.98*ease(level*6-(p.x+.25)*10)
+                    elif n.startswith("Entrance"):
+                        o.location.x+=.55*level
+                    elif n.startswith("Icosphere"):
+                        o.location.x+=.12*math.sin(t*3+i)
+                        o.scale=(.6+.55*level,)*3
+                    elif n.startswith(("Road barrier","Reflective stripe")):
+                        o.location.x=p.x*(.26+.74*ease(progress*3))
+                indoor=prop in {"phone","money","power"}
+                angle=(.36,.89,-.54,.21)[index%4]+.36*(u-.5)
+                distance=(2.9 if indoor else 5.6)*(1-.14*ease(u))
+                height=3.45 if indoor else 3.25
+                target=.57 if indoor else .78
+                if prop=="building":
+                    distance,height,target=7.6-.85*u,3.4,1.3
+                if prop=="bridge":
+                    distance=(7.5,6,5.7,7.4)[index%4]*(1-.13*u)
+                    height=(6.5,4.3,3.3,8)[index%4]
+                    target=.93-.44*broken
+                camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
+                aim(camera,(0,0,target))
+                bpy.context.view_layer.update()
+                floats(matrix(camera)+[1920*camera.data.lens/36])
+                for obj in objects:
+                    floats(matrix(obj))
+
+
+def render(prop, track, output):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    scene.render.engine = "CYCLES"
-    scene.cycles.samples = 32
-    scene.cycles.use_denoising = False
-    scene.render.threads_mode = "FIXED"
-    scene.render.threads = 2
-    scene.render.resolution_x = width
-    scene.render.resolution_y = width * 16 // 9
-    scene.render.resolution_percentage = 100
-    scene.render.image_settings.file_format = "PNG"
-    scene.world = bpy.data.worlds.new("Sky fill")
-    scene.world.use_nodes = True
-    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (.25,.37,.55,1)
-    scene.world.node_tree.nodes["Background"].inputs[1].default_value = .27
-
     asphalt = paint("Asphalt", (.035,.043,.046), .73)
     concrete = paint("Concrete", (.27,.29,.31), .82)
     black = paint("Charcoal", (.018,.024,.038), .42)
@@ -71,9 +217,12 @@ def render(prop, width, output):
     green = paint("Leaves", (.08,.23,.069), .8)
     white = paint("Painted lines", (.82,.86,.81), .51)
     indoor = prop in {"phone","money","power"}
-    box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)
+    if prop != "bridge":
+        box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)
 
-    if indoor:
+    if prop == "bridge":
+        bridge_set(asphalt, concrete, warm, white, blue, glass, black, green)
+    elif indoor:
         box("Worktop", (0,0,.12), (7,6,.24), black)
         for x in (-3.5, 3.5):
             box("Studio wall", (x,3,1.1), (3,.2,2.8), concrete)
@@ -104,6 +253,8 @@ def render(prop, width, output):
             for z in (1.32,1.91,2.48):
                 box("Window panel", (x,-.75,z), (.45,.06,.37), glass)
     elif prop == "water":
+        for j in range(38):
+            box("Rain",((j*.57)%3-1.5,(j*.74)%3-1.5,1),(.012,.012,.12),silver,.003)
         reflection = paint("Wet surface", (.045,.12,.16), .10, .45)
         for x,y,r in ((0,0,.8),(.5,.35,.59),(-.5,.3,.41)):
             cylinder("Standing water", (x,y,.023), r,.02,reflection)
@@ -111,6 +262,11 @@ def render(prop, width, output):
         for n in range(5):
             box("Drain slots", (1,.42+n*.11,.049), (.45,.047,.017), black)
     elif prop == "road":
+        box("Car body", (0,0,.49), (1.12,2.15,.48),blue,.11)
+        box("Cabin glass", (0,.12,.87), (.98,1.2,.41),glass,.12)
+        for x in (-.52,.52):
+            for y in (-.68,.68):
+                cylinder("Tyre",(x,y,.28),.27,.14,black,(0,math.pi/2,0))
         for x in (-1.55,1.55):
             for y in (-.8,.8):
                 box("Road barrier", (x,y,.30), (.63,.16,.58), white)
@@ -135,35 +291,17 @@ def render(prop, width, output):
         box("Control panel", (0,-.47,.70), (.76,.04,.30), glass)
         for x in (-.31,0,.31):
             cylinder("Terminal", (x,0,1.06), .095,.19,silver)
-    else:
+        for i in range(6):
+            box("Charge",(-.25+i*.1,-.5,.70),(.074,.02,.22),warm,.005)
+    elif prop != "bridge":
         raise ValueError("Unsupported real-world scene")
-
-    for name, position, energy, color, size in (
-        ("Key", (-3,-4,6), 850, (1,.83,.69), 4),
-        ("Fill", (3,-1,4), 500, (.58,.75,1), 3),
-        ("Rim", (1,4,5), 1000, (.73,.87,1), 3),
-    ):
-        data = bpy.data.lights.new(name, type="AREA")
-        data.energy, data.color, data.shape, data.size = energy, color, "DISK", size
-        light = bpy.data.objects.new(name, data)
-        scene.collection.objects.link(light)
-        light.location = position
-        aim(light, (0,0,.4))
 
     camera_data = bpy.data.cameras.new("Portrait lens")
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)
     scene.collection.objects.link(camera)
-    camera.location = (2.6,-4.3,3.7) if indoor else (3.2,-5.7,3.1)
-    aim(camera, (0,.1,.7 if prop == "building" else .36))
-    camera_data.dof.use_dof = True
-    camera_data.dof.focus_distance = (camera.location-Vector((0,0,.48))).length
-    camera_data.dof.aperture_fstop = 5.6
-    scene.camera = camera
-    scene.render.filepath = str(Path(output).resolve())
-    bpy.ops.render.render(write_still=True)
+    bake(scene,camera,prop,json.loads(Path(track).read_text()),output)
 
 
 if __name__ == "__main__":
-    prop, width, output = sys.argv[sys.argv.index("--")+1:]
-    render(prop, int(width), output)
+    render(*sys.argv[sys.argv.index("--")+1:])
