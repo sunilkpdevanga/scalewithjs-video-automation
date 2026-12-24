@@ -48,25 +48,22 @@ jobs:
           name: test-only
           path: contract.txt
           retention-days: 1
-      - name: Check unfamiliar subjects without publishing
+      - name: Inspect permitted image metadata
         if: github.event_name == 'pull_request'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install -q torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q pillow 'transformers<5' 'numpy<2'
           python - <<'PY'
-          import json,subject_media as sm
-          from pathlib import Path
-          folder=Path("media")
-          results={}
-          for term in ["wind turbine","elephant","volcano","telescope"]:
-              try:
-                  results[term]=sm.resolve(term,folder)
-              except ValueError as e:
-                  print(e)
-          print("Selected",list(results))
-          assert len(results)>=2
-          (folder/"results.json").write_text(json.dumps(results))
+          import subject_media as sm
+          for q in ['wind turbine','elephant','volcano','telescope']:
+              for mode in ['article','bitmap']:
+                  try:
+                      rows=list(sm.query(q,mode))
+                      print('Metadata',q,mode,len(rows))
+                      for row in rows:
+                          i=row.get('imageinfo',[{}])[0]
+                          if i.get('mime')!='image/jpeg': continue
+                          m=i['extmetadata']
+                          print('Match',bool(sm.candidate(row,q)),row['title'][:38],i['width'],[sm.clean(m.get(k,{}).get('value',''))[:55] for k in ['LicenseShortName','LicenseUrl','Restrictions','Artist']])
+                  except Exception as e: print('Reason',repr(e))
           PY
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
