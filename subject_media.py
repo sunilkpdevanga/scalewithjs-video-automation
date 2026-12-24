@@ -153,6 +153,33 @@ def inspect(path,video,term):
     return span,verify_pixels(images,term)
 
 
+
+def openverse_options(term):
+    """Independent search index; accept only explicit CC0/CC BY records."""
+    url="https://api.openverse.org/v1/images/?"+urllib.parse.urlencode(
+        dict(q=term,license="cc0,by",page_size=20,mature="false"))
+    payload=json.loads(read(url,2_000_000))
+    for row in payload.get("results",[]):
+        asset=row.get("url") or ""
+        page=row.get("foreign_landing_url") or ""
+        author=row.get("creator") or ""
+        title=row.get("title") or ""
+        lic=row.get("license_url") or ""
+        # Restrict downloads to known institutional hosts, not arbitrary URLs.
+        if urllib.parse.urlsplit(asset).hostname not in ("live.staticflickr.com","farm1.staticflickr.com","images.metmuseum.org","ids.si.edu"):
+            continue
+        if not asset.startswith("https://") or not page.startswith("https://"):
+            continue
+        if not re.fullmatch(r"https://creativecommons.org/(?:licenses/by/(?:2\\.0|2\\.5|3\\.0|4\\.0)|publicdomain/zero/1\\.0)/",lic):
+            continue
+        if not 1<=len(author)<=100 or BLOCKED.search(title+" "+author):
+            continue
+        if not set(term.split())<=set(re.findall("[a-z]+",title.lower())):
+            continue
+        yield dict(url=asset,author=author,license=lic,video=False,page=page,
+                   title_match=True,provider="openverse")
+
+
 def resolve(term,folder):
     term=phrase(term)
     folder.mkdir(parents=True,exist_ok=True)
@@ -183,6 +210,19 @@ def resolve(term,folder):
             except (OSError,ValueError,subprocess.SubprocessError) as exc:
                 print("Rejected",term,type(exc).__name__,str(exc)[:100],flush=True)
         time.sleep(1)
+    try:
+        for entry in openverse_options(term):
+            try:
+                data=read(entry["url"],12_000_000)
+                digest=hashlib.sha256(data).hexdigest()
+                path=folder/(digest+".jpg")
+                path.write_bytes(data)
+                span,score=inspect(path,False,term)
+                return dict(entry,sha256=digest,file=path.name,term=term,span=span,score=score)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                continue
+    except (OSError,ValueError,TypeError):
+        pass
     raise ValueError("No eligible verified visual for "+term)
 
 
@@ -287,7 +327,7 @@ def audit_sources(topic,events):
             if count!=record["frames"] or count<2:
                 raise ValueError("Incomplete model timeline")
             continue
-        if (not record["page"].startswith("https://commons.wikimedia.org/wiki/File:")
+        if (not (record["page"].startswith("https://commons.wikimedia.org/wiki/File:") or (record.get("provider")=="openverse" and record["page"].startswith("https://") and urllib.parse.urlsplit(record["url"]).hostname in ("live.staticflickr.com","farm1.staticflickr.com","images.metmuseum.org","ids.si.edu")))
                 or not re.fullmatch(r"https://creativecommons.org/(?:licenses/by/(?:2\.0|2\.5|3\.0|4\.0)|publicdomain/zero/1\.0)/",record["license"])):
             raise ValueError("Unverified documentary asset")
     if records and attribution(records) not in topic["description"]:
