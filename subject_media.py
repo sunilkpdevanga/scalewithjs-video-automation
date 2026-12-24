@@ -49,12 +49,19 @@ def query(subject,mode):
     else:
         host="commons.wikimedia.org"
         params.update(generator="search",gsrnamespace=6,gsrlimit=18,
-                      gsrsearch='"'+subject+'" filetype:'+mode)
+                      gsrsearch=subject+' filetype:'+mode)
     url="https://"+host+"/w/api.php?"+urllib.parse.urlencode(params)
-    payload=json.loads(read(url,2_000_000))
-    if "error" in payload:
-        print("Visual search",mode,payload["error"].get("code"),flush=True)
-    return payload.get("query",{}).get("pages",{}).values()
+    for attempt in range(3):
+        try:
+            payload=json.loads(read(url,2_000_000))
+            if "error" not in payload:
+                return payload.get("query",{}).get("pages",{}).values()
+            print("Visual search",mode,payload["error"].get("code"),flush=True)
+        except (OSError,ValueError) as exc:
+            print("Visual search retry",mode,type(exc).__name__,flush=True)
+        if attempt<2:
+            time.sleep(2**attempt)
+    return []
 
 
 def clean(value):
@@ -163,7 +170,7 @@ def resolve(term,folder):
                 continue
             if entry and entry["url"] not in seen:
                 options.append(entry)
-        for entry in sorted(options,key=lambda e:(e["video"],e["title_match"]),reverse=True)[:3]:
+        for entry in sorted(options,key=lambda e:(e["video"],e["title_match"]),reverse=True)[:8]:
             seen.add(entry["url"])
             try:
                 data=read(entry["url"],28_000_000 if entry["video"] else 12_000_000)
