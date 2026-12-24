@@ -229,3 +229,41 @@ class DocumentaryTests(unittest.TestCase):
             (Path(d)/SOURCES["lab"][0]).write_bytes(b"wrong version")
             with self.assertRaises(ValueError):
                 source(Path(d),"lab")
+
+
+class DraftRecovery(unittest.TestCase):
+    def test_adjacent_subjects_and_sentence_boundaries(self):
+        from episode_generator import clean_line, REPEATED
+        self.assertEqual(clean_line("The smart glasses the smart glasses record video"),"The smart glasses record video")
+        self.assertEqual(clean_line("The road the road the road floods"),"The road floods")
+        self.assertFalse(REPEATED.search("Watch the rocket. The rocket lands."))
+        self.assertTrue(REPEATED.search("The driver the drivers stop"))
+
+    def test_shared_opening_uses_exact_word_clock(self):
+        lines=[f"{k} brings another local change to the road today" for k in KEYS]
+        lines[0]="When the river reaches the road drivers turn back"
+        lines[1]="When the river reaches the road buses stop moving"
+        draft=dict(zip(KEYS,lines),title="Why do buses stop?")
+        topic=compile_episode(draft,"retry","test")
+        cues=[(i*4,i*4+4,[(i*4,i*4+4,line)]) for i,line in enumerate(lines)]
+        events=timeline(cues,40,topic["rules"])
+        self.assertEqual([e["at"] for e in events[:2]],[0,4])
+        self.assertTrue(events[0]["phrase"].endswith("drivers"))
+        from episode_generator import unique_cue
+        self.assertIsNone(unique_cue("road blocked road blocked",["road","blocked"]))
+
+    def test_short_and_long_repairs(self):
+        from episode_generator import repair_narration,normalize
+        for n in (8,14):
+            draft={k:" ".join([k]+["word"]*(n-1)) for k in KEYS}
+            def edit(prompt,seed,schema):
+                return {k:" ".join([k]+["word"]*(14 if n==8 else 7)) for k in schema["required"]}
+            with patch("episode_generator.model_json",side_effect=edit):
+                repaired=repair_narration(draft,[],1)
+            self.assertTrue(95<=sum(len(normalize(s).split()) for s in repaired.values())<=125)
+            self.assertEqual(repaired["payoff"],draft["payoff"])
+
+    def test_invalid_revision_stays_blocked(self):
+        from episode_generator import repair_narration
+        with patch("episode_generator.model_json",return_value=dict.fromkeys(KEYS,"too short")):
+            self.assertRaises(ValueError,repair_narration,dict.fromkeys(KEYS,"too short"),[],1)
