@@ -21,6 +21,7 @@ jobs:
     outputs:
       artifact: ${{ steps.artifact.outputs.artifact-id }}
       slot: ${{ steps.slot.outputs.slot }}
+      sha256: ${{ steps.render.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +78,7 @@ jobs:
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2'
       - name: Render and audit candidate
+        id: render
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           OMP_NUM_THREADS: '2'
@@ -86,6 +88,7 @@ jobs:
           python -m unittest -v
           cp trend-evidence.json output/
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
+          sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -102,11 +105,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Provide manual review instructions
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
-        run: python scheduled_release.py instructions
       - name: Email render receipt
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         continue-on-error: true
@@ -124,6 +122,7 @@ jobs:
     env:
       ARTIFACT_ID: ${{ needs.generate.outputs.artifact }}
       VIDEO_SLOT: ${{ needs.generate.outputs.slot }}
+      RENDER_SHA256: ${{ needs.generate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,12 +147,12 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg
           python -m pip install 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
-      - name: Validate approved main render and exact episode
+      - name: Validate audited render from this run
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scheduled_release.py check
-      - name: Release the reviewed Short on ScaleWithJS
+      - name: Publish the audited Short on ScaleWithJS
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
