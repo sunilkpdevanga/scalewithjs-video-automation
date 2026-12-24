@@ -23,7 +23,7 @@ TAGS={
  'jobs':['message queue','job queue','asynchronous workers','queue consumers'],
  'edge':['content delivery network','cdn','edge cache']
 }
-def graph(kind):
+def graph(kind, props=None):
     nodes={}
     edges=[]
     def row(y,items,style,color):
@@ -33,7 +33,14 @@ def graph(kind):
     def link(a,b,color):
         edges.append((a,b,color))
     apps=['API 1','API 2','API 3']
-    if kind in ('hit','burst','single','lock'):
+    if kind=='story':
+        (problem, problem_prop), (mechanism, mechanism_prop), (response, response_prop) = props
+        row(-3.45,[problem],problem_prop,RED)
+        row(0,[mechanism],mechanism_prop,AMBER)
+        row(3.06,[response],response_prop,GREEN)
+        link(problem,mechanism,AMBER)
+        link(mechanism,response,GREEN)
+    elif kind in ('hit','burst','single','lock'):
         hot=kind=='burst'
         shared=kind in ('single','lock')
         if kind=='hit':
@@ -117,7 +124,7 @@ def select(events,cues,topic):
             if matches:
                 kind=max(matches)[1]
         if kind:
-            nodes,_=graph(kind)
+            nodes,_=graph(kind,event.get('props'))
             # Track the actual spoken noun, independent of the sentence length.
             focus=[]
             for _,_,group in cues:
@@ -169,9 +176,9 @@ def packet_progress(kind,src,dst,u,index):
         return (phase-.44)/.54
     return (u*2.25+index*.21)%1
 
-def render_frame(kind,u,focus=(),angle=None):
+def render_frame(kind,u,focus=(),angle=None,props=None):
     from PIL import ImageDraw,Image,ImageFilter,ImageChops
-    nodes,edges=graph(kind)
+    nodes,edges=graph(kind,props)
     canvas=backdrop().copy()
     draw=ImageDraw.Draw(canvas)
     bloom=Image.new('RGB',(360,640))
@@ -243,7 +250,38 @@ def render_frame(kind,u,focus=(),angle=None):
         solid(x,y,0,1.86,1.54,.13,(41,66,93))
         solid(x,y,.13,1.72,1.42,.045,c)
         solid(x,y,.175,1.76,1.46,.12,(69,93,122))
-        if style=='disk':
+        if kind=='story':
+            if style=='building':
+                solid(x,y,.30,1.28,1.0,1.18,(105,130,158))
+                for floor in (.52,.86,1.20):
+                    for dx in (-.37,0,.37):
+                        solid(x+dx,y-.51,floor,.19,.06,.17,c)
+            elif style=='road':
+                solid(x,y,.30,1.65,1.26,.09,(45,52,63))
+                for dx in (-.53,0,.53):
+                    solid(x+dx,y,.40,.27,.09,.02,c)
+            elif style=='water':
+                for j in (-1,0,1):
+                    solid(x,y+j*.35,.31,1.48,.28,.09,CYAN)
+                    solid(x+j*.26,y+j*.35,.41,.6,.05,.03,(210,246,255))
+            elif style=='phone':
+                solid(x,y,.31,.77,1.24,.18,(105,130,158))
+                solid(x,y,.50,.62,1.06,.04,c)
+            elif style=='power':
+                solid(x,y,.31,1.12,.72,.64,c)
+                solid(x,y,.96,.42,.45,.17,(181,201,220))
+            elif style=='money':
+                for level in range(3):
+                    disk(x,y,.32+.17*level,AMBER)
+            elif style=='vehicle':
+                solid(x,y,.31,1.43,.73,.31,c)
+                solid(x+.20,y,.62,.70,.64,.33,(120,170,205))
+                for dx in (-.45,.45):
+                    solid(x+dx,y-.39,.31,.28,.16,.24,(18,26,42))
+            elif style=='nature':
+                solid(x,y,.31,.18,.18,.64,(141,98,57))
+                solid(x,y,.75,.88,.81,.60,GREEN)
+        elif style=='disk':
             for j in range(3):
                 disk(x,y,.31+.32*j,c)
         elif style=='clients':
@@ -281,16 +319,18 @@ def render_clip(out,events,fps=24):
                 active=next((labels for at,labels in reversed(e.get('focus',[]))
                              if 0<=t-at<1.3),())
                 # Keep camera movement continuous across adjacent phrases.
+                if e.get('active_prop'):
+                    active = (e['active_prop'],)
                 jobs.append((e['topology'],(t-e['start'])/(e['end']-e['start']),
-                             active,.20*math.sin(t*.49),e.get('device')))
+                             active,.20*math.sin(t*.49),e.get('device'),e.get('props')))
     if not jobs:
         return
     with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
         '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
         from device_view import phone
-        for kind,u,active,angle,device in jobs:
-            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle)
+        for kind,u,active,angle,device,props in jobs:
+            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle,props)
             p.stdin.write(frame.tobytes())
         p.stdin.close()
         if p.wait():

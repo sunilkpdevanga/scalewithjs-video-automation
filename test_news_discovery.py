@@ -1,0 +1,79 @@
+from datetime import datetime, timezone
+from email.utils import formatdate
+import unittest
+
+from architecture import graph
+from director import timeline
+from episode_generator import KEYS, compile_episode, validate
+from news_discovery import parse_feed, verified_stories, verify_evidence
+
+
+NOW = datetime(2026, 12, 24, tzinfo=timezone.utc).timestamp()
+
+
+def article(publisher, host, slug, title, hours=1, position=0):
+    return dict(publisher=publisher, source=f"https://{host}/news/{slug}", title=title,
+                timestamp=NOW - hours * 3600, summary="", position=position)
+
+
+class NewsTests(unittest.TestCase):
+    def test_feed_discards_stale_and_untrusted_links(self):
+        def item(link, hours):
+            return f"<item><title>Heavy rain floods streets</title><link>{link}</link><pubDate>{formatdate(NOW-hours*3600, usegmt=True)}</pubDate></item>"
+        raw = "<rss><channel>" + "".join([
+            item("https://www.bbc.com/news/one?at_medium=rss", 1),
+            item("https://www.bbc.com/news/old", 100),
+            item("https://bbc.com.example.org/story", 1),
+        ]) + "</channel></rss>"
+        self.assertEqual([row["source"] for row in parse_feed(raw, "BBC", NOW)],
+                         ["https://www.bbc.com/news/one"])
+
+    def test_corroboration_and_category_rotation(self):
+        stories = [
+            article("BBC", "www.bbc.com", "rain", "Heavy rain floods Mumbai streets during morning commute"),
+            article("BBC", "www.bbc.co.uk", "asia-rain", "Heavy rain floods Mumbai streets during morning commute"),
+            article("The Hindu", "www.thehindu.com", "rain", "Heavy rain floods Mumbai streets during rush hour"),
+            article("BBC", "www.bbc.com", "rail", "Airport rail shutdown delays passengers in London", hours=6),
+            article("The Guardian", "www.theguardian.com", "rail", "London airport rail shutdown delays passengers", hours=6),
+            article("BBC", "www.bbc.com", "heat", "Extreme heatwave closes schools across northern India", hours=2),
+            article("The Hindu", "www.thehindu.com", "heat", "Northern India closes schools during extreme heatwave", hours=3),
+        ]
+        self.assertEqual(verified_stories(stories[:2], [], NOW), [])
+        selected = verified_stories(stories, [], NOW)
+        self.assertEqual(len(selected), 3)
+        self.assertNotEqual(selected[0]["category"], selected[1]["category"])
+        first = selected[0]
+        urls = [report["source"] for report in first["corroboration"]]
+        self.assertEqual(len(urls), 2)
+        episode = dict(source_url=first["source"], category=first["category"], news_sources=urls)
+        verify_evidence(first, episode, NOW)
+        with self.assertRaises(ValueError):
+            verify_evidence(first, dict(episode, news_sources=urls[:1]), NOW)
+        with self.assertRaises(ValueError):
+            verify_evidence(first, episode, NOW + 80 * 3600)
+        self.assertNotIn(first, verified_stories(stories, [episode], NOW))
+
+    def test_each_visual_is_spoken_and_survives_to_the_renderer(self):
+        lines = [
+            "Heavy rain covered the street before people could leave home",
+            "People had to turn back when the pavement disappeared underwater",
+            "Fast runoff reached a low spot where water collects naturally",
+            "A wider drain can carry water away from the crossing",
+            "Engineers also need somewhere for the extra flow to go",
+            "A planted area can hold some runoff for a while",
+            "That storage slows the flow before it reaches a bottleneck",
+            "Drivers should turn their car around when the road floods",
+            "The water can hide missing pavement and make steering unreliable",
+            "A dry route is safer than guessing what lies underneath",
+        ]
+        draft = dict(zip(KEYS, lines), title="Why does a street flood so quickly?",
+                     visual_problem="street", visual_mechanism="drain", visual_response="car")
+        episode = compile_episode(draft, "story", "2026-12-24-08", "Climate and environment")
+        validate(episode, [])
+        cues = [(i*5, (i+1)*5, [(i*5, (i+1)*5, line)]) for i, line in enumerate(lines)]
+        events = timeline(cues, 50, episode["rules"])
+        self.assertEqual({event["active_prop"] for event in events}, {"Street", "Drain", "Car"})
+        self.assertEqual([node[2] for node in graph("story", events[0]["props"])[0].values()],
+                         ["road", "water", "vehicle"])
+        with self.assertRaisesRegex(ValueError, "own story beat"):
+            compile_episode(dict(draft, visual_problem="drain"), "story", "slot", "Climate and environment")

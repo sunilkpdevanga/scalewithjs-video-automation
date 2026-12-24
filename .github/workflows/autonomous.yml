@@ -33,7 +33,7 @@ jobs:
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
         run: |
-          python -m unittest test_episode_generator test_notify_stage -v
+          python -m unittest test_episode_generator test_news_discovery test_notify_stage -v
           echo "$GITHUB_SHA" > contract.txt
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
@@ -51,7 +51,7 @@ jobs:
           python -c 'import os,datetime,episode_generator as e; print("slot="+e.run_slot(datetime.datetime.now(e.IST),os.environ))' >> "$GITHUB_OUTPUT"
       - name: Test candidate validation
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        run: python -m unittest test_episode_generator -v
+        run: python -m unittest test_episode_generator test_news_discovery -v
       - name: Install local inference engine
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |

@@ -18,7 +18,8 @@ class ScheduledRelease(unittest.TestCase):
         for key,value in [("GITHUB_EVENT_NAME","pull_request"),("GITHUB_RUN_ATTEMPT","2")]:
             self.assertRaises(ValueError, sr.context, {**env,key:value})
 
-    def test_prepares_same_run_artifact_for_direct_publication(self):
+    @patch.object(sr, "verify_evidence")
+    def test_prepares_same_run_artifact_for_direct_publication(self, verify_evidence):
         source, digest, slot = "a" * 40, "f" * 64, "2026-12-24-13"
         env = dict(GITHUB_REPOSITORY=sr.REPO, GITHUB_EVENT_NAME="schedule",
                    GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1",
@@ -30,6 +31,7 @@ class ScheduledRelease(unittest.TestCase):
             folder = Path(temp)
             record_path = folder / "verified-record.json"
             (folder / "review.json").write_text(json.dumps(dict(topic=topic)))
+            (folder / "trend-evidence.json").write_text(json.dumps(dict(selected={"source": "fixture"})))
             with (patch.object(sr, "FOLDER", folder), patch.object(sr, "RECORD", record_path),
                   patch.object(sr, "download", return_value=run) as download,
                   patch.object(sr, "verify_source") as verify,
@@ -43,6 +45,7 @@ class ScheduledRelease(unittest.TestCase):
                 self.assertNotIn("audio_reviewed", record)
                 download.assert_called_once_with("42", digest, folder, scheduled=True, active_id="71")
                 verify.assert_called_once_with(run, record, folder)
+                verify_evidence.assert_called_once_with({"source": "fixture"}, topic, clock.now.return_value.timestamp())
                 record_path.unlink()
                 run["event"] = "workflow_dispatch"
                 with self.assertRaisesRegex(ValueError, "Trigger mismatch"):
