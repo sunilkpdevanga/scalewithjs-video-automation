@@ -241,4 +241,23 @@ if __name__=='__main__':
         edges,cues=narrate(args.out,scenes,short=short,speed=args.speed,whole_sentences=bool(topic.get("slot")))
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
-    direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
+    try:
+        direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
+    except ValueError as exc:
+        if not (topic.get("slot") and topic.get("source_url") and str(exc).startswith("No eligible verified visual for ")):
+            raise
+        import os,sys,subprocess,shutil
+        excluded=json.loads(os.environ.get("FAILED_VISUAL_TOPICS","[]"))
+        excluded.append(topic["source_url"])
+        if len(excluded)>=3:
+            raise
+        print("Selecting another verified story after visual rejection",flush=True)
+        from episode_generator import generate
+        generate(topic["slot"],excluded=excluded)
+        # Only remove the output created by this invocation, never arbitrary existing data.
+        if args.reference or args.audio or args.words:
+            raise
+        shutil.rmtree(args.out)
+        env=dict(os.environ,FAILED_VISUAL_TOPICS=json.dumps(excluded))
+        subprocess.run([sys.executable,__file__,"--topic","candidate.json",
+                        "--out",str(args.out),"--speed",str(args.speed)],env=env,check=True)
