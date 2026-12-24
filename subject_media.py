@@ -197,12 +197,15 @@ def prepare(plan,folder):
     subjects=sorted({s["subject"] for s in plan if s["subject"].startswith(PREFIX)})
     if len(subjects)>6:
         raise ValueError("Limit each Short to six external subjects")
-    from assembly import create
+    from assembly import create,PRESETS
+    # Leave room in the runner's 40-minute job for narration and final encoding.
+    deadline=time.monotonic()+240
     records={}
     for key in subjects:
         term=key[len(PREFIX):]
         shots=[s for s in plan if s["subject"]==key]
-        if folder is not None and not re.search(r"\b(person|people|scientists?|researchers?|patients?|doctors?|children|workers?|women|men|plants?)\b",term):
+        within_budget=term in PRESETS or time.monotonic()<deadline
+        if within_budget and folder is not None and not re.search(r"\b(person|people|scientists?|researchers?|patients?|doctors?|children|workers?|women|men|plants?)\b",term):
             try:
                 records[key]=create(term,shots,folder)
                 print("Verified Blender model",term,records[key]["score"],flush=True)

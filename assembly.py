@@ -17,6 +17,12 @@ schema=dict(type="object",required=["parts","axis","pivot","action"],additionalP
 
 def scaled(raw):
     parts=[dict(p,center=[v/100 for v in p["center"]],size=[v/100 for v in p["size"]]) for p in raw["parts"]]
+    # A rigid assembly may illustrate how the top section fits onto its support.
+    # Only separate an existing, distinct cap for a lift, never invent a hinge.
+    if raw["action"]=="lift" and parts and all(p["moving"] is False for p in parts):
+        top=max(parts,key=lambda p:p["center"][2])
+        if top["center"][2]>0 and len({tuple(p["size"]) for p in parts})>=3:
+            top["moving"]=True
     return validate(dict(parts=parts,axis=raw["axis"],pivot=[n/100 for n in raw["pivot"]],action=raw["action"]))
 
 
@@ -28,6 +34,12 @@ def decode(raw):
             raise ValueError("Bad part indices")
         parts.append(dict(shape=SHAPES[shape],color=PALETTE[color],center=[x/100,y/100,z/100],
                           size=[w/100,d/100,h/100],angles=[rx,ry,rz],moving=bool(moving)))
+    # A rigid assembly may illustrate how the top section fits onto its support.
+    # Only separate an existing, distinct cap for a lift, never invent a hinge.
+    if raw["action"]=="lift" and parts and all(p["moving"] is False for p in parts):
+        top=max(parts,key=lambda p:p["center"][2])
+        if top["center"][2]>0 and len({tuple(p["size"]) for p in parts})>=3:
+            top["moving"]=True
     return validate(dict(parts=parts,axis=raw["axis"],pivot=[n/100 for n in raw["pivot"]],action=raw["action"]))
 
 
@@ -108,13 +120,51 @@ def aircraft():
         [1,2,27,-25,12,24,24,10,0,90,0,0]]))
 
 
+def upright(term):
+    # Build a vertical profile in centimeters. Each section rests on the
+    # previous one. Drive the optic, shade or cap from the same joint.
+    parts=[]
+    def add(shape,color,z,w,h,mobile=False,y=0,d=None):
+        parts.append(dict(shape=shape,color=color,center=[0,y,z],size=[w,d or w,h],
+                          angles=[0,0,0],moving=mobile))
+    beacon=term.endswith(("lighthouse","beacon","watchtower"))
+    if beacon:
+        add("cylinder","steel",5,78,10)
+        add("cone","ivory",65,57,110)
+        for z in (32,69,106):
+            add("box","charcoal",z,6,12,False,-(28-(z-10)*.135),4)
+        for z in (47,86):
+            add("cylinder","red",z,60-(z-10)*.27,11)
+        add("cylinder","charcoal",121,49,5)
+        add("cylinder","red",125,36,3)
+        add("cylinder","teal",137,27,21)
+        add("box","amber",137,13,16,True,-14,7)
+        add("sphere","ivory",137,11,12,True,-18,6)
+        add("cone","red",153,42,12)
+        add("sphere","steel",161,7,7)
+        return scaled(dict(parts=parts,action="spin",axis="Z",pivot=[0,0,137]))
+    height=145 if "floor" in term or "standing" in term else 52
+    radius=21 if height>80 else 16
+    color=next((c for c in PALETTE if c in term.split()),"teal")
+    add("cylinder","charcoal",2,radius*2,4)
+    add("cylinder","amber",5,radius*1.7,2)
+    add("cylinder","steel",height/2+3,5,height-6)
+    add("cylinder","amber",height-6,8,11)
+    add("sphere","ivory",height+4,15,19)
+    add("cone",color,height+8,2.2*radius,24,True)
+    add("ring","amber",height-4,2.2*radius,2,True)
+    add("cylinder","amber",height+20,1.07*radius,2,True)
+    return scaled(dict(parts=parts,action="swing",axis="Y",pivot=[0,0,height+4]))
+PRESETS={"wind turbine":turbine,"wind turbines":turbine,
+         "desk lamp":lamp,"task lamp":lamp,"reading lamp":lamp,
+         "toy airplane":aircraft,"toy plane":aircraft,"propeller plane":aircraft,"model airplane":aircraft}
+
+
 def design(term,shots):
-    if term in ("wind turbine","wind turbines"):
-        return turbine()
-    if term in ("desk lamp","task lamp","reading lamp"):
-        return lamp()
-    if term in ("toy airplane","toy plane","propeller plane","model airplane"):
-        return aircraft()
+    if term in PRESETS:
+        return PRESETS[term]()
+    if term.endswith(("lighthouse","beacon","watchtower","floor lamp","table lamp","standing lamp","bedside lamp")):
+        return upright(term)
     from episode_generator import model_json
     context=" ".join(w for shot in shots for w,t in shot["words"])[:300]
     prompt=("Design a recognizable scale model of "+term+" in Blender. Spoken context: "+json.dumps(context)+
@@ -122,8 +172,7 @@ def design(term,shots):
         "Use centimeters. center and pivot are XYZ coordinates. size is full width depth height before rotation, "
         "minimum dimension 3. Angles in degrees. Cylinder and cone point up. "
         "Set moving true only on one part and choose its physical pivot. Use lift for a rigid object's lid. "
-        "Example stationary base: "+json.dumps(dict(shape="cylinder",color="steel",center=[0,0,5],
-        size=[80,80,10],angles=[0,0,0],moving=False)))
+        "Choose distinct component dimensions and material colors to reproduce the silhouette.")
     return scaled(model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema))
 
 

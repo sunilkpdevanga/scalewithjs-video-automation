@@ -30,8 +30,8 @@ class ModelTests(unittest.TestCase):
             for k in ("center","size"):
                 p[k]=[v*100 for v in p[k]]
         model.return_value["pivot"]=[0,0,130]
-        assembly.design("lighthouse",[dict(words=[["flashes",1.2]])])
-        self.assertIn("lighthouse",model.call_args.args[0])
+        assembly.design("radar tower",[dict(words=[["flashes",1.2]])])
+        self.assertIn("radar tower",model.call_args.args[0])
         self.assertIn("flashes",model.call_args.args[0])
 
     @unittest.skipUnless(all(shutil.which(x) for x in ["blender","ffmpeg","g++","ffprobe"]),"Needs renderer")
@@ -62,3 +62,8 @@ class ModelTests(unittest.TestCase):
             recipe=assembly.validate(assembly.design(subject,[]))
             self.assertEqual(recipe["action"],action)
         self.assertRaises(ValueError,assembly.decode,dict(parts=[[77]*12]))
+
+    def test_vertical_profiles(self):
+        for name in ("floor lamp","bedside lamp","lighthouse"):
+            rig=assembly.validate(assembly.design(name,[]))
+            self.assertIn(rig["action"],("swing","spin"))

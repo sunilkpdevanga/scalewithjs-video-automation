@@ -69,7 +69,7 @@ jobs:
               return raw
           eg.model_json=trace
           folder=Path("lab")
-          for term in ("floor lamp","lighthouse"):
+          for term in ("floor lamp","lighthouse","desk lamp","toy airplane","rocket"):
               try:
                   r=create(term,[dict(first=0,stop=48,at=0,words=[[term,0]],subject="media:"+term)],folder)
                   print("Accepted",term,r["score"])
