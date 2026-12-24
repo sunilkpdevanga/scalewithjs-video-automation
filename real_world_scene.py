@@ -87,6 +87,30 @@ def bridge_set(asphalt, concrete, warm, white, blue, glass, black, green):
                 cylinder(name,(x+side*.25,y+dy,1.32),.104,.068,black,(0,math.pi/2,0))
 
 
+def molecule():
+    """Illustrative DNA ladder with paired bases and continuous sugar rails."""
+    cyan = paint("Cyan backbone",(.018,.65,.73),.23)
+    gold = paint("Gold backbone",(.91,.35,.064),.22)
+    core = paint("Bases",(.48,.78,.93),.28)
+    wall = paint("Backdrop",(.002,.011,.031),.96)
+    box("Background",(0,3,0),(20,.15,22),wall)
+    for i in range(-14,15):
+        a=i*math.tau/10.5
+        z=i*.27
+        rung=cylinder("Pair",(0,0,z),.044,1.50,core,(0,math.pi/2,a))
+        for side,mat in ((1,cyan),(-1,gold)):
+            p=Vector((side*.75*math.cos(a),side*.75*math.sin(a),z))
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2,radius=.128,location=p)
+            atom=bpy.context.object
+            atom.name="Atom"
+            atom.data.materials.append(mat)
+            if i<14:
+                b=a+math.tau/10.5
+                q=Vector((side*.75*math.cos(b),side*.75*math.sin(b),z+.27))
+                rail=cylinder("Rail",(p+q)/2,.071,(q-p).length,mat)
+                rail.rotation_euler=(q-p).to_track_quat("Z","Y").to_euler()
+
+
 def bake(scene, camera, prop, track, output):
     shots, fps = track["shots"], track["fps"]
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
@@ -107,6 +131,7 @@ def bake(scene, camera, prop, track, output):
     objects = [o for o in scene.objects if o.type=="MESH"]
     base = [(o,o.location.copy()) for o in objects]
     graph=bpy.context.evaluated_depsgraph_get()
+    rotations = [o.rotation_euler.to_matrix() for o in objects]
     with open(output,"wb") as stream:
         def floats(values):
             array("f",values).tofile(stream)
@@ -135,7 +160,12 @@ def bake(scene, camera, prop, track, output):
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p
-                    if prop=="bridge":
+                    if prop=="helix" and not n.startswith("Background"):
+                        from mathutils import Matrix
+                        spin=Matrix.Rotation(t*1.45,3,"Z")
+                        o.location=spin@p
+                        o.rotation_euler=(spin@rotations[i]).to_euler()
+                    elif prop=="bridge":
                         if n.startswith("Span"):
                             angle=broken*.56
                             o.rotation_euler.x=angle
@@ -190,6 +220,9 @@ def bake(scene, camera, prop, track, output):
                 distance=(2.9 if indoor else 5.6)*(1-.14*ease(u))
                 height=3.45 if indoor else 3.25
                 target=.57 if indoor else .78
+                if prop=="helix":
+                    angle=.28*math.sin(.88*t)
+                    height,target,distance=.6*math.cos(t),.45*math.cos(t),5.25+.50*math.sin(t)
                 if prop=="building":
                     distance,height,target=7.6-.85*u,3.4,1.3
                 if prop=="bridge":
@@ -217,10 +250,12 @@ def render(prop, track, output):
     green = paint("Leaves", (.08,.23,.069), .8)
     white = paint("Painted lines", (.82,.86,.81), .51)
     indoor = prop in {"phone","money","power"}
-    if prop != "bridge":
+    if prop not in {"bridge","helix"}:
         box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)
 
-    if prop == "bridge":
+    if prop == "helix":
+        molecule()
+    elif prop == "bridge":
         bridge_set(asphalt, concrete, warm, white, blue, glass, black, green)
     elif indoor:
         box("Worktop", (0,0,.12), (7,6,.24), black)
@@ -293,7 +328,7 @@ def render(prop, track, output):
             cylinder("Terminal", (x,0,1.06), .095,.19,silver)
         for i in range(6):
             box("Charge",(-.25+i*.1,-.5,.70),(.074,.02,.22),warm,.005)
-    elif prop != "bridge":
+    elif prop not in {"bridge","helix"}:
         raise ValueError("Unsupported real-world scene")
 
     camera_data = bpy.data.cameras.new("Portrait lens")

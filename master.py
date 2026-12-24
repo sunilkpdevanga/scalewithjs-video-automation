@@ -57,6 +57,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         detail=event['detail']
         if any(c in title+detail for c in '{}\\\n\r'):
             raise ValueError('Invalid on-screen text')
+        for cut in event.get("cuts",[]):
+            from documentary import SOURCES
+            label = "DNA  /  3D MODEL" if cut["subject"]=="helix" else (
+                SOURCES[cut["subject"]][3].upper() if cut["subject"] in SOURCES else "")
+            if label:
+                add(cut["first"]/24,cut["stop"]/24,
+                    r'\an4\pos(72,1418)\fs29\fsp2\shad2\c&HFAEDE0&',label)
         size=min(85,round(1480/max(1,len(title))))
         bar(a,b,76,169,42,8,col)
         add(a,b,rf'\an4\pos(141,173)\fs32\fsp3\1c&H{col}&','BEYOND THE STACK')
@@ -65,7 +72,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         add(a,b,r'\an4\pos(79,340)\fad(105,60)\fs40\b0\shad2\c&HFAEDE0&',detail)
         bar(a,b,77,405,863,5,'756452','47')
         bar(a,b,77,405,int(863*(i+1)/len(events)),5,col)
-    add(0,edges[-1],r'\an4\pos(82,1664)\fs32\fsp1\shad2','@ScaleWithJS')
     def groups(words):
         if len(' '.join(w for _,_,w in words))<=25:
             yield words

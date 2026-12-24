@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import subprocess
 import wave
+from branding import SIGNATURE
 
 CTA="Subscribe to ScaleWithJS YouTubeChannel for more"
 CARD=4.0
@@ -95,7 +96,7 @@ def close(out,*,end=None,recording=None):
     filters=(f'[0:v]trim=end={end},setpts=PTS-STARTPTS,fps=24,setsar=1[v];'
              f'{body_audio}atrim=end={end},asetpts=PTS-STARTPTS,aresample={EXPORT_RATE},afade=t=out:st={end-.1}:d=0.1[a];'
              f'[2:a]atempo={pace},{VOICE_FILTER},aresample={EXPORT_RATE},adelay=100,apad,atrim=end={CARD}[speech];'
-             '[v][a][1:v][speech]concat=n=2:v=1:a=1[video][audio]')
+             '[v][a][1:v][speech]concat=n=2:v=1:a=1[base][audio];[base]'+SIGNATURE+'[video]')
     subprocess.run(['ffmpeg','-v','error','-y','-i',path,'-i',out/'card.mp4','-i',recording,*original,
         '-filter_complex',filters,'-map','[video]','-map','[audio]','-c:v','libx264',
         '-crf','15','-preset','veryfast','-pix_fmt','yuv420p','-c:a','aac','-ar',str(EXPORT_RATE),'-b:a',VOICE_BITRATE,

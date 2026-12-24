@@ -7,6 +7,7 @@ from outro import CTA
 from render import EXPORT_RATE
 
 def audit(out):
+    from branding import verify_signature
     video=out/'short.mp4'
     review=json.loads((out/'review.json').read_text())
     events=json.loads((out/'direction.json').read_text())
@@ -17,6 +18,7 @@ def audit(out):
         raise ValueError('Missing final render or digest mismatch')
     if (v['width'],v['height'],v['r_frame_rate'],v['codec_name'],a['codec_name'])!=(1080,1920,'24/1','h264','aac'):
         raise ValueError('Full HD video or audio parameters do not match')
+    verify_signature(video)
     duration=float(v['duration'])
     if not 45<=duration<=60 or abs(duration-float(a['duration']))>.1:
         raise ValueError('Check length and audio sync')

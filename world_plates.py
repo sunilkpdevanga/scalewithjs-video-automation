@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 from itertools import groupby
+from documentary import SOURCES, cut_plan, film, LOOKUP, subject as specific_subject
 
 
 def motion_plan(events, fps=24):
@@ -16,12 +17,12 @@ def motion_plan(events, fps=24):
     bridge = any(w in ("bridge", "bridges") for e in shots for w, _ in e["spoken"])
     for e in shots:
         words = e["spoken"]
-        subject = next((subjects[w.rstrip("s")] for w, _ in words if w.rstrip("s") in subjects), e["prop"])
+        candidates=[specific_subject(words,i) if w in LOOKUP else subjects.get(w.rstrip("s"))
+                    for i,(w,_) in enumerate(words)]
+        subject = next((c for c in candidates if c), e["prop"])
         if bridge and subject in ("vehicle", "water", "road"):
             subject = "bridge"
-        first, stop = (math.ceil(e[key]*fps) for key in ("start","end"))
-        if stop > first:
-            yield dict(subject=subject, first=first, stop=stop, words=words, at=e["at"])
+        yield from cut_plan(e, subject, fps, subjects)
 
 
 def verify_motion(bake, shots):
@@ -68,6 +69,9 @@ def render_world_clip(out, events, fps=24):
         for prop, group in groupby(plan, key=lambda s:s["subject"]):
             track = folder/"track.json"
             shots = list(group)
+            if prop in SOURCES:
+                film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
+                continue
             track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan)))
             bake = folder/"world.bin"
             subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
