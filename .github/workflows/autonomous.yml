@@ -1,5 +1,8 @@
-name: Autonomous episode candidate
+name: ScaleWithJS daily Short
 on:
+  push:
+    branches: [main]
+    paths: ['reviews/*.json']
   schedule:
     - cron: '30 2 * * *'
     - cron: '30 7 * * *'
@@ -8,14 +11,16 @@ on:
     paths: ['*.py', '.github/workflows/autonomous.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: autonomous-candidate
+  group: scale-short-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  generate:
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
+  short:
+    name: ${{ github.event_name == 'push' && 'Publish reviewed artifact' || 'Render and verify HD Short' }}
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'schedule' || github.event_name == 'push') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,9 +29,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Check delivery-only changes without rendering another video
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changes=$(git diff --name-only "$BASE" HEAD)
+          if ! grep -Evq '^(notify_stage[.]py|test_notify_stage[.]py|daily_publish[.]py|[.]github/workflows/(preview|autonomous|daily-public)[.]yml)$' <<< "$changes"; then
+            python3 -m unittest test_notify_stage test_daily_public test_release_path test_episode_generator -v
+            echo "receipts=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Test candidate validation
+        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
         run: python -m unittest test_episode_generator -v
       - name: Install local inference engine
+        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
@@ -37,18 +55,21 @@ jobs:
           done
           ollama pull qwen2.5:3b
       - name: Generate unique candidate
+        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
         env:
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           python episode_generator.py
           ollama stop qwen2.5:3b
       - name: Install rendering dependencies
+        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2'
       - name: Render and audit candidate
+        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
         env:
           OMP_NUM_THREADS: '2'
         run: |
@@ -59,6 +80,8 @@ jobs:
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push' && steps.scope.outputs.receipts != 'true'
+        id: artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -71,3 +94,35 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Email render receipt
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RESULT_ID: ${{ steps.artifact.outputs.artifact-id }}
+        run: python notify_stage.py render
+      - name: Install dependencies
+        if: github.event_name == 'push'
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
+      - name: Validate approved main render and exact episode
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python daily_publish.py check
+      - name: Release the reviewed Short on ScaleWithJS
+        if: github.event_name == 'push'
+        env:
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+        id: release
+        run: python daily_publish.py publish
+
+      - name: Email public receipt
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RESULT_ID: ${{ steps.release.outputs.video_id }}
+        run: python notify_stage.py public

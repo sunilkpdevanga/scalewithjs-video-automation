@@ -46,7 +46,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Check delivery-only changes without rendering another video
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changes=$(git diff --name-only "$BASE" HEAD)
+          if ! grep -Evq '^(notify_stage[.]py|test_notify_stage[.]py|daily_publish[.]py|[.]github/workflows/(preview|autonomous|daily-public)[.]yml)$' <<< "$changes"; then
+            python3 -m unittest test_notify_stage test_daily_public test_release_path test_episode_generator -v
+            echo "receipts=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Require fresh queued episode for production renders
+        if: steps.scope.outputs.receipts != 'true'
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             git diff --name-only HEAD^ HEAD | grep -Fxq queue/current.json || { echo 'No new episode queued'; exit 1; }
@@ -55,17 +67,21 @@ jobs:
             exit 1
           fi
       - uses: actions/setup-python@v5
+        if: steps.scope.outputs.receipts != 'true'
         with:
           python-version: '3.11'
       - name: Install CPU rendering tools
+        if: steps.scope.outputs.receipts != 'true'
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' bpy==4.3.0
       - name: Test narration timing, architecture and private staging
+        if: steps.scope.outputs.receipts != 'true'
         run: python -m unittest -v
       - name: Render narration-directed Full HD Short
+        if: steps.scope.outputs.receipts != 'true'
         run: |
           file="content/${TOPIC:-stampede.json}"
           if [[ "$GITHUB_EVENT_NAME" == push ]] && git diff --name-only HEAD^ HEAD | grep -Fxq queue/current.json; then
@@ -73,10 +89,12 @@ jobs:
           fi
           python director.py --topic "$file" --speed "$SPEED"
       - name: Verify final streams and render manifest
+        if: steps.scope.outputs.receipts != 'true'
         run: |
           python audit_video.py
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.receipts != 'true'
         id: review_artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
@@ -89,8 +107,16 @@ jobs:
             output/summary.md
           retention-days: 1
       - name: Record artifact ID for private staging
+        if: steps.scope.outputs.receipts != 'true'
         run: echo "Review artifact ID \`${{ steps.review_artifact.outputs.artifact-id }}\`" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Email render receipt
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+        continue-on-error: true
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RESULT_ID: ${{ steps.review_artifact.outputs.artifact-id }}
+        run: python notify_stage.py render
   youtube:
     name: Validate reviewed Short and optionally stage privately
     if: >-
