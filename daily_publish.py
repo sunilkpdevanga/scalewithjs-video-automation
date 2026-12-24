@@ -75,16 +75,29 @@ def publish(folder,record,client):
         raise ValueError('Unexpected video ID')
     return result['id']
 
+def verify_source(run,record,folder):
+    scheduled='episode' in record
+    if (run['head_sha']!=record['source'] or run['head_branch']!='main'
+            or run['event']!=('schedule' if scheduled else 'push')):
+        raise ValueError('Untrusted source')
+    topic=check(folder,record)
+    if scheduled:
+        from episode_generator import validate as validate_script,history
+        if record['episode']!=topic:
+            raise ValueError('Ledger differs from rendered episode')
+        digest=validate_script(topic,history(Path('reviews')/(record['slot']+'.json')))
+        evidence=json.loads((folder/'trend-evidence.json').read_text())
+        if evidence['script_sha256']!=digest or evidence['selected']['source']!=topic['source_url']:
+            raise ValueError('Trend or narration mismatch')
+    elif topic!=dict(json.loads(Path('queue/current.json').read_text()),narration_speed=topic['narration_speed']):
+        raise ValueError('Episode differs from reviewed source')
+
 if __name__=='__main__':
     record=request(os.environ)
     folder=Path('approved')
     if sys.argv[1]=='check':
-        run=download(record['artifact_id'],record['sha256'],folder)
-        if run['head_sha']!=record['source'] or run['head_branch']!='main' or run['event']!='push':
-            raise ValueError('Untrusted source')
-        topic=check(folder,record)
-        if topic!=dict(json.loads(Path('queue/current.json').read_text()),narration_speed=topic['narration_speed']):
-            raise ValueError('Episode differs from reviewed source')
+        run=download(record['artifact_id'],record['sha256'],folder,scheduled='episode' in record)
+        verify_source(run,record,folder)
     elif sys.argv[1]=='publish':
         video=publish(folder,record,YouTube())
         url='https://www.youtube.com/shorts/'+video

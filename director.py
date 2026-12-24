@@ -159,7 +159,12 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
     plans=materialize(out,events,edges,assets)
     graphics(out,edges,cues,events)
-    mix(out,edges)
+    if topic.get('slot'):
+        # Keep scheduled narration clean without adding a synthetic music bed.
+        from shutil import copyfile
+        copyfile(out/'voice.wav',out/'mix.wav')
+    else:
+        mix(out,edges)
     edit(out,plans,assets)
     from outro import finalize
     finalize(out,cues)

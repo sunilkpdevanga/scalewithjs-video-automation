@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: ${{ inputs.operation != 'upload-private' }}
 jobs:
   render:
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && github.head_ref != 'feature/youtube-private-staging' && (!inputs.operation || inputs.operation == 'render') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.head_ref != 'feature/autonomous-video-pipeline' && vars.FREE_ACTIONS_CONFIRMED != 'false' && github.head_ref != 'feature/youtube-private-staging' && (!inputs.operation || inputs.operation == 'render') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
