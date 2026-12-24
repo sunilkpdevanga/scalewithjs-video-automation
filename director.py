@@ -172,6 +172,14 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     from architecture import select
     select(events,cues,topic)
     assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
+    if any(e["shot"]=="real_world" for e in events):
+        from documentary import credits
+        from world_plates import motion_plan
+        plan=list(motion_plan(events))
+        for e in events:
+            if e["shot"]=="real_world":
+                e["cuts"]=[s for s in plan if math.ceil(e["start"]*24)<=s["first"]<math.ceil(e["end"]*24)]
+        topic["description"]=topic.get("description","")+credits(plan)
     plans=materialize(out,events,edges,assets)
     graphics(out,edges,cues,events)
     if topic.get('slot'):
@@ -223,4 +231,3 @@ if __name__=='__main__':
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
-

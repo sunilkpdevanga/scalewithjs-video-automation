@@ -48,22 +48,6 @@ jobs:
           name: test-only
           path: contract.txt
           retention-days: 1
-      - name: Inspect source visuals for science shots
-        if: github.event_name == 'pull_request'
-        run: |
-          mkdir samples
-          cd samples
-          for file in Video_laboratorio.webm Medical_Laboratory_Scientist_US_NIH.jpg Viscum_album_fruit.jpg Plants_and_Humans_-_Timelapse_Video.webm; do
-            h=$(printf %s "$file" | md5sum)
-            curl -A 'ScaleWithJS/1.0 (https://github.com/sunilkpdevanga)' --max-time 45 --retry 1 -fsSL "https://upload.wikimedia.org/wikipedia/commons/${h:0:1}/${h:0:2}/$file" -o "$file" || continue
-            sha256sum "$file"
-          done
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
-        with:
-          name: sources
-          path: samples
-          retention-days: 1
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot

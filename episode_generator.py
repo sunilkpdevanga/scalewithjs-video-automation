@@ -78,7 +78,9 @@ NAMES = dict(jobs="Job queue", balance="Load balancing", edge="Edge cache",
 KEYS = ["hook","consequence","cause","solution","purpose","input",
         "decision","action","result","payoff"]
 VISUAL_BEATS = {"visual_problem": KEYS[:3], "visual_mechanism": KEYS[3:7], "visual_response": KEYS[7:]}
+from documentary import WORDS
 PROPS = {
+    **{k: set(v.split()) for k,v in WORDS.items()},
     "building": {"building", "house", "hospital", "school", "airport", "station", "store", "bank", "home"},
     "road": {"road", "street", "bridge", "track", "rail", "highway", "pavement"},
     "water": {"water", "rain", "flood", "river", "drain", "waves", "sea", "lake"},
@@ -86,7 +88,7 @@ PROPS = {
     "power": {"power", "electricity", "battery", "grid", "charger", "transformer"},
     "money": {"money", "cash", "coins", "fare", "price", "payment", "ticket"},
     "vehicle": {"car", "truck", "bus", "train", "vehicle", "plane", "flight"},
-    "nature": {"tree", "forest", "crop", "plants", "farm", "field", "grass"},
+    "nature": {"tree", "forest", "crop", "farm", "field", "grass"},
 }
 # Each stage has a subject spoken verbatim by the narrator. Keep the hook
 # and payoff free-form so the subject need not open the whole Short.
@@ -316,6 +318,17 @@ def generation_summary(message):
 def check_subject(data, reports):
     spoken = words(" ".join(data[k] for k in KEYS))
     generic = words("world record today tomorrow people first time new news biggest ever largest")
+    evidence = words(" ".join(r["title"]+" "+r.get("summary","") for r in reports))
+    if evidence & {"genome","genetic","dna","mistletoe","sequencing"}:
+        off_topic = words("highway road drivers rain floods flooding levee bridge pavement runoff")
+        if spoken & (off_topic-evidence):
+            raise ValueError("Stay with the reported science headline in every beat. Remove unrelated scenarios.")
+        for group in VISUAL_BEATS.values():
+            beat = words(" ".join(data[k] for k in group))
+            if not beat & (evidence-generic | {"dna","plant","genome","gene","scientist","researcher"}):
+                raise ValueError("Keep every beat connected to the reported research")
+    if re.search(r"\bthe (\w+)s? the \1s?\b",normalize(" ".join(data[k] for k in KEYS))):
+        raise ValueError("Remove repeated subjects")
     matches = [(words(report["title"]) - generic) & spoken for report in reports]
     if not all(matches) or len(set.union(*matches)) < 2:
         raise ValueError("Use at least two specific headline terms in narration and cover both reports")
@@ -360,8 +373,8 @@ Avoid fragments, hype, repeated statements and absolute claims. Explain the mech
 and answer the opening question with a practical takeaway. No call to action. Plain English letters and punctuation only.
 {technology_direction}
 For consequence, input and result, split the sentence into a subject and a verb phrase.
-Choose three DIFFERENT relevant subjects from the allowed options. For example,
-consequence_subject = "The road", consequence = "disappears under the rising water before drivers can turn around."
+Choose three distinct subjects directly relevant to the two reports. Keep the same story throughout.
+Use only the predicate after each supplied subject. Never copy unrelated examples.
 Do not repeat the subject in the verb phrase. These are parts of one sentence, not extra sentences.
 Use an illustrative everyday example when needed. Never attribute invented details to the reports.
 Available objects:
@@ -428,5 +441,3 @@ if __name__ == "__main__":
     now=datetime.now(IST)
     cron=os.getenv("SCHEDULE")
     generate(os.getenv("VIDEO_SLOT") or (scheduled_slot(now,cron) if cron else now.strftime("%Y-%m-%d-%H")))
-
-

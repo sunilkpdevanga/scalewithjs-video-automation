@@ -192,3 +192,39 @@ class MotionTests(unittest.TestCase):
                 verify_motion(path,shots)
             path.write_bytes(header+frames[:-4]+struct.pack("f",1))
             verify_motion(path,shots)
+
+class DocumentaryTests(unittest.TestCase):
+    def plan(self, words):
+        from world_plates import motion_plan
+        return list(motion_plan([dict(shot="real_world",prop="nature",spoken=words,
+                                      start=0,at=0,end=6)]))
+
+    def test_precise_cuts_and_provenance(self):
+        from documentary import credits
+        plan=self.plan([["scientists",.04],["genome",1.8276],["mistletoe",3.2],["another",4.4],["plant",4.8]])
+        self.assertEqual([(s["subject"],s["first"]) for s in plan],
+                         [("lab",0),("helix",44),("mistletoe",77),("seedling",116)])
+        self.assertEqual(sum(s["stop"]-s["first"] for s in plan),144)
+        self.assertIn("Survival Gardener",credits(plan))
+        self.assertIn("Nova",credits(plan))
+
+    def test_power_plant_is_not_a_seedling(self):
+        self.assertEqual([s["subject"] for s in self.plan([["power",0],["plant",1.3]])],["power"])
+
+    def test_continuity(self):
+        from episode_generator import check_subject
+        reports=[dict(title="Mistletoe claims world record for largest genome ever assembled"),
+                 dict(title="Scientists assemble mistletoe genome")]
+        data=dict.fromkeys(KEYS,"Scientists compare the mistletoe genome with other plants.")
+        check_subject(data,reports)
+        with self.assertRaisesRegex(ValueError,"unrelated"):
+            check_subject(dict(data,action="Work crews build a levee near the highway."),reports)
+
+    def test_reject_unreviewed_file(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from documentary import source,SOURCES
+        with TemporaryDirectory() as d:
+            (Path(d)/SOURCES["lab"][0]).write_bytes(b"wrong version")
+            with self.assertRaises(ValueError):
+                source(Path(d),"lab")
