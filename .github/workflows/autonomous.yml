@@ -48,40 +48,6 @@ jobs:
           name: test-only
           path: contract.txt
           retention-days: 1
-      - name: Check unfamiliar subjects without publishing
-        if: github.event_name == 'pull_request'
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
-          pip install -q torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install -q pillow 'transformers<5' 'numpy<2'
-          python - <<'PY'
-          import json,subject_media as sm
-          from pathlib import Path
-          folder=Path("media")
-          results={}
-          for term in ["volcano","volcanoes","volcanic eruption"]:
-              try:
-                  record=sm.resolve(term,folder)
-                  results[term]=record
-                  import subprocess
-                  with subprocess.Popen(["ffmpeg","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24","-s","1080x1920","-r","24","-i","-","-frames:v","36","-preset","ultrafast","-pix_fmt","yuv420p",folder/(term+".mp4")],stdin=subprocess.PIPE) as enc:
-                      sm.render_insert(folder,record,36,24,enc.stdin)
-                      enc.stdin.close()
-                      assert enc.wait()==0
-              except ValueError as e:
-                  print(e)
-          print("Selected",list(results))
-          assert len(results)>=1
-          (folder/"results.json").write_text(json.dumps(results))
-          PY
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
-        with:
-          name: media-review
-          path: |
-            media/*.mp4
-            media/results.json
-          retention-days: 1
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot

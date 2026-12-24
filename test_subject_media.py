@@ -59,3 +59,21 @@ class SubjectLibrary(unittest.TestCase):
         item=row()
         item["title"]="File:Volcanoes in Hawaii.jpg"
         self.assertIsNotNone(sm.candidate(item,"volcano"))
+
+    def test_narration_to_cuts(self):
+        from director import timeline
+        from episode_generator import KEYS,compile_episode,label_spoken_props,validate
+        terms=["wind turbine","telescope","elephant"]
+        data=dict(title="Field observations",_subjects=terms)
+        for i,key in enumerate(KEYS):
+            name=terms[0 if i<3 else 1 if i<7 else 2]
+            data[key]=f"{key} shows the {name} from another angle in the valley"
+        episode=compile_episode(label_spoken_props(data),"story","2026-12-24-13","Field observations")
+        validate(episode,[])
+        for interval in (.25,.45):
+            words=" ".join(data[key] for key in KEYS).split()
+            end=interval*len(words)
+            cues=[(0,end,[(i*interval,(i+1)*interval,w) for i,w in enumerate(words)])]
+            cuts=list(motion_plan(timeline(cues,end,episode["rules"])))
+            self.assertEqual({s["subject"] for s in cuts},{"media:"+t for t in terms})
+            self.assertEqual(cuts[-1]["stop"],sm.math.ceil(24*end))

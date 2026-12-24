@@ -207,6 +207,17 @@ def attribution(records):
         f"{r['term']} — {r['author']} {r['license']} {r['page']}" for r in records.values())
 
 
+def detail_center(path):
+    from PIL import Image,ImageOps,ImageStat
+    with Image.open(path,formats=["JPEG"]) as source:
+        small=ImageOps.fit(ImageOps.exif_transpose(source).convert("L"),(270,270))
+    def contrast(point):
+        x,y=point
+        region=small.crop((x-30,y-20,x+30,y+20))
+        return ImageStat.Stat(region).stddev[0]/(1+math.hypot(x-135,y-135)/190)
+    return max(((x,y) for x in range(55,220,10) for y in range(35,240,10)),key=contrast)
+
+
 def render_insert(folder,record,count,fps,pipe):
     path=folder/record["file"]
     if hashlib.sha256(path.read_bytes()).hexdigest()!=record["sha256"]:
@@ -219,10 +230,11 @@ def render_insert(folder,record,count,fps,pipe):
                "scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080")
     else:
         # Keep the complete square subject in view, reveal a separate macro detail.
+        x,y=detail_center(path)
         args=["-loop","1","-framerate",str(fps)]
         graph=("scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,"
                "split=2[base][detail];"
-               f"[detail]crop=292:188:x='220+348*min(1,t/{duration})':y=402,"
+               f"[detail]crop=292:188:x='{4*x-166}+40*min(1,t/{duration})':y={4*y-94},"
                "scale=420:270:flags=lanczos,drawbox=x=0:y=0:w=iw:h=ih:t=4:color=0x79F4D8[zoom];"
                "[base][zoom]overlay=x='630+470*max(0,1-t/0.45)':y=20")
     graph+=",setsar=1,pad=1080:1920:0:420:color=0x06101C"
