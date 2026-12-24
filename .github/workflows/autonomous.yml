@@ -54,7 +54,7 @@ jobs:
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: python -m unittest test_episode_generator test_news_discovery -v
       - name: Install local inference engine
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.title, '[live generation]')
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
@@ -65,10 +65,13 @@ jobs:
           done
           ollama pull qwen2.5:3b
       - name: Generate unique candidate
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.title, '[live generation]')
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            export VIDEO_SLOT="ci-$GITHUB_RUN_ID"
+          fi
           python episode_generator.py
           ollama stop qwen2.5:3b
       - name: Install rendering dependencies
@@ -167,3 +170,4 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.release.outputs.video_id }}
         run: python notify_stage.py public
+

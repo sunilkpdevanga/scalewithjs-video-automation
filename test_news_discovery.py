@@ -113,3 +113,20 @@ class NewsTests(unittest.TestCase):
         self.assertIn("Return the requested JSON fields",infer.call_args.args[0])
         self.assertEqual(write.call_count,2)
         self.assertIn(report_a["source"],write.call_args_list[0].args[0])
+
+
+class VisualSchemaTests(unittest.TestCase):
+    def test_three_renderable_sentences(self):
+        from episode_generator import assemble_draft, SCHEMA, story_props
+        raw = dict.fromkeys(KEYS, "People notice something unusual")
+        raw.update(consequence_subject="The road", consequence="Floods after heavy rainfall",
+                   input_subject="The drain", input="carries runoff away",
+                   result_subject="The car", result="The car takes another route")
+        for key in ("consequence_subject", "input_subject", "result_subject"):
+            self.assertIn(raw[key], SCHEMA["properties"][key]["enum"])
+        draft = assemble_draft(raw)
+        self.assertEqual(draft["consequence"], "The road floods after heavy rainfall")
+        self.assertEqual(draft["result"], raw["result"])
+        self.assertEqual([p[1] for p in story_props(label_spoken_props(draft))], ["road","water","vehicle"])
+        with self.assertRaises(ValueError):
+            assemble_draft(dict(raw,input_subject="The unknown"))
