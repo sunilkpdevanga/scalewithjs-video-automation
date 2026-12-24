@@ -1,5 +1,8 @@
 name: ScaleWithJS daily Short
 on:
+  push:
+    branches: [main]
+    paths: ['queue/slots/*.txt']
   workflow_dispatch:
   schedule:
     - cron: '30 2 * * *'
@@ -15,7 +18,7 @@ concurrency:
 jobs:
   generate:
     name: 1. Trending 3D video and email
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
@@ -34,7 +37,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_news_discovery test_slot_guard test_notify_stage test_narration_audio -v
+          GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
+          GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
@@ -44,17 +49,17 @@ jobs:
           path: contract.txt
           retention-days: 1
       - name: Identify IST slot
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
         env:
           CRON: ${{ github.event.schedule }}
-        run: |
-          python -c 'import os,datetime,episode_generator as e; print("slot="+e.run_slot(datetime.datetime.now(e.IST),os.environ))' >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        run: python slot_guard.py
       - name: Test candidate validation
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.slot.outputs.slot != ''
         run: python -m unittest test_episode_generator test_news_discovery -v
       - name: Install local inference engine
-        if: github.event_name != 'pull_request' || contains(github.event.pull_request.title, '[live generation]')
+        if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
@@ -65,7 +70,7 @@ jobs:
           done
           ollama pull qwen2.5:3b
       - name: Generate unique candidate
-        if: github.event_name != 'pull_request' || contains(github.event.pull_request.title, '[live generation]')
+        if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
         run: |
@@ -75,7 +80,7 @@ jobs:
           python episode_generator.py
           ollama stop qwen2.5:3b
       - name: Install rendering dependencies
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.slot.outputs.slot != ''
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends blender ffmpeg espeak-ng fonts-dejavu-core libsndfile1 libgl1 libegl1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
@@ -83,7 +88,7 @@ jobs:
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2'
       - name: Render and audit candidate
         id: render
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.slot.outputs.slot != ''
         env:
           OMP_NUM_THREADS: '2'
         run: |
@@ -95,7 +100,7 @@ jobs:
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.slot.outputs.slot != ''
         id: artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
@@ -110,7 +115,7 @@ jobs:
           retention-days: 1
 
       - name: Email render receipt
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.slot.outputs.slot != ''
         continue-on-error: true
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -146,28 +151,29 @@ jobs:
           test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
           python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release -v
       - name: Install dependencies
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends ffmpeg
           python -m pip install 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
       - name: Validate audited render from this run
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scheduled_release.py check
       - name: Publish the audited Short on ScaleWithJS
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         id: release
         run: python scheduled_release.py publish
 
       - name: Email public receipt
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         continue-on-error: true
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.release.outputs.video_id }}
         run: python notify_stage.py public
+
 

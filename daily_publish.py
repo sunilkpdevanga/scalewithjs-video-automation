@@ -79,9 +79,11 @@ def publish(folder,record,client):
         raise ValueError('Unexpected video ID')
     return result['id']
 
-def verify_source(run,record,folder):
+def verify_source(run,record,folder,*,slot_request=False):
     scheduled='episode' in record
     event='workflow_dispatch' if scheduled and '-manual-' in record['slot'] else ('schedule' if scheduled else 'push')
+    if slot_request and event=='schedule':
+        event='push'
     if event=='workflow_dispatch' and not record['slot'].endswith('-manual-'+str(run['id'])):
         raise ValueError('Wrong manual run')
     if (run['head_sha']!=record['source'] or run['head_branch']!='main'
@@ -116,3 +118,4 @@ if __name__=='__main__':
             summary.write(f'[Public Short]({url})\n')
     else:
         raise ValueError('Unknown command')
+
