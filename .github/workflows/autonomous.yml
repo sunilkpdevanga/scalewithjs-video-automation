@@ -72,8 +72,23 @@ jobs:
             output/regression-100.json
             output/catalog-integrity.json
           retention-days: 1
+      - name: Enforce optional daily publishing ceiling
+        id: capacity
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAILY_LIMIT: ${{ vars.SCALE_DAILY_RUN_LIMIT || '12' }}
+        run: |
+          [[ "$DAILY_LIMIT" =~ ^([0-9]|1[0-2])$ ]] || { echo "Invalid daily run limit"; exit 1; }
+          since=$(date -u +%Y-%m-%dT00:00:00Z)
+          count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?branch=main&created=%3E%3D$since&per_page=100" --jq '.workflow_runs[] | select(.event != "pull_request") | .id' | wc -l)
+          if (( count <= DAILY_LIMIT )); then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Daily run ceiling reached; skipping generation" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Identify IST slot
-        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.capacity.outputs.allowed == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
         env:
           CRON: ${{ github.event.schedule }}
