@@ -78,7 +78,7 @@ def publish(folder,record,client):
                         "catalog-family-"+topic["catalog_family"]])
     if any(client.already_uploaded(marker) for marker in markers):
         raise ValueError('Existing upload found')
-    tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else []),*(['hook-style-'+topic['hook_style']] if topic.get('hook_style') else [])]
+    tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else []),*(['hook-style-'+topic['hook_style']] if topic.get('hook_style') else []),*(['story-arm-'+topic['story_arm']] if topic.get('story_arm') else [])]
     for keyword in topic.get('seo_keywords',[]):
         if sum(len(t)+3 for t in tags)+len(keyword)+3<=490 and keyword not in tags:tags.append(keyword)
     result=client.upload(folder/'short.mp4',dict(
