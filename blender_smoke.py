@@ -7,6 +7,7 @@ scene=bpy.context.scene
 scene.render.engine="CYCLES"
 scene.cycles.device="CPU"
 scene.cycles.samples=4
+scene.cycles.use_denoising=getattr(bpy.app.build_options,"openimagedenoise",False)
 scene.render.resolution_x=96
 scene.render.resolution_y=96
 scene.render.resolution_percentage=100
