@@ -213,7 +213,17 @@ def create(term,shots,folder):
     from PIL import Image
     from subject_media import verify_pixels
     recipe=validate(design(term,shots))
-    bake=build(term,shots,folder,recipe)
+    try:
+        bake=build(term,shots,folder,recipe)
+    except subprocess.CalledProcessError:
+        if term in PRESETS:
+            raise
+        from episode_generator import model_json
+        prompt=("Repair this Blender assembly of "+term+". Components must physically touch in the resting pose. "
+                "Preserve recognizable silhouette and articulated motion. Return full recipe in centimeters, angles in degrees. "
+                +json.dumps(recipe))
+        recipe=scaled(model_json(prompt,int(hashlib.sha256(prompt.encode()).hexdigest()[:7],16),schema))
+        bake=build(term,shots,folder,recipe)
     images=[]
     total=sum(s["stop"]-s["first"] for s in shots)
     preview=folder/"sample.bin"
