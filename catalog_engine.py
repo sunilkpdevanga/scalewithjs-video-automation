@@ -202,7 +202,7 @@ def draft(row,proof,slot,infer,deadline=None):
         "about proprietary internals. Use the verified excerpt when present; otherwise explain only established general mechanisms, not current product details. "
         "Avoid unsupported claims, numbers, guarantees or news. Ten complete spoken beats in order: "
         +", ".join(KEYS)+". Aim for 85 to 120 total words. Explicitly name the exact catalog feature and product in spoken beats, not just the title; "
-        "explain the distinct learning objective. When relevant, name concrete renderable objects such as phone, "
+        "explain the distinct learning objective. Open immediately with a concrete problem or surprising question, without greetings. Establish a curiosity gap, develop a causal explanation, and resolve the opening question in the final beat. Avoid repeated sentences, filler and misleading promises. Each beat must add new information. When relevant, name concrete renderable objects such as phone, "
         "server, router, screen, processor, database; abstract explanations are allowed. "
         "No call to action (added separately). Short title under 100 characters. "
         +json.dumps(dict(topic=row["topic"],product=row["product"],feature=row["feature"],objective=row["objective"],lesson=row["lesson"],excerpt=proof["excerpt"])))
