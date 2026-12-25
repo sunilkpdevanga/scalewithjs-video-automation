@@ -252,6 +252,13 @@ def finish_direct(out,state,*,pre_rendered=False):
     finalize(out,cues,theme=topic.get('theme'))
     print('Assembly: verifying final video',flush=True)
     digest=verify(out,short=short)
+    if short and topic.get('slot'):
+        import subprocess
+        from thumbnail_optimizer import select
+        try:
+            select(out)
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            print('Cover preview unavailable:',type(exc).__name__,flush=True)
     if short and topic.get("slot"):
         from episode_policy import apply_format
         import subprocess
