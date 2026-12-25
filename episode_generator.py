@@ -486,6 +486,10 @@ def check_subject(data, reports):
         raise ValueError("Use at least two specific headline terms in narration and cover both reports")
 
 
+class NoFreshStory(ValueError):
+    """Only a healthy search with no eligible stories may skip publication."""
+
+
 def generate(slot, excluded=()):
     previous = history()
     trends = [t for t in discover_verified(previous) if t["source"] not in excluded
@@ -493,7 +497,7 @@ def generate(slot, excluded=()):
               and all(category(r["title"]) for r in t["corroboration"])]
     if not trends:
         generation_summary("No recent technology story matched two independent publishers. No video was rendered.")
-        raise ValueError("No recent technology story corroborated by two publishers; skipping this slot")
+        raise NoFreshStory("No recent technology story corroborated by two publishers; skipping this slot")
     if any(e.get("slot")==slot for e in previous):
         raise ValueError("Duplicate slot")
     attempts = Attempts(os.getenv("STORY_ATTEMPTS"), time.time())
@@ -501,7 +505,7 @@ def generate(slot, excluded=()):
     print(f"{len(fresh)} fresh stories of {len(trends)} verified after source rotation", flush=True)
     if not fresh:
         generation_summary("No fresh technology stories after duplicate and 72-hour attempt checks.")
-        raise ValueError("No fresh verified technology story; skipping this slot")
+        raise NoFreshStory("No fresh verified technology story; skipping this slot")
     trends = fresh
     corrections = {}
     failures = {}
@@ -626,7 +630,19 @@ def run_slot(now, env):
     return scheduled_slot(now, env["CRON"])
 
 
+def run_candidate(slot):
+    try:
+        generate(slot)
+    except NoFreshStory as reason:
+        print(f"::notice::{reason}. No artifact, upload or success receipt.")
+        return False
+    return True
+
+
 if __name__ == "__main__":
     now=datetime.now(IST)
     cron=os.getenv("SCHEDULE")
-    generate(os.getenv("VIDEO_SLOT") or (scheduled_slot(now,cron) if cron else now.strftime("%Y-%m-%d-%H")))
+    ready = run_candidate(os.getenv("VIDEO_SLOT") or (scheduled_slot(now,cron) if cron else now.strftime("%Y-%m-%d-%H")))
+    if output := os.getenv("GITHUB_OUTPUT"):
+        with open(output,"a") as stream:
+            print("ready="+str(ready).lower(),file=stream)

@@ -369,3 +369,36 @@ class DemandTests(unittest.TestCase):
         from youtube_interest import collect
         with patch("youtube_interest.request",side_effect=TimeoutError()):
             self.assertEqual(collect(NOW,"test"),[])
+
+
+class ExhaustedDiscoveryTests(unittest.TestCase):
+    def test_another_verified_story_survives_four_blocked_clusters(self):
+        from story_rotation import Attempts
+        blocked = ["https://siliconangle.com/2026/12/23/ai-safety-report-reveals-new-details-about-anthropics-internal-agent-swarms","https://www.bleepingcomputer.com/news/security/voya-financial-discloses-data-breach-exposing-financial-advisors-info","https://www.bbc.co.uk/news/articles/cqdrrd642v36o","https://www.bleepingcomputer.com/news/security/critical-mongodb-ops-manager-flaw-lets-hackers-reset-admin-passwords"]
+        attempts = Attempts(None,NOW)
+        title = "Chrome browser security patch fixes password bug"
+        pairs = [article("Neowin","www.neowin.net","chrome",title),
+                 article("Windows Latest","www.windowslatest.com","chrome",title)]
+        prior = [dict(source=url,corroboration=[dict(source=url)]) for url in blocked]
+        fresh = verified_stories(pairs,[],NOW)
+        self.assertEqual(len(fresh),1)
+        self.assertEqual(attempts.fresh(prior+fresh,[],blocked),fresh)
+
+    def test_related_outlets_are_not_two_sources(self):
+        title = "Samsung Galaxy phone receives Android security patch"
+        self.assertFalse(verified_stories([
+            article("Android Central","www.androidcentral.com","a",title),
+            article("TechRadar","www.techradar.com","b",title)],[],NOW))
+
+    def test_skip_is_distinct_from_failure(self):
+        from episode_generator import run_candidate, NoFreshStory
+        with patch("episode_generator.generate",side_effect=[NoFreshStory("empty"),ValueError("bad script"),None]):
+            self.assertFalse(run_candidate("slot"))
+            with self.assertRaisesRegex(ValueError,"bad script"):
+                run_candidate("slot")
+            self.assertTrue(run_candidate("slot"))
+
+    def test_total_feed_failure_is_not_a_skip(self):
+        from news_discovery import discover_verified
+        with patch("news_discovery.read_feed",return_value=[]):
+            self.assertRaises(RuntimeError,discover_verified,[])
