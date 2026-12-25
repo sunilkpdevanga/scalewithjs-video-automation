@@ -280,6 +280,12 @@ class TechOnly(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_evidence(dict(corroboration=rows, category="Software engineering"),{},NOW)
 
+    def test_product_names_are_not_security_keywords(self):
+        from news_discovery import category
+        self.assertIsNone(category("Tesla delivers first Cybercab to a customer"))
+        self.assertIsNone(category("Cyber Monday discounts"))
+        self.assertEqual(category("Cybersecurity patch for router bug"),"Cybersecurity")
+
     def test_beat_drift(self):
         from news_discovery import check_technology
         scenes=[["x","x","The database handles a payment"] for _ in range(3)]

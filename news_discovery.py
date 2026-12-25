@@ -41,12 +41,12 @@ when where who why will with would latest live updates update explainer explaine
 AREAS = {
     "Software engineering": r"javascript|typescript|node\.?js|react(?:js)?|next\.?js|python|rust|npm|github|gitlab|developer tools?|programming|open.source|software|web development|apis?|coding|compiler|framework|webassembly|sdk",
     "Cloud and system design": r"cloud(?:flare)?|aws|azure|kubernetes|docker|databases?|redis|postgres(?:ql)?|mysql|mongodb|servers?|cdn|dns|internet outage|service outage|data cent(?:er|re)s?|caching|load balanc\w*|rate limit\w*|microservices?|latency|system design|distributed systems?",
-    "Cybersecurity": r"cyber\w*|ransomware|malware|data breach\w*|phishing|zero.day|vulnerabilit\w*|passwords?|passkeys?|encryption|spyware|security (?:patch|update|flaw|bug)|authentication|privacy settings|hackers?|botnets?",
+    "Cybersecurity": r"cyber[ -]?(?:security|attacks?|threats?|crime|defen[cs]e|espionage)|ransomware|malware|data breach\w*|phishing|zero.day|vulnerabilit\w*|passwords?|passkeys?|encryption|spyware|security (?:patch|update|flaw|bug)|authentication|privacy settings|hackers?|botnets?",
     "Artificial intelligence": r"ai|artificial intelligence|machine learning|chatgpt|openai|anthropic|claude|gemini|copilot|llms?|language models?|chatbots?|neural networks?|deepseek|deepfakes?|generative models?",
     "Digital products": r"android|ios|iphone\w*|ipados|macos|windows (?:ten|eleven|1[01])|linux|chrome(?:ium)?|firefox|safari browser|browsers?|smartphones?|smart glasses|whatsapp|instagram|youtube|gmail|google (?:maps|search|drive|photos|play)|messaging apps?|mobile apps?|digital payments?|payment gateway|upi|wi.fi|bluetooth|operating systems?|websites?",
     "Computing hardware": r"semiconductors?|microchips?|processors?|gpus?|cpus?|graphics cards?|memory chips?|chipsets?|quantum computing|robotics",
 }
-OFF_TOPIC = re.compile(r"\b(?:spacex|rockets?|starship|nasa|genomes?|mistletoe|astronomy|wildfires?|floods?|earthquake|cricket|football|elections?|politics|box office|celebrity|stock price|shares (?:rise|fall|jump)|earnings|quarterly results|fundraising|raises? \$|black friday|discounts?|coupon|deals?|gift guide|horoscope)\b",re.I)
+OFF_TOPIC = re.compile(r"\b(?:spacex|rockets?|starship|nasa|genomes?|mistletoe|astronomy|wildfires?|floods?|earthquake|cricket|football|elections?|politics|federal agency|regulate ai|box office|celebrity|stock price|shares (?:rise|fall|jump)|earnings|quarterly results|fundraising|raises? \$|black friday|discounts?|coupon|deals?|gift guide|horoscope)\b",re.I)
 
 
 def category(title):
@@ -163,6 +163,9 @@ def verified_stories(items, previous, now):
                         if any(re.search(r"\b" + re.escape(term) + r"\b", title, re.I)
                                for term in terms if " " in term or term in {"CDN", "CDNs", "caching"})),
                        "story")
+        # Prefer practical engineering when recent coverage is comparable.
+        if topic in {"Software engineering","Cloud and system design"}:
+            score *= 1.25
         candidates.append(dict(primary, concept=concept, category=topic,
                                corroboration=list(independent.values()), priority=round(score, 4)))
     candidates.sort(key=lambda row: (-row["priority"], row["source"]))
