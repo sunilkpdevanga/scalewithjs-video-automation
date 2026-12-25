@@ -446,13 +446,19 @@ def bake(scene, camera, prop, track, output):
                             o.location.z+=water
                             if n.startswith("Current"):
                                 o.location.x=(p.x+t*(1.3+i%4*.23))%10-5
-                    elif n.startswith(("Car body","Cabin","Tyre","Hub","Headlight")):
-                        if prop=="road":
-                            o.location.y+=3.4-5.8*ease((progress-.21)/.79) if not reverse else 3.4-1.25*progress
-                        else:
-                            o.location.y+=2.5-(2.5 if text & {"stop","stops","stopped"} else 5)*progress
-                        if n.startswith(("Tyre","Hub")):
-                            o.rotation_euler.x=progress*16
+                    elif n.startswith(("Car body","Cabin","Tyre","Hub","Headlight","Wheel detail lug","Side mirror","Rear bumper")):
+                        travel=(3.4-5.8*ease((progress-.21)/.79) if not reverse else 3.4-1.25*progress) if prop=="road" else 2.5-(2.5 if text & {"stop","stops","stopped"} else 5)*progress
+                        o.location.y+=travel
+                        radius=.27 if prop=="road" else .28
+                        angle=travel/radius
+                        if n.startswith(("Tyre","Hub","Wheel detail lug")):
+                            from mathutils import Matrix
+                            spin=Matrix.Rotation(angle,3,"X")
+                            o.rotation_euler=(spin@rotations[i]).to_euler()
+                            if n.startswith("Wheel detail lug"):
+                                axle=.68 if prop=="road" else .78
+                                center=Vector((p.x,axle if p.y>0 else -axle,.28 if prop=="road" else .32))
+                                o.location=center+spin@(p-center)+Vector((0,travel,0))
                     elif n.startswith("Rain"):
                         o.location.z=(i*.74-4.7*t)%3 if text & {"rain","rainfall","raining","storm"} else -1
                     elif n.startswith("Standing water"):
