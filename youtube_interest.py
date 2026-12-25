@@ -115,11 +115,14 @@ def revenue_analytics(token):
     """Separate monetary scope; no estimated earnings invented from views."""
     from datetime import timedelta
     today=datetime.now(timezone.utc).date()
-    params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=30)),endDate=str(today-timedelta(days=1)),metrics="estimatedRevenue",currency="USD")
+    params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=30)),endDate=str(today-timedelta(days=1)),metrics="estimatedRevenue,estimatedAdRevenue,views",currency="USD")
     try:
         data=request("https://youtubeanalytics.googleapis.com/v2/reports?"+urlencode(params),headers={"Authorization":"Bearer "+token})
         rows=data.get("rows",[])
-        report=dict(status="available" if rows else "no_data",currency="USD",start=params["startDate"],end=params["endDate"],estimated_revenue=rows[0][0] if rows else None)
+        values=dict(zip([c["name"] for c in data["columnHeaders"]],rows[0])) if rows else {}
+        views=values.get("views",0)
+        revenue=values.get("estimatedRevenue")
+        report=dict(status="available" if rows else "no_data",currency="USD",start=params["startDate"],end=params["endDate"],estimated_revenue=revenue,estimated_ad_revenue=values.get("estimatedAdRevenue"),views=views,rpm=round(1000*revenue/views,4) if views and revenue is not None else None)
     except (OSError,ValueError,KeyError,TypeError,IndexError) as exc:
         report=dict(status="unavailable",reason=str(getattr(exc,"code",type(exc).__name__)))
     Path("revenue-analytics.json").write_text(json.dumps(report))
@@ -132,6 +135,11 @@ if __name__ == "__main__":
     form["grant_type"]="refresh_token"
     token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
     existing = uploads(token)
+    if "--revenue-check" in sys.argv:
+        revenue_analytics(token)
+        report=json.loads(Path("revenue-analytics.json").read_text())
+        if report["status"]=="unavailable":raise SystemExit("Revenue Analytics unavailable")
+        sys.exit(0)
     if "--analytics-check" in sys.argv:
         from datetime import timedelta
         today=datetime.now(timezone.utc).date()
