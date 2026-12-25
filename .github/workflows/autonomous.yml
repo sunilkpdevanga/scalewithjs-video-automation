@@ -172,7 +172,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
-      fail-fast: true
+      fail-fast: false
       max-parallel: 4
       matrix:
         worker: [0, 1, 2, 3]
@@ -192,7 +192,11 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get install -y --no-install-recommends blender libgl1-mesa-dri libegl1 libgl1 ffmpeg
       - name: Render disjoint slice of native frames
-        run: python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          timeout --kill-after=30s 50m python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+          echo "Worker ${{ matrix.worker }} completed in $((SECONDS-start)) seconds (including staging)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: world-shard-${{ github.run_id }}-${{ matrix.worker }}
@@ -265,6 +269,7 @@ jobs:
             output/direction.json
             output/review.json
             output/summary.md
+            output/parallel-performance.json
             output/production-quality.json
             output/thumbnail.jpg
             output/thumbnail-report.json
@@ -351,6 +356,24 @@ jobs:
           python -I youtube_interest.py --uploads-only
           CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py scheduled_release.py publish
 
+      - name: Record verified production receipt
+        if: steps.release.outputs.video_id != ''
+        env:
+          VIDEO_ID: ${{ steps.release.outputs.video_id }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          record=json.loads(Path('verified-record.json').read_text())
+          receipt=dict(run_id=os.environ['GITHUB_RUN_ID'],commit=os.environ['GITHUB_SHA'],video_id=os.environ['VIDEO_ID'],slot=record['slot'],sha256=record['sha256'],visibility='public')
+          Path('production-receipt.json').write_text(json.dumps(receipt,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.video_id != ''
+        with:
+          name: production-receipt-${{ github.run_id }}
+          path: production-receipt.json
+          retention-days: 30
       - name: Email public receipt
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         continue-on-error: true
