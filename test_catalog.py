@@ -17,6 +17,30 @@ def sample():
     raise AssertionError("Missing catalog payments domain")
 
 class CatalogTests(unittest.TestCase):
+    def test_feature_coverage_speech_and_aliases(self):
+        from catalog_engine import feature_covered
+        self.assertTrue(feature_covered("IPv6", "IPv six"))
+        self.assertTrue(feature_covered("payment retries", "Try again after a timeout"))
+        self.assertTrue(feature_covered("authentication", "Identity verification"))
+        self.assertFalse(feature_covered("encryption", "A phone displays a picture"))
+
+    def test_feature_repair_and_bounded_rejection(self):
+        from catalog_engine import validated_narration
+        from unittest.mock import Mock
+        row=dict(id="fixture",product="Example",feature="encryption")
+        bad=dict(title="Encryption",beat="Example displays a picture.")
+        good=dict(title="Encryption",beat="Example uses encrypted messages.")
+        infer=Mock(side_effect=[bad,good])
+        result=validated_narration(row,"Original factual constraints",{},infer,["beat"])
+        self.assertEqual(result["beat"],good["beat"])
+        self.assertEqual(infer.call_count,2)
+        self.assertIn("Previous draft rejected",infer.call_args.args[0])
+        self.assertIn("Original factual constraints",infer.call_args.args[0])
+        infer=Mock(return_value=bad)
+        with self.assertRaisesRegex(ValueError,"Narration does not cover catalog feature"):
+            validated_narration(row,"prompt",{},infer,["beat"])
+        self.assertEqual(infer.call_count,3)
+
     def test_exact_quotas_and_source_coverage(self):
         report=validate_index()
         self.assertEqual(report["total"],1000000)
