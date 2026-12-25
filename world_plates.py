@@ -119,6 +119,8 @@ def motion_plan(events, fps=24):
             event=next((e for e in events if math.ceil(e["start"]*fps)<=cut["first"]<
                         math.ceil(e["end"]*fps)),{})
             cut["continuity_id"]=event.get("continuity_id","episode")
+            if event.get("theme"):
+                cut["theme"]=event["theme"]
             cut["event_spoken"]=event.get("spoken",cut.get("words",[]))
             yield cut
     yield from continuity(scoped())
@@ -254,6 +256,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 continue
         if not pre_rendered:
             track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
+                                         theme=shots[0].get("theme"),
                                          native_preview=native_preview,recipe=recipe,
                                          entity_world=worlds.get(scope) if prop=="entity_world" else None,
                                          entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if prop=="entity_world" else None,
