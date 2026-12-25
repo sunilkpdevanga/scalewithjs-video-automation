@@ -150,30 +150,50 @@ def parse_response(event,response):
     return scenes,actions
 
 def apply(events, infer):
+    """AI chooses among pre-grounded scene cues; no inference for unsupported words."""
     import json
-    selected=[event for event in events if event["shot"]=="real_world" and event.get("spoken")]
-    if not selected:return
-    requests=[request_for(event) for event in selected]
-    schema={"type":"object","required":["scenes"],"properties":{"scenes":{"type":"array","items":{
-        "type":"object","required":["event","plan"],"properties":{"event":{"type":"integer"},"plan":requests[0][1]}}}}}
-    responses={}
-    print(f"Storyboard: requesting batch of {len(selected)} scenes",flush=True)
-    try:
-        response=infer("Return one independent plan per numbered event, preserving each event's local word indices. "+json.dumps([{"event":i,"instruction":p} for i,(p,_) in enumerate(requests)]),42,schema)
-        for item in response["scenes"]:
-            i=item["event"]
-            if type(i) is int and 0<=i<len(selected):responses[i]=item["plan"]
-    except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
-        print("Storyboard batch fallback:",type(exc).__name__,flush=True)
-    for i,event in enumerate(selected):
-        try:
-            event["context_plan"],event["storyboard_actions"]=parse_response(event,responses[i])
-            print(f"Storyboard scene {i+1}/{len(selected)}: batch validated",flush=True)
+    import time
+    selected=[]
+    for event in events:
+        if event["shot"]!="real_world" or not event.get("spoken"):continue
+        words=[w for w,_ in event["spoken"]]
+        choices=[]
+        for scene,terms in GROUPS.items():
+            if scene=="reaction":continue
+            for evidence in sorted(terms):
+                parts=evidence.split()
+                for i in range(len(words)):
+                    if words[i:i+len(parts)]==parts:
+                        choices.append(dict(index=i,scene=scene,evidence=evidence))
+        choices.sort(key=lambda c:(c["index"],c["scene"],c["evidence"]))
+        if not choices or choices[0]["index"]>=12:
+            print("Storyboard: no grounded opening cue; using existing visual planner",flush=True)
             continue
-        except (ValueError,KeyError,TypeError,AttributeError):
-            pass
-        print(f"Storyboard scene {i+1}/{len(selected)}: selective retry",flush=True)
+        selected.append((event,choices[:24]))
+    if not selected:return
+    schema={"type":"object","required":["scenes"],"properties":{"scenes":{"type":"array","maxItems":len(selected),"items":{"type":"object","required":["event","choice","camera"],"properties":{"event":{"type":"integer"},"choice":{"type":"integer"},"camera":{"type":"string","enum":["establish","detail","tracking"]}}}}}}
+    pending=set(range(len(selected)))
+    started=time.monotonic()
+    for attempt in range(2):
+        if not pending or time.monotonic()-started>=75:break
+        batch=[{"event":i,"words":[w for w,_ in selected[i][0]["spoken"]],"choices":[dict(c,choice=j) for j,c in enumerate(selected[i][1]) if c["index"]<12]} for i in sorted(pending)]
+        print(f"Storyboard: compact AI batch {attempt+1}/2, {len(batch)} scenes",flush=True)
         try:
-            event["context_plan"],event["storyboard_actions"]=plan(event,infer)
+            response=infer("Choose one grounded opening cue and camera per event. Return only event, choice and camera. "+json.dumps(batch),42+attempt,schema)
+            for item in response["scenes"]:
+                try:
+                    i,j=item["event"],item["choice"]
+                    if type(i) is not int or type(j) is not int or i not in pending:continue
+                    event,choices=selected[i]
+                    if not 0<=j<len(choices) or choices[j]["index"]>=12:continue
+                    row=dict(choices[j],index=0,camera=item["camera"])
+                    event["context_plan"]=validate([row],event["spoken"],event["start"],event["end"])
+                    event["storyboard_actions"]=[]
+                    pending.remove(i)
+                    print(f"Storyboard scene {i+1}/{len(selected)}: validated",flush=True)
+                except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                    print("Storyboard cue rejected:",str(exc)[:120],flush=True)
         except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
-            print("Context storyboard fallback:",type(exc).__name__,flush=True)
+            print("Storyboard batch fallback:",type(exc).__name__,flush=True)
+            break
+    print(f"Storyboard: {len(selected)-len(pending)} AI plans, {len(pending)} existing visual planner fallbacks; {time.monotonic()-started:.1f}s",flush=True)
