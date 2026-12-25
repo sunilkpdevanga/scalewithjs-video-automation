@@ -44,8 +44,13 @@ for i in range(100):
     for style,roles in EXTRA_STYLES.items():
         PALETTES[f"{style}-{i:02d}"]=tuple(
             colorsys.hsv_to_rgb((i/100+offset)%1,s,v) for offset,s,v in roles)
-assert len(PALETTES)==1000
-assert len(set(PALETTES.values()))==1000
+# Expand each coordinated art direction with finer hue variations.
+for i in range(1000):
+    for style,roles in EXTRA_STYLES.items():
+        PALETTES[f"{style}-extended-{i:04d}"]=tuple(
+            colorsys.hsv_to_rgb(((i+.5)/1000+offset)%1,s,v) for offset,s,v in roles)
+assert len(PALETTES)==10000
+assert len(set(PALETTES.values()))==10000
 ROLES={"Backdrop":0,"Slate":0,"Graphite":0,"Obsidian":0,"Charcoal":0,
 "Sapphire":1,"Indigo":1,"Enamel paint":1,"Base":1,
 "Titanium":2,"Brushed metal":2,"Brushed alloy":2,"Reflective glass":3,"Lagoon":3,
@@ -60,5 +65,5 @@ def recolor(theme,name,rgb):
 
 
 def choose_cinematic(plan):
-    """Select a stable episode palette from all 1,000 existing art directions."""
+    """Select a stable episode palette from all 10,000 existing art directions."""
     return choose(plan)
