@@ -338,7 +338,9 @@ def render_clip(out,events,fps=24):
         '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
         from device_view import phone
-        for kind,u,active,angle,device,props,theme in jobs:
+        for i,(kind,u,active,angle,device,props,theme) in enumerate(jobs,1):
+            if i==1 or i%120==0 or i==len(jobs):
+                print(f"Architecture frame {i}/{len(jobs)}",flush=True)
             frame=phone(kind,u,device=='ready',theme=theme) if device else render_frame(kind,u,active,angle,props,theme)
             p.stdin.write(frame.tobytes())
         p.stdin.close()
