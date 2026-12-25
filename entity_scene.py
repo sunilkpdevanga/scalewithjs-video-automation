@@ -155,6 +155,8 @@ def build(world, box, cylinder, paint):
             b("jacket torso",(0,0,.65),(.58,.32,.64),body,.12)
             for x in (-.21,.21):
                 b("leg",(x,0,.22),(.22,.26,.43),graphite,.05)
+            from cinematic_assets import character_parts
+            character_parts(b,c,body,graphite)
         elif kind=="lock":
             b("lock housing",(0,0,.39),(.76,.35,.65),body,.08)
             for x in (-.22,.22):
@@ -199,6 +201,12 @@ def animate(world, shot, frame, base):
                         # Settle onto the same persistent position; no fake camera-only action.
                         o.location.z+=.10*math.sin(math.pi*q)
                         if a["kind"]=="remove": o.location.z-=q*.7
+        elif role.startswith(("arm_","leg_")):
+            if not state["visible"]: o.location.z-=15
+            elif role.startswith("arm_"):
+                from cinematic_assets import arm_offset
+                a=next((a for a in reversed(active) if eid in (a["actor"],a["target"]) and a["kind"] in {"send","confirm","scan","open","verify"}),None)
+                if a: o.location+=Vector(arm_offset(frame,a,role[4:]))
         elif role=="shackle":
             if not state["visible"]: o.location.z-=15
             elif status in {"open","unlocked","restored"}: o.location.z+=.22
