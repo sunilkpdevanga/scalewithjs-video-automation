@@ -98,6 +98,24 @@ def sentences(script):
             yield from phrases(line)
 
 
+def compact_silence(audio, rate):
+    """Shorten only sustained near-silence; leave voiced samples intact."""
+    import numpy as np
+    quiet = np.abs(audio) <= .001
+    edges = np.flatnonzero(np.diff(np.r_[False, quiet, False]))
+    cuts = []
+    for start,end in zip(edges[::2],edges[1::2]):
+        if end-start > round(.30*rate):
+            pad=round(.08*rate)
+            cuts.append((start+pad,end-pad))
+    parts=[]
+    cursor=0
+    for start,end in cuts:
+        parts.append(audio[cursor:start])
+        cursor=end
+    parts.append(audio[cursor:])
+    return np.concatenate(parts)
+
 def tighten_phrase(audio, words, *, first=False):
     """Remove measured silence and remap the spoken-word timings."""
     import numpy as np
@@ -133,14 +151,13 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     cues,edges,parts = [],[0],[]
     count = 0
     for _,_,script in scenes:
-        for phrase in (sentences if whole_sentences else phrases)(script):
+        for phrase in sentences(script):
             results = list(pipeline(phrase,voice='af_heart',speed=speed))
             audio = np.concatenate([np.asarray(r.audio) for r in results])
             if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
                 raise ValueError('Invalid Kokoro audio')
             words = aligned_words(phrase,results,0)
-            if whole_sentences:
-                audio,words = tighten_phrase(audio,words,first=count==0)
+            audio,words = tighten_phrase(audio,words,first=count==0)
             words = [(a+count,b+count,word) for a,b,word in words]
             parts.append(audio)
             cues.append((count,count+len(audio),words))
