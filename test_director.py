@@ -96,8 +96,8 @@ class ChannelPronunciationTests(unittest.TestCase):
         def fake(text):
             calls.append(text)
             return text.lower(),[]
-        self.assertEqual(spoken_cta(fake),'subscribe to scale with jay ess youtube channel for more.')
-        self.assertEqual(calls,['Subscribe to Scale with Jay Ess YouTube channel for more.'])
+        self.assertEqual(spoken_cta(fake),'subscribe to scalewithjs youtube channel for more.')
+        self.assertEqual(calls,['Subscribe to ScaleWithJS YouTube channel for more.'])
         self.assertEqual(CTA.split()[2:4],['ScaleWithJS','YouTubeChannel'])
         with self.assertRaises(ValueError):
             spoken_cta(lambda text:('',[]))
