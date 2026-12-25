@@ -643,7 +643,7 @@ def generate(slot, excluded=()):
         technology_direction = (f"Name {NAMES[diagram]} in a middle beat and explain what it actually does. "
                                 "Use that term only for a mechanism relevant to the reported problem." if diagram else "")
         prompt = f"""Use the corroborated news story below as the hook for a 3D explainer in the category {trend["category"]}.
-ScaleWithJS covers technology only. Use one everyday software or digital product scenario.
+ScaleWithJS's core editorial focus is digital products and the technology powering everyday digital experiences. Prioritize consumer apps, websites, smartphones, AI products, messaging, search, maps, payments, shopping, streaming, social platforms and their underlying software, infrastructure, privacy and security. Explain a relatable product feature, surprising behavior or real user problem, not a generic coding tutorial. Use one everyday software or digital product scenario. Make the explanation accessible to non-engineers while retaining accurate technical depth. Do not copy another creator's script, footage or distinctive presentation.
 First three sentences show a user's technical problem. Next two explain the solution.
 Last five show how that technology works step by step and reveal the outcome.
 Name the technology explicitly in EACH section, using common terms such as browser, software, server,
