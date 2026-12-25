@@ -7,6 +7,7 @@ import sys
 import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tech_scenes
+import reaction
 from mathutils import Vector
 
 
@@ -231,7 +232,9 @@ def bake(scene, camera, prop, track, output):
                         shift.z=.45*(1-ease(u))
                     elif rig["action"]=="slide":
                         shift["XYZ".index(axis)]=.28*math.sin(phase*3)
-                if prop in tech_scenes.GROUPS:
+                if prop=="reaction":
+                    pose=reaction.state(shot,t,fps)
+                elif prop in tech_scenes.GROUPS:
                     action,direction=tech_scenes.action_clock(shot,t,fps)
                 for i,(o,p) in enumerate(base):
                     n=o.name
@@ -240,6 +243,8 @@ def bake(scene, camera, prop, track, output):
                         if o.get("mobile"):
                             o.location=rig["pivot"]+spin@(p-rig["pivot"])+shift
                             o.rotation_euler=(spin@rotations[i]).to_euler()
+                    elif prop=="reaction":
+                        reaction.animate(o,p,shot,t,pose)
                     elif prop in tech_scenes.GROUPS:
                         tech_scenes.animate(o,p,i,u,t,text,action,direction)
                     elif prop=="helix" and not n.startswith("Background"):
@@ -332,6 +337,8 @@ def bake(scene, camera, prop, track, output):
                     elif prop in {"storage","network"}:
                         angle=-.64+1.18*ease(u)
                         distance,height,target=6.74-.65*u,3.57-1.2*u,1.36
+                if prop=="reaction":
+                    angle,distance,height,target=reaction.camera(shot,t,pose)
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
@@ -354,7 +361,9 @@ def render(prop, track, output):
     white = paint("Painted lines", (.82,.86,.81), .51)
     indoor = prop in {"phone","money","power"}
     data=json.loads(Path(track).read_text())
-    if prop in tech_scenes.GROUPS:
+    if prop=="reaction":
+        reaction.build(box,cylinder,paint)
+    elif prop in tech_scenes.GROUPS:
         tech_scenes.build(prop,box,cylinder,paint)
     elif prop not in {"bridge","helix","assembly"}:
         box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)

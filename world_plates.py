@@ -18,7 +18,18 @@ def motion_plan(events, fps=24):
     shots = [e for e in events if e["shot"] == "real_world"]
     bridge = any(w in ("bridge", "bridges") for e in shots for w, _ in e["spoken"])
     previous = None
-    for e in shots:
+    from reaction import storyboard
+    actions = storyboard(events)
+    for i,e in enumerate(events):
+        if e["shot"] != "real_world":
+            continue
+        if i in actions:
+            first, stop = (math.ceil(e[k]*fps) for k in ("start","end"))
+            if stop>first:
+                yield dict(subject="reaction", model=True, first=first, stop=stop,
+                           words=e["spoken"], **actions[i])
+            previous = None
+            continue
         words = e["spoken"]
         # Recognize local technology phrases even if the script model missed them.
         # Longer exact phrases take precedence over single-word components.
