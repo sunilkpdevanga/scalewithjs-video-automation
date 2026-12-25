@@ -2,6 +2,7 @@
 import math
 
 GROUPS = {
+    "reaction": (),  # selected by verbs, never by an isolated noun
     "inference": ("ai models","ai model","artificial intelligence","neural network","neural networks","language models","language model","machine learning","ai agents","ai agent","chatbot","chatbots","llm","llms","chatgpt","gemini","claude"),
     "update": ("ios beta update","ios update","ios updates","ios beta","android update","software update","software updates","phone update","security update","app update","firmware update"),
     "handset": ("iphone","iphones","smartphone","smartphones","mobile phone","mobile phones","android phone","mobile app","mobile apps"),

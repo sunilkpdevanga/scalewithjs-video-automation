@@ -54,6 +54,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         a,b=event['start'],event['end']
         col=event['color']
         title=event['label']
+        first_cut=next(iter(event.get("cuts",[])),{})
+        if first_cut.get("subject")=="reaction":
+            from reaction import caption
+            title=caption(first_cut)
         detail=event['detail']
         if any(c in title+detail for c in '{}\\\n\r'):
             raise ValueError('Invalid on-screen text')

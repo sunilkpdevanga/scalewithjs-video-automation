@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
           python - <<'PYTHON'
           import time
           from episode_generator import history, Attempts, discover_verified
@@ -80,7 +80,7 @@ jobs:
         run: python slot_guard.py
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
-        run: python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media -v
+        run: python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media -v
       - name: Check ScaleWithJS uploads and sample technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
