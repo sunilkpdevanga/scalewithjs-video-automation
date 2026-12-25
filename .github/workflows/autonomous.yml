@@ -277,8 +277,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Preserve render artifacts on assembly failure
+        if: failure()
+        run: echo 'Prepared timeline and completed render shards retained until their one-day expiry for diagnosis.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Delete this run's temporary render artifacts
-        if: always()
+        if: success() && steps.artifact.outputs.artifact-id != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
