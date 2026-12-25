@@ -82,7 +82,7 @@ def uploads(token):
                 def marker(prefix):
                     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
                 urls = re.findall(r"https://[^\s]+", snippet.get("description", ""))
-                history.append(dict(statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet["publishedAt"].replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), title=snippet["title"], scenes=[], id=marker("episode-"),
+                history.append(dict(video_id=row["id"], statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet["publishedAt"].replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), title=snippet["title"], scenes=[], id=marker("episode-"),
                                     slot=marker("slot-"), news_sources=urls,
                                     catalog_id=next((t[8:] for t in tags if re.fullmatch(r"catalog-cat-[0-9]{7}",t)),None),
                                     catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-"),theme=marker("theme-")))
@@ -91,6 +91,26 @@ def uploads(token):
         cursor = {"pageToken": batch["nextPageToken"]}
 
 
+def enrich_analytics(history,token):
+    # Optional read-only Analytics scope; unavailable data is never fabricated.
+    from datetime import timedelta
+    today=datetime.now(timezone.utc).date()
+    recent=[r for r in history if 24<=r.get("age_hours",0)<=168 and r.get("video_id")]
+    if not recent:return
+    by_id={r["video_id"]:r for r in recent}
+    try:
+        for start in range(0,len(recent),50):
+            ids=[r["video_id"] for r in recent[start:start+50]]
+            params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=8)),endDate=str(today-timedelta(days=1)),dimensions="video",metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage",filters="video=="+",".join(ids),maxResults=50)
+            data=request("https://youtubeanalytics.googleapis.com/v2/reports?"+urlencode(params),headers={"Authorization":"Bearer "+token})
+            names=[c["name"] for c in data["columnHeaders"]]
+            for values in data.get("rows",[]):
+                row=dict(zip(names,values))
+                if row.get("video") in by_id:by_id[row["video"]]["analytics"]=row
+        print("YouTube Analytics rows:",sum("analytics" in r for r in recent),flush=True)
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        print("YouTube Analytics unavailable; retaining public statistics:",getattr(exc,"code",type(exc).__name__),flush=True)
+
 if __name__ == "__main__":
     import sys
     info = json.loads(os.environ.pop("YOUTUBE_OAUTH_JSON"))
@@ -98,6 +118,7 @@ if __name__ == "__main__":
     form["grant_type"]="refresh_token"
     token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
     existing = uploads(token)
+    if "--uploads-only" not in sys.argv:enrich_analytics(existing,token)
     Path("channel-uploads.json").write_text(json.dumps(existing))
     print("ScaleWithJS uploads checked:", len(existing))
     if "--uploads-only" in sys.argv:
