@@ -50,3 +50,10 @@ def separation_offset(position,pivot,amount):
 def ballistic_height(elapsed,height,gravity=9.81):
     """Analytic free fall against a fixed floor, not a rigid-body solver."""
     return max(0.0,height-.5*gravity*max(0.0,elapsed)**2)
+
+
+def suspension_displacement(elapsed):
+    """Bounded damped spring response to a narrated road bump."""
+    if elapsed<0 or elapsed>2.0:
+        return 0.0
+    return .065*math.exp(-3.5*elapsed)*math.sin(13*elapsed)
