@@ -1,7 +1,7 @@
 """Draft limits are guardrails. Final delivery uses measured media duration."""
 import re
 
-MIN_WORDS, MAX_WORDS, MAX_BEAT = 85, 620, 68
+MIN_WORDS, MAX_WORDS, MAX_BEAT = 60, 620, 68
 MIN_SECONDS, SHORT_SECONDS, MAX_SECONDS = 25, 180, 240
 
 

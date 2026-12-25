@@ -12,8 +12,8 @@ from slot_guard import identify, prior_run
 
 
 class Delivery(unittest.TestCase):
-    def test_draft_92_and_long_form_need_no_rewrite(self):
-        for count in (92,140,520):
+    def test_failed_run_lengths_and_long_form_need_no_rewrite(self):
+        for count in (60,63,64,92,94,140,520):
             words=["word"+chr(97+i//26)+chr(97+i%26) for i in range(count)]
             draft={k:" ".join(words[i::10]) for i,k in enumerate(KEYS)}
             with patch("episode_generator.model_json") as model:
