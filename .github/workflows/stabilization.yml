@@ -74,3 +74,23 @@ jobs:
           assert camera_direction('medium','storage',0,.5,False)!=camera_direction('detail','storage',0,.5,False)
           print('Cinematic camera motion bounds passed')
           PY
+
+      - name: Validate cinematic profile catalogs
+        run: |
+          python - <<'PY'
+          import math
+          from cinematic_profiles import CAMERAS,LIGHTS,ANIMATIONS,camera_variant,lighting_variant,action_envelope
+          assert len(set(CAMERAS))==100
+          assert len(set(LIGHTS))==200
+          assert len(set(ANIMATIONS))==200
+          for i in range(1000):
+              theme=str(i)
+              light=lighting_variant(theme,'entity_world')
+              assert light['side'] in (-1,1) and 2.8<=light['softness']<=4 and 240<=light['fill']<=340
+              base=dict(angle=.2,distance=1,height=.3)
+              assert camera_variant(base,theme,'storage',0,0,False)==base
+              assert all(math.isfinite(v) for v in camera_variant(base,theme,'storage',0,.5,False).values())
+              assert action_envelope(0,theme,'send','storage')==0
+              assert 0<=action_envelope(.5,theme,'send','storage')<=1.2
+          print('Cinematic profile catalog and parameter checks passed')
+          PY
