@@ -583,6 +583,16 @@ def render(prop, track, output):
 
     _action_geometry(data.get("actions",[]))
 
+    if prop != "assembly":
+        from visual_theme import choose, recolor
+        theme=choose(data.get("plan") or data.get("shots") or [])
+        for material in bpy.data.materials:
+            if material.use_nodes:
+                shader=material.node_tree.nodes.get("Principled BSDF")
+                if shader:
+                    color=shader.inputs["Base Color"]
+                    color.default_value=(*recolor(theme,material.name,tuple(color.default_value[:3])),1)
+        print("Episode visual theme:",theme)
     camera_data = bpy.data.cameras.new("Portrait lens")
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)
