@@ -132,6 +132,13 @@ if __name__ == "__main__":
     form["grant_type"]="refresh_token"
     token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
     existing = uploads(token)
+    if "--analytics-check" in sys.argv:
+        from datetime import timedelta
+        today=datetime.now(timezone.utc).date()
+        params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=7)),endDate=str(today-timedelta(days=1)),metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage")
+        data=request("https://youtubeanalytics.googleapis.com/v2/reports?"+urlencode(params),headers={"Authorization":"Bearer "+token})
+        print("Authenticated channel analytics verified; rows:",len(data.get("rows",[])),flush=True)
+        sys.exit(0)
     if "--uploads-only" not in sys.argv:
         enrich_analytics(existing,token)
         revenue_analytics(token)
