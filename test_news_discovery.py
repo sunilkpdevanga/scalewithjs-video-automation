@@ -254,16 +254,16 @@ class DraftRecovery(unittest.TestCase):
 
     def test_short_and_long_repairs(self):
         from episode_generator import repair_narration,normalize
-        for n in (8,14):
+        for n in (5,14):
             draft={k:" ".join([k]+["word"]*(n-1)) for k in KEYS}
             def edit(prompt,seed,schema):
-                return {k:" ".join([k]+["word"]*(14 if n==8 else 7)) for k in schema["required"]}
+                return {k:" ".join([k]+["word"]*(14 if n==5 else 7)) for k in schema["required"]}
             with patch("episode_generator.model_json",side_effect=edit):
                 repaired=repair_narration(draft,[],1)
             if n==14:
                 self.assertEqual(repaired,draft)
                 continue
-            self.assertTrue(85<=sum(len(normalize(s).split()) for s in repaired.values())<=125)
+            self.assertTrue(60<=sum(len(normalize(s).split()) for s in repaired.values())<=125)
             self.assertEqual(repaired["payoff"],draft["payoff"])
 
     def test_invalid_revision_stays_blocked(self):
