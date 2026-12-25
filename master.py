@@ -123,6 +123,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 size=58 if sum(len(w)+1 for _,_,w in group)<=23 else 52
                 add(x,group[j+1][0] if j+1<len(group) else stop,
                     rf'\pos(504,1540)\fs{size}',label,2)
+    theme=next((e.get('theme') for e in events if e.get('theme')),None)
+    if theme:
+        from visual_theme import ass_accent
+        ass=ass.replace('FFE363',ass_accent(theme))
     (out/'master.ass').write_text(ass)
     (out/'captions.srt').write_text('\n\n'.join(srt)+'\n')
 
