@@ -79,10 +79,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DAILY_LIMIT: ${{ vars.SCALE_DAILY_RUN_LIMIT || '12' }}
         run: |
-          [[ "$DAILY_LIMIT" =~ ^([0-9]|1[0-2])$ ]] || { echo "Invalid daily run limit"; exit 1; }
+          set -euo pipefail
+          [[ "$DAILY_LIMIT" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo "Invalid daily run limit (expected 0–999999999)"; exit 1; }
           since=$(date -u +%Y-%m-%dT00:00:00Z)
           count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?branch=main&created=%3E%3D$since&per_page=100" --jq '.workflow_runs[] | select(.event != "pull_request") | .id' | wc -l)
-          if (( count <= DAILY_LIMIT )); then
+          echo "Daily workflow attempts: $count / $DAILY_LIMIT"
+          if (( DAILY_LIMIT > 0 && count <= DAILY_LIMIT )); then
             echo "allowed=true" >> "$GITHUB_OUTPUT"
           else
             echo "Daily run ceiling reached; skipping generation" >> "$GITHUB_STEP_SUMMARY"
