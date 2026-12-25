@@ -83,21 +83,51 @@ class OutroTests(unittest.TestCase):
     def test_closing_line(self):
         from outro import CTA,body,cutoff
         self.assertEqual(CTA,'Subscribe to ScaleWithJS YouTubeChannel for more')
-        for ending in ['Follow ScaleWithJS.','Subscribe to ScaleWithJS YouTube channel for more.',CTA,CTA+'. '+CTA]:
+        for ending in ['Follow ScaleWithJS.','Follow Scale with JS.','Subscribe to ScaleWithJS YouTube channel for more.','Subscribe to Scale with JS YouTube channel for more.',CTA,CTA+'. '+CTA]:
             self.assertEqual(body('Keep this. '+ending),'Keep this.')
         self.assertEqual(body('Follow the request.'),'Follow the request.')
         self.assertIsNone(cutoff(cues(['Ordinary sentence'])))
         self.assertEqual(cutoff([(0,3,[(0,1,'End.'),(1.2,2,'Follow'),(2,3,'ScaleWithJS.')])]),1.1)
 
 class ChannelPronunciationTests(unittest.TestCase):
-    def test_closing_is_one_contextual_utterance(self):
-        from outro import spoken_cta, CTA
+    def test_closing_fuses_internal_word_breaks(self):
+        from outro import spoken_cta, CTA, SPOKEN_CTA
         calls=[]
+        phonemes={"Subscribe to":"səbskɹˈaɪb tə",
+                  "Scale with J S":"skˈeɪl wɪð ʤˈeɪ ˈɛs",
+                  "YouTube channel":"jˈutub ʧˈænᵊl",
+                  "for more.":"fɔɹ mˈɔɹ."}
         def fake(text):
             calls.append(text)
-            return text.lower(),[]
-        self.assertEqual(spoken_cta(fake),'subscribe to scalewithjs youtube channel for more.')
-        self.assertEqual(calls,['Subscribe to ScaleWithJS YouTube channel for more.'])
-        self.assertEqual(CTA.split()[2:4],['ScaleWithJS','YouTubeChannel'])
-        with self.assertRaises(ValueError):
-            spoken_cta(lambda text:('',[]))
+            return phonemes[text],[]
+        result=spoken_cta(fake)
+        self.assertEqual(result.split(),["səbskɹˈaɪb","tə","skˈeɪlwɪðʤˈeɪˈɛs","jˈutubʧˈænᵊl","fɔɹ","mˈɔɹ."])
+        self.assertEqual(calls, list(phonemes))
+        self.assertEqual(SPOKEN_CTA, CTA+".")
+        self.assertEqual(CTA.split()[2:4],["ScaleWithJS","YouTubeChannel"])
+        for missing in phonemes:
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError,"Missing closing pronunciation"):
+                spoken_cta(lambda text: ("",[]) if text==missing else (phonemes[text],[]))
+
+    def test_voice_synthesizes_one_continuous_utterance(self):
+        import sys
+        import wave
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import numpy as np
+        from outro import voice
+        phonemes={"Subscribe to":"subscribe to","Scale with J S":"scale with j s",
+                  "YouTube channel":"youtube channel","for more.":"for more."}
+        class FakePipeline:
+            def __init__(self,**kwargs):
+                self.g2p=lambda text:(phonemes[text],[])
+            def generate_from_tokens(self,tokens,**kwargs):
+                calls.append((tokens,kwargs))
+                yield None,None,np.full(24000,.1)
+        calls=[]
+        with TemporaryDirectory() as tmp, patch.dict(sys.modules,{"kokoro":SimpleNamespace(KPipeline=FakePipeline)}):
+            voice(Path(tmp))
+            with wave.open(str(Path(tmp)/"closing.wav")) as audio:
+                self.assertEqual(audio.getframerate(),24000)
+                self.assertEqual(audio.getnframes(),24000)
+        self.assertEqual(calls,[("subscribe to scalewithjs youtubechannel for more.",{"voice":"af_heart","speed":1.0})])

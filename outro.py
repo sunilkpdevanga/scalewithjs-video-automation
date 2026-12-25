@@ -9,7 +9,7 @@ CTA="Subscribe to ScaleWithJS YouTubeChannel for more"
 CARD=4.0
 
 def body(script):
-    return re.sub(r'(?i)(?:\s*(?:follow\s+scalewithjs|'+re.escape(CTA).replace('YouTubeChannel',r'YouTube\s*Channel')+r')[.! ]*)+$','',script).strip()
+    return re.sub(r'(?i)(?:\s*(?:follow\s+Scale\s*With\s*JS|'+re.escape(CTA).replace('ScaleWithJS',r'Scale\s*With\s*JS').replace('YouTubeChannel',r'YouTube\s*Channel')+r')[.! ]*)+$','',script).strip()
 
 def card(out,theme=None):
     from PIL import Image,ImageDraw,ImageFont
@@ -69,16 +69,25 @@ def card(out,theme=None):
         if p.wait():
             raise RuntimeError('End card render failed')
 
-SPOKEN_CTA="Subscribe to ScaleWithJS YouTubeChannel for more."
-# Keep the brand as one lexical token for TTS.
-PRONUNCIATION_CTA="Subscribe to ScaleWithJS YouTube channel for more."
+SPOKEN_CTA=CTA+"."
 
 def spoken_cta(g2p):
-    """Phonemize the entire sentence with natural linguistic context."""
-    tokens=g2p(PRONUNCIATION_CTA)[0].strip()
-    if not tokens:
-        raise ValueError("Missing closing pronunciation")
-    return tokens
+    """Build one speech sequence with no internal brand/channel word breaks."""
+    # Ask the English lexicon for the known component sounds (including
+    # the two letter names in JS), then fuse their phonemes BEFORE synthesis.
+    # Feeding CamelCase directly to a G2P can split or misread its compounds.
+    # The literal CTA and its captions remain the two single written words.
+    segments=(("Subscribe to",False),("Scale with J S",True),
+              ("YouTube channel",True),("for more.",False))
+    if " ".join(("Subscribe to", "ScaleWithJS", "YouTubeChannel", "for more."))!=SPOKEN_CTA:
+        raise ValueError("Closing pronunciation does not match CTA")
+    units=[]
+    for text,compound in segments:
+        phonemes=g2p(text)[0].split()
+        if not phonemes:
+            raise ValueError("Missing closing pronunciation")
+        units.append("".join(phonemes) if compound else " ".join(phonemes))
+    return " ".join(units)
 
 def voice(out):
     import numpy as np
