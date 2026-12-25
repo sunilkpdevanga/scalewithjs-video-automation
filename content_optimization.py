@@ -37,7 +37,8 @@ def choose_hook(original, alternatives, row, history):
 def title(row):
     product,feature,objective=(row[k] for k in ("product","feature","objective"))
     options=[row["topic"],f"{product}: {feature} — {objective}",f"{feature} in {product}: {objective}"]
-    valid=[v for v in options if len(v)<=100 and not any(c in v for c in "<>\n")]
+    options.extend([f"{product} explained: {feature} — {objective}",f"{product} {feature}: {objective} explained",f"{product} — {feature} and {objective}"])
+    valid=[v for v in dict.fromkeys(options) if len(v)<=100 and not any(c in v for c in "<>\n")]
     if not valid:raise ValueError("Catalog title exceeds metadata limit")
     return max(valid,key=lambda v: (int(v.lower().startswith(product.lower())), -abs(len(v)-65)))
 
