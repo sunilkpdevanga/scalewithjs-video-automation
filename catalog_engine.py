@@ -49,6 +49,58 @@ STOP=set("the a an of in for and or to is by as with from on how during what it 
 def terms(text):
     return {x for x in norm(text).split() if len(x)>2 and x not in STOP}
 
+# Normalize only narration matching; reference and duplicate checks stay unchanged.
+FEATURE_ALIASES = (
+    ("retry", "retries", "retrying", "repeated request", "repeat request", "try again"),
+    ("cache", "caches", "caching", "cached"),
+    ("authentication", "identity verification", "verify identity"),
+    ("authorization", "access control", "access permissions"),
+    ("encryption", "encrypt", "encrypted", "cipher"),
+    ("deduplication", "duplicate prevention", "prevent duplicates"),
+    ("load balancing", "load distribution", "distribute traffic"),
+    ("autoscaling", "auto scaling", "automatic scaling"),
+    ("latency", "response delay", "response time"),
+    ("failover", "fallback server", "standby server"),
+    ("compression", "compress", "compressed"),
+)
+
+def feature_covered(feature, narration):
+    from spoken_tech import speak
+    feature_text = norm(speak(feature))
+    narration_text = norm(speak(narration))
+    def concepts(value):
+        result = terms(value)
+        for group in FEATURE_ALIASES:
+            if any(" "+norm(alias)+" " in " "+value+" " for alias in group):
+                result.add(group[0])
+        return result
+    # Match speech-normalized phrases, including short acronyms and numeric names.
+    if feature_text and " "+feature_text+" " in " "+narration_text+" ":
+        return True
+    return bool(concepts(feature_text) & concepts(narration_text))
+
+def validated_narration(row, prompt, schema, infer, keys, deadline=None):
+    from spoken_tech import speak
+    feedback = ""
+    for attempt in range(3):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise ValueError("Catalog narration deadline exceeded")
+        raw = infer(prompt+feedback,43,schema)
+        original = " ".join(raw[k] for k in keys)
+        normalized = {k:speak(raw[k]) if k!="title" else raw[k] for k in ["title",*keys]}
+        spoken = " ".join(normalized[k] for k in keys)
+        if not terms(row["product"]) & terms(original):
+            reason = "Narration omits catalog product or usage context"
+        elif not feature_covered(row["feature"],original) or not feature_covered(row["feature"],spoken):
+            reason = "Narration does not cover catalog feature"
+        else:
+            return normalized
+        feedback = ("\nPrevious draft rejected: "+reason+". Regenerate all beats. "
+                    "Explicitly name the exact product and feature in spoken narration, "
+                    "explain the mechanism and learning objective, and retain all factual constraints.")
+        print("Catalog narration retry",row["id"],attempt+1,reason,flush=True)
+    raise ValueError(reason)
+
 def source_urls(row):
     keywords=norm(row["feature"]+" "+row["objective"])
     return list(dict.fromkeys([url for key,url in REFERENCES.items() if key in keywords]+row["sources"]))[:4]
@@ -141,7 +193,7 @@ def history_duplicate(episode,previous):
         if len(a&b)/max(1,len(a|b))>=.8:
             raise ValueError("Near-duplicate upload title")
 
-def draft(row,proof,slot,infer):
+def draft(row,proof,slot,infer,deadline=None):
     from episode_generator import KEYS,compile_episode,label_spoken_props,check_local_scenes
     from spoken_tech import speak
     schema=dict(type="object",required=["title",*KEYS],properties={k:{"type":"string"} for k in ["title",*KEYS]})
@@ -149,22 +201,16 @@ def draft(row,proof,slot,infer):
         "Do not introduce another topic. Exact named product is an illustrative example only, not a claim "
         "about proprietary internals. Use the verified excerpt when present; otherwise explain only established general mechanisms, not current product details. "
         "Avoid unsupported claims, numbers, guarantees or news. Ten complete spoken beats in order: "
-        +", ".join(KEYS)+". Aim for 85 to 120 total words. Include the specific feature and practical context; "
+        +", ".join(KEYS)+". Aim for 85 to 120 total words. Explicitly name the exact catalog feature and product in spoken beats, not just the title; "
         "explain the distinct learning objective. Name different concrete renderable objects such as phone, "
         "server, router, screen, processor, database in the opening, middle and ending only when relevant. "
         "No call to action (added separately). Short title under 100 characters. "
-        +json.dumps(dict(topic=row["topic"],lesson=row["lesson"],excerpt=proof["excerpt"])))
-    raw=infer(prompt,43,schema)
-    original=" ".join(raw[k] for k in KEYS)
-    if not terms(row["product"])&terms(original):
-        raise ValueError("Narration omits catalog product or usage context")
-    raw={k:speak(raw[k]) if k!="title" else raw[k] for k in ["title",*KEYS]}
+        +json.dumps(dict(topic=row["topic"],product=row["product"],feature=row["feature"],objective=row["objective"],lesson=row["lesson"],excerpt=proof["excerpt"])))
+    raw=validated_narration(row,prompt,schema,infer,KEYS,deadline)
     # Preserve the catalog's actual subject in the YouTube metadata. Use the
     # shorter canonical form only when the complete topic exceeds the cap.
     raw["title"]=row["topic"] if len(row["topic"])<=100 else f"{row['product']}: {row['feature']} — {row['objective']}"
     if len(raw["title"])>100:raise ValueError("Catalog title exceeds metadata limit")
-    spoken=" ".join(raw[k] for k in KEYS)
-    if not terms(row["feature"])&terms(spoken):raise ValueError("Narration does not cover catalog feature")
     episode=compile_episode(label_spoken_props(raw),"story",slot,row["domain"])
     episode.update(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
                    catalog_version=VERSION,category=row["category"],source_url=proof["url"],news_sources=[proof["url"]] if proof["url"] else [])
@@ -188,7 +234,7 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc):
         row=canonical(ranked)
         try:
             proof=reference_context(row,fetch)
-            episode=draft(row,proof,slot,infer)
+            episode=draft(row,proof,slot,infer,deadline)
             history_duplicate(episode,previous)
             digest=validate(episode,previous)
             evidence=dict(selected=row,technical=proof,ranking=ranked["rank"],script_sha256=digest)
