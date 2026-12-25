@@ -94,6 +94,7 @@ def validated_narration(row, prompt, schema, infer, keys, deadline=None):
         elif not feature_covered(row["feature"],original) or not feature_covered(row["feature"],spoken):
             reason = "Narration does not cover catalog feature"
         else:
+            normalized["hook_options"]=[speak(v) for v in raw.get("hook_options",[]) if isinstance(v,str)]
             return normalized
         feedback = ("\nPrevious draft rejected: "+reason+". Regenerate all beats. "
                     "Explicitly name the exact product and feature in spoken narration, "
@@ -206,16 +207,23 @@ def draft(row,proof,slot,infer,deadline=None):
         "server, router, screen, processor, database; abstract explanations are allowed. "
         "No call to action (added separately). Short title under 100 characters. "
         +json.dumps(dict(topic=row["topic"],product=row["product"],feature=row["feature"],objective=row["objective"],lesson=row["lesson"],excerpt=proof["excerpt"])))
+    from content_optimization import choose_hook,title,keywords
+    from episode_generator import history
+    schema["properties"]["hook_options"]={"type":"array","items":{"type":"string"},"maxItems":3}
+    prompt+=" Also return hook_options: three alternative openings using exactly the same words as hook, with different order or punctuation."
     raw=validated_narration(row,prompt,schema,infer,KEYS,deadline)
+    raw["hook"]=choose_hook(raw["hook"],raw.pop("hook_options",[]),row,history())
     # Preserve the catalog's actual subject in the YouTube metadata. Use the
     # shorter canonical form only when the complete topic exceeds the cap.
-    raw["title"]=row["topic"] if len(row["topic"])<=100 else f"{row['product']}: {row['feature']} — {row['objective']}"
+    raw["title"]=title(row)
     if len(raw["title"])>100:raise ValueError("Catalog title exceeds metadata limit")
     episode=compile_episode(label_spoken_props(raw,catalog_visuals=True),"story",slot,row["domain"],catalog_visuals=True)
     episode.update(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
                    catalog_version=VERSION,category=row["category"],source_url=proof["url"],news_sources=[proof["url"]] if proof["url"] else [])
     source_note=f"Technical reference: {proof['url']}" if proof["url"] else "No external reference verified for this illustrative explanation."
     episode["description"]+=f"\n\nCatalog topic: {row['id']} — {row['topic']}\nIllustrative technology explanation; product internals are not asserted.\n{source_note}"
+    episode["seo_keywords"]=keywords(row)
+    episode["hook_style"]="question" if raw["hook"].endswith("?") else "problem"
     check_local_scenes(episode)
     return episode
 
