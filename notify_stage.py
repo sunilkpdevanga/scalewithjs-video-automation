@@ -17,8 +17,10 @@ def receipt(stage, run, value):
         label = "HD video saved for review"
         link = BASE + run + "/artifacts/" + value
     elif stage == "public" and re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
-        label = "Public YouTube Short confirmed"
-        link = "https://www.youtube.com/shorts/" + value
+        from episode_policy import watch_url
+        kind=os.environ.get("VIDEO_FORMAT","short")
+        label = "Public YouTube Short confirmed" if kind=="short" else "Public YouTube video confirmed"
+        link = watch_url(value,kind)
     else:
         raise ValueError("Missing or invalid milestone")
     msg = EmailMessage()

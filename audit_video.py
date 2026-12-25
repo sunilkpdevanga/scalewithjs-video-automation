@@ -22,7 +22,11 @@ def audit(out):
         raise ValueError('Full HD video or audio parameters do not match')
     verify_signature(video)
     duration=float(v['duration'])
-    if not 45<=duration<=60 or abs(duration-float(a['duration']))>.1:
+    from episode_policy import video_format
+    kind=video_format(duration)
+    if review["topic"].get("format","short")!=kind:
+        raise ValueError("Video format differs from measured length")
+    if abs(duration-float(a['duration']))>.1:
         raise ValueError('Check length and audio sync')
     if not captions.strip().endswith(CTA) or captions.count(CTA)!=1:
         raise ValueError('Expected one closing subscription line')
@@ -50,7 +54,7 @@ Kokoro speed requested {review['topic'].get('narration_speed','default')}×. Arc
 
 SHA-256 `{review['sha256']}`
 
-Technical checks passed. Watch the artifact before approval. This workflow does not upload to YouTube.
+Technical checks passed. Publication requires the separate artifact and release checks.
 """)
 
 if __name__=='__main__':

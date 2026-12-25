@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import subprocess
 
-from episode_generator import IST, run_slot
+from episode_generator import IST, run_slot, SLOTS
 
 
 def git(*args):
@@ -38,6 +38,10 @@ def prior_run(runs, current, slot):
     for run in runs:
         if str(run["id"]) == str(current) or run["event"] not in ("schedule","push"):
             continue
+        title=run.get("display_title","")
+        if run["event"]=="schedule" and title.startswith("IST slot "):
+            if SLOTS.get(title[len("IST slot "):]) != start.hour:
+                continue
         created = datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
         if (run["head_branch"] == "main" and start <= created < start+timedelta(hours=2)
                 and run["status"] == "completed"):
@@ -48,11 +52,25 @@ def identify(now, env):
     event = env["GITHUB_EVENT_NAME"]
     if event == "workflow_dispatch":
         return run_slot(now,env)
-    if event == "push":
-        slot = current_slot(now)
+    if event == "schedule":
+        if env.get("CRON") not in SLOTS:
+            raise ValueError("Unknown schedule")
+        try:
+            slot=run_slot(now,env)
+        except ValueError as error:
+            if str(error)!="Missed slot":
+                raise
+            print("Skipping expired IST schedule",env["CRON"],now.astimezone(IST).isoformat())
+            return ""
+    elif event == "push":
+        try:
+            slot=current_slot(now)
+        except ValueError:
+            print("Skipping expired backup request")
+            return ""
         validate_request(env,slot)
     else:
-        slot = run_slot(now,env)
+        raise ValueError("Unsupported trigger")
     # Workflow concurrency serializes main runs, including the publication stage.
     url = f"repos/{env['GITHUB_REPOSITORY']}/actions/workflows/autonomous.yml/runs?branch=main&per_page=100"
     runs = json.loads(subprocess.check_output(["gh","api",url]))["workflow_runs"]
