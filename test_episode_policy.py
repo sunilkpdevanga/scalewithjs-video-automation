@@ -48,8 +48,9 @@ class Delivery(unittest.TestCase):
         env=dict(GITHUB_EVENT_NAME="schedule",GITHUB_RUN_ID="12",GITHUB_REPOSITORY="example/repo",CRON="30 14 * * *")
         self.assertEqual(identify(datetime(2026,12,25,1,39,tzinfo=IST),env),"")
         api.assert_not_called()
-        for utc,h in [(2,8),(7,13),(14,20)]:
-            env["CRON"]=f"30,47 {utc} * * *"
+        for utc in range(0,24,2):
+            h=(utc+6)%24
+            env["CRON"]=f"30 {utc} * * *"
             now=datetime(2026,12,25,h,17,tzinfo=IST)
             slot=f"2026-12-25-{h:02}"
             self.assertEqual(identify(now,env),slot)
