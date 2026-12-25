@@ -182,7 +182,7 @@ def openverse_options(term):
             continue
         if not asset.startswith("https://") or not page.startswith("https://"):
             continue
-        if not re.fullmatch(r"https://creativecommons.org/(?:licenses/by/(?:2\\.0|2\\.5|3\\.0|4\\.0)|publicdomain/zero/1\\.0)/",lic):
+        if not re.fullmatch(r"https://creativecommons.org/(?:licenses/by/(?:2\.0|2\.5|3\.0|4\.0)|publicdomain/zero/1\.0)/",lic):
             continue
         if not 1<=len(author)<=100 or BLOCKED.search(title+" "+author):
             continue
