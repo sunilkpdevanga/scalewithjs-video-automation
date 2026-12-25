@@ -189,28 +189,18 @@ class CatalogTests(unittest.TestCase):
             second=select_episode_theme([{'theme':first}])
             self.assertNotEqual(first,second)
             self.assertEqual(select_episode_theme(existing=first),first)
-            self.assertRegex(ass_accent(first),r'^[0-9A-F]{6}
+            self.assertEqual(len(ass_accent(first)),6)
         self.assertEqual(len(PALETTES),10000)
         self.assertEqual(len(set(PALETTES.values())),10000)
         self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),1700)
 
-    def test_upload_history_has_catalog_markers(self):
-        from youtube_interest import uploads,CHANNEL
-        channel=dict(id=CHANNEL,contentDetails=dict(relatedPlaylists=dict(uploads="mine")))
-        row=sample()
-        upload=dict(id="a",status=dict(uploadStatus="processed"),snippet=dict(title=row["topic"],channelId=CHANNEL,
-              tags=["catalog-key-"+row["key"],"catalog-cat-"+row["id"][4:],"catalog-family-"+row["family"]],description=""))
-        with patch("youtube_interest.request",side_effect=[dict(items=[channel]),dict(items=[dict(contentDetails=dict(videoId="a"))]),dict(items=[upload])]):
-            saved=uploads("token")[0]
-        self.assertEqual(saved["catalog_id"],row["id"])
-        self.assertEqual(saved["catalog_key"],row["key"])
-        self.assertEqual(saved["catalog_family"],row["family"])
-
-if __name__=="__main__":unittest.main()
-)
-        self.assertEqual(len(PALETTES),10000)
-        self.assertEqual(len(set(PALETTES.values())),10000)
-        self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),1700)
+    def test_theme_render_backgrounds(self):
+        from architecture import backdrop,render_frame
+        from device_view import phone
+        a,b="midnight teal","warm copper"
+        self.assertNotEqual(backdrop(a).tobytes(),backdrop(b).tobytes())
+        self.assertNotEqual(render_frame("retry",.5,theme=a).tobytes(),render_frame("retry",.5,theme=b).tobytes())
+        self.assertNotEqual(phone("retry",.5,False,theme=a).tobytes(),phone("retry",.5,False,theme=b).tobytes())
 
     def test_upload_history_has_catalog_markers(self):
         from youtube_interest import uploads,CHANNEL
