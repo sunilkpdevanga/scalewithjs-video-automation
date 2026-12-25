@@ -241,7 +241,7 @@ def finish_direct(out,state,*,pre_rendered=False):
         mix(out,edges)
     edit(out,plans,assets)
     from outro import finalize
-    finalize(out,cues)
+    finalize(out,cues,theme=topic.get('theme'))
     digest=verify(out,short=short)
     if short and topic.get("slot"):
         from episode_policy import apply_format
