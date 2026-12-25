@@ -26,3 +26,18 @@ jobs:
         run: python -m compileall -q .
       - name: Run core regression tests
         run: python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media test_slot_guard test_context_storyboard test_narration_audio test_parallel_render test_release_path test_daily_public test_scheduled_release -v
+      - name: Validate all one million catalog entries
+        run: python catalog_index.py --exhaustive > catalog-integrity.json
+      - name: Verify all ten thousand theme palettes
+        run: |
+          python - <<'PY'
+          from visual_theme import PALETTES
+          assert len(PALETTES)==len(set(PALETTES.values()))==10000
+          assert all(len(p)==4 and all(len(c)==3 and all(0<=v<=1 for v in c) for c in p) for p in PALETTES.values())
+          print("10,000 unique valid RGB palettes")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-integrity
+          path: catalog-integrity.json
+          retention-days: 1
