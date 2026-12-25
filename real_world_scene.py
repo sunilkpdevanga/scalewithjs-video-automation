@@ -467,7 +467,7 @@ def render(prop, track, output):
         scene.render.engine="CYCLES"
         scene.cycles.device="CPU"
         scene.cycles.samples=8
-        scene.cycles.use_denoising=True
+        scene.cycles.use_denoising=getattr(bpy.app.build_options,"openimagedenoise",False)
         scene.render.resolution_x=180
         scene.render.resolution_y=320
         scene.render.resolution_percentage=100
