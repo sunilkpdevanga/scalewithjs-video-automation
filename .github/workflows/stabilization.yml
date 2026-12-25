@@ -124,5 +124,15 @@ jobs:
           assert ballistic_height(10,2)==0
           assert arm_offset(0,{'frame':0,'end':24},'right')==(0,0,0)
           assert arm_offset(12,{'frame':0,'end':24},'right')[1]<0
+          from cinematic_assets import suspension_displacement
+          import math
+          assert suspension_displacement(-1)==0
+          assert suspension_displacement(0)==0
+          assert suspension_displacement(3)==0
+          assert all(abs(suspension_displacement(i/1000))<=.065 for i in range(2001))
+          reverse=[('disassemble',1),('reassemble',1.4)]
+          assert abs(assembly_separation(reverse,1.4)-.5)<1e-9
+          assert abs(assembly_separation(reverse,1.4-1e-6)-assembly_separation(reverse,1.4))<1e-5
+          assert assembly_separation(reverse,3)==0
           print('Cinematic mechanical primitives passed')
           PY
