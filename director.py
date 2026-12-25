@@ -152,7 +152,9 @@ def edit(out,plans,assets):
             '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-ar',str(EXPORT_RATE),
             '-b:a',VOICE_BITRATE,'-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
         size=1080*1920*3//2
-        for name in plans:
+        for i,name in enumerate(plans,1):
+            if i==1 or i%120==0 or i==len(plans):
+                print(f"Encoding frame {i}/{len(plans)}",flush=True)
             source='servers' if name in hardware else name
             frame=readers[source].stdout.read(size)
             if len(frame)!=size:
@@ -185,6 +187,7 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     if any(event['shot']=='real_world' for event in events):
         from context_storyboard import apply
         from episode_generator import model_json
+        print("Starting context storyboard planning",flush=True)
         apply(events,model_json)
     print(f'Context storyboard: {time.monotonic()-started:.1f}s',flush=True)
     started=time.monotonic()
@@ -204,6 +207,7 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
             if e["shot"]=="real_world":
                 e["cuts"]=[s for s in plan if math.ceil(e["start"]*24)<=s["first"]<math.ceil(e["end"]*24)]
         from subject_media import prepare, attribution
+        print(f"Starting visual asset preparation: {len(plan)} cuts",flush=True)
         records=prepare(plan,out/"world-plates")
         print(f"Verified visual asset preparation: {time.monotonic()-started:.1f}s",flush=True)
         if records:
@@ -230,8 +234,10 @@ def finish_direct(out,state,*,pre_rendered=False):
     from render import verify
     topic,events,edges,cues,assets,records,short,visual_backend=(
         state[key] for key in ("topic","events","edges","cues","assets","records","short","visual_backend"))
+    print("Assembly: materializing scene streams",flush=True)
     plans=materialize(out,events,edges,assets,records,visual_backend=visual_backend,
                       pre_rendered=pre_rendered)
+    print("Assembly: generating caption graphics",flush=True)
     graphics(out,edges,cues,events)
     if topic.get('slot'):
         # Keep scheduled narration clean without adding a synthetic music bed.
@@ -239,9 +245,12 @@ def finish_direct(out,state,*,pre_rendered=False):
         copyfile(out/'voice.wav',out/'mix.wav')
     else:
         mix(out,edges)
+    print("Assembly: encoding timeline",flush=True)
     edit(out,plans,assets)
     from outro import finalize
+    print('Assembly: rendering closing card',flush=True)
     finalize(out,cues,theme=topic.get('theme'))
+    print('Assembly: verifying final video',flush=True)
     digest=verify(out,short=short)
     if short and topic.get("slot"):
         from episode_policy import apply_format
