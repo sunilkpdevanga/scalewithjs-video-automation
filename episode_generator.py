@@ -192,9 +192,12 @@ def assemble_draft(raw, choices=SUBJECTS):
     return data
 
 
-def story_props(data):
+def story_props(data, catalog_visuals=False):
     props = []
     for key, group in VISUAL_BEATS.items():
+        if catalog_visuals and not data.get(key):
+            props.append(None)
+            continue
         label = data[key].strip()
         phrase = normalize(label)
         spoken = [f" {normalize(data[beat])} " for beat in group]
@@ -205,7 +208,7 @@ def story_props(data):
         if not prop:
             raise ValueError("Use a concrete on-screen object from the supported list")
         props.append([label.title(), prop])
-    if len({label for label, _ in props}) != len(props):
+    if not catalog_visuals and len({label for label, _ in props}) != len(props):
         raise ValueError("Show a different object or location in each story beat")
     return props
 
@@ -218,7 +221,7 @@ def visual_prop(phrase):
                  if words & {name.rstrip("s") for name in names}), None)
 
 
-def label_spoken_props(data):
+def label_spoken_props(data, catalog_visuals=False):
     """Choose supported nouns from each beat, with a distinct label in each phase."""
     choices = []
     # Make local models available even when the extraction model omits a noun.
@@ -237,9 +240,14 @@ def label_spoken_props(data):
         labels = {label: None for label in labels
                   if re.fullmatch(r"[A-Za-z][A-Za-z '-]{2,24}", label)
                   and any(" " + normalize(label) + " " in beat for beat in spoken)}
+        if not labels and catalog_visuals:
+            labels = {None: None}
         if not labels:
             raise ValueError(f"Include a supported real-world object in {key} ({', '.join(group)})")
         choices.append(labels)
+    if catalog_visuals:
+        selected = max(product(*choices), key=lambda labels: (len({visual_prop(w) for w in labels if w}), len(set(labels))))
+        return dict(data, **dict(zip(VISUAL_BEATS, selected)))
     combinations = (labels for labels in product(*choices) if len(set(labels)) == len(choices))
     selected = max(combinations, key=lambda labels: (len({visual_prop(word) for word in labels}),
                                                     sum(word in SETS for word in labels)),
@@ -285,7 +293,7 @@ DETAILS = {
              "Workers must handle duplicate deliveries without repeating the side effect."],
 }
 
-def compile_episode(data, kind, slot, topic_label=None, diagram=None):
+def compile_episode(data, kind, slot, topic_label=None, diagram=None, *, catalog_visuals=False):
     title = data["title"].strip()
     lines = [data[k].strip().replace("’","'").replace("—",", ") for k in KEYS]
     if any(not re.fullmatch(r"[A-Za-z][A-Za-z ',.?!-]+", s) or
@@ -302,7 +310,7 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None):
             break
         beats[index].append(extra)
     name = topic_label or NAMES[kind]
-    props = story_props(data) if kind == "story" else None
+    props = story_props(data, catalog_visuals) if kind == "story" else None
     diagram_beats = {i for i in range(2,7) if diagram and relevant(lines[i], diagram)}
     if diagram and not diagram_beats:
         raise ValueError("Name the software concept in the explanation before showing its diagram")
@@ -366,7 +374,8 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None):
                     shot = {0:"tap",1:"delay",5:"product",9:"resolved"}[i]
                 if shopping and set(words) & {"crowd","thousands","shoppers"} and i<3:
                     shot = "crowd"
-                if props and i not in diagram_beats:
+                phase = 0 if i < 3 else 1 if i < 7 else 2
+                if props and props[phase] and i not in diagram_beats:
                     shot = "real_world"
                 label = ["The problem","The impact","The cause",name,"Why it helps",
                          "The request","The decision","The next step","The result","Back to you"][i]
@@ -377,7 +386,15 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None):
                     if data.get("_subjects"):
                         rule["subjects"]=data["_subjects"]
                 elif shot=="architecture":
-                    rule["topology"]=diagram if props else kind
+                    if catalog_visuals and props and not props[phase]:
+                        from architecture import TAGS
+                        matches=[(len(tag),k) for k,tags in TAGS.items() for tag in tags if " "+tag+" " in " "+normalize(lines[i])+" "]
+                        rule["topology"]=max(matches)[1] if matches else "story"
+                        if rule["topology"]=="story":
+                            rule["props"]=[["Problem","phone"],["Mechanism","server"],["Outcome","phone"]]
+                            rule["active_prop"]=rule["props"][phase][0]
+                    else:
+                        rule["topology"]=diagram if props else kind
                     if not props and i in (0,1,8,9):
                         rule["device"]="waiting" if i<2 else "ready"
                 rules.append(rule)
@@ -579,11 +596,12 @@ def check_local_scenes(episode):
     tokens=" ".join(row[2] for row in episode["scenes"]).split()
     end=len(tokens)*.4
     cues=[(0,end,[(i*.4,(i+1)*.4,w) for i,w in enumerate(tokens)])]
-    cuts=list(motion_plan(timeline(cues,end,episode["rules"])))
+    events=timeline(cues,end,episode["rules"])
+    cuts=list(motion_plan(events))
     # Native persistent technology families and the original Blender props
     # are both local; reject only external/unverified documentary assets.
     native=set(GROUPS)|{"vehicle","building","road","bridge","water","nature","phone","money","power","helix"}
-    if not cuts or any(c["subject"] not in native for c in cuts):
+    if (not cuts and any(e["shot"]=="real_world" for e in events)) or any(c["subject"] not in native for c in cuts):
         raise ValueError("Missing local scene")
 
 
