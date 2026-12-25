@@ -14,7 +14,10 @@ def profile(history):
             age=float(row["age_hours"])
             views=int(stats["viewCount"])
             if not 24<=age<=168 or style not in ("question","problem"):continue
-            groups.setdefault(style,[]).append(math.log1p(views/age))
+            retention=row.get('analytics',{}).get('averageViewPercentage')
+            value=math.log1p(views/age)
+            if retention is not None:value+=min(150,max(0,float(retention)))/100
+            groups.setdefault(style,[]).append(value)
         except (KeyError,TypeError,ValueError):continue
     return {k:sum(v)/len(v) for k,v in groups.items() if len(v)>=5}
 
@@ -27,7 +30,8 @@ def choose_hook(original, alternatives, row, history):
         if not 3<=len(tokens)<=18 or not re.fullmatch(r"[A-Za-z][A-Za-z ',.?!-]+",value):return -100
         if set(tokens)!=base:return -100
         style="question" if value.endswith("?") else "problem"
-        return 2*(style=="question")-abs(len(tokens)-10)*.1+max(-1,min(1,scores.get(style,0)-scores.get("problem",0)))
+        feedback=max(-2,min(2,scores.get(style,0)-scores.get('problem',0))) if len(scores)==2 else 0
+        return .3*(style=="question")-abs(len(tokens)-10)*.1+feedback
     return max([original,*[v for v in alternatives if isinstance(v,str)]],key=score)
 
 def title(row):
