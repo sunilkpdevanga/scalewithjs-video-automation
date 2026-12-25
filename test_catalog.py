@@ -41,6 +41,34 @@ class CatalogTests(unittest.TestCase):
             validated_narration(row,"prompt",{},infer,["beat"])
         self.assertEqual(infer.call_count,3)
 
+    def test_catalog_visual_fallback_and_repeated_objects(self):
+        from episode_generator import KEYS,label_spoken_props,compile_episode,check_local_scenes
+        from architecture import graph
+        lines=[
+            "Unexpected delays can make an ordinary interaction feel frustrating.",
+            "A temporary interruption does not necessarily mean permanent failure.",
+            "Repeated attempts without coordination may increase the existing pressure.",
+            "Exponential backoff introduces progressively longer waits between successive attempts.",
+            "This approach reduces unnecessary contention during a temporary interruption.",
+            "Each subsequent attempt can wait for a longer interval.",
+            "Random variation helps prevent simultaneous attempts from recurring together.",
+            "Only safe operations should be attempted again after failure.",
+            "A bounded policy eventually stops attempting the same operation.",
+            "This distinction helps explain why patience can improve reliability."]
+        raw=dict(zip(KEYS,lines),title="Understanding retry timing")
+        labeled=label_spoken_props(raw,catalog_visuals=True)
+        episode=compile_episode(labeled,"story","fixture","Retry timing",catalog_visuals=True)
+        self.assertTrue(any(r["shot"]=="architecture" for r in episode["rules"]))
+        for rule in episode["rules"]:
+            if rule["shot"]=="architecture":
+                graph(rule["topology"],rule.get("props"))
+        check_local_scenes(episode)
+        repeated=dict(raw,**{k:"The phone "+raw[k][0].lower()+raw[k][1:] for k in KEYS})
+        labeled=label_spoken_props(repeated,catalog_visuals=True)
+        self.assertTrue(all(labeled[k] for k in ("visual_problem","visual_mechanism","visual_response")))
+        with self.assertRaises(ValueError):
+            label_spoken_props(repeated)
+
     def test_exact_quotas_and_source_coverage(self):
         report=validate_index()
         self.assertEqual(report["total"],1000000)
