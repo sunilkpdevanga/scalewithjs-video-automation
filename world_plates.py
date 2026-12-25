@@ -58,7 +58,7 @@ def _motion_plan(events, fps=24):
                 yield dict(subject=e["prop"],model=True,first=first,stop=stop,at=e["at"],
                            words=e["spoken"],actions=action_cues,
                            camera="detail" if e.get("cinematic_hero") else "tracking",
-                           illustrates=" and ".join(sorted(kinds)))
+                           illustrates=" and ".join(sorted(kinds)) or e["prop"])
             previous=None
             continue
         if i in reaction_plan and not (kinds & infrastructure and len(kinds)>1):

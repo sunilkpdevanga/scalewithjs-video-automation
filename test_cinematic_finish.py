@@ -72,6 +72,10 @@ class CinematicFinishTests(unittest.TestCase):
         self.assertEqual(physical["prop"],"optics")
         self.assertNotEqual(abstract.get("prop"),"handset")
         self.assertFalse(abstract.get("cinematic_hero"))
+        lens=event("the lens focuses light");lens["editorial"]=True
+        select([lens],{})
+        shot=list(motion_plan([lens]))[0]
+        self.assertEqual(shot["illustrates"],"camera")
 
     def test_pacing_does_not_change_word_clock(self):
         text="The phone sends a request to the server and the server returns the response after the database records the result for the user"

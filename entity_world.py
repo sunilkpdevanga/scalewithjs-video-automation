@@ -22,7 +22,7 @@ ALIASES = {
     "address": ("ip address","ip addresses","address mapping"),
     "hostname": ("host name","hostname","host names","domain name","domain names"),
     "router": ("router", "wifi", "wi fi", "wireless network", "balancer", "rate limiter"),
-    "camera": ("camera", "webcam", "camera lens", "camera feed", "security camera", "sensor"),
+    "camera": ("camera", "webcam", "camera lens", "lens", "camera feed", "security camera", "sensor"),
     "glasses": ("smart glasses", "glasses", "smartglasses", "ar glasses"),
     "server": ("server", "server rack", "data center", "cloud server", "edge server", "host"),
     "model": ("ai", "ai model", "neural network", "language model", "chatbot", "ai agent", "llm"),
