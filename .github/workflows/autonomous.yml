@@ -237,9 +237,24 @@ jobs:
           path: shards
           merge-multiple: false
       - name: Install CPU assembly and semantic audit dependencies
+        timeout-minutes: 12
         run: |
-          sudo apt-get -o Acquire::Retries=2 update -qq
-          sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1 fonts-dejavu-core g++ espeak-ng libsndfile1
+          set -euo pipefail
+          packages=()
+          for pkg in ffmpeg fonts-dejavu-core g++ espeak-ng libsndfile1; do
+            if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
+              packages+=("$pkg")
+            fi
+          done
+          if (( ${#packages[@]} )); then
+            echo "Installing missing assembly packages: ${packages[*]}"
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${packages[@]}"
+          else
+            echo "Assembly system packages already installed"
+          fi
+          echo "Native Blender frames are prepared by the world workers; no Blender installation in merge job"
+          echo "Installing CPU Python dependencies"
           python -m pip install --retries 5 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --retries 5 kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' 'spacy>=3.8,<3.9'
           python -m pip install --retries 5 --timeout 60 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
