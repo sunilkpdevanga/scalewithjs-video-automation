@@ -19,11 +19,11 @@ def screen(kind,ready):
     d.rounded_rectangle((206,955,394,962),3,fill='white')
     return im
 
-def phone(kind,u,ready):
+def phone(kind,u,ready,theme=None):
     import numpy as np
     from PIL import Image,ImageDraw
     from architecture import backdrop,GREEN,AMBER
-    canvas=backdrop().copy()
+    canvas=backdrop(theme).copy()
     draw=ImageDraw.Draw(canvas)
     theta=(-.44+.73*u) * (-1 if ready else 1)
     def project(x,y,z):
