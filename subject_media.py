@@ -121,7 +121,7 @@ def classifier():
     from transformers import CLIPModel,CLIPProcessor
     torch.set_num_threads(2)
     name="openai/clip-vit-base-patch32"
-    return CLIPModel.from_pretrained(name).eval(),CLIPProcessor.from_pretrained(name)
+    return CLIPModel.from_pretrained(name).eval(),CLIPProcessor.from_pretrained(name,use_fast=False)
 
 
 def verify_pixels(images,term):

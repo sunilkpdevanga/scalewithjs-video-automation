@@ -258,12 +258,19 @@ if __name__=='__main__':
         if len(excluded)>=3:
             raise
         print("Selecting another verified story after visual rejection",flush=True)
-        from episode_generator import generate
-        generate(topic["slot"],excluded=excluded)
+        from episode_generator import generate, NoFreshStory
+        try:
+            generate(topic["slot"],excluded=excluded)
+        except NoFreshStory as reason:
+            print(f"::notice::{reason}. No publishable visual alternative.")
+            sys.exit(78)
         # Only remove the output created by this invocation, never arbitrary existing data.
         if args.reference or args.audio or args.words:
             raise
         shutil.rmtree(args.out)
         env=dict(os.environ,FAILED_VISUAL_TOPICS=json.dumps(excluded))
-        subprocess.run([sys.executable,__file__,"--topic","candidate.json",
-                        "--out",str(args.out),"--speed",str(args.speed)],env=env,check=True)
+        child=subprocess.run([sys.executable,__file__,"--topic","candidate.json",
+                        "--out",str(args.out),"--speed",str(args.speed)],env=env,check=False)
+        if child.returncode==78:
+            sys.exit(78)
+        child.check_returncode()
