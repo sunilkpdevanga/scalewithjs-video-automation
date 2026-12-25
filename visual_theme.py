@@ -27,7 +27,25 @@ STYLES={
 for family,hue in HUES.items():
     for style,roles in STYLES.items():
         PALETTES[family+" "+style]=tuple(colorsys.hsv_to_rgb(hue,s,v) for s,v in roles)
-assert len(PALETTES)==100
+# Nine additional art directions across 100 evenly spaced hues.
+# Role-specific hue offsets create coordinated analogous and complementary colors.
+EXTRA_STYLES={
+"cinematic":((0,.55,.035),(.04,.72,.36),(-.04,.23,.58),(.04,.60,.24)),
+"luxury":((0,.35,.045),(.50,.55,.34),(.10,.28,.66),(.50,.35,.22)),
+"daylight":((0,.18,.48),(.05,.50,.65),(-.05,.15,.80),(.05,.42,.40)),
+"retro":((0,.45,.16),(.12,.62,.55),(-.12,.30,.65),(.12,.48,.34)),
+"frost":((0,.15,.36),(.08,.28,.54),(-.08,.10,.76),(.08,.30,.42)),
+"industrial":((0,.18,.065),(.50,.38,.29),(.02,.12,.49),(.50,.30,.20)),
+"sunset":((0,.60,.09),(.16,.75,.47),(-.08,.30,.62),(.16,.60,.28)),
+"velvet":((0,.72,.028),(-.10,.65,.25),(.10,.36,.48),(-.10,.54,.16)),
+"pop":((0,.42,.20),(.33,.88,.72),(-.33,.40,.80),(.33,.75,.46)),
+}
+for i in range(100):
+    for style,roles in EXTRA_STYLES.items():
+        PALETTES[f"{style}-{i:02d}"]=tuple(
+            colorsys.hsv_to_rgb((i/100+offset)%1,s,v) for offset,s,v in roles)
+assert len(PALETTES)==1000
+assert len(set(PALETTES.values()))==1000
 ROLES={"Backdrop":0,"Slate":0,"Graphite":0,"Obsidian":0,"Charcoal":0,
 "Sapphire":1,"Indigo":1,"Enamel paint":1,"Base":1,
 "Titanium":2,"Brushed metal":2,"Brushed alloy":2,"Reflective glass":3,"Lagoon":3}
