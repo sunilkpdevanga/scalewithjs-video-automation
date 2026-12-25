@@ -47,6 +47,11 @@ def device_story(events, reserved):
         beats=[]
         for j,(w,t) in enumerate(pairs):
             action=None
+            # "The upload fails" describes an existing transfer. Only stage
+            # another hand motion when the viewer actually issues a command.
+            if (w in START and j and pairs[j-1][0] in
+                    {"the","a","an","your","our","that","this","its","my","their","his","her"}):
+                continue
             if family=="chat" and w in {"tick","ticks","delivered","read","sent","delivers"}:
                 action="received" if w in {"delivered","delivers","ticks"} else "sent"
                 if w=="read":
@@ -128,7 +133,7 @@ def animate(o,p,shot,t,info):
     elif n.startswith(("UIbubble","UIline")):
         show=chat
         if o["row"]:
-            o.location.x+=.6*max(0,1-dt*4) if action in ("sent","received") else 0
+            o.location.x+=.14*max(0,1-dt*4) if action in ("sent","received") else 0
     elif n.startswith("UItick"):
         show=chat and (action=="received" or (action=="sent" and not o["row"]))
     elif n.startswith(("Finger","Pointer")):

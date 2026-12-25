@@ -97,3 +97,9 @@ class ActionTests(unittest.TestCase):
                 return sum(r>150 and r>g*2 and r>b*1.6 for r,g,b in zip(rgb[::3],rgb[1::3],rgb[2::3]))
             self.assertEqual(len(pixels),24*size)
             self.assertGreater(red(21),red(13)+60)
+
+    def test_noun_is_not_a_second_tap(self):
+        for phrase in ("The download resumes","The upload fails","Your download finishes"):
+            a,b=track(["You tap download on your phone",phrase])
+            self.assertEqual(a["action"],"press")
+            self.assertNotIn("press",dict(b["beats"]))
