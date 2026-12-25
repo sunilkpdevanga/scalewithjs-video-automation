@@ -71,7 +71,15 @@ jobs:
             sleep 2
           done
           ollama pull qwen2.5:3b
+      - name: Restore recent story attempts
+        if: steps.slot.outputs.slot != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: .rotation/attempts.json
+          key: stories-v1-${{ github.run_id }}
+          restore-keys: stories-v1-
       - name: Generate unique candidate
+        id: candidate
         if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
@@ -79,8 +87,17 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             export VIDEO_SLOT="ci-$GITHUB_RUN_ID"
           fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            export STORY_ATTEMPTS=.rotation/attempts.json
+          fi
           python episode_generator.py
           ollama stop qwen2.5:3b
+      - name: Remember attempted stories even after draft rejection
+        if: always() && steps.slot.outputs.slot != '' && steps.candidate.outcome != 'skipped' && hashFiles('.rotation/attempts.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .rotation/attempts.json
+          key: stories-v1-${{ github.run_id }}
       - name: Install rendering dependencies
         if: steps.slot.outputs.slot != ''
         run: |
