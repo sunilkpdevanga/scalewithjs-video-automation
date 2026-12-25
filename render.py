@@ -14,7 +14,7 @@ import wave
 SOURCE_RATE = 24000
 EXPORT_RATE = 48000
 VOICE_BITRATE = '256k'
-VOICE_FILTER = 'highpass=f=70,loudnorm=I=-16:TP=-2:LRA=7'
+VOICE_FILTER = 'highpass=f=70,acompressor=threshold=0.125:ratio=2:attack=15:release=150,loudnorm=I=-16:TP=-2:LRA=7'
 
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
