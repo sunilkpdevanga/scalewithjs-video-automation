@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 
 import bpy
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import tech_scenes
 from mathutils import Vector
 
 
@@ -233,6 +235,8 @@ def bake(scene, camera, prop, track, output):
                         if o.get("mobile"):
                             o.location=rig["pivot"]+spin@(p-rig["pivot"])+shift
                             o.rotation_euler=(spin@rotations[i]).to_euler()
+                    elif prop in tech_scenes.GROUPS:
+                        tech_scenes.animate(o,p,i,u,t,text)
                     elif prop=="helix" and not n.startswith("Background"):
                         from mathutils import Matrix
                         spin=Matrix.Rotation(t*1.45,3,"Z")
@@ -307,6 +311,10 @@ def bake(scene, camera, prop, track, output):
                     target=rig["target"]
                     height=target+1.6-.65*u
                     distance=8.25-.86*ease(u)
+                if prop in tech_scenes.GROUPS:
+                    angle=.42-.72*ease(u)
+                    distance=(6.75 if prop=="wearable" else 5.85)-.61*ease(u)
+                    height,target=2.62-.68*u,1.34
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
@@ -329,10 +337,14 @@ def render(prop, track, output):
     white = paint("Painted lines", (.82,.86,.81), .51)
     indoor = prop in {"phone","money","power"}
     data=json.loads(Path(track).read_text())
-    if prop not in {"bridge","helix","assembly"}:
+    if prop in tech_scenes.GROUPS:
+        tech_scenes.build(prop,box,cylinder,paint)
+    elif prop not in {"bridge","helix","assembly"}:
         box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)
 
-    if prop=="assembly":
+    if prop in tech_scenes.GROUPS:
+        pass
+    elif prop=="assembly":
         assemble(data["recipe"])
     elif prop == "helix":
         molecule()
@@ -409,7 +421,7 @@ def render(prop, track, output):
             cylinder("Terminal", (x,0,1.06), .095,.19,silver)
         for i in range(6):
             box("Charge",(-.25+i*.1,-.5,.70),(.074,.02,.22),warm,.005)
-    elif prop not in {"bridge","helix","assembly"}:
+    elif prop not in tech_scenes.GROUPS and prop not in {"bridge","helix","assembly"}:
         raise ValueError("Unsupported real-world scene")
 
     camera_data = bpy.data.cameras.new("Portrait lens")

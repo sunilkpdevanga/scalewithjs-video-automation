@@ -35,7 +35,15 @@ def read(url,limit):
         return data
 
 
+_search_resume = 0.0
+
+
 def query(subject,mode):
+    global _search_resume
+    # Only full-text search uses Cirrus. Direct page and category APIs remain usable.
+    search = mode in ("video","bitmap")
+    if search and time.monotonic() < _search_resume:
+        return []
     params=dict(action="query",format="json",prop="imageinfo",iiprop="url|size|mime|extmetadata",
                 iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|Restrictions|ImageDescription")
     if mode=="article":
@@ -56,7 +64,11 @@ def query(subject,mode):
             payload=json.loads(read(url,2_000_000))
             if "error" not in payload:
                 return payload.get("query",{}).get("pages",{}).values()
-            print("Visual search",mode,payload["error"].get("code"),flush=True)
+            code = payload["error"].get("code")
+            print("Visual search",mode,code,flush=True)
+            if search and code == "cirrussearch-too-busy-error":
+                _search_resume = time.monotonic()+120
+                return []
         except (OSError,ValueError) as exc:
             print("Visual search retry",mode,type(exc).__name__,flush=True)
         if attempt<2:
@@ -209,7 +221,8 @@ def resolve(term,folder):
                 return dict(entry,sha256=digest,file=path.name,term=term,span=span,score=score)
             except (OSError,ValueError,subprocess.SubprocessError) as exc:
                 print("Rejected",term,type(exc).__name__,str(exc)[:100],flush=True)
-        time.sleep(1)
+        if time.monotonic() >= _search_resume:
+            time.sleep(1)
     try:
         for entry in openverse_options(term):
             try:

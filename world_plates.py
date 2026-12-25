@@ -11,6 +11,7 @@ from documentary import SOURCES, cut_plan, film, LOOKUP, subject as specific_sub
 
 def motion_plan(events, fps=24):
     from episode_generator import PROPS
+    from tech_scenes import SETS
     subjects = {word.rstrip("s"): key for key, nouns in PROPS.items() for word in nouns}
     subjects.update(driver="vehicle", traffic="road", rainfall="water", runoff="water",
                     flooding="water", charging="power", paid="money")
@@ -18,6 +19,10 @@ def motion_plan(events, fps=24):
     bridge = any(w in ("bridge", "bridges") for e in shots for w, _ in e["spoken"])
     for e in shots:
         words = e["spoken"]
+        # Recognize local technology phrases even if the script model missed them.
+        # Longer exact phrases take precedence over single-word components.
+        terms = set(e.get("subjects", ())) | (SETS.keys() - {"glasses"})
+        e = dict(e, subjects=sorted(terms))
         candidates=[specific_subject(words,i) if w in LOOKUP else subjects.get(w.rstrip("s"))
                     for i,(w,_) in enumerate(words)]
         for i,key in matches(words,e.get("subjects",[])).items():
@@ -25,7 +30,13 @@ def motion_plan(events, fps=24):
         subject = next((c for c in candidates if c), e["prop"])
         if bridge and subject in ("vehicle", "water", "road"):
             subject = "bridge"
-        yield from cut_plan(e, subject, fps, subjects)
+        for cut in cut_plan(e, subject, fps, subjects):
+            key = cut["subject"]
+            if key.startswith(PREFIX) and key[len(PREFIX):] in SETS:
+                cut["illustrates"] = key[len(PREFIX):]
+                cut["subject"] = SETS[cut["illustrates"]]
+                cut["model"] = True
+            yield cut
 
 
 def verify_motion(bake, shots):
