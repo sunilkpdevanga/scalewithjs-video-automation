@@ -69,7 +69,7 @@ def uploads(token):
         batch = page("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50, **cursor)
         ids = [row["contentDetails"]["videoId"] for row in batch["items"]]
         if ids:
-            videos = page("videos", part="snippet,status", id=",".join(ids))["items"]
+            videos = page("videos", part="snippet,status,statistics", id=",".join(ids))["items"]
             if {row["id"] for row in videos} != set(ids):
                 raise ValueError("Incomplete channel upload history")
             for row in videos:
@@ -82,7 +82,7 @@ def uploads(token):
                 def marker(prefix):
                     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
                 urls = re.findall(r"https://[^\s]+", snippet.get("description", ""))
-                history.append(dict(title=snippet["title"], scenes=[], id=marker("episode-"),
+                history.append(dict(statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet["publishedAt"].replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), title=snippet["title"], scenes=[], id=marker("episode-"),
                                     slot=marker("slot-"), news_sources=urls,
                                     catalog_id=next((t[8:] for t in tags if re.fullmatch(r"catalog-cat-[0-9]{7}",t)),None),
                                     catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-"),theme=marker("theme-")))
