@@ -95,6 +95,17 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn(used["family"],[r["family"] for r in b])
         self.assertNotIn(used["id"],[r["id"] for r in shortlist([],[],rng=random.Random(1),excluded=[used["id"]])])
 
+    def test_uniform_selection_ignores_popularity_and_preserves_sample_order(self):
+        seed=123
+        expected=random.Random(seed).sample(range(1000000),320)[0]
+        baseline=shortlist([],[],pool=320,rng=random.Random(seed))
+        signals=[dict(title="cloud storage object storage",views_per_hour=1000000000)]
+        biased=shortlist([],signals,pool=320,rng=random.Random(seed))
+        self.assertEqual(baseline,biased)
+        self.assertEqual(baseline[0]["id"],lookup(expected)["id"])
+        self.assertEqual(baseline[0]["rank"]["method"],"uniform_random")
+        self.assertEqual(baseline[0]["rank"]["catalog_size"],1000000)
+
     def test_optional_research_never_invents_a_reference(self):
         row=sample()
         with self.assertRaisesRegex(ValueError,"No directly relevant"):
