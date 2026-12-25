@@ -24,7 +24,12 @@ def profile(history):
                 value+=min(.5,5*(likes+2*comments)/(views+200))
             groups.setdefault(style,[]).append(value)
         except (KeyError,TypeError,ValueError):continue
-    return {k:sum(v)/len(v) for k,v in groups.items() if len(v)>=5}
+    # Shrink small groups toward the shared baseline to reduce overfitting.
+    eligible={k:v for k,v in groups.items() if len(v)>=5}
+    all_values=[x for values in eligible.values() for x in values]
+    if not all_values:return {}
+    baseline=sum(all_values)/len(all_values)
+    return {k:(sum(v)+5*baseline)/(len(v)+5) for k,v in eligible.items()}
 
 def choose_hook(original, alternatives, row, history):
     # Only accept alternatives preserving the original lexical content.
