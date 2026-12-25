@@ -103,15 +103,26 @@ class LocalTechnologyTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from pathlib import Path
         from world_plates import render_world_clip
-        terms=["attackers","internal camera feed","advisors","smart glasses","server rack"]
+        terms=["attackers","internal camera feed","advisors","smart glasses","server rack","digital tools"]
         events=[dict(shot="real_world",start=i/2,end=(i+1)/2,at=i/2,
                      spoken=[(w,i/2+j*.1) for j,w in enumerate(term.split())],
                      subjects=[term],prop="media:"+term) for i,term in enumerate(terms)]
         plan=list(motion_plan(events))
         self.assertEqual([s["illustrates"] for s in plan],terms)
-        self.assertEqual([s["subject"] for s in plan],["intrusion","optics","advisor","wearable","rack"])
+        self.assertEqual([s["subject"] for s in plan],["intrusion","optics","advisor","wearable","rack","workspace"])
         self.assertEqual(sm.prepare(plan,None),{})
         self.assertEqual(list(motion_plan([dict(e,subjects=[]) for e in events])),plan)
         if shutil.which("blender") and shutil.which("ffmpeg"):
             with TemporaryDirectory() as folder:
                 render_world_clip(Path(folder),events)
+
+    def test_replacement_history_saved_after_render(self):
+        from pathlib import Path
+        workflow=(Path(__file__).parent/".github/workflows/autonomous.yml").read_text()
+        render=workflow.index("STORY_ATTEMPTS=.rotation/attempts.json python director.py")
+        save=workflow.index("uses: actions/cache/save")
+        upload=workflow.index("uses: actions/upload-artifact",render)
+        self.assertLess(render,save)
+        self.assertLess(save,upload)
+        self.assertIn("steps.render.outputs.sha256 != ''",workflow[upload:upload+180])
+        self.assertIn("if: steps.artifact.outputs.artifact-id != ''",workflow)

@@ -2,6 +2,7 @@
 import math
 
 GROUPS = {
+    "workspace": ("digital tools","digital tool","software tools","software tool","developer tools","web dashboard","dashboard","dashboards"),
     "optics": ("internal camera feed","camera feed","video feed","camera","cameras","webcam","webcams","security camera","camera lens"),
     "wearable": ("smart glasses","glasses","smartglasses","ar glasses","ai glasses"),
     "intrusion": ("attackers","attacker","hackers","hacker","threat actor","threat actors","cyberattack","cyberattacks","data breach","unauthorized access"),
@@ -80,7 +81,20 @@ def build(kind, box, cylinder, paint):
         box("Chassis",(0,0,1.41),(1.96,.24,1.77),steel,.11)
         box("Display",(0,-.12,1.41),(1.84,.09,1.65),dark,.045)
         strip("Indicator",0,-.19,2.1,1.48,.038,accent)
-        if alert:
+        if kind=="workspace":
+            # Three app tiles, a code editor and a job progressing through stages.
+            for j,color in enumerate((cyan,amber,ivory)):
+                strip("Tool tile",-.64,-.21,1.82-j*.39,.29,.29,blue)
+                strip("Tool symbol",-.64,-.24,1.82-j*.39,.15,.04,color)
+                strip("Tool symbol",-.64,-.24,1.82-j*.39,.04,.15,color)
+            for j,width in enumerate((.58,.74,.44,.63,.33)):
+                left=-.33+.1*(j%3)
+                line=strip("Code line",left+width/2,-.23,1.9-j*.16,width,.055,(cyan,ivory,amber)[j%3])
+                line["width"]=width
+                line["row"]=j
+            strip("Track",.19,-.21,.96,1.07,.11,blue)
+            strip("Progress",.19,-.24,.96,1.07,.075,cyan)
+        elif alert:
             hoop("Shackle",0,-.23,1.61,.29,.065,ivory)
             box("Lock",(0,-.3,1.35),(.86,.18,.57),red,.07)
             disc("Keyhole",0,-.41,1.4,.082,.03,dark)
@@ -103,7 +117,13 @@ def build(kind, box, cylinder, paint):
 
 def animate(o,p,i,u,t,words):
     n=o.name
-    if n.startswith("Scanner"):
+    if n.startswith("Code line"):
+        o.scale.x=.1+.9*min(1,max(0,6*u-o["row"]))
+        o.location.x=p.x-o["width"]*(1-o.scale.x)/2
+    elif n.startswith("Progress"):
+        o.scale.x=.02+.98*u
+        o.location.x=p.x-.535*(1-o.scale.x)
+    elif n.startswith("Scanner"):
         o.location.z+=.27*math.sin(2*math.pi*u)
     elif n.startswith(("Infrared","Link","Status")):
         o.scale=(.73+.26*math.sin(9*t+i),)*3

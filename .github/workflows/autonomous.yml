@@ -115,12 +115,6 @@ jobs:
           fi
           python episode_generator.py
           ollama stop qwen2.5:3b
-      - name: Remember attempted stories even after draft rejection
-        if: always() && steps.slot.outputs.slot != '' && steps.candidate.outcome != 'skipped' && hashFiles('.rotation/attempts.json') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: .rotation/attempts.json
-          key: stories-v1-${{ github.run_id }}
       - name: Install rendering dependencies
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
@@ -134,15 +128,27 @@ jobs:
         env:
           OMP_NUM_THREADS: '2'
         run: |
-          python director.py --topic candidate.json
+          status=0
+          STORY_ATTEMPTS=.rotation/attempts.json python director.py --topic candidate.json || status=$?
+          if [[ "$status" == 78 ]]; then
+            echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
           python audit_video.py
           python -m unittest -v
           cp trend-evidence.json output/
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Remember attempted stories even after draft rejection
+        if: always() && steps.slot.outputs.slot != '' && steps.candidate.outcome != 'skipped' && hashFiles('.rotation/attempts.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .rotation/attempts.json
+          key: stories-v1-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
-        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
+        if: steps.slot.outputs.slot != '' && steps.render.outputs.sha256 != ''
         id: artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
@@ -157,7 +163,7 @@ jobs:
           retention-days: 1
 
       - name: Email render receipt
-        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
+        if: steps.artifact.outputs.artifact-id != ''
         continue-on-error: true
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
