@@ -183,6 +183,11 @@ def packet_progress(kind,src,dst,u,index):
 def render_frame(kind,u,focus=(),angle=None,props=None,theme=None):
     from PIL import ImageDraw,Image,ImageFilter,ImageChops
     nodes,edges=graph(kind,props)
+    if theme:
+        from visual_theme import accent
+        color=tuple(round(v*255) for v in accent(theme))
+        nodes={k:(x,y,style,color if c==CYAN else c) for k,(x,y,style,c) in nodes.items()}
+        edges=[(a,b,color if c==CYAN else c) for a,b,c in edges]
     canvas=backdrop(theme).copy()
     draw=ImageDraw.Draw(canvas)
     bloom=Image.new('RGB',(360,640))
@@ -334,7 +339,7 @@ def render_clip(out,events,fps=24):
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
         from device_view import phone
         for kind,u,active,angle,device,props,theme in jobs:
-            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle,props,theme)
+            frame=phone(kind,u,device=='ready',theme=theme) if device else render_frame(kind,u,active,angle,props,theme)
             p.stdin.write(frame.tobytes())
         p.stdin.close()
         if p.wait():
