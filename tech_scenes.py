@@ -2,6 +2,9 @@
 import math
 
 GROUPS = {
+    "privacy": ("personal information","personal data","privacy","data protection","gdpr"),
+    "legal": ("court decision","court ruling","courtroom","court","regulations","regulation"),
+    "retail": ("product sales","retail store","sales","storefront","online store"),
     "reaction": (),  # selected by verbs, never by an isolated noun
     "inference": ("ai","ai models","ai model","artificial intelligence","neural network","neural networks","language models","language model","machine learning","ai agents","ai agent","chatbot","chatbots","llm","llms","chatgpt","gemini","claude"),
     "update": ("ios beta update","ios update","ios updates","ios beta","android update","software update","software updates","phone update","security update","app update","firmware update"),
@@ -48,7 +51,32 @@ def build(kind, box, cylinder, paint):
         strip("Backdrop",i*.85,2.85,2,.025,6,blue)
     cylinder("Plinth",(0,0,.12),1.48,.22,steel)
     cylinder("Inset",(0,0,.24),1.46,.04,charcoal)
-    if kind=="inference":
+    if kind in ("privacy","legal","retail"):
+        # Distinct illustrative environments, not another product turntable.
+        if kind=="privacy":
+            for j in range(3):
+                x=(j-1)*.85
+                disc("Person head",x,-.15,2.05,.23,.22,ivory)
+                box("Person body",(x,0,1.48),(.43,.32,.65),steel,.09)
+                block=box("Context packet",(x,-.48,2.35),(.16,.12,.12),cyan,.025)
+                block["offset"]=j*.18
+            box("Privacy barrier",(0,-.7,1.35),(2.65,.08,.22),blue,.04)
+        elif kind=="legal":
+            box("Bench",(0,.2,1.1),(2.8,.8,.85),steel,.06)
+            box("Bench top",(0,.2,1.56),(2.95,.95,.12),ivory,.03)
+            for j in range(3):
+                box("Pillar",((j-1)*1.05,.8,2.1),(.19,.3,2.1),steel,.02)
+            for j in range(3):
+                page=box("Context document",(-.5+j*.5,-.42,1.72),(.42,.035,.58),ivory,.015)
+                page["offset"]=j*.16
+        else:
+            for j in range(3):
+                z=.65+j*.65
+                box("Shelf",(0,.15,z),(2.65,.75,.09),steel,.02)
+                for k in range(3):
+                    item=box("Context item",((k-1)*.75,-.1,z+.25),(.49,.35,.4),blue,.04)
+                    item["offset"]=(j*3+k)*.06
+    elif kind=="inference":
         from mathutils import Vector
         levels=[]
         for layer,count in enumerate((3,5,5,2)):
@@ -257,7 +285,18 @@ def action_clock(shot,t,fps):
 
 def animate(o,p,i,u,t,words,action,direction):
     n=o.name
-    if n.startswith("Neuron"):
+    if n.startswith("Context packet"):
+        f=max(0,min(1,(u-o["offset"])*1.7))
+        o.location.z=p.z-.7*f
+        o.location.x=p.x*(1-f)
+    elif n.startswith("Context document"):
+        f=max(0,min(1,(u-o["offset"])*2))
+        o.location.z=p.z+.45*(1-f)
+        o.rotation_euler.x=.35*(1-f)
+    elif n.startswith("Context item"):
+        f=max(0,min(1,(u-o["offset"])*2))
+        o.location.y=p.y-.25*f
+    elif n.startswith("Neuron"):
         o.scale=(1+.36*math.exp(-15*(3*u-o["layer"])**2),)*3
     elif n.startswith("Activation"):
         from mathutils import Vector
