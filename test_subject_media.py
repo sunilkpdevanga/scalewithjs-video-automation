@@ -77,3 +77,41 @@ class SubjectLibrary(unittest.TestCase):
             cuts=list(motion_plan(timeline(cues,end,episode["rules"])))
             self.assertEqual({s["subject"] for s in cuts},{"media:"+t for t in terms})
             self.assertEqual(cuts[-1]["stop"],sm.math.ceil(24*end))
+
+
+class LocalTechnologyTests(unittest.TestCase):
+    @patch("subject_media._search_resume",0)
+    @patch("subject_media.time.monotonic")
+    @patch("subject_media.read")
+    def test_busy_only_pauses_full_text(self,read,clock):
+        clock.return_value=200
+        read.side_effect=[b'{"error":{"code":"cirrussearch-too-busy-error"}}',b'{}',b'{}',b'{}']
+        sm.query("unknown","video")
+        sm.query("unknown","bitmap")
+        sm.query("another","video")
+        self.assertEqual(read.call_count,1)
+        sm.query("another","article")
+        sm.query("another","category")
+        self.assertEqual(read.call_count,3)
+        clock.return_value=321
+        sm.query("another","video")
+        self.assertEqual(read.call_count,4)
+
+    @patch("subject_media.resolve",side_effect=AssertionError("unexpected network"))
+    def test_failed_subjects_render_offline(self,resolve):
+        import shutil
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from world_plates import render_world_clip
+        terms=["attackers","internal camera feed","advisors","smart glasses","server rack"]
+        events=[dict(shot="real_world",start=i/2,end=(i+1)/2,at=i/2,
+                     spoken=[(w,i/2+j*.1) for j,w in enumerate(term.split())],
+                     subjects=[term],prop="media:"+term) for i,term in enumerate(terms)]
+        plan=list(motion_plan(events))
+        self.assertEqual([s["illustrates"] for s in plan],terms)
+        self.assertEqual([s["subject"] for s in plan],["intrusion","optics","advisor","wearable","rack"])
+        self.assertEqual(sm.prepare(plan,None),{})
+        self.assertEqual(list(motion_plan([dict(e,subjects=[]) for e in events])),plan)
+        if shutil.which("blender") and shutil.which("ffmpeg"):
+            with TemporaryDirectory() as folder:
+                render_world_clip(Path(folder),events)
