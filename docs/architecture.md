@@ -1,23 +1,37 @@
 # ScaleWithJS video automation
 
-Goal: original English vertical engineering Shorts, 45–60 seconds, one per day at 20:00 Asia/Kolkata.
+Goal: original English educational technology videos, generated from the
+versioned one-million-idea indexed catalog, with twelve possible two-hour IST
+slots per day and the zero-additional-spending guard.
 
-## Pipeline
-1. Select an original topic from a versioned editorial queue; reject previously published topic IDs.
-2. Produce a reviewed script, scene timeline and captions.
-3. Render diagrams using code and synthesize narration using a locally installed, appropriately licensed offline voice. Encode with FFmpeg at 1080x1920.
-4. Validate duration, resolution, audio, captions and topic uniqueness.
-5. Upload privately for initial review using YouTube Data API OAuth; public publishing remains disabled until explicitly enabled and API eligibility verified.
-6. Record video ID and topic in a durable ledger to prevent duplicate uploads.
+## Production pipeline
+
+1. Read confirmed ScaleWithJS YouTube upload metadata and available free
+   technology-demand signals.
+2. Randomly rank a bounded catalog shortlist, optionally fetch relevant
+   technical documentation, and generate a new catalog-bound script.
+   There is no separate technical approval step. Reject reused IDs, families,
+   near-duplicate titles, unsupported visual routing and scripts with no
+   catalog provenance.
+3. Generate Kokoro speech, aligned word timings, persistent Blender scenes
+   and original cinema art direction from 1,000 palettes.
+4. Render the same timeline in four disjoint CPU frame partitions, validate
+   exact frame coverage and combine them with the original narration, captions,
+   watermark and ending card into a 1080 × 1920, 24 FPS master.
+5. Check media integrity, visual semantics, catalog membership, narration
+   digest and fresh upload history before selecting public visibility on
+   the authorized YouTube channel. No private preview or regression publishes.
+6. Store the upload's topic, family, digest and slot as YouTube tags for
+   subsequent duplicate prevention; optionally send an email receipt.
 
 ## Cost and security
-No paid APIs or paid assets. Check private GitHub Actions included minutes and storage before enabling schedules; disable paid overages in account settings. Keep credentials in GitHub Actions secrets, never in source or logs. Avoid retaining large video artifacts indefinitely. Use least privilege OAuth and pinned dependencies.
 
-## Acceptance gates
-- Render and inspect first video, including narration and factual accuracy.
-- Confirm voice and asset licenses.
-- Verify OAuth and private upload; unverified API projects may be restricted to private uploads.
-- Verify idempotency and failure handling before scheduling.
-- Confirm free usage budget and explicitly authorize public publishing.
+No paid generation APIs or self-hosted GPU. Owner must configure a zero
+additional Actions spending budget and set
+`ZERO_SPEND_BUDGET_CONFIRMED=true`. Included usage is finite and GitHub may
+skip slots. Temporary intermediate artifacts are cleaned up when possible.
+Never place OAuth or email credentials in the repository. Keep publication
+restricted to the authorized account and main-branch, first-attempt runs.
 
-Status: architecture only; rendering and publishing are not implemented or tested yet.
+See [catalog implementation](topic-catalog.md) and
+[GitHub-hosted workflow](github-hosted-video.md) for details and limitations.

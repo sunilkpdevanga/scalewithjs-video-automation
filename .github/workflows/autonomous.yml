@@ -6,9 +6,18 @@ on:
     paths: ['queue/slots/*.txt']
   workflow_dispatch:
   schedule:
-    - cron: '30,47 2 * * *'
-    - cron: '30,47 7 * * *'
-    - cron: '30,47 14 * * *'
+    - cron: '30 0 * * *'
+    - cron: '30 2 * * *'
+    - cron: '30 4 * * *'
+    - cron: '30 6 * * *'
+    - cron: '30 8 * * *'
+    - cron: '30 10 * * *'
+    - cron: '30 12 * * *'
+    - cron: '30 14 * * *'
+    - cron: '30 16 * * *'
+    - cron: '30 18 * * *'
+    - cron: '30 20 * * *'
+    - cron: '30 22 * * *'
   pull_request:
 permissions:
   contents: read
@@ -23,8 +32,8 @@ env:
   OMP_NUM_THREADS: '2'
 jobs:
   prepare:
-    name: 1. Trending script, narration and storyboard
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
+    name: 1. Catalog selection, script, narration and storyboard
+    if: vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -46,29 +55,10 @@ jobs:
           python -m pip install 'numpy<2' pillow
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
-          python - <<'PYTHON'
-          import time
-          from episode_generator import history, Attempts, discover_verified
-          previous = []  # PR rehearsal never reads channel credentials
-          trends = discover_verified(previous)
-          attempts = Attempts(None,time.time())
-          fresh = attempts.fresh(trends, previous, ())
-          print("Discovery replay:",len(attempts.recent),"blocked URLs,",len(fresh),"fresh verified stories")
-          from episode_generator import reserve_candidate
-          demo = reserve_candidate(fresh,"ci-preview",previous,Attempts(None,time.time()))
-          print("Local fallback rehearsal:",demo[0]["title"] if demo else "No eligible match")
-          if not demo:
-              from everyday import select
-              from news_discovery import verify_evidence
-              question = select("ci-preview", previous, attempts, ())
-              if question:
-                  verify_evidence(question[2], question[0], time.time())
-              print("Documented question:", question[0]["title"] if question else "Catalog exhausted")
-          for t in fresh[:5]:
-              print("Eligible publishers:",[r["publisher"] for r in t["corroboration"]])
-          PYTHON
+          python catalog_index.py --exhaustive > output/catalog-integrity.json
+          python -m unittest test_catalog -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -80,6 +70,7 @@ jobs:
           path: |
             contract.txt
             output/regression-100.json
+            output/catalog-integrity.json
           retention-days: 1
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -90,8 +81,8 @@ jobs:
         run: python slot_guard.py
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
-        run: python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media -v
-      - name: Check ScaleWithJS uploads and sample technology demand
+        run: python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media -v
+      - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
@@ -99,7 +90,7 @@ jobs:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         run: python -I youtube_interest.py
       - name: Install local inference engine
-        if: steps.channel.outputs.available == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
+        if: steps.channel.outputs.available == 'true'
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
@@ -109,18 +100,13 @@ jobs:
             sleep 2
           done
           ollama pull qwen2.5:3b
-      - name: Generate unique candidate
+      - name: Randomly rank and select catalog candidate
         id: candidate
-        if: steps.channel.outputs.available == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
+        if: steps.channel.outputs.available == 'true'
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            export VIDEO_SLOT="ci-$GITHUB_RUN_ID"
-          fi
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-            export CHANNEL_UPLOADS=channel-uploads.json
-          fi
+          export CHANNEL_UPLOADS=channel-uploads.json
           python episode_generator.py
       - name: Install rendering dependencies
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
@@ -198,6 +184,9 @@ jobs:
 
   generate:
     name: 3. Merge, encode and audit video
+    permissions:
+      contents: read
+      actions: write
     needs: [prepare, world]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.ready == 'true' && (needs.world.result == 'success' || (needs.world.result == 'skipped' && needs.prepare.outputs.world == 'false'))
     runs-on: ubuntu-24.04
@@ -235,7 +224,7 @@ jobs:
         run: |
           python parallel_render.py finish --count 4
           python audit_video.py
-          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render -q
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -264,6 +253,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Delete this run's temporary render artifacts
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"prepared-$GITHUB_RUN_ID\" or (.name | startswith(\"world-shard-$GITHUB_RUN_ID-\"))) | .id" | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+
       - name: Email render receipt
         if: steps.artifact.outputs.artifact-id != ''
         continue-on-error: true
@@ -275,7 +274,7 @@ jobs:
   publish:
     name: 4. Public YouTube upload and email
     needs: [prepare, generate]
-    if: always() && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.prepare.result == 'success') || (github.event_name != 'pull_request' && needs.generate.result == 'success' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.generate.outputs.artifact != ''))
+    if: always() && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.prepare.result == 'success') || (github.event_name != 'pull_request' && needs.generate.result == 'success' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.generate.outputs.artifact != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:

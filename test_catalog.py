@@ -1,0 +1,149 @@
+import json
+import random
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from catalog_index import lookup,by_id,validate_index,shortlist,CATEGORIES,BLOCK_SIZE,blocks
+from catalog_engine import evidence_for,reference_context,verify_catalog_episode,history_duplicate,generate,draft
+
+def sample():
+    for i,b in enumerate(blocks()):
+        if b[1]=="payment experiences":
+            # UPI apps / payment retries / timed-out request / duplicate prevention
+            return lookup(i*BLOCK_SIZE+((3*20+9)*25+13))
+    raise AssertionError("Missing catalog payments domain")
+
+class CatalogTests(unittest.TestCase):
+    def test_exact_quotas_and_source_coverage(self):
+        report=validate_index()
+        self.assertEqual(report["total"],1000000)
+        self.assertEqual(report["counts"],CATEGORIES)
+        self.assertEqual(report["product_feature_pairs"],2000)
+        self.assertEqual(report["canonical_context_families"],40000)
+        self.assertEqual(report["source_seed"]["rows"],1000000)
+        self.assertEqual(report["source_seed"]["distinct_product_feature_scenario"],20000)
+        self.assertTrue(set(report["source_seed"]["products"])<=set(p for b in blocks() for p in b[2]))
+        self.assertEqual(by_id("cat-0000001"),lookup(0))
+        self.assertEqual(by_id("cat-1000000"),lookup(999999))
+        for bad in ("cat-0000000","cat-1000001","not-approved"):
+            with self.assertRaises(ValueError):by_id(bad)
+
+    def test_bounded_random_ranking_and_catalog_membership(self):
+        a=shortlist([],[],rng=random.Random(1));b=shortlist([],[],rng=random.Random(2))
+        self.assertEqual(len(a),24)
+        self.assertNotEqual([r["id"] for r in a],[r["id"] for r in b])
+        self.assertTrue(all(by_id(r["id"])["key"]==r["key"] for r in a))
+        used=a[0]
+        previous=[dict(catalog_id=used["id"],catalog_family=used["family"],catalog_key=used["key"],title=used["topic"])]
+        b=shortlist(previous,[],rng=random.Random(1))
+        self.assertNotIn(used["id"],[r["id"] for r in b])
+        self.assertNotIn(used["family"],[r["family"] for r in b])
+        self.assertNotIn(used["id"],[r["id"] for r in shortlist([],[],rng=random.Random(1),excluded=[used["id"]])])
+
+    def test_optional_research_never_invents_a_reference(self):
+        row=sample()
+        with self.assertRaisesRegex(ValueError,"No directly relevant"):
+            evidence_for(row,lambda _:["This is unrelated documentation about animals."])
+        self.assertIsNone(reference_context(row,lambda _:["This is irrelevant."])["url"])
+        quote="Payment retries must use an idempotency key to avoid duplicate requests."
+        evidence=reference_context(row,lambda _:[quote])
+        self.assertIn(quote,evidence["excerpt"])
+
+    def test_catalog_membership_and_duplicate_family(self):
+        row=sample()
+        quote="Payment retries must use an idempotency key to avoid duplicate requests."
+        proof=reference_context(row,lambda _:[quote])
+        topic=dict(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
+                   catalog_version=row["version"],category=row["category"],source_url=proof["url"],news_sources=[proof["url"]],
+                   description=f"Catalog topic: {row['id']}\n{proof['url']}",title="Why payment retries need a key")
+        evidence=dict(selected=row,technical=proof)
+        self.assertEqual(verify_catalog_episode(topic,evidence),row)
+        with self.assertRaises(ValueError):verify_catalog_episode(dict(topic,catalog_id="cat-9999999"),evidence)
+        with self.assertRaises(ValueError):verify_catalog_episode(topic,dict(evidence,technical=dict(proof,excerpt="Unverified evidence")))
+        with self.assertRaises(ValueError):history_duplicate(topic,[dict(catalog_family=row["family"])])
+        with self.assertRaises(ValueError):history_duplicate(topic,[dict(title=topic["title"])])
+
+    def test_mocked_source_and_model_generate_actual_catalog_episode(self):
+        from episode_generator import KEYS,validate
+        row=sample()
+        quote="Payment retries must use an idempotency key to avoid duplicate requests."
+        lines=[
+          "Imagine your UPI bank app loses a payment confirmation after a timeout.",
+          "The phone shows a pending payment and you are tempted to retry.",
+          "Payment retries can send duplicate requests if the original status is unknown.",
+          "The server can attach an idempotency key to the first request.",
+          "The key identifies the same logical payment across multiple attempts.",
+          "The database can store the key together with the first transaction result.",
+          "A repeated request includes the same key rather than a new payment identity.",
+          "The processor checks whether a result already exists for that key.",
+          "The screen can display the stored result instead of creating another charge.",
+          "The customer understands why a retry should reuse the original identity."]
+        raw=dict(zip(KEYS,lines),title="Why payment retries need an idempotency key")
+        replies=iter([raw])
+        ranked=dict(row,rank=dict(score=2))
+        import os
+        original=Path.cwd()
+        with TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),patch("catalog_engine.shortlist",return_value=[ranked]):
+            try:
+                os.chdir(tmp)
+                generate("2026-12-26-02",infer=lambda *_:next(replies),fetch=lambda _:[quote])
+                episode=json.loads(Path("candidate.json").read_text())
+                evidence=json.loads(Path("trend-evidence.json").read_text())
+            finally:
+                os.chdir(original)
+        self.assertEqual(verify_catalog_episode(episode,evidence),row)
+        self.assertEqual(validate(episode,[]),evidence["script_sha256"])
+        self.assertGreaterEqual(len(episode["rules"]),8)
+        from daily_publish import verify_source,CHANNEL
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            folder=Path(tmp);video=b"fixture render";digest=sha256(video).hexdigest()
+            (folder/"short.mp4").write_bytes(video)
+            (folder/"review.json").write_text(json.dumps(dict(topic=episode,proof=False,sha256=digest)))
+            (folder/"trend-evidence.json").write_text(json.dumps(evidence))
+            record=dict(episode=episode,slot=episode["slot"],source="a"*40,sha256=digest,title=episode["title"],description=episode["description"])
+            run=dict(head_sha="a"*40,head_branch="main",event="schedule")
+            verify_source(run,record,folder)
+            evidence["selected"]["id"]="cat-0000001"
+            (folder/"trend-evidence.json").write_text(json.dumps(evidence))
+            with self.assertRaises(ValueError):verify_source(run,record,folder)
+
+    def test_exclusive_generation_no_uncataloged_fallback(self):
+        from episode_generator import NoFreshStory
+        with patch("episode_generator.history",return_value=[]),patch("catalog_engine.shortlist",return_value=[]):
+            with self.assertRaises(NoFreshStory):generate("2026-12-26-02",infer=lambda *_:None)
+        import episode_generator
+        with patch("catalog_engine.generate") as run:
+            episode_generator.generate("slot",["cat-0000001"])
+            run.assert_called_once_with("slot",["cat-0000001"])
+
+    def test_production_and_visual_fallback_use_catalog(self):
+        s=Path("director.py").read_text()
+        self.assertIn('excluded.append(topic["catalog_id"])',s)
+        self.assertIn('generate(topic["slot"],excluded)',s)
+        self.assertNotIn("everyday_episode",s)
+        w=Path(".github/workflows/autonomous.yml").read_text()
+        self.assertEqual(w.count("- cron:"),12)
+        self.assertIn("vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true'",w)
+        self.assertNotIn("discover_verified",w)
+        self.assertNotIn("from everyday import",w)
+        from visual_theme import PALETTES,choose_cinematic
+        self.assertEqual(len(PALETTES),1000)
+        self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),800)
+
+    def test_upload_history_has_catalog_markers(self):
+        from youtube_interest import uploads,CHANNEL
+        channel=dict(id=CHANNEL,contentDetails=dict(relatedPlaylists=dict(uploads="mine")))
+        row=sample()
+        upload=dict(id="a",status=dict(uploadStatus="processed"),snippet=dict(title=row["topic"],channelId=CHANNEL,
+              tags=["catalog-key-"+row["key"],"catalog-cat-"+row["id"][4:],"catalog-family-"+row["family"]],description=""))
+        with patch("youtube_interest.request",side_effect=[dict(items=[channel]),dict(items=[dict(contentDetails=dict(videoId="a"))]),dict(items=[upload])]):
+            saved=uploads("token")[0]
+        self.assertEqual(saved["catalog_id"],row["id"])
+        self.assertEqual(saved["catalog_key"],row["key"])
+        self.assertEqual(saved["catalog_family"],row["family"])
+
+if __name__=="__main__":unittest.main()

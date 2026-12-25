@@ -16,7 +16,7 @@ def validate_release(record,now):
     slot=record['slot']
     manual=re.fullmatch(r'(\d{4}-\d{2}-\d{2}-\d{2})-manual-([1-9][0-9]*)',slot)
     start=datetime.strptime(manual[1] if manual else slot,'%Y-%m-%d-%H').replace(tzinfo=IST)
-    if (not manual and start.hour not in (8,13,20)) or not start<=now<start+timedelta(hours=4):
+    if (not manual and start.hour%2!=0) or not start<=now<start+timedelta(hours=4):
         raise ValueError('Outside current IST release window')
     if record['channel']!=CHANNEL or record['visibility']!='public':
         raise ValueError('Unexpected destination')
@@ -40,7 +40,7 @@ def request(env):
     if git('rev-parse','HEAD^')!=before or git('rev-parse','HEAD')!=env['GITHUB_SHA']:
         raise ValueError('Expected a single review commit')
     name=git('diff','--name-only','HEAD^','HEAD')
-    if not re.fullmatch(r'reviews/\d{4}-\d{2}-\d{2}-(08|13|20)\.json',name):
+    if not re.fullmatch(r'reviews/\d{4}-\d{2}-\d{2}-(00|02|04|06|08|10|12|14|16|18|20|22)\.json',name):
         raise ValueError('Expected one approval file')
     if git('log','-1','--format=%H','HEAD^','--',name):
         raise ValueError('Slot already used')
@@ -68,9 +68,14 @@ def publish(folder,record,client):
     if os.getenv("CHANNEL_UPLOADS"):
         from episode_generator import validate as validate_script, history
         validate_script(topic, history())
+        from catalog_engine import verify_catalog_episode
+        verify_catalog_episode(topic,json.loads((folder/"trend-evidence.json").read_text()))
     if client.channel()!=CHANNEL:
         raise ValueError('Wrong channel')
     markers=['scalewithjs-'+record['sha256'],'episode-'+topic['id'],'slot-'+record['slot']]
+    if topic.get("catalog_id"):
+        markers.extend(["catalog-"+topic["catalog_id"],"catalog-key-"+topic["catalog_key"],
+                        "catalog-family-"+topic["catalog_family"]])
     if any(client.already_uploaded(marker) for marker in markers):
         raise ValueError('Existing upload found')
     result=client.upload(folder/'short.mp4',dict(
@@ -99,8 +104,14 @@ def verify_source(run,record,folder,*,slot_request=False):
             raise ValueError('Ledger differs from rendered episode')
         digest=validate_script(topic,[])
         evidence=json.loads((folder/'trend-evidence.json').read_text())
-        if evidence['script_sha256']!=digest or evidence['selected']['source']!=topic['source_url']:
-            raise ValueError('Trend or narration mismatch')
+        if topic.get('catalog_id'):
+            from catalog_engine import verify_catalog_episode
+            verify_catalog_episode(topic,evidence)
+            source=evidence["technical"]["url"]
+        else:
+            source=evidence['selected']['source']  # offline legacy artifact fixture
+        if evidence['script_sha256']!=digest or source!=topic.get('source_url'):
+            raise ValueError('Catalog or narration mismatch')
     elif topic!=dict(json.loads(Path('queue/current.json').read_text()),narration_speed=topic['narration_speed']):
         raise ValueError('Episode differs from reviewed source')
 

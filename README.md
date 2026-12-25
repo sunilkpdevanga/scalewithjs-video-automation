@@ -1,6 +1,6 @@
 # scalewithjs-video-automation
 
-Automated production and review of educational technology videos. `episode_generator.py`
+Automated production and review of educational technology videos. The public generator selects only from the [indexed topic catalog](docs/topic-catalog.md). Two-hour IST slots are enabled only after the repository owner confirms a zero-spend Actions budget. `episode_generator.py`
 creates validated scripts and timed visual rules; `director.py` maps spoken word timings
 to procedural scenes, while `world_plates.py` uses Blender for persistent animated scenes.
 Rendered world footage is checked against its narration by `rendered_semantics.py`.

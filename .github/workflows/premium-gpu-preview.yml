@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preview:
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false'
+    if: vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     env:

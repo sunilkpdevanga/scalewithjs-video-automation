@@ -48,7 +48,9 @@ assert len(PALETTES)==1000
 assert len(set(PALETTES.values()))==1000
 ROLES={"Backdrop":0,"Slate":0,"Graphite":0,"Obsidian":0,"Charcoal":0,
 "Sapphire":1,"Indigo":1,"Enamel paint":1,"Base":1,
-"Titanium":2,"Brushed metal":2,"Brushed alloy":2,"Reflective glass":3,"Lagoon":3}
+"Titanium":2,"Brushed metal":2,"Brushed alloy":2,"Reflective glass":3,"Lagoon":3,
+"Graphite body":0,"Satin titanium":2,"Deep display glass":3,"Dark concrete floor":0,
+"Brushed workstation":1,"Midnight architectural panels":0,"Soft matte polymer":1}
 def choose(plan):
     raw=json.dumps(plan,sort_keys=True).encode()
     return list(PALETTES)[int.from_bytes(hashlib.sha256(raw).digest()[:8],"big")%len(PALETTES)]
@@ -58,7 +60,5 @@ def recolor(theme,name,rgb):
 
 
 def choose_cinematic(plan):
-    """Use restrained contrast and material colors for native 3D footage."""
-    looks=("midnight teal","violet studio","warm copper","arctic silver","forest jade","solar gold")
-    value=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).digest()
-    return looks[int.from_bytes(value[:8],"big")%len(looks)]
+    """Select a stable episode palette from all 1,000 existing art directions."""
+    return choose(plan)

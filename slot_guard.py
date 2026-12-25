@@ -26,7 +26,7 @@ def validate_request(env, slot):
 
 def current_slot(now):
     local = now.astimezone(IST)
-    for hour in (8,13,20):
+    for hour in range(0,24,2):
         start = local.replace(hour=hour, minute=0, second=0, microsecond=0)
         if start <= local < start + timedelta(hours=2):
             return start.strftime("%Y-%m-%d-%H")

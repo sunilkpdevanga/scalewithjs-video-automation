@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from daily_publish import CHANNEL, IST, datetime, validate_release, verify_source, publish, YouTube
-from news_discovery import verify_evidence
+from catalog_engine import verify_catalog_episode as verify_evidence
 from youtube_stage import REPO, download
 
 FOLDER = Path("approved")
@@ -35,7 +35,7 @@ def prepare(env):
     validate_release(record, datetime.now(IST))
     verify_source(run, record, FOLDER, slot_request=run["event"]=="push")
     evidence = json.loads((FOLDER / "trend-evidence.json").read_text())
-    verify_evidence(evidence["selected"], topic, datetime.now(IST).timestamp())
+    verify_evidence(topic, evidence, datetime.now(IST).timestamp())
     RECORD.write_text(json.dumps(record))
 
 
@@ -49,6 +49,7 @@ if __name__ == "__main__":
                 or record["sha256"] != os.environ["RENDER_SHA256"]
                 or record["slot"] != os.environ["VIDEO_SLOT"]):
             raise ValueError("Artifact changed")
+        verify_evidence(record["episode"],json.loads((FOLDER/"trend-evidence.json").read_text()),datetime.now(IST).timestamp())
         video = publish(FOLDER, record, YouTube())
         from episode_policy import watch_url
         kind=record["episode"].get("format","short")

@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   regression:
-    if: inputs.confirm_full && vars.FREE_ACTIONS_CONFIRMED != 'false'
+    if: inputs.confirm_full && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -59,7 +59,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
   aggregate:
-    if: always() && inputs.confirm_full && vars.FREE_ACTIONS_CONFIRMED != 'false'
+    if: always() && inputs.confirm_full && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false'
     needs: regression
     runs-on: ubuntu-24.04
     steps:

@@ -48,9 +48,9 @@ capabilities for suitable hardware only.
 ## Automatic public YouTube publishing
 
 The active **ScaleWithJS daily Short** workflow
-(`.github/workflows/autonomous.yml`) runs at 08:00, 13:00 and 20:00 IST,
-with backup schedule triggers 17 minutes later. These are generation start
-times, not exact upload times. GitHub may delay scheduled runs; expired slots,
+(`.github/workflows/autonomous.yml`) starts every two hours at even IST
+hours (00:00, 02:00, …, 22:00). These are generation start times,
+not exact upload times. GitHub may delay scheduled runs; expired slots,
 duplicate topics/uploads, failed visual audits and other validation failures
 are deliberately skipped. A successful audited video is uploaded automatically
 to @scalewithjs with public visibility. No manual approval is needed in the
@@ -69,9 +69,13 @@ setup documented in the script. Never commit these credentials. A configured
 For an immediate public run, open Actions → **ScaleWithJS daily Short** →
 Run workflow → `main`. This produces and uploads a new eligible video, not
 a private preview. The separate preview and regression workflows never upload.
-Repository variable `PAUSE_PUBLIC_SHORTS=true` suspends public generation;
-`FREE_ACTIONS_CONFIRMED=false` also disables the workflow. Keep these unset
-or at their enabling values to allow automatic uploads. Monitor run
+Repository variable `PAUSE_PUBLIC_SHORTS=true` suspends public generation.
+All workflows require `ZERO_SPEND_BUDGET_CONFIRMED=true` after the repository owner
+has set an account-level zero-dollar GitHub Actions budget with **Stop usage
+when budget limit is reached** enabled, covering compute and artifact storage.
+The workflow cannot inspect account billing. Do not enable it without the
+budget. Free allowances will eventually be exhausted at this cadence; missed
+slots are intentional, and twelve daily uploads are not guaranteed. Monitor run
 summaries and YouTube Studio for confirmed public videos. The normal public
 workflow and schedules consume GitHub Actions compute minutes.
 

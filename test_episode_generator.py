@@ -41,17 +41,18 @@ class CandidateTests(unittest.TestCase):
 
 
 class ScheduledTests(unittest.TestCase):
-    def test_three_daily_slots(self):
-        from datetime import datetime,timezone
+    def test_twelve_daily_slots(self):
+        from datetime import datetime,timezone,timedelta
         from episode_generator import scheduled_slot
         from pathlib import Path
         import re
         crons=re.findall("cron: '([^']+)'",Path(".github/workflows/autonomous.yml").read_text())
-        self.assertEqual(len(crons),3)
-        for cron,hour in zip(crons,[8,13,20]):
-            now=datetime(2026,12,24,int(cron.split()[1]),48,tzinfo=timezone.utc)
-            self.assertEqual(scheduled_slot(now,cron),f"2026-12-24-{hour:02}")
-            self.assertRaises(ValueError,scheduled_slot,now.replace(hour=now.hour+3),cron)
+        self.assertEqual(len(crons),12)
+        for cron in crons:
+            utc=int(cron.split()[1])
+            now=datetime(2026,12,24,utc,48,tzinfo=timezone.utc)
+            self.assertEqual(scheduled_slot(now,cron),now.astimezone(__import__('episode_generator').IST).strftime("%Y-%m-%d-%H"))
+            self.assertRaises(ValueError,scheduled_slot,now+timedelta(hours=3),cron)
 
     def test_spoken_focus_and_packet_paths(self):
         from architecture import select,packet_progress,graph

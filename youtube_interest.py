@@ -83,7 +83,9 @@ def uploads(token):
                     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
                 urls = re.findall(r"https://[^\s]+", snippet.get("description", ""))
                 history.append(dict(title=snippet["title"], scenes=[], id=marker("episode-"),
-                                    slot=marker("slot-"), news_sources=urls))
+                                    slot=marker("slot-"), news_sources=urls,
+                                    catalog_id=next((t[8:] for t in tags if re.fullmatch(r"catalog-cat-[0-9]{7}",t)),None),
+                                    catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-")))
         if not batch.get("nextPageToken"):
             return history
         cursor = {"pageToken": batch["nextPageToken"]}

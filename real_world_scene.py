@@ -683,7 +683,7 @@ def render(prop, track, output):
     if prop!="entity_world":
         _action_geometry(data.get("actions",[]))
 
-    if prop not in {"assembly","entity_world"}:
+    if prop!="assembly":
         from visual_theme import choose, recolor
         from visual_theme import choose_cinematic
         theme=choose_cinematic(data.get("plan") or data.get("shots") or []) if data.get("native_render") or data.get("native_preview") else choose(data.get("plan") or data.get("shots") or [])

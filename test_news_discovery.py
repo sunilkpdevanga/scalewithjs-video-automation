@@ -85,35 +85,6 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(hybrid["rules"][-1]["shot"], "real_world")
         self.assertEqual([rule["topology"] for rule in hybrid["rules"] if rule["shot"] == "architecture"], ["retry"])
 
-    def test_inference_retry_keeps_the_verified_story_and_derives_labels(self):
-        report_a = article("BBC", "www.bbc.com", "rain", "Cloud database outage delays Mumbai app payments")
-        report_b = article("TechCrunch", "techcrunch.com", "rain", "Cloud database outage delays Mumbai app payments")
-        ranked = verified_stories([report_a,report_b], [], NOW)
-        lines = [
-            "A cloud database outage delays app payments on your phone",
-            "You tap the screen again because the confirmation never arrived",
-            "The request waited while the main server was unavailable",
-            "A backup server can route phone payments around the outage",
-            "A unique payment code protects the customer from duplicate charges",
-            "The database receives the payment request sent by your phone",
-            "The server checks the code against the stored payment record",
-            "A matching code lets the store return the original receipt",
-            "Your screen displays one charge instead of two separate payments",
-            "One confirmed transaction now appears in your bank account history",
-        ]
-        draft = dict(zip(KEYS, lines), title="Why are app payments delayed?")
-        self.assertEqual(len({label_spoken_props(draft)[key] for key in
-                             ("visual_problem", "visual_mechanism", "visual_response")}),3)
-        with (patch("episode_generator.history", return_value=[]),
-              patch("episode_generator.discover_verified", return_value=ranked),
-              patch("episode_generator.subject_choices",return_value=[]),
-              patch("episode_generator.infer", side_effect=[TimeoutError(), {}, draft]) as infer,
-              patch("episode_generator.Path.write_text") as write):
-            generate("2026-12-24-08")
-        self.assertEqual(infer.call_count,3)
-        self.assertIn("Return the requested JSON fields",infer.call_args.args[0])
-        self.assertEqual(write.call_count,2)
-        self.assertIn(report_a["source"],write.call_args_list[0].args[0])
 
 
 class VisualSchemaTests(unittest.TestCase):
@@ -306,26 +277,6 @@ class TechOnly(unittest.TestCase):
 
 
 class RotationTests(unittest.TestCase):
-    def test_failed_draft_retried_next_run(self):
-        from tempfile import TemporaryDirectory
-        import os
-        title = "Chrome browser security patch fixes password bug"
-        items = [article("BBC","www.bbc.co.uk","abc",title),
-                 article("TechCrunch","techcrunch.com","xyz",title)]
-        ranked = verified_stories(items, [], NOW)
-        with (TemporaryDirectory() as tmp,
-              patch.dict(os.environ, STORY_ATTEMPTS=tmp+"/attempts.json"),
-              patch("episode_generator.history",return_value=[]),
-              patch("episode_generator.discover_verified",return_value=ranked),
-              patch("episode_generator.subject_choices",return_value=[]),
-              patch("episode_generator.generation_summary"),
-              patch("episode_generator.infer",side_effect=ValueError("bad subject")) as infer):
-            with patch("everyday.select", return_value=None):
-                with self.assertRaisesRegex(ValueError,"No fresh"):
-                    generate("a")
-                with self.assertRaisesRegex(ValueError,"No fresh"):
-                    generate("b")
-            self.assertEqual(infer.call_count,2)
 
     def test_rotated_primary_aliases_and_published_history(self):
         from tempfile import TemporaryDirectory
@@ -452,21 +403,6 @@ class LocalReserveTests(unittest.TestCase):
                 trend["corroboration"].pop()
                 self.assertIsNone(reserve_candidate([trend],"third",[],args))
 
-    @patch("episode_generator.time.time",return_value=NOW)
-    def test_six_model_failures_then_seventh_story(self,clock):
-        import json
-        stories=[self.story("Cloud database outage disrupts browser services",str(i)) for i in range(6)]
-        stories.append(self.story("Microsoft Windows Photos editor update","photos"))
-        with (patch("episode_generator.history",return_value=[]),
-              patch("episode_generator.discover_verified",return_value=stories),
-              patch("episode_generator.subject_choices",side_effect=TimeoutError) as model,
-              patch("episode_generator.generation_summary"),
-              patch("episode_generator.Path.write_text") as save):
-            generate("test-slot")
-        self.assertEqual(model.call_count,6)
-        topic,evidence=[json.loads(call.args[0]) for call in save.call_args_list]
-        self.assertEqual(topic["source_url"],stories[-1]["source"])
-        self.assertEqual(evidence["script_sha256"],validate(topic,[]))
 
 
 class EverydayTests(unittest.TestCase):
@@ -489,25 +425,7 @@ class EverydayTests(unittest.TestCase):
             history.append(episode)
         self.assertIsNone(select("seven", history, Attempts(None, NOW), ()))
 
-    def test_empty_feed_uses_documentation(self):
-        import json
-        with (patch("episode_generator.history", return_value=[]),
-              patch("episode_generator.discover_verified", return_value=[]),
-              patch("episode_generator.Path.write_text") as write):
-            generate("demo")
-            episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
-            verify_evidence(evidence["selected"], episode, NOW)
-            self.assertIn("Technical reference", episode["description"])
 
-    def test_feature_slot_needs_no_headline(self):
-        import json
-        with (patch("episode_generator.history", return_value=[]),
-              patch("episode_generator.discover_verified", side_effect=AssertionError),
-              patch("episode_generator.Path.write_text") as write):
-            generate("2026-12-25-13")
-            episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
-            verify_evidence(evidence["selected"], episode, NOW)
-            self.assertIn("useOptimistic", episode["title"])
 
 class UploadHistoryTests(unittest.TestCase):
     def test_only_own_uploads_paginated(self):

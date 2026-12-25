@@ -1,0 +1,203 @@
+"""Exclusive production topic selection. Documentation is best-effort, not an approval gate."""
+import hashlib
+import html
+import json
+import math
+import os
+import re
+import time
+from functools import lru_cache
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import Request,urlopen
+
+from catalog_index import by_id,shortlist,norm,VERSION
+
+# First-party technical specifications augment the category-specific sources.
+# They describe mechanisms, not undocumented internals of named products.
+REFERENCES={
+"cache":"https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching",
+"retry":"https://www.rfc-editor.org/rfc/rfc9110",
+"tls":"https://www.rfc-editor.org/rfc/rfc8446",
+"quic":"https://www.rfc-editor.org/rfc/rfc9000",
+"dns":"https://www.rfc-editor.org/rfc/rfc1034",
+"ipv6":"https://www.rfc-editor.org/rfc/rfc8200",
+"http":"https://www.rfc-editor.org/rfc/rfc9110",
+"session":"https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html",
+"password":"https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html",
+"authentication":"https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html",
+"authorization":"https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
+"geolocation":"https://developer.mozilla.org/en-US/docs/Web/API/Geolocation_API",
+"indexeddb":"https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API",
+"permissions":"https://developer.android.com/guide/topics/permissions/overview",
+"webhooks":"https://docs.stripe.com/webhooks",
+"idempotency":"https://docs.stripe.com/api/idempotent_requests",
+"container":"https://kubernetes.io/docs/concepts/containers/",
+"autoscaling":"https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/",
+"accessibility":"https://developer.mozilla.org/en-US/docs/Web/Accessibility",
+"event loop":"https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop",
+"network":"https://www.rfc-editor.org/rfc/rfc9110",
+"model":"https://huggingface.co/docs/transformers/index",
+"encryption":"https://www.rfc-editor.org/rfc/rfc8446",
+"media":"https://developer.mozilla.org/en-US/docs/Web/API/Media_Source_Extensions_API",
+"storage":"https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API",
+"connection":"https://www.rfc-editor.org/rfc/rfc9000",
+}
+STOP=set("the a an of in for and or to is by as with from on how during what it can use using feature system data app application model operation process".split())
+
+def terms(text):
+    return {x for x in norm(text).split() if len(x)>2 and x not in STOP}
+
+def source_urls(row):
+    keywords=norm(row["feature"]+" "+row["objective"])
+    return list(dict.fromkeys([url for key,url in REFERENCES.items() if key in keywords]+row["sources"]))[:4]
+
+class Extract(HTMLParser):
+    def __init__(self):
+        super().__init__();self.skip=0;self.parts=[]
+    def handle_starttag(self,tag,attrs):
+        if tag in {"script","style","noscript","nav","footer"}:self.skip+=1
+    def handle_endtag(self,tag):
+        if tag in {"script","style","noscript","nav","footer"}:self.skip=max(0,self.skip-1)
+    def handle_data(self,data):
+        if not self.skip and len(data.strip())>=30:self.parts.append(" ".join(data.split()))
+
+@lru_cache(maxsize=32)
+def fetch_doc(url):
+    if urlsplit(url).scheme!="https":raise ValueError("Non-HTTPS reference")
+    req=Request(url,headers={"User-Agent":"ScaleWithJS-educational-catalog/1.0"})
+    with urlopen(req,timeout=8) as response:
+        if urlsplit(response.url).scheme!="https" or urlsplit(response.url).hostname!=urlsplit(url).hostname:
+            raise ValueError("Reference redirected to another host")
+        data=response.read(1_500_001)
+    if len(data)>1_500_000:raise ValueError("Reference page exceeds read limit")
+    parser=Extract();parser.feed(data.decode("utf-8",errors="replace"))
+    return parser.parts
+
+def evidence_for(row,fetch=fetch_doc):
+    features=terms(row["feature"])
+    if not features:raise ValueError("No technical feature")
+    for url in source_urls(row):
+        try:parts=fetch(url)
+        except (OSError,ValueError):continue
+        ranked=sorted((p for p in parts if 60<=len(p)<=2000 and features&terms(p)),
+                      key=lambda p:(len(features&terms(p)),len(terms(row["lesson"])&terms(p))),reverse=True)
+        if ranked:
+            records=[]
+            for p in ranked[:4]:
+                if p not in records:records.append(p)
+            excerpt=" ".join(records)[:2600]
+            if len(features&terms(excerpt))>=min(2,len(features)):
+                return dict(url=url,excerpt=excerpt,sha256=hashlib.sha256(excerpt.encode()).hexdigest(),checked_at=int(time.time()))
+    raise ValueError("No directly relevant documented mechanism")
+
+def reference_context(row,fetch=fetch_doc):
+    """Research automatically, but never require a separate approval."""
+    try:
+        return evidence_for(row,fetch)
+    except (ValueError,OSError):
+        return dict(url=None,excerpt="",sha256=hashlib.sha256(b"").hexdigest(),checked_at=int(time.time()))
+
+
+def canonical(row):
+    return {k:row[k] for k in by_id(row["id"])}
+
+def verify_catalog_episode(episode,evidence,now=None):
+    row=by_id(episode.get("catalog_id"))
+    selected=evidence["selected"]
+    if selected!=row or episode.get("id")!=row["id"] or episode.get("catalog_key")!=row["key"] or episode.get("catalog_family")!=row["family"] or episode.get("catalog_version")!=VERSION or episode.get("category")!=row["category"]:
+        raise ValueError("Episode is not an indexed catalog topic")
+    proof=evidence["technical"]
+    if (proof.get("url")!=episode.get("source_url") or
+            episode.get("news_sources")!=([proof["url"]] if proof.get("url") else []) or
+            proof.get("sha256")!=hashlib.sha256(proof["excerpt"].encode()).hexdigest()
+            or len(proof["excerpt"])>2600):
+        raise ValueError("Catalog reference evidence differs")
+    if proof.get("url"):
+        if proof["url"] not in source_urls(row) or proof["url"] not in episode["description"]:
+            raise ValueError("Unrecognized technical reference")
+        if len(terms(row["feature"])&terms(proof["excerpt"]))<min(2,len(terms(row["feature"]))):
+            raise ValueError("Reference does not mention the feature")
+    elif proof["excerpt"] or "No external reference verified" not in episode["description"]:
+        raise ValueError("Unverified reference must be disclosed")
+    if f"Catalog topic: {row['id']}" not in episode["description"]:
+        raise ValueError("Missing catalog provenance in metadata")
+    # Bind the actual narration to the catalog evidence before rendering and release.
+    if "script_sha256" in evidence:
+        from episode_generator import normalize
+        script=normalize(" ".join(s[2] for s in episode["scenes"]))
+        if hashlib.sha256(script.encode()).hexdigest()!=evidence["script_sha256"]:
+            raise ValueError("Catalog narration digest mismatch")
+    return row
+
+def history_duplicate(episode,previous):
+    for p in previous:
+        if (episode.get("catalog_id") and episode["catalog_id"] in {p.get("catalog_id"),p.get("id")} or
+            episode.get("catalog_key") and episode["catalog_key"]==p.get("catalog_key") or
+            episode.get("catalog_family") and episode["catalog_family"]==p.get("catalog_family")):
+            raise ValueError("Duplicate catalog topic or semantic family")
+        a,b=terms(episode.get("title","")),terms(p.get("title",""))
+        if len(a&b)/max(1,len(a|b))>=.8:
+            raise ValueError("Near-duplicate upload title")
+
+def draft(row,proof,slot,infer):
+    from episode_generator import KEYS,compile_episode,label_spoken_props,check_local_scenes
+    from spoken_tech import speak
+    schema=dict(type="object",required=["title",*KEYS],properties={k:{"type":"string"} for k in ["title",*KEYS]})
+    prompt=("Generate a concise original English educational script for ONE catalog topic. "
+        "Do not introduce another topic. Exact named product is an illustrative example only, not a claim "
+        "about proprietary internals. Use the verified excerpt when present; otherwise explain only established general mechanisms, not current product details. "
+        "Avoid unsupported claims, numbers, guarantees or news. Ten complete spoken beats in order: "
+        +", ".join(KEYS)+". Aim for 85 to 120 total words. Include the specific feature and practical context; "
+        "explain the distinct learning objective. Name different concrete renderable objects such as phone, "
+        "server, router, screen, processor, database in the opening, middle and ending only when relevant. "
+        "No call to action (added separately). Short title under 100 characters. "
+        +json.dumps(dict(topic=row["topic"],lesson=row["lesson"],excerpt=proof["excerpt"])))
+    raw=infer(prompt,43,schema)
+    original=" ".join(raw[k] for k in KEYS)
+    if not terms(row["product"])&terms(original):
+        raise ValueError("Narration omits catalog product or usage context")
+    raw={k:speak(raw[k]) if k!="title" else raw[k] for k in ["title",*KEYS]}
+    # Preserve the catalog's actual subject in the YouTube metadata. Use the
+    # shorter canonical form only when the complete topic exceeds the cap.
+    raw["title"]=row["topic"] if len(row["topic"])<=100 else f"{row['product']}: {row['feature']} — {row['objective']}"
+    if len(raw["title"])>100:raise ValueError("Catalog title exceeds metadata limit")
+    spoken=" ".join(raw[k] for k in KEYS)
+    if not terms(row["feature"])&terms(spoken):raise ValueError("Narration does not cover catalog feature")
+    episode=compile_episode(label_spoken_props(raw),"story",slot,row["domain"])
+    episode.update(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
+                   catalog_version=VERSION,category=row["category"],source_url=proof["url"],news_sources=[proof["url"]] if proof["url"] else [])
+    source_note=f"Technical reference: {proof['url']}" if proof["url"] else "No external reference verified for this illustrative explanation."
+    episode["description"]+=f"\n\nCatalog topic: {row['id']} — {row['topic']}\nIllustrative technology explanation; product internals are not asserted.\n{source_note}"
+    check_local_scenes(episode)
+    return episode
+
+def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc):
+    from episode_generator import history,validate,NoFreshStory,model_json
+    previous=history()
+    if any(x.get("slot")==slot for x in previous):raise NoFreshStory("Slot already published")
+    infer=infer or model_json
+    signal_path=Path("youtube-interest.json")
+    signals=json.loads(signal_path.read_text()) if signal_path.exists() else []
+    # A new secure random sample each run. The model never receives the entire catalog.
+    candidates=shortlist(previous,signals,limit=24,pool=320,excluded=excluded)
+    deadline=time.monotonic()+300
+    for ranked in candidates[:12]:
+        if time.monotonic()>deadline:break
+        row=canonical(ranked)
+        try:
+            proof=reference_context(row,fetch)
+            episode=draft(row,proof,slot,infer)
+            history_duplicate(episode,previous)
+            digest=validate(episode,previous)
+            evidence=dict(selected=row,technical=proof,ranking=ranked["rank"],script_sha256=digest)
+            verify_catalog_episode(episode,evidence)
+        except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
+            print("Catalog candidate rejected",row["id"],str(exc)[:200],flush=True)
+            continue
+        Path("candidate.json").write_text(json.dumps(episode,indent=2))
+        Path("trend-evidence.json").write_text(json.dumps(evidence,indent=2))
+        print("Selected catalog topic",row["id"],row["topic"],flush=True)
+        return
+    raise NoFreshStory("No unused catalog candidate passed the script and visual routing checks")

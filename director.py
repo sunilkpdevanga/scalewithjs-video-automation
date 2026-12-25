@@ -268,6 +268,10 @@ if __name__=='__main__':
     if not .85<=args.speed<=1.25:
         parser.error('Speed must be between 0.85 and 1.25')
     topic=json.loads(args.topic.read_text())
+    import os
+    if os.getenv("GITHUB_EVENT_NAME") in {"push","schedule","workflow_dispatch"} and os.getenv("CHANNEL_UPLOADS"):
+        from catalog_engine import verify_catalog_episode
+        verify_catalog_episode(topic,json.loads(Path("trend-evidence.json").read_text()))
     if args.rules is None and isinstance(topic.get('rules'),str):
         args.rules=args.topic.parent/topic['rules']
     args.out.mkdir(exist_ok=args.reference)
@@ -292,19 +296,18 @@ if __name__=='__main__':
     except ValueError as exc:
         if args.visual_backend=="hybrid":
             raise
-        if not (topic.get("slot") and topic.get("source_url") and str(exc).startswith("No eligible verified visual for ")):
+        if not (topic.get("slot") and topic.get("catalog_id") and str(exc).startswith("No eligible verified visual for ")):
             raise
         import os,sys,subprocess,shutil
         excluded=json.loads(os.environ.get("FAILED_VISUAL_TOPICS","[]"))
-        excluded.append(topic["source_url"])
+        excluded.append(topic["catalog_id"])
         if len(excluded)>=3:
             print("::notice::Visual alternatives exhausted; no publication.")
             sys.exit(78)
-        print("Selecting another verified story after visual rejection",flush=True)
-        from episode_generator import everyday_episode, history, Attempts, NoFreshStory
-        import time
+        print("Selecting another verified catalog topic after visual rejection",flush=True)
+        from episode_generator import generate, NoFreshStory
         try:
-            everyday_episode(topic["slot"],history(),Attempts(None,time.time()),excluded)
+            generate(topic["slot"],excluded)
         except NoFreshStory as reason:
             print(f"::notice::{reason}. No publishable visual alternative.")
             sys.exit(78)
