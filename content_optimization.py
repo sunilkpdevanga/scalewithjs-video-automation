@@ -17,6 +17,11 @@ def profile(history):
             retention=row.get('analytics',{}).get('averageViewPercentage')
             value=math.log1p(views/age)
             if retention is not None:value+=min(150,max(0,float(retention)))/100
+            # Compare engagement only after a meaningful view sample; shrink noisy rates.
+            likes=max(0,int(stats.get("likeCount",0)))
+            comments=max(0,int(stats.get("commentCount",0)))
+            if views>=100:
+                value+=min(.5,5*(likes+2*comments)/(views+200))
             groups.setdefault(style,[]).append(value)
         except (KeyError,TypeError,ValueError):continue
     return {k:sum(v)/len(v) for k,v in groups.items() if len(v)>=5}
