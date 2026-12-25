@@ -1,0 +1,96 @@
+name: Private full cinematic regression
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Render runner (GPU runner must already exist; use ubuntu-24.04 for CPU)"
+        required: true
+        default: "self-hosted"
+        type: string
+      cycles_device:
+        description: "Cycles device (GPU requires a configured CUDA runner)"
+        type: choice
+        options: [GPU, CPU]
+        default: GPU
+      ai:
+        description: "Require local language-model storyboard for every narration sentence"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        start: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]
+    env:
+      SCALEWORLD_RENDER_PROFILE: premium
+      SCALEWORLD_CYCLES_DEVICE: ${{ inputs.cycles_device }}
+      SCALEWORLD_CYCLES_DENOISE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install hosted CPU dependencies
+        if: inputs.runner == 'ubuntu-24.04'
+        run: sudo apt-get update -qq && sudo apt-get install -y blender ffmpeg espeak-ng libsndfile1
+      - name: Verify runtime and install dependencies
+        run: |
+          blender --version
+          ffmpeg -version
+          python -m pip install 'numpy<2' pillow torch==2.6.0 'transformers<5' kokoro==0.9.4 'spacy>=3.8,<3.9'
+          python -m pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+          python -m unittest test_entity_world test_context_storyboard test_regression_100
+      - name: Require local AI runtime
+        if: inputs.ai
+        run: |
+          command -v ollama
+          ollama list
+          ollama pull qwen2.5:3b
+      - name: Render and semantically review full narrated scripts
+        env:
+          REQUIRE_AI: ${{ inputs.ai }}
+        run: |
+          flags=()
+          if [[ "$REQUIRE_AI" == "true" ]]; then flags+=(--ai); fi
+          python regression_full.py --out regression --start ${{ matrix.start }} --count 10 "${flags[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.start }}
+          path: |
+            regression/case-*/result.json
+            regression/case-*/narrated.mp4
+            regression/case-*/script.json
+            regression/case-*/world-plates/semantic-audit.json
+            regression/case-*/world-plates/renderer.json
+            regression/case-*/world-plates/motion.json
+            regression/case-*/world-plates/entity-worlds.json
+            regression/case-*/world-plates/entity-trace-*.json
+          retention-days: 14
+          if-no-files-found: error
+  aggregate:
+    if: always()
+    needs: regression
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: regression-*
+          path: regression
+          merge-multiple: true
+      - name: Require 100 passing premium full-script reports
+        run: python regression_full.py --out regression --aggregate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-summary
+          path: regression/regression-summary.json

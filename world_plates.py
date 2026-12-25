@@ -47,7 +47,12 @@ def _motion_plan(events, fps=24):
         if e["shot"] != "real_world":
             continue
         action_cues = _action_cues(e.get("spoken", []), e.get("storyboard_actions", []))
-        if i in reaction_plan:
+        # A device interaction remains a specialized UI shot unless it narrates
+        # multiple infrastructure entities; in that case stage the actual transfer.
+        from entity_world import mentions
+        kinds={kind for _,kind in mentions(" ".join(w for w,_ in e.get("spoken",[])))}
+        infrastructure={"server","database","replica","cache","router","queue","model"}
+        if i in reaction_plan and not (kinds & infrastructure and len(kinds)>1):
             first, stop = (math.ceil(e[k]*fps) for k in ("start","end"))
             if stop>first:
                 yield dict(subject="reaction", model=True, first=first, stop=stop,
@@ -65,7 +70,7 @@ def _motion_plan(events, fps=24):
                 if b>a:
                     cut=dict(subject=row["scene"],model=True,first=a,stop=b,at=row["at"],
                              illustrates=row["evidence"],camera=row.get("camera"),
-                             objects=row.get("objects",[]),environment=row.get("environment",row["scene"]),
+                             objects=row.get("objects",[]),entity_specs=row.get("entity_specs",[]),environment=row.get("environment",row["scene"]),
                              words=[[w,t] for w,t in words if a<=math.ceil(t*fps)<b])
                     model_cuts.append(_attach_actions(cut,action_cues,fps))
             from cinematic_storyboard import contextual_cuts
@@ -114,11 +119,12 @@ def motion_plan(events, fps=24):
             event=next((e for e in events if math.ceil(e["start"]*fps)<=cut["first"]<
                         math.ceil(e["end"]*fps)),{})
             cut["continuity_id"]=event.get("continuity_id","episode")
+            cut["event_spoken"]=event.get("spoken",cut.get("words",[]))
             yield cut
     yield from continuity(scoped())
 
 
-def verify_motion(bake, shots):
+def verify_motion(bake, shots, *, entity_world=False):
     """Inspect world transforms independently of camera motion and encoding."""
     with bake.open("rb") as stream:
         objects, frames = struct.unpack("ii",stream.read(8))
@@ -140,13 +146,22 @@ def verify_motion(bake, shots):
                 if first is None:
                     first = transforms
                 moved |= transforms != first
-            if count > 1 and not moved:
+            if count > 1 and not moved and not entity_world:
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
 def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None):
     offsets={}
-    for group_index, ((prop, scope), group) in enumerate(groupby(plan, key=lambda s:(s["subject"],s.get("continuity_id","episode")))):
+    from entity_world import compile_world, FAMILIES
+    use_graph=bool(native_config or native_preview)
+    worlds=compile_world(plan,fps) if use_graph else {}
+    if worlds:
+        (folder/"entity-worlds.json").write_text(json.dumps(worlds,indent=2))
+    def group_key(shot):
+        prop=shot["subject"]
+        return ("entity_world" if use_graph and prop in FAMILIES else prop,
+                shot.get("continuity_id","episode"))
+    for group_index, ((prop, scope), group) in enumerate(groupby(plan,key=group_key)):
         track = folder/"track.json"
         shots = list(group)
         render_prop=prop
@@ -199,12 +214,14 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
             native_dir.mkdir()
         track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
                                          native_preview=native_preview,recipe=recipe,
+                                         entity_world=worlds.get(scope) if prop=="entity_world" else None,
+                                         entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if prop=="entity_world" else None,
                                          native_render=dict(native_config, directory=str(native_dir))
                                          if native_dir else None)))
         bake = folder/"world.bin"
         subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
                         src/"real_world_scene.py","--",render_prop,track,bake],check=True)
-        verify_motion(bake, shots)
+        verify_motion(bake, shots,entity_world=prop=="entity_world")
         if encoder:
             if native_dir:
                 length=sum(s["stop"]-s["first"] for s in shots)
@@ -221,12 +238,22 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
 
 def native_settings():
     """Bound native rendering costs, keep final aspect ratio and allow full HD."""
-    width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","540"))
-    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","4"))
-    engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","EEVEE").upper()
+    profile=os.environ.get("SCALEWORLD_RENDER_PROFILE","balanced").lower()
+    if profile not in {"balanced","premium"}:
+        raise ValueError("Unknown native render profile")
+    premium=profile=="premium"
+    width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","1080" if premium else "540"))
+    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "4"))
+    engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","CYCLES" if premium else "EEVEE").upper()
+    if premium and (width!=1080 or samples<32):
+        raise ValueError("Premium render requires native 1080 width and at least 32 samples")
     if width not in (180,360,540,720,1080) or not 1<=samples<=128 or engine not in ("CYCLES","EEVEE"):
         raise ValueError("Invalid native world renderer settings")
-    return dict(width=width,height=width*16//9,samples=samples,engine=engine,
+    device=os.environ.get("SCALEWORLD_CYCLES_DEVICE","CPU").upper()
+    backend=os.environ.get("SCALEWORLD_CYCLES_BACKEND","CUDA").upper()
+    if device not in {"CPU","GPU"} or backend not in {"CUDA","OPTIX","HIP","METAL","ONEAPI"}:
+        raise ValueError("Invalid Cycles device")
+    return dict(profile=profile,width=width,height=width*16//9,samples=samples,engine=engine,device=device,gpu_backend=backend,
                 denoise=os.environ.get("SCALEWORLD_CYCLES_DENOISE","0")=="1")
 
 

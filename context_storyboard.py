@@ -31,7 +31,9 @@ def validate(rows, words, start, end):
         camera=row.get("camera","establish")
         if camera not in {"establish","detail","tracking"}:
             raise ValueError("Invalid camera direction")
+        from entity_world import STYLES, LAYOUTS
         grounded=[]
+        specs=[]
         for item in row.get("objects",[]):
             name=item["name"].casefold().strip()
             if not name or len(name.split())>4 or not any(
@@ -40,10 +42,14 @@ def validate(rows, words, start, end):
                 raise ValueError("Ungrounded storyboard object")
             if name not in grounded:
                 grounded.append(name)
+                material=item.get("material")
+                if material in STYLES:
+                    specs.append(dict(name=name,material=material))
         if len(grounded)>6:
             raise ValueError("Too many storyboard objects")
         result.append(dict(index=index,scene=scene,evidence=evidence,at=words[index][1],
-                           camera=camera,objects=grounded,environment=scene))
+                           camera=camera,objects=grounded,entity_specs=specs,
+                           environment=row.get("environment") if row.get("environment") in LAYOUTS else scene))
     if result[0]["index"]!=0:
         raise ValueError("Opening not covered")
     return result
@@ -96,9 +102,10 @@ def plan(event, infer):
                         "scene": {"type": "string", "enum": [k for k in GROUPS if k != "reaction"]},
                         "evidence": {"type": "string"},
                         "camera": {"type": "string", "enum": ["establish","detail","tracking"]},
+                        "environment": {"type": "string", "enum": ["workbench","network lab","operations center","studio"]},
                         "objects": {"type": "array", "maxItems": 6, "items": {
                             "type": "object", "required": ["name"], "properties": {
-                                "name": {"type": "string"}}}},
+                                "name": {"type": "string"}, "material": {"type": "string", "enum": ["metal","glass","polymer","paper","fabric"]}}}},
                     },
                 },
             },
@@ -118,7 +125,7 @@ def plan(event, infer):
     }
     prompt=("Direct a short 3D technology explainer. Choose a new scene for each meaningful change in context, "
             "not each noun. Start at index zero. Use only the listed scene families and verbatim evidence "
-            "from the next twelve words. For each scene, choose a camera composition (establish, detail or tracking), and list up to six concrete objects named in nearby narration. Treat the scene family as the environment. Also return ordered actions for each meaningful supported action "
+            "from the next twelve words. For each scene, choose a camera composition (establish, detail or tracking), and list up to six concrete objects named in nearby narration. Choose a physical environment (workbench, network lab, operations center or studio) and a suitable material per object. Also return ordered actions for each meaningful supported action "
             "verb: use its exact word index, supported action kind, and an object phrase present within four "
             "words of that verb. Do not invent events or targets. "
             +json.dumps({"words":list(enumerate(w for w,_ in words)),"families":GROUPS}))

@@ -312,6 +312,10 @@ def assemble(recipe):
 
 def bake(scene, camera, prop, track, output):
     rig=track.get("recipe")
+    world=track.get("entity_world")
+    if world:
+        import entity_scene
+    trace=[]
     shots, fps = track["shots"], track["fps"]
     choreography=track.get("actions",[])
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
@@ -456,6 +460,8 @@ def bake(scene, camera, prop, track, output):
                         o.scale=(.6+.55*level,)*3
                     elif n.startswith(("Road barrier","Reflective stripe")):
                         o.location.x=p.x*(.26+.74*ease(progress*3))
+                if world:
+                    entity_scene.animate(world,shot,frame,base)
                 indoor=prop in {"phone","money","power"}
                 angle=(.36,.89,-.54,.21)[index%4]+.36*(u-.5)
                 distance=(2.9 if indoor else 5.6)*(1-.14*ease(u))
@@ -519,10 +525,26 @@ def bake(scene, camera, prop, track, output):
                             focus_target.x=max(-.45,min(.45,anchor.x*.5))
                             focus_target.z=max(.65,min(1.95,anchor.z))
                             break
+                if world:
+                    focus_target,distance=entity_scene.focus(world,shot,frame)
+                    # A continuous dolly with a stable view of all action endpoints.
+                    angle=.17-.34*ease(u)
+                    camera.location=focus_target+Vector((distance*math.sin(angle),
+                        -distance*math.cos(angle),distance*.22))
                 aim(camera,focus_target)
                 if track.get("native_render") or track.get("native_preview"):
                     camera.data.dof.focus_distance=(camera.location-focus_target).length
                 bpy.context.view_layer.update()
+                if world and track.get("entity_trace"):
+                    # Record actual evaluated mesh transforms at meaningful boundaries.
+                    for action in world["actions"]:
+                        if frame in {action["frame"]-1,action["frame"],
+                                     (action["frame"]+action["end"])//2,action["end"]}:
+                            entities={action["actor"],action["target"]}
+                            trace.append(dict(frame=frame,action_id=action["id"],
+                                transforms=[dict(entity=o["entity_id"],role=o["entity_role"],
+                                    name=o.name,world_translation=list(o.matrix_world.translation))
+                                    for o in objects if o.get("entity_id") in entities]))
                 # Optional bounded native preview of the actual animated scene.
                 native=track.get("native_render")
                 if native:
@@ -539,6 +561,8 @@ def bake(scene, camera, prop, track, output):
                 floats(matrix(camera)+[1920*camera.data.lens/36])
                 for obj in objects:
                     floats(matrix(obj))
+    if world and track.get("entity_trace"):
+        Path(track["entity_trace"]).write_text(json.dumps(trace,indent=2))
 
 
 def render(prop, track, output):
@@ -555,14 +579,17 @@ def render(prop, track, output):
     white = paint("Painted lines", (.82,.86,.81), .51)
     indoor = prop in {"phone","money","power"}
     data=json.loads(Path(track).read_text())
-    if prop=="reaction":
+    if prop=="entity_world":
+        import entity_scene
+        entity_scene.build(data["entity_world"],box,cylinder,paint)
+    elif prop=="reaction":
         reaction.build(box,cylinder,paint)
     elif prop in tech_scenes.GROUPS:
         tech_scenes.build(prop,box,cylinder,paint)
     elif prop not in {"bridge","helix","assembly"}:
         box("Surface", (0,0,-.16), (26,26,.3), concrete if indoor else asphalt)
 
-    if prop in tech_scenes.GROUPS:
+    if prop in tech_scenes.GROUPS or prop=="entity_world":
         pass
     elif prop=="assembly":
         assemble(data["recipe"])
@@ -641,12 +668,13 @@ def render(prop, track, output):
             cylinder("Terminal", (x,0,1.06), .095,.19,silver)
         for i in range(6):
             box("Charge",(-.25+i*.1,-.5,.70),(.074,.02,.22),warm,.005)
-    elif prop not in tech_scenes.GROUPS and prop not in {"bridge","helix","assembly"}:
+    elif prop not in tech_scenes.GROUPS and prop not in {"bridge","helix","assembly","entity_world"}:
         raise ValueError("Unsupported real-world scene")
 
-    _action_geometry(data.get("actions",[]))
+    if prop!="entity_world":
+        _action_geometry(data.get("actions",[]))
 
-    if prop != "assembly":
+    if prop not in {"assembly","entity_world"}:
         from visual_theme import choose, recolor
         from visual_theme import choose_cinematic
         theme=choose_cinematic(data.get("plan") or data.get("shots") or []) if data.get("native_render") or data.get("native_preview") else choose(data.get("plan") or data.get("shots") or [])
@@ -675,7 +703,17 @@ def render(prop, track, output):
                 scene.eevee.taa_render_samples=settings["samples"]
         else:
             scene.render.engine="CYCLES"
-            scene.cycles.device="CPU"
+            scene.cycles.device=settings.get("device","CPU")
+            if scene.cycles.device=="GPU":
+                prefs=bpy.context.preferences.addons["cycles"].preferences
+                backend=settings.get("gpu_backend","CUDA")
+                prefs.compute_device_type=backend
+                prefs.get_devices()
+                available=[d for d in prefs.devices if d.type==backend]
+                if not available:
+                    raise RuntimeError("Requested Cycles GPU unavailable: "+backend)
+                for d in prefs.devices:
+                    d.use=d.type==backend
             scene.cycles.samples=settings["samples"]
             scene.cycles.use_denoising=settings.get("denoise",False)
             scene.cycles.max_bounces=6
@@ -699,6 +737,17 @@ def render(prop, track, output):
             scene.collection.objects.link(obj)
             obj.location=loc
             aim(obj,(0,0,1.4))
+        if prop=="entity_world":
+            rows=max(1,math.ceil(len(data["entity_world"]["entities"])/3))
+            for j in range(1,rows):
+                light=bpy.data.lights.new("Bay softbox","AREA")
+                light.energy=1000
+                light.shape="DISK"
+                light.size=3.4
+                obj=bpy.data.objects.new("Bay softbox",light)
+                scene.collection.objects.link(obj)
+                obj.location=(-2,j*2.25-1.2,5.5)
+                aim(obj,(0,j*2.25,1.3))
     bake(scene,camera,prop,data,output)
 
 

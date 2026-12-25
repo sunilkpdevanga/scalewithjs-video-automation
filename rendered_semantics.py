@@ -8,7 +8,7 @@ import math
 import subprocess
 
 
-def action_samples(shot, offset, fps, include_after=False):
+def action_samples(shot, offset, fps, include_after=False, include_before=False):
     """Map each spoken action cue to its exact encoded frame and settled state."""
     length=shot["stop"]-shot["first"]
     samples=[dict(frame=offset+length//2,action=None)]
@@ -19,6 +19,8 @@ def action_samples(shot, offset, fps, include_after=False):
         if key in seen:
             continue
         seen.add(key)
+        if include_before and frame>offset:
+            samples.append(dict(frame=frame-1,action=action,phase="before"))
         samples.append(dict(frame=frame,action=action))
         if include_after:
             after=min(offset+length-1,frame+max(1,math.ceil(.28*fps)))
@@ -44,24 +46,33 @@ def flags(scores):
 def audit(video, plan, fps, report, *, absolute_frames=False, include_after=True):
     from PIL import Image
     import torch
+    from PIL import ImageChops, ImageStat
     from subject_media import classifier
     model,processor=classifier()
     results=[]
     offset=0
-    for shot in plan:
+    for index,shot in enumerate(plan):
         length=shot["stop"]-shot["first"]
         words=" ".join(w for w,_ in shot["words"])
         if not words:
             offset+=length
             continue
         subject=shot.get("illustrates",shot["subject"]).replace("_"," ")
-        for sample in action_samples(shot,shot["first"] if absolute_frames else offset,fps,include_after):
+        prior={}
+        for sample in action_samples(shot,shot["first"] if absolute_frames else offset,fps,include_after,include_after):
             action=sample["action"]
             narration=action["context"] if action else words
             action_prompt=(f"an illustration of {action['target']} undergoing {action['kind']}; {narration}"
                            if action else "an illustration of "+narration[:180])
             prompts=["an illustration of "+subject, action_prompt,
                      "a blank or empty screen","unrelated outdoor landscape or scenery"]
+            # A concrete contrasting subject is a stronger test than blank scenery.
+            neighbor=next((s.get("illustrates",s["subject"]) for s in
+                           plan[max(0,index-2):index]+plan[index+1:index+3]
+                           if s["subject"]!=shot["subject"] and
+                           s.get("illustrates",s["subject"]) not in narration),None)
+            if neighbor:
+                prompts.append("an illustration of "+neighbor.replace("_"," "))
             pos=sample["frame"]/fps
             raw=subprocess.check_output(["ffmpeg","-v","error","-ss",str(pos),"-i",str(video),
                 "-frames:v","1","-vf","scale=224:398","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=20)
@@ -71,9 +82,21 @@ def audit(video, plan, fps, report, *, absolute_frames=False, include_after=True
             with torch.inference_mode():
                 scores=model(**processor(images=image,text=prompts,padding=True,truncation=True,
                                          return_tensors="pt")).logits_per_image[0].tolist()
+            verdict=flags(scores)
+            phase=sample.get("phase","onset" if action else "midpoint")
+            key=(action["at"],action["kind"],action["object_id"]) if action else None
+            change=None
+            if phase=="before":
+                prior[key]=image
+                # A before-action image is evidence, not expected to depict the future.
+                verdict["review_required"]=False
+            elif phase=="after" and key in prior:
+                change=sum(ImageStat.Stat(ImageChops.difference(prior[key],image)).mean)/3
+                if change<.35:
+                    verdict["review_required"]=True
             results.append(dict(frame=sample["frame"],time_seconds=pos,subject=subject,narration=narration,
-                                phase=sample.get("phase","onset" if action else "midpoint"),
-                                action=action,scores=scores,prompts=prompts,**flags(scores)))
+                                phase=phase,pixel_change_from_before=change,
+                                action=action,scores=scores,prompts=prompts,**verdict))
         offset+=length
     if not results:
         raise ValueError("No narrated rendered frames to evaluate")
