@@ -111,6 +111,20 @@ def enrich_analytics(history,token):
     except (OSError,ValueError,KeyError,TypeError) as exc:
         print("YouTube Analytics unavailable; retaining public statistics:",getattr(exc,"code",type(exc).__name__),flush=True)
 
+def revenue_analytics(token):
+    """Separate monetary scope; no estimated earnings invented from views."""
+    from datetime import timedelta
+    today=datetime.now(timezone.utc).date()
+    params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=30)),endDate=str(today-timedelta(days=1)),metrics="estimatedRevenue",currency="USD")
+    try:
+        data=request("https://youtubeanalytics.googleapis.com/v2/reports?"+urlencode(params),headers={"Authorization":"Bearer "+token})
+        rows=data.get("rows",[])
+        report=dict(status="available" if rows else "no_data",currency="USD",start=params["startDate"],end=params["endDate"],estimated_revenue=rows[0][0] if rows else None)
+    except (OSError,ValueError,KeyError,TypeError,IndexError) as exc:
+        report=dict(status="unavailable",reason=str(getattr(exc,"code",type(exc).__name__)))
+    Path("revenue-analytics.json").write_text(json.dumps(report))
+    print("Revenue analytics status:",report["status"],flush=True)
+
 if __name__ == "__main__":
     import sys
     info = json.loads(os.environ.pop("YOUTUBE_OAUTH_JSON"))
@@ -118,7 +132,9 @@ if __name__ == "__main__":
     form["grant_type"]="refresh_token"
     token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
     existing = uploads(token)
-    if "--uploads-only" not in sys.argv:enrich_analytics(existing,token)
+    if "--uploads-only" not in sys.argv:
+        enrich_analytics(existing,token)
+        revenue_analytics(token)
     Path("channel-uploads.json").write_text(json.dumps(existing))
     print("ScaleWithJS uploads checked:", len(existing))
     if "--uploads-only" in sys.argv:
