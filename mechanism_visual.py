@@ -11,9 +11,14 @@ import re
 # Roles span all catalog categories. The catalog's own feature vocabulary
 # supplies additional open-ended concepts with a neutral information-card shape.
 VOCAB={
- "device":("mobile device","mobile phone","mobile data","smartphone","phone","tablet","laptop","computer","client","device","app"),
+ "device":("mobile device","mobile phone","mobile data","smartphone","phone","tablet","laptop","computer","client","device"),
+ "interface":("app","application","software","dashboard","interface","menu","screen","browser","website","settings"),
+ "media":("podcast","podcast app","podcast apps","episode","audio","playback","listening","listening experience","audio stream","video","stream","playlist","music","recording","speaker","microphone","headphones"),
+ "sequence":("priority list","download queue","waiting list","list","sequence","ordering","priority","ranking","sort order","queue order","item","task","position"),
+ "time":("download expiry","download expires","expiry","expiration","expires","timeout","time limit","deadline","timestamp","timer","clock","latency","duration","delay","retention period"),
+ "transfer":("download","upload","downloaded file","file transfer","sync","synchronization","streaming","fetch","connection","internet connection","internet","network","offline","bandwidth","signal","wifi","wi fi"),
  "server":("dns resolver","dns server","local dns","dns","resolver","name server","server","cloud","host","worker","service","api","router","gateway","load balancer"),
- "record":("ip address","ip addresses","hostname","host name","host names","domain name","domain names","address","addresses","mapping","record","records","metadata","identifier","token","document","file","request","response","packet","message","data"),
+ "record":("ip address","ip addresses","hostname","host name","host names","domain name","domain names","address","addresses","mapping","record","records","metadata","identifier","token","document","file","request","response","packet","message","data","content","result","information","entry","archive"),
  "storage":("database","read replica","replica","cache","redis","storage","memory","transaction log","index","queue","buffer","backup"),
  "processor":("processor","cpu","gpu","chip","microprocessor","circuit","controller","neural network","ai model","machine learning","inference","model","algorithm"),
  "security":("authentication","authorization","encryption","certificate","public key","private key","password","permission","firewall","identity","privacy","signature","verification","access control"),
@@ -37,9 +42,14 @@ RELATIONS={
  "measure":"Measurement","measures":"Measurement","detect":"Detection","detects":"Detection","scan":"Scan","scans":"Scan",
  "prevent":"Prevention","prevents":"Prevention","block":"Block","blocks":"Block","retry":"Retry","retries":"Retry",
  "sync":"Synchronization","synchronize":"Synchronization","synchronizes":"Synchronization","update":"Update","updates":"Update",
+ "download":"Download","downloads":"Download","downloaded":"Download","fetch":"Download","fetches":"Download",
+ "upload":"Upload","uploads":"Upload","expire":"Expiry","expires":"Expiry","expired":"Expiry",
+ "sort":"Ordering","sorts":"Ordering","reorder":"Ordering","reorders":"Ordering","prioritize":"Ordering","prioritizes":"Ordering",
+ "play":"Playback","plays":"Playback","playing":"Playback","pause":"Pause","pauses":"Pause","stop":"Pause","stops":"Pause","stopping":"Pause",
+ "interrupt":"Pause","interrupted":"Pause","resume":"Playback","resumes":"Playback","disconnect":"Disconnection","disconnects":"Disconnection",
 }
 TRANSFER={"Transfer","Response","Routing","Connection"}
-GENERIC={"data","device","app","user","service","person","record","records","request","response","message","address"}
+GENERIC={"data","device","app","application","user","service","person","record","records","request","response","message","address","content","item","information","result"}
 PHYSICAL={"mechanical","energy","health","processor"}
 NEGATION={"not","never","without","no","cannot","doesn","don"}
 
@@ -56,6 +66,14 @@ def terms():
             key=norm(v)
             if key and len(key.split())<=5:
                 table.setdefault(key,"concept")
+    # Recognize singular/plural product and feature vocabulary without fuzzy
+    # guessing new entities. Exact entries always win.
+    for key,role in list(table.items()):
+        head=key.rsplit(" ",1)[-1]
+        if head.endswith("s") and head not in {"lens","dns","ios","windows","news","access","status","series","analysis","graphics","wireless"} and not head.endswith(("ss","us","is")) and len(head)>3:
+            table.setdefault(key[:-1],role)
+        elif head.isalpha() and not head.endswith("s"):
+            table.setdefault(key+"s",role)
     return table
 
 def mentions(words):
@@ -73,7 +91,13 @@ def mentions(words):
         # Singular canonical identity for common variants.
         label={"ip addresses":"ip address","host names":"host name","hostname":"host name",
                "domain names":"domain name","records":"record","addresses":"address",
-               "local dns":"dns resolver","dns":"dns resolver","dns server":"dns resolver"}.get(phrase,phrase)
+               "local dns":"dns resolver","dns":"dns resolver","dns server":"dns resolver","download expires":"download expiry","expires":"expiry"}.get(phrase,phrase)
+        # Resolve grammatical forms to the known singular identity. "Order"
+        # means a sequence rather than a purchase in sort/queue contexts.
+        if label.rsplit(" ",1)[-1] not in {"lens","dns","ios","windows","news","access","status","series","analysis","graphics","wireless"} and label.endswith("s") and label[:-1] in table and table[label[:-1]]==role:
+            label=label[:-1]
+        if label=="order" and any(w in {"sort","sorts","reorder","reorders","priority","list","queue","prioritize","downloads","download"} for w in tokens):
+            role="sequence"
         found.append(dict(id=label,role=role,at=float(words[i][1]),index=i,evidence=phrase))
         i+=n
     return found
@@ -84,15 +108,22 @@ def build(event,neighbors=(),*,attempt=0):
     own=mentions(words)
     earlier=[m for e in neighbors if e["start"]<event["start"] for m in mentions(e.get("spoken",[]))]
     later=[m for e in neighbors if e["start"]>event["start"] for m in mentions(e.get("spoken",[]))]
-    # Prioritize nearby exact terms, then carry their context through connective
-    # sentences. Stable encounter order keeps shared entities in the same order.
-    def priority(m):return (m["id"] not in GENERIC,m["role"] not in {"device","person"},len(m["evidence"].split()))
+    # Every shot should contain its local concrete nouns, plus the closest
+    # specific context for pronouns and generic terms, rather than a lone app.
+    def priority(m):return (m["id"] not in GENERIC,m["role"] not in {"device","person","interface"},len(m["evidence"].split()))
     chosen={}
     local=sorted(own,key=priority,reverse=True)
-    limit=max(2,4-(attempt>=2))
-    for m in local+sorted(earlier[-14:],key=priority,reverse=True)+sorted(later[:14],key=priority,reverse=True):
-        if m["id"] not in chosen and len(chosen)<limit:
+    concrete_local=[m for m in local if m["id"] not in GENERIC]
+    contextual=sorted(earlier[-20:]+later[:12],key=lambda m:(m["id"] not in GENERIC,priority(m),-abs(m["at"]-event["start"])),reverse=True)
+    # At least one specific local entity when available; enrich weak scenes
+    # from nearby actual narration. Keep four nodes on every attempt.
+    for m in concrete_local+contextual+local:
+        if m["id"] not in chosen and len(chosen)<4:
             chosen[m["id"]]=m
+    # Local generic subject is still relevant, but don't crowd out the mechanism.
+    if local and not any(m["id"] in chosen for m in local):
+        if len(chosen)>=4:chosen.pop(next(reversed(chosen)))
+        chosen[local[0]["id"]]=local[0]
     if not chosen:return None
     if not own and not earlier and not event.get("editorial"):return None
     nodes=sorted(chosen.values(),key=lambda x:(x["at"],x["id"]))
@@ -102,6 +133,10 @@ def build(event,neighbors=(),*,attempt=0):
     actions=[]
     for i,(word,at) in enumerate(words):
         phrase=RELATIONS.get(norm(word))
+        # A multiword noun such as download expiry or priority list is not
+        # itself a transfer. Only explicit verbs drive movement.
+        if any(m["index"]==i and len(m["evidence"].split())>1 and m["evidence"]!="download expires" for m in own):continue
+        if norm(word)=="download" and i+1<len(words) and norm(words[i+1][0]) in {"expires","expiry","expiration","setting","queue"}:continue
         if not phrase or set(norm(w) for w,_ in words[max(0,i-3):i])&NEGATION:continue
         before=[m for m in own if m["index"]<i and m["id"] in chosen]
         after=[m for m in own if m["index"]>i and m["id"] in chosen]
@@ -111,6 +146,11 @@ def build(event,neighbors=(),*,attempt=0):
             pair=list(dict.fromkeys(m["id"] for m in after))
             if len(pair)>=2:a,b=pair[:2]
         target=b or a or next((m["id"] for m in local if m["id"] in chosen),nodes[0]["id"])
+        matching_roles={"Expiry":{"time"},"Ordering":{"sequence"},"Pause":{"media"},"Playback":{"media"},"Download":{"transfer","media","record"},"Upload":{"transfer","record"},"Disconnection":{"transfer"}}
+        desired=matching_roles.get(phrase)
+        if desired:
+            targets=[m for m in local if m["id"] in chosen and m["role"] in desired]
+            if targets:target=targets[0]["id"]
         actions.append(dict(at=float(at),label=phrase,source=a,target=target,
                             directed=bool(a and b and phrase in TRANSFER)))
     focus=[dict(at=m["at"],id=m["id"]) for m in own if m["id"] in chosen]
@@ -126,8 +166,8 @@ def select(events,topic):
         if not event.get("spoken"):continue
         neighbors=events[max(0,i-2):i]+events[i+1:i+3]
         visual=build(event,neighbors)
-        if not visual and event.get("editorial"):
-            visual=build(event,events[max(0,i-6):i]+events[i+1:i+3])
+        if event.get("editorial") and (not visual or not any(n["id"] not in GENERIC for n in visual["nodes"])):
+            visual=build(event,events[max(0,i-6):i]+events[i+1:i+5])
         if not visual:continue
         nodes=visual["nodes"]; own=set(visual["local_ids"])
         roles={n["role"] for n in nodes if n["id"] in own}
@@ -172,7 +212,11 @@ def select(events,topic):
                     event.pop(k,None)
                 hero_budget-=1
                 continue
-        if event.get("editorial") and event["shot"]=="architecture" and event.get("topology")=="story":
+        # A generic device shot is not a picture of software state, media,
+        # expiry, sequencing or connectivity. Route these to explicit visuals.
+        if event.get("editorial") and generic and roles&{"interface","media","sequence","time","transfer"} and specific:
+            apply(event,visual)
+        elif event.get("editorial") and event["shot"]=="architecture" and event.get("topology")=="story":
             # Generic chapter blocks never communicate real mechanisms. A
             # grounded hero object is preferable even for a one-entity beat.
             apply(event,visual)
@@ -182,7 +226,7 @@ def select(events,topic):
             # Never linger on an unrelated generic prop during connective
             # narration: carry forward actual earlier speech concepts.
             spoken_ids={n["id"] for n in mentions(event["spoken"])}
-            direct_device=bool(spoken_ids&{"mobile device","phone","smartphone","mobile phone","device","app"})
+            direct_device=bool(spoken_ids&{"mobile device","phone","smartphone","mobile phone","device"})
             if not direct_device or event.get("prop")=="media:server":
                 apply(event,visual)
 
@@ -240,8 +284,9 @@ def render(event,t,size=(540,960)):
     shift=round(6*math.sin(t*.8))
     # Distinct visual compositions on successive attempts; consistent stable identity within each scene.
     slots=[(270,410)] if num==1 else [(270,282),(270,555)] if num==2 else (
-        [(145,285),(395,285),(270,560)] if num==3 else [(145,285),(395,285),(145,540),(395,540)])
+        [(145,270),(395,270),(270,505)] if num==3 else [(145,270),(395,270),(145,505),(395,505)])
     if vis["variant"]==1 and num>=3:slots=[(540-x,y) for x,y in slots]
+    if vis["variant"]==2 and num>=3:slots=slots[1:]+slots[:1]
     if vis["variant"]==2 and num==2:slots=[(145,420),(395,420)]
     if vis["variant"]==3 and num>=2:slots=[(x, y-25 if i%2==0 else y+12) for i,(x,y) in enumerate(reversed(slots))]
     latest=next((x for x in reversed(vis["focus"]) if x["at"]<=t),None)
@@ -252,11 +297,13 @@ def render(event,t,size=(540,960)):
         current=act["target"] if act else latest["id"] if latest else None
         trigger=act["at"] if act else latest["at"] if latest else event["start"]
         pulse=math.sin(math.pi*min(1,max(0,(t-trigger)/.66)))
-        if num==1:slots=[(270,410)]
+        if num==1:slots=[(270,410)] if vis["variant"]!=2 else [(270,375)]
         elif num==2:
             # Layout is stable throughout the shot; never teleport a pair on a verb.
             linked=any(a["source"] and a["source"]!=a["target"] for a in vis["actions"])
-            slots=[(145,395),(395,395)] if linked else [(270,270),(270,510)]
+            if vis["variant"]==2:slots=[(145,390),(395,390)]
+            elif vis["variant"]==3:slots=[(395,390),(145,390)] if linked else [(270,510),(270,270)]
+            else:slots=[(145,395),(395,395)] if linked else [(270,270),(270,510)]
         elif num>=3 and int(event["start"]*10)%2:slots=[(540-x,y) for x,y in slots]
         slots=[(round(x+(270-x)*.035*pulse),round(y-5*pulse)) if n["id"]==current else (x,y)
                for n,(x,y) in zip(nodes,slots)]
@@ -300,6 +347,10 @@ def render(event,t,size=(540,960)):
         if role=="device":
             block(x,y,74,138,10,c);d.rounded_rectangle((x-28,y-57,x+28,y+57),8,fill=(14,28,39),outline=rim)
             for j in range(3):d.rounded_rectangle((x-21,y-33+j*27,x+21,y-20+j*27),3,fill=ac if active and j==0 else rim)
+        elif role in {"interface","media","sequence","time","transfer"}:
+            # Larger, legible mechanism primitives are not empty phone replicas.
+            from semantic_glyphs import draw_glyph
+            draw_glyph(d,role,n["id"],x,y,c,rim,ac,active,act,t,font)
         elif role=="server" and n["id"] in {"router","gateway"}:
             block(x,y+14,127,47,14,c)
             for dx in (-46,46):
@@ -360,8 +411,8 @@ def render(event,t,size=(540,960)):
         width=min(226,max(100,round(d.textlength(label,font=font(16)))+20))
         d.rounded_rectangle((x-width/2,y+90,x+width/2,y+119),7,fill=(8,16,25),outline=ac if active else rim,width=2)
         # Split unusually long catalog terms rather than clipping them.
-        fs=16
-        while fs>9 and d.textlength(label,font=font(fs))>width-12:fs-=1
+        fs=18
+        while fs>10 and d.textlength(label,font=font(fs))>width-12:fs-=1
         text(x,y+104,label,fs)
     label=act["label"].upper() if act else latest["id"].upper() if event.get("editorial") and latest else nodes[0]["id"].upper() if event.get("editorial") else "RELATED CONCEPTS"
     # Single legible headline; action/subject changes on its own speech timestamp.

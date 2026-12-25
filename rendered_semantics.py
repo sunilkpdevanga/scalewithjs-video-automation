@@ -73,7 +73,15 @@ def score_prompts(shot,narration,action=None):
         noun=", ".join(concepts[:4]) or subject
         relation_terms=", ".join(terms[:4] or concepts[:4])
         relation=action["kind"]+" "+action["target"] if action else narration[:120]
+        # Describe grounded visual geometry, not just abstract words. The
+        # narration comparison remains independent and all negatives remain.
+        roles=shot.get("concept_roles",{})
+        descriptors={"interface":"application window with controls","sequence":"ordered list of entries",
+                     "time":"clock or timer","transfer":"file transfer or network connection symbol",
+                     "media":"audio media controls or microphone or headphones"}
+        shapes=list(dict.fromkeys(descriptors[roles[n]] for n in concepts if roles.get(n) in descriptors))
         intended=f"a labeled technical system diagram of {noun}"
+        if shapes:intended+=" showing "+", ".join(shapes[:3])
         relevant=f"a technical infographic illustrating {relation_terms}, {relation}"
         negative=["a completely blank uniform background without any objects or diagrams",
                   "an unrelated photograph of a landscape or outdoor scenery",

@@ -47,5 +47,6 @@ def cuts_for(events,fps=24):
             result.append(dict(subject=("technical diagram" if kind=="diagram" else e["shot"]),
                 illustrates=", ".join(concepts) if concepts else e.get("label",e["shot"]),
                 first=first,stop=stop,words=words,actions=actions,
-                event_id=eid,semantic_kind=kind,concepts=concepts,context_words=words))
+                event_id=eid,semantic_kind=kind,concepts=concepts,context_words=words,
+                concept_roles={n["id"]:n["role"] for n in e.get("mechanism",{}).get("nodes",[])}))
     return result

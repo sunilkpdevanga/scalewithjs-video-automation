@@ -29,8 +29,8 @@ jobs:
           python -m pip install --retries 3 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --retries 3 'numpy<2' pillow 'transformers<5'
       - name: Test editorial sync, correction loop, publication safety and catalog
-        run: python -m unittest test_premium_quality test_cinematic_finish test_director test_editorial_sync test_visual_recovery test_context_storyboard test_parallel_render test_hosted_render test_release_path test_daily_public test_scheduled_release test_catalog -v
-      - name: Native preview, intentional failure, repair, encoded-frame semantic verification
+        run: python -m unittest test_semantic_context test_premium_quality test_cinematic_finish test_director test_editorial_sync test_visual_recovery test_context_storyboard test_parallel_render test_hosted_render test_release_path test_daily_public test_scheduled_release test_catalog -v
+      - name: Native preview, intentional failure, repair, encoded-frame and podcast replay verification
         run: timeout --kill-after=30s 7m python -u progress_runner.py phase13_validation.py
       - name: Preserve genuine evidence including rejected frames
         if: always()

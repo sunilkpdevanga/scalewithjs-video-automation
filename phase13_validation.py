@@ -67,13 +67,30 @@ def main():
         w.writeframes((np.sin(np.arange(round(e["end"]*48000))*.04)*1200).astype("<i2").tobytes())
     mix(out,[0,e["end"]],candidate["events"])
     timing=verify(out,candidate["events"])
-    result=dict(human_motion=motion,editorial_sound_cues=len(timing["sound_cues"]),max_clock_quantization_ms=timing["max_audio_to_frame_ms"],
+    # Replay the actual recurring failure pattern with synthetic timing only.
+    # This is a real preflight on all 25 clauses, and no publication is possible.
+    from test_semantic_context import fixture
+    replay=out/"podcast-regression";replay.mkdir(exist_ok=True)
+    replay_state=dict(events=fixture(),records={})
+    replay_start=time.monotonic()
+    assign_cuts(replay_state["events"])
+    try:
+        preflight(replay,replay_state,seconds=180)
+        replay_passed=True
+    except SemanticFailure:
+        replay_passed=False
+    replay_rows=json.loads((replay/"semantic-preview.json").read_text())
+    result=dict(podcast_replay=dict(passed=replay_passed,comparisons=len(replay_rows),
+                 review_required=sum(bool(r["review_required"]) for r in replay_rows),
+                 seconds=round(time.monotonic()-replay_start,2)),
+        human_motion=motion,editorial_sound_cues=len(timing["sound_cues"]),max_clock_quantization_ms=timing["max_audio_to_frame_ms"],
         audio_fixture="synthetic tone tests clock; not production narration",native_comparisons=len(native_rows),native_gate=not rejected(native_rows),
         corrected_comparisons=len(rows),corrected_gate=not rejected(rows),
         recovery_seconds=round(time.monotonic()-start,2),total_seconds=round(time.monotonic()-now,2),
         publication=False,scope="nonpublishing preview/encode/semantic rehearsal, not complete narrated production workflow")
     (out/"result.json").write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2),flush=True)
-    if rejected(rows) or rejected(native_rows):raise SemanticFailure(rows if rejected(rows) else native_rows)
+    if rejected(rows) or rejected(native_rows) or not replay_passed:
+        raise SemanticFailure(rows if rejected(rows) else native_rows if rejected(native_rows) else replay_rows)
 
 if __name__=="__main__":main()

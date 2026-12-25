@@ -38,6 +38,8 @@ def box(name, loc, size, material, bevel=.04):
     rounded = obj.modifiers.new("Soft edges", "BEVEL")
     rounded.width = bevel
     rounded.segments = 3
+    if hasattr(obj.data,"use_auto_smooth"):
+        obj.data.use_auto_smooth=True
     obj.modifiers.new("Weighted normals", "WEIGHTED_NORMAL")
     return obj
 

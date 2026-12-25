@@ -168,6 +168,7 @@ def preflight(out,state,*,preview=preview_frames,seconds=300):
     deadline=time.monotonic()+seconds;log=load_log(out)
     while True:
         time_left(deadline)
+        (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
         rows=preview(out,state,deadline)
         path=out/"semantic-preview.json";path.write_text(json.dumps(rows,indent=2))
         if not rejected(rows):
