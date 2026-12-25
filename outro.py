@@ -54,26 +54,24 @@ def card(out):
         if p.wait():
             raise RuntimeError('End card render failed')
 
+SPOKEN_CTA="Subscribe to Scale with Jay Ess YouTube channel for more."
+
 def spoken_cta(g2p):
-    """One continuous phoneme sequence for the channel name."""
-    before,after=CTA.split('ScaleWithJS YouTubeChannel')
-    name=''.join(g2p('Scale with Jay Ess')[0].split())
-    if not name or any(p in name for p in ',;.!?'):
-        raise ValueError('Unexpected break in ScaleWithJS pronunciation')
-    channel=''.join(g2p('YouTube channel')[0].split())
-    if not channel or any(p in channel for p in ',;.!?'):
-        raise ValueError('Unexpected break in YouTubeChannel pronunciation')
-    subscribe=''.join(g2p('subscribe')[0].split())
-    if not subscribe or any(p in subscribe for p in ',;.!?'):
-        raise ValueError('Unexpected break in Subscribe pronunciation')
-    return ' '.join((subscribe,g2p('to')[0].strip(),name,channel,g2p(after.strip()+'.')[0].strip()))
+    """Phonemize the entire sentence with natural linguistic context."""
+    tokens=g2p(SPOKEN_CTA)[0].strip()
+    if not tokens:
+        raise ValueError("Missing closing pronunciation")
+    return tokens
 
 def voice(out):
     import numpy as np
     from kokoro import KPipeline
     pipeline=KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
-    samples=np.concatenate([np.asarray(a) for _,_,a in
-        pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=1.08)])
+    chunks=[np.asarray(a) for _,_,a in
+        pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=1.0)]
+    if len(chunks)!=1:
+        raise ValueError('Closing narration must be synthesized as one continuous utterance')
+    samples=chunks[0]
     if not np.isfinite(samples).all() or max(abs(samples))<.01:
         raise ValueError('Missing CTA voice')
     with wave.open(str(out/'closing.wav'),'wb') as w:
