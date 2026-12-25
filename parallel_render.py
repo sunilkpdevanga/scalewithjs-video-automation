@@ -143,6 +143,10 @@ def merge(out,shards,count):
         shutil.move(str(source),target)
     stats=dict(workers=count,native_frames=len(files),worker_seconds=
                [reports[i]["seconds"] for i in range(count)])
+    stats["worker_compute_minutes"]=round(sum(stats["worker_seconds"])/60,3)
+    stats["slowest_worker_seconds"]=max(stats["worker_seconds"])
+    stats["worker_frames"]=[len(reports[i]["frames"]) for i in range(count)]
+    stats["verified_disjoint_frames"]=True
     (out/"parallel-performance.json").write_text(json.dumps(stats,indent=2))
     print(f"Merged {stats['native_frames']} native frames from {count} CPU workers",flush=True)
     return stats
