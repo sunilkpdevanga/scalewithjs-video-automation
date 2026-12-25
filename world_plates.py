@@ -42,7 +42,15 @@ def motion_plan(events, fps=24):
         subject = next((c for c in candidates if c), e["prop"])
         if bridge and subject in ("vehicle", "water", "road"):
             subject = "bridge"
+        # Prefer the meaning of the spoken clause over a repeated product noun.
+        # Context sets are illustrative, and do not assert a particular legal outcome.
+        contextual = {"privacy","legal","retail"}
         for cut in cut_plan(e, subject, fps, subjects):
+            spoken = " " + " ".join(w for w,_ in cut["words"]) + " "
+            context = next((term for term in sorted(SETS,key=len,reverse=True)
+                            if SETS[term] in contextual and " "+term+" " in spoken),None)
+            if context:
+                cut["subject"] = PREFIX + context
             key = cut["subject"]
             if key.startswith(PREFIX) and key[len(PREFIX):] in SETS:
                 cut["illustrates"] = key[len(PREFIX):]
