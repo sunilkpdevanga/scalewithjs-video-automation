@@ -54,6 +54,13 @@ def collect(now, token):
 CHANNEL = "UCwfSYCXcMwT0FKEsp-TW_bw"
 
 
+def duration_seconds(value):
+    match=re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?",str(value))
+    if not match:return None
+    h,m,s=(int(n or 0) for n in match.groups())
+    return h*3600+m*60+s or None
+
+
 def uploads(token):
     def page(method, **params):
         return request("https://www.googleapis.com/youtube/v3/" + method + "?" + urlencode(params),
@@ -69,7 +76,7 @@ def uploads(token):
         batch = page("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50, **cursor)
         ids = [row["contentDetails"]["videoId"] for row in batch["items"]]
         if ids:
-            videos = page("videos", part="snippet,status,statistics", id=",".join(ids))["items"]
+            videos = page("videos", part="snippet,status,statistics,contentDetails", id=",".join(ids))["items"]
             if {row["id"] for row in videos} != set(ids):
                 raise ValueError("Incomplete channel upload history")
             for row in videos:
@@ -82,7 +89,7 @@ def uploads(token):
                 def marker(prefix):
                     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
                 urls = re.findall(r"https://[^\s]+", snippet.get("description", ""))
-                history.append(dict(video_id=row["id"], statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet.get("publishedAt","1970-01-01T00:00:00Z").replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), story_arm=marker("story-arm-"), edit_arm=marker("edit-arm-"), title=snippet["title"], scenes=[], id=marker("episode-"),
+                history.append(dict(video_id=row["id"], duration_seconds=duration_seconds(row.get("contentDetails",{}).get("duration")), statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet.get("publishedAt","1970-01-01T00:00:00Z").replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), story_arm=marker("story-arm-"), edit_arm=marker("edit-arm-"), title=snippet["title"], scenes=[], id=marker("episode-"),
                                     slot=marker("slot-"), news_sources=urls,
                                     catalog_id=next((t[8:] for t in tags if re.fullmatch(r"catalog-cat-[0-9]{7}",t)),None),
                                     catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-"),theme=marker("theme-")))
@@ -95,13 +102,22 @@ def enrich_analytics(history,token):
     # Optional read-only Analytics scope; unavailable data is never fabricated.
     from datetime import timedelta
     today=datetime.now(timezone.utc).date()
-    recent=[r for r in history if 24<=r.get("age_hours",0)<=168 and r.get("video_id")]
+    # Bound API requests to three batches; prefer matured experimental uploads
+    # over untagged ones and keep both editing arms represented.
+    eligible=[r for r in history if 24<=r.get("age_hours",0)<=672 and r.get("video_id")]
+    recent=[];seen=set()
+    for arm in ("balanced","brisk"):
+        for row in [r for r in eligible if r.get("edit_arm")==arm and r["age_hours"]>=72][:70]:
+            if row["video_id"] not in seen:recent.append(row);seen.add(row["video_id"])
+    for row in eligible:
+        if len(recent)>=150:break
+        if row["video_id"] not in seen:recent.append(row);seen.add(row["video_id"])
     if not recent:return
     by_id={r["video_id"]:r for r in recent}
     try:
         for start in range(0,len(recent),50):
             ids=[r["video_id"] for r in recent[start:start+50]]
-            params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=8)),endDate=str(today-timedelta(days=1)),dimensions="video",metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage",filters="video=="+",".join(ids),maxResults=50)
+            params=dict(ids="channel==MINE",startDate=str(today-timedelta(days=29)),endDate=str(today-timedelta(days=1)),dimensions="video",metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage",filters="video=="+",".join(ids),maxResults=50)
             data=request("https://youtubeanalytics.googleapis.com/v2/reports?"+urlencode(params),headers={"Authorization":"Bearer "+token})
             names=[c["name"] for c in data["columnHeaders"]]
             for values in data.get("rows",[]):

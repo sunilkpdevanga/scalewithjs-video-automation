@@ -25,6 +25,10 @@ def main():
     from visual_recovery import preview_frames
     native_rows=preview_frames(out,state,time.monotonic()+180)
     (out/"native-semantic.json").write_text(json.dumps(native_rows,indent=2))
+    from human_actor import motion_report
+    motion=motion_report(json.loads((out/"human-motion.json").read_text()))
+    (out/"human-motion-report.json").write_text(json.dumps(motion,indent=2))
+    if not motion["passed"]:raise ValueError("Native human movement or planted-foot verification failed")
     # Deliberately wrong preview, then production correction from the same words.
     wrong=event("the dns resolver maps ip address to host name")
     wrong["editorial"]=True
@@ -63,7 +67,7 @@ def main():
         w.writeframes((np.sin(np.arange(round(e["end"]*48000))*.04)*1200).astype("<i2").tobytes())
     mix(out,[0,e["end"]],candidate["events"])
     timing=verify(out,candidate["events"])
-    result=dict(editorial_sound_cues=len(timing["sound_cues"]),max_clock_quantization_ms=timing["max_audio_to_frame_ms"],
+    result=dict(human_motion=motion,editorial_sound_cues=len(timing["sound_cues"]),max_clock_quantization_ms=timing["max_audio_to_frame_ms"],
         audio_fixture="synthetic tone tests clock; not production narration",native_comparisons=len(native_rows),native_gate=not rejected(native_rows),
         corrected_comparisons=len(rows),corrected_gate=not rejected(rows),
         recovery_seconds=round(time.monotonic()-start,2),total_seconds=round(time.monotonic()-now,2),

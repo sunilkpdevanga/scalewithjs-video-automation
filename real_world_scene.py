@@ -582,7 +582,14 @@ def bake(scene, camera, prop, track, output):
                         if frame in {action["frame"]-1,action["frame"],
                                      (action["frame"]+action["end"])//2,action["end"]}:
                             entities={action["actor"],action["target"]}
-                            trace.append(dict(frame=frame,action_id=action["id"],
+                            humans=[]
+                            for actor in scene.objects:
+                                if actor.get("human_entity") not in entities:continue
+                                if actor.type!="ARMATURE":continue
+                                joints={name:list(actor.matrix_world@actor.pose.bones[name].head)
+                                        for name in ("l-upper","r-upper","l-fore","r-fore","l-hand","r-hand","l-foot","r-foot")}
+                                humans.append(dict(entity=actor["human_entity"],joints=joints))
+                            trace.append(dict(frame=frame,action_id=action["id"],human_joints=humans,
                                 transforms=[dict(entity=o["entity_id"],role=o["entity_role"],
                                     name=o.name,world_translation=list(o.matrix_world.translation))
                                     for o in objects if o.get("entity_id") in entities]))
@@ -732,6 +739,9 @@ def render(prop, track, output):
                     color=shader.inputs["Base Color"]
                     color.default_value=(*recolor(theme,material.name,tuple(color.default_value[:3])),1)
         print("Episode visual theme:",theme)
+    if data.get("native_preview") or data.get("native_render"):
+        from environment_finish import refine_materials
+        refine_materials()
     camera_data = bpy.data.cameras.new("Portrait lens")
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)

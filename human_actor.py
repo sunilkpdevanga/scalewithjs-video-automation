@@ -1,0 +1,253 @@
+"""Native skinned CC0 anatomical asset, clothed and animated on the word clock.
+
+Only the derived asset in assets/human is loaded; no executable asset scripts,
+external downloads, helper anatomy or raw full-body mesh are used.
+"""
+import base64
+from functools import lru_cache
+import hashlib
+import json
+import math
+from pathlib import Path
+import zlib
+
+ROOT=Path(__file__).resolve().parent/"assets"/"human"
+SCALE=.105
+GROUND=8.2206
+
+
+@lru_cache(maxsize=1)
+def load_asset():
+    meta=json.loads((ROOT/"manifest.json").read_text())
+    if meta["license"]!="CC0-1.0" or not 1<=meta["parts"]<=16:
+        raise ValueError("Invalid human asset manifest")
+    encoded="".join((ROOT/f"mesh-{i:02}.b85").read_text() for i in range(meta["parts"]))
+    raw=zlib.decompress(base64.b85decode(encoded))
+    if len(raw)>2_000_000 or hashlib.sha256(raw).hexdigest()!=meta["sha256"]:
+        raise ValueError("Human asset integrity mismatch")
+    data=json.loads(raw)
+    if set(data["meshes"])!={"head","hands","garment","eye_l","eye_r","lashes_l","lashes_r","hair"}:
+        raise ValueError("Unexpected unclothed or helper mesh")
+    return data
+
+
+def xyz(p):
+    return (p[0]*SCALE,-p[2]*SCALE,(p[1]+GROUND)*SCALE)
+
+
+def envelope(frame,action):
+    """Ease into a sustained contact/gesture, then release, no pre-onset movement."""
+    if not action or not action["frame"]<=frame<=action["end"]:return 0.
+    q=(frame-action["frame"])/max(1,action["end"]-action["frame"])
+    x=min(1,q/.40,(1-q)/.40)
+    return x*x*(3-2*x)
+
+
+def solve_two_bone(shoulder,target,length_a,length_b,pole):
+    """Closed-form two-segment IK with reach clamps; works without Blender."""
+    import math
+    def sub(a,b):return tuple(x-y for x,y in zip(a,b))
+    def add(a,b):return tuple(x+y for x,y in zip(a,b))
+    def mul(a,k):return tuple(x*k for x in a)
+    def dot(a,b):return sum(x*y for x,y in zip(a,b))
+    def norm(v):return math.sqrt(dot(v,v))
+    def unit(v):return mul(v,1/max(1e-10,norm(v)))
+    delta=sub(target,shoulder);distance=norm(delta)
+    axis=unit(delta) if distance>1e-8 else (0.,-1.,0.)
+    d=max(abs(length_a-length_b)+1e-4,min(length_a+length_b-1e-4,distance))
+    v=sub(pole,mul(axis,dot(pole,axis)))
+    if norm(v)<1e-5:
+        fallback=(0.,0.,-1.) if abs(axis[2])<.9 else (1.,0.,0.)
+        v=sub(fallback,mul(axis,dot(fallback,axis)))
+    bend=unit(v)
+    along=(length_a*length_a+d*d-length_b*length_b)/(2*d)
+    altitude=math.sqrt(max(0.,length_a*length_a-along*along))
+    elbow=add(shoulder,add(mul(axis,along),mul(bend,altitude)))
+    wrist=add(shoulder,mul(axis,d))
+    return elbow,wrist,distance<=length_a+length_b
+
+
+def _distance(p,a,b):
+    d=tuple(y-x for x,y in zip(a,b));v=tuple(x-y for x,y in zip(p,a))
+    q=max(0.,min(1.,sum(x*y for x,y in zip(v,d))/max(1e-10,sum(x*x for x in d))))
+    return math.sqrt(sum((x-q*y)**2 for x,y in zip(v,d)))
+
+
+def build(eid,origin,paint):
+    import bpy
+    from mathutils import Vector
+    data=load_asset();j={k:Vector(xyz(v)) for k,v in data["joints"].items()}
+    skin=paint("Human skin warm neutral",(.48,.265,.155),.55)
+    cloth=paint("Woven shirt fabric",(.095,.16,.225),.73)
+    pants=paint("Woven charcoal trousers fabric",(.044,.051,.063),.77)
+    shoes=paint("Shoe leather",(.028,.024,.022),.52)
+    hair=paint("Hair dark natural",(.032,.020,.014),.59)
+    eye=paint("Eye sclera",(.83,.81,.75),.24)
+    iris=paint("Eye iris",(.085,.045,.025),.25)
+    pupil=paint("Eye pupil",(.006,.006,.006),.25)
+    # Skin mottling and cloth fibers are physically shaded, not a painted flat face.
+    s=skin.node_tree.nodes.get("Principled BSDF")
+    n=skin.node_tree.nodes.new("ShaderNodeTexNoise");n.inputs["Scale"].default_value=19;n.inputs["Detail"].default_value=2
+    ramp=skin.node_tree.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position=.18;ramp.color_ramp.elements[0].color=(.35,.165,.099,1)
+    ramp.color_ramp.elements[1].position=.82;ramp.color_ramp.elements[1].color=(.57,.315,.205,1)
+    skin.node_tree.links.new(n.outputs["Fac"],ramp.inputs[0]);skin.node_tree.links.new(ramp.outputs["Color"],s.inputs["Base Color"])
+    arm=bpy.data.armatures.new(eid+" anatomy")
+    rig=bpy.data.objects.new(eid+" anatomy",arm);bpy.context.collection.objects.link(rig)
+    rig.location=origin;rig["human_entity"]=eid
+    bpy.context.view_layer.objects.active=rig;rig.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    specs={}
+    def bone(name,a,b,parent=None):
+        o=arm.edit_bones.new(name);o.head=a;o.tail=b
+        if parent:o.parent=arm.edit_bones[parent]
+        specs[name]=(Vector(a),Vector(b),parent)
+    bone("torso",j["pelvis"],j["neck"])
+    bone("head",j["neck"],j["head"]+Vector((0,0,.15)),"torso")
+    for side in ("l","r"):
+        k=side+"-";a=j[k+"shoulder"];e=j[k+"elbow"];w=j[k+"hand"];sign=1 if side=="l" else -1
+        bone(k+"upper",a,e,"torso");bone(k+"fore",e,w,k+"upper")
+        bone(k+"hand",w,w+Vector((sign*.034,-.105,-.076)),k+"fore")
+        hip,knee,ank=j[k+"upper-leg"],j[k+"knee"],j[k+"ankle"]
+        bone(k+"thigh",hip,knee,"torso");bone(k+"shin",knee,ank,k+"thigh")
+        bone(k+"foot",ank,ank+Vector((0,-.18,-.035)),k+"shin")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    def weights(p,part):
+        if part not in {"garment","hands"}:return [("head",1.)]
+        x,y,z=p;side="l-" if x>=0 else "r-"
+        if part=="hands":return [(side+"hand",1.)]
+        if z<.12:
+            names=[side+"foot",side+"shin"]
+        elif z<.88:
+            names=[side+"thigh",side+"shin","torso"]
+        elif abs(x)>.17 and z>1.00:
+            names=["torso",side+"upper",side+"fore",side+"hand"]
+        else:names=["torso",side+"thigh",side+"upper"]
+        ranked=sorted((_distance(p,*specs[k][:2]),k) for k in names)[:2]
+        vals=[(k,1/max(.018,d)**4) for d,k in ranked];total=sum(v for _,v in vals)
+        return [(k,v/total) for k,v in vals]
+    def mesh(part,verts,faces,mats):
+        m=bpy.data.meshes.new(eid+" "+part);m.from_pydata(verts,[],faces);m.update()
+        o=bpy.data.objects.new(eid+" "+part,m);bpy.context.collection.objects.link(o);o.location=origin
+        for ma in mats:m.materials.append(ma)
+        for f in m.polygons:
+            f.use_smooth=True
+            if part=="garment":
+                z=f.center.z
+                f.material_index=2 if z<.115 else 1 if z<.91 else 0
+        groups={k:o.vertex_groups.new(name=k) for k in specs}
+        for i,v in enumerate(verts):
+            for k,w in weights(v,part):groups[k].add([i],w,"REPLACE")
+        mod=o.modifiers.new("Anatomical deformation","ARMATURE");mod.object=rig;mod.use_deform_preserve_volume=True
+        o["entity_id"]=eid;o["entity_role"]="rigged"
+        return o
+    for part,m in data["meshes"].items():
+        mats=[cloth,pants,shoes] if part=="garment" else [eye] if part.startswith("eye") else [hair] if part=="hair" or part.startswith("lashes") else [skin]
+        mesh(part,[xyz(p) for p in m["v"]],m["f"],mats)
+    # The actual eye spheres get iris/pupil geometry anchored to the head.
+    for side in ("l","r"):
+        center=j[side+"-eye"]
+        for name,radius,depth,ma in (("iris",.0061,.0141,iris),("pupil",.0028,.0153,pupil)):
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=16,ring_count=8,location=origin)
+            temp=bpy.context.object
+            vv=[tuple(center+Vector((v.co.x*radius,-depth+v.co.y*.002,v.co.z*radius))) for v in temp.data.vertices]
+            ff=[tuple(p.vertices) for p in temp.data.polygons]
+            bpy.data.objects.remove(temp,do_unlink=True)
+            mesh(side+"_"+name,vv,ff,[ma])
+    # Apply a stable neutral rest pose immediately instead of exposing A-pose.
+    pose(rig,origin,0,None,None)
+    return rig
+
+
+def pose(rig,origin,frame,action,target):
+    """Solve arms against an actual narrated target; hold feet on the floor.
+
+    Native deformation is computed at absolute frames, independent of order.
+    No locomotion is invented when the script describes a digital transfer.
+    """
+    from mathutils import Matrix,Vector,Quaternion
+    bones=rig.data.bones;poses={}
+    amp=envelope(frame,action)
+    def reset(name,head=None,tail=None,twist=0):
+        b=bones[name];a=b.head_local;z=b.tail_local
+        hd=Vector(head) if head is not None else a
+        tl=Vector(tail) if tail is not None else z
+        q=(z-a).normalized().rotation_difference((tl-hd).normalized())
+        if twist:q=Quaternion((tl-hd).normalized(),twist)@q
+        desired=Matrix.Translation(hd)@q.to_matrix().to_4x4()@Matrix.Translation(-a)@b.matrix_local
+        if b.parent:
+            rel=b.parent.matrix_local.inverted()@b.matrix_local
+            basis=rel.inverted()@poses[b.parent.name].inverted()@desired
+        else:basis=b.matrix_local.inverted()@desired
+        rig.pose.bones[name].matrix_basis=basis
+        poses[name]=desired
+    reset("torso")
+    # Head follows the subject, with a restrained look toward the target.
+    b=bones["head"];head=b.head_local;tail=b.tail_local.copy()
+    if target is not None:
+        delta=Vector(target)-Vector(origin)-head
+        yaw=max(-.43,min(.43,math.atan2(delta.x,max(.15,-delta.y))))*amp
+        tail=head+Matrix.Rotation(yaw,3,"Z")@(tail-head)+Vector((.018*amp*math.sin(yaw),-.018*amp,0))
+        reset("head",head,tail,twist=yaw*.55)
+    else:reset("head")
+    for side in ("l","r"):
+        k=side+"-";sign=1 if side=="l" else -1
+        shoulder=bones[k+"upper"].head_local;elbow=bones[k+"fore"].head_local;wrist=bones[k+"hand"].head_local
+        a=(elbow-shoulder).length;b=(wrist-elbow).length
+        neutral=shoulder+Vector((sign*.055,-.07,-(a+b)*.96))
+        # Choose the nearer hand, never reach through the torso.
+        dest=neutral
+        if target is not None and amp:
+            goal=Vector(target)-Vector(origin)
+            use=goal.x*sign>=-.025
+            if use:
+                if action["kind"] in {"tap","scan","verify","open","compare"}:
+                    dest=neutral.lerp(goal,amp)
+                else:
+                    # A distant server is addressed with a gesture, not a false touch.
+                    v=goal-shoulder
+                    dest=neutral.lerp(shoulder+v.normalized()*min(.42,v.length),amp*.78) if v.length>.001 else neutral
+        elbow,wrist,_=solve_two_bone(tuple(shoulder),tuple(dest),a,b,(sign*.48,.25,-.9))
+        elbow,wrist=Vector(elbow),Vector(wrist)
+        reset(k+"upper",shoulder,elbow);reset(k+"fore",elbow,wrist)
+        direction=(wrist-elbow).normalized()
+        reset(k+"hand",wrist,wrist+direction*bones[k+"hand"].length)
+        # Standing feet are planted; do not animate legs for a digital action.
+        for name in ("thigh","shin","foot"):reset(k+name)
+    return amp
+
+
+def animate(world,frame,states):
+    import bpy
+    from mathutils import Vector
+    actors={e["id"]:e for e in world["entities"]}
+    for rig in (o for o in bpy.context.scene.objects if o.get("human_entity")):
+        eid=rig["human_entity"];e=actors[eid];state=states[eid]
+        rig.location=e["position"]
+        a=next((a for a in reversed(world["actions"]) if a["frame"]<=frame<=a["end"] and eid in (a["actor"],a["target"])
+                 and a["kind"] in {"send","confirm","scan","open","verify","compare","tap","record"}),None)
+        target=None
+        if a:
+            other=a["target"] if a["actor"]==eid else a["actor"]
+            if other!=eid:
+                other=actors[other];target=Vector(other["position"])+Vector((0,-.15,.70 if other["kind"] in {"phone","laptop","tablet"} else 1.05))
+        pose(rig,e["position"],frame,a,target)
+        if not state["visible"]:rig.location.z-=15
+
+
+def motion_report(rows):
+    """Confirm actual evaluated wrist movement and no foot skating at key frames."""
+    groups={}
+    for row in rows:
+        for human in row.get("human_joints",[]):
+            groups.setdefault((row["action_id"],human["entity"]),{})[row["frame"]]=human["joints"]
+    report=[]
+    for (action,eid),frames in groups.items():
+        if len(frames)<3:continue
+        poses=[frames[k] for k in sorted(frames)]
+        baseline=poses[0]
+        wrist=max(math.dist(baseline[k],p[k]) for p in poses for k in ("l-hand","r-hand"))
+        feet=max(math.dist(baseline[k],p[k]) for p in poses for k in ("l-foot","r-foot"))
+        report.append(dict(action_id=action,entity=eid,wrist_displacement_m=round(wrist,4),
+                           foot_drift_m=round(feet,5),passed=wrist>.025 and feet<.005))
+    return dict(passed=bool(report) and all(r["passed"] for r in report),actions=report)

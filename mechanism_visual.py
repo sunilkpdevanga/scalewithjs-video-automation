@@ -107,6 +107,9 @@ def build(event,neighbors=(),*,attempt=0):
         after=[m for m in own if m["index"]>i and m["id"] in chosen]
         a=before[-1]["id"] if before else None
         b=next((m["id"] for m in after if m["id"]!=a),None)
+        if phrase in {"Mapping","Resolution","Comparison"}:
+            pair=list(dict.fromkeys(m["id"] for m in after))
+            if len(pair)>=2:a,b=pair[:2]
         target=b or a or next((m["id"] for m in local if m["id"] in chosen),nodes[0]["id"])
         actions.append(dict(at=float(at),label=phrase,source=a,target=target,
                             directed=bool(a and b and phrase in TRANSFER)))
@@ -279,29 +282,8 @@ def render(event,t,size=(540,960)):
         for a,b in zip(nodes,nodes[1:]):
             x,y=pos[a["id"]];xx,yy=pos[b["id"]]
             d.line((x,y,xx,yy),fill=rim,width=4)
-    if act and act["source"] in pos and act["target"] in pos and act["source"]!=act["target"]:
-        x,y=pos[act["source"]];xx,yy=pos[act["target"]]
-        # Solid link with an illuminated core, and moving pulse only for a spoken action.
-        for width,scale in ((15,.20),(9,.40),(5,.88)):
-            d.line((x,y,xx,yy),fill=rgb(accent(theme),scale),width=width)
-        if act["directed"]:
-            q=min(1,max(0,(t-act["at"])/.85));q=q*q*(3-2*q)
-            px=x+(xx-x)*q;py=y+(yy-y)*q
-            for rr,scale in ((15,.30),(11,.60)):
-                d.ellipse((px-rr,py-rr,px+rr,py+rr),fill=rgb(accent(theme),scale))
-            d.ellipse((px-7,py-7,px+7,py+7),fill=(255,255,255),outline=ac,width=2)
-            # Arrowhead communicates the destination even on a small screen.
-            angle=math.atan2(yy-y,xx-x)
-            ax=x+(xx-x)*.56;ay=y+(yy-y)*.56
-            d.polygon([(ax+10*math.cos(angle),ay+10*math.sin(angle)),
-                       (ax+10*math.cos(angle+2.5),ay+10*math.sin(angle+2.5)),
-                       (ax+10*math.cos(angle-2.5),ay+10*math.sin(angle-2.5))],fill=ac)
-        elif event.get("editorial"):
-            # A pulsed association is not a fabricated directional transfer.
-            q=min(1,max(0,(t-act["at"])/.65))
-            for z in (q,1-q):
-                px=x+(xx-x)*z;py=y+(yy-y)*z
-                d.ellipse((px-6,py-6,px+6,py+6),fill=(255,255,255),outline=ac,width=2)
+    from motion_graphics import draw as draw_relationships
+    draw_relationships(d,vis["actions"],pos,t,ac)
     for n in nodes:
         x,y=pos[n["id"]];role=n["role"]
         active=bool(latest and latest["id"]==n["id"] or act and act["target"]==n["id"])
@@ -318,6 +300,12 @@ def render(event,t,size=(540,960)):
         if role=="device":
             block(x,y,74,138,10,c);d.rounded_rectangle((x-28,y-57,x+28,y+57),8,fill=(14,28,39),outline=rim)
             for j in range(3):d.rounded_rectangle((x-21,y-33+j*27,x+21,y-20+j*27),3,fill=ac if active and j==0 else rim)
+        elif role=="server" and n["id"] in {"router","gateway"}:
+            block(x,y+14,127,47,14,c)
+            for dx in (-46,46):
+                d.line((x+dx,y-12,x+dx*1.18,y-67),fill=rim,width=6)
+                d.ellipse((x+dx*1.18-3,y-70,x+dx*1.18+3,y-64),fill=rim)
+            for j in range(5):d.rounded_rectangle((x-47+j*19,y+9,x-36+j*19,y+19),2,fill=(14,23,32),outline=ac if active else rim)
         elif role in {"server","storage"}:
             for j in range(3):
                 yy=y-40+j*40
@@ -333,6 +321,8 @@ def render(event,t,size=(540,960)):
                 for k in range(-2,3):
                     d.line((x+k*18,y-44,x+k*18,y-30),fill=ac,width=4)
                     d.line((x+k*18,y+30,x+k*18,y+44),fill=ac,width=4)
+                    d.line((x-47,y+k*15,x-30,y+k*15),fill=rim,width=4)
+                    d.line((x+30,y+k*15,x+47,y+k*15),fill=rim,width=4)
             elif role=="mechanical":
                 r=32;ang=t*2.1 if act else 0
                 d.ellipse((x-r,y-r,x+r,y+r),fill=rgb(glass),outline=ac,width=5)
@@ -340,6 +330,8 @@ def render(event,t,size=(540,960)):
                     a=ang+j*math.tau/8
                     d.line((x+r*.54*math.cos(a),y+r*.54*math.sin(a),x+r*math.cos(a),y+r*math.sin(a)),fill=rim,width=5)
             elif role=="energy":
+                d.rounded_rectangle((x-48,y-28,x+48,y+28),6,outline=ac,width=3)
+                d.rounded_rectangle((x+48,y-10,x+55,y+10),2,fill=rim)
                 for j in range(4):d.rectangle((x-40+j*22,y-21,x-24+j*22,y+21),fill=ac if j<=round(3*u) and act else rim)
             else:
                 d.line([(x-49,y),(x-23,y),(x-12,y-24),(x+4,y+26),(x+15,y),(x+49,y)],fill=ac,width=5,joint="curve")
@@ -351,6 +343,8 @@ def render(event,t,size=(540,960)):
             block(x,y+18,100,78,12,c);d.ellipse((x-7,y+6,x+7,y+20),fill=(25,35,45))
         elif role=="record":
             # Named record visibly resembles a record, rather than a blank phone.
+            if n["id"] in {"file","document","record","metadata","message"}:
+                block(x+7,y-8,132,98,8,rim)
             block(x,y,132,98,10,c)
             d.rounded_rectangle((x-55,y-39,x+55,y+37),5,fill=(13,27,39),outline=rim)
             name=n["id"].upper()

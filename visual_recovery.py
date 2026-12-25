@@ -105,6 +105,14 @@ def preview_frames(out,state,deadline):
         if plan:
             print(f"Preflight: rendering native preview frames for {len(plan)} cuts",flush=True)
             _render_groups(plan,work,src,work/"world",24,records,None,True,deadline=deadline)
+        # Native evaluated joint coordinates, not inferred animation intent.
+        traces=[]
+        for path in sorted(work.glob("entity-trace-*.json")):
+            for row in json.loads(path.read_text()):
+                if row.get("human_joints"):
+                    traces.append({k:row[k] for k in ("frame","action_id","human_joints")})
+        if traces:
+            (out/"human-motion.json").write_text(json.dumps(traces,indent=2))
         result=[]
         by_id={e["scene_id"]:e for e in events}
         for index,shot in enumerate(cuts_for(events)):

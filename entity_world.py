@@ -128,6 +128,12 @@ def compile_world(plan, fps):
                 else:
                     actor=primary
                     verb=i-start
+                    if cue["kind"] in {"tap","open","scan","verify","compare","record"}:
+                        # An explicitly spoken human is an actor, not the device itself.
+                        prior=next((kind for j,kind in reversed(near) if j<verb),None)
+                        if prior=="person":
+                            actor=prior
+                            target=next((kind for j,kind in near if j>verb and kind!="person"),target)
                     if cue["kind"]=="record":
                         prep=next((j for j in range(verb+1,len(words)) if words[j] in {"in","into","to"}),None)
                         if prep is not None:

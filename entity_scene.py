@@ -57,6 +57,8 @@ def build(world, box, cylinder, paint):
                 box("Workbench storage case",(3.4,j*2.25-.55+k*.55,1.24),(.56,.47,.38),rubber)
     from cinematic_finish import architecture_details
     architecture_details(world,box,cylinder,paint)
+    from environment_finish import set_dressing
+    set_dressing(world,box,cylinder,paint)
     materials={"metal":titanium,"glass":glass,"polymer":rubber,"paper":paper,"fabric":rubber}
     for e in world["entities"]:
         eid=e["id"]; kind=e["kind"]; origin=Vector(e["position"])
@@ -173,8 +175,8 @@ def build(world, box, cylinder, paint):
             b("nose bridge",(0,0,.44),(.18,.10,.10),body,.025)
             c("micro camera",(.59,-.063,.52),.055,.04,titanium,(math.pi/2,0,0))
         elif kind=="person":
-            from cinematic_finish import character_detail
-            character_detail(eid,origin,paint)
+            from human_actor import build as build_human
+            build_human(eid,origin,paint)
         elif kind=="lock":
             b("lock housing",(0,0,.39),(.76,.35,.65),body,.08)
             for x in (-.22,.22):
@@ -210,6 +212,9 @@ def animate(world, shot, frame, base):
         if not eid: continue
         role=o["entity_role"]; state=states[eid]
         o.location=p
+        if role=="rigged":
+            o.hide_render=not state["visible"]
+            continue
         # Keep articulated segments attached to the same body displacement.
         body_lift=0.0
         for action in active:
@@ -304,6 +309,8 @@ def animate(world, shot, frame, base):
                 (role=="record" and state["records"]>0) or
                 (role=="active" and status!="idle" and not blocked))
             if not visible: o.location.z-=15
+    from human_actor import animate as animate_humans
+    animate_humans(world,frame,states)
 
 
 def focus(world,shot,frame):

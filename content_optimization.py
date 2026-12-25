@@ -106,33 +106,41 @@ EDIT_ARMS=("balanced","brisk")
 
 
 def editing_report(history):
-    """Use observed, matured Analytics only. No predicted retention scores."""
+    """Compare matured videos within age/duration cohorts, never predict uplift."""
+    import statistics
     groups={k:[] for k in EDIT_ARMS}
-    seen=set()
+    cohorts={};seen=set()
     for row in history:
         try:
-            arm=row.get("edit_arm")
-            vid=row.get("video_id")
-            age=float(row["age_hours"])
-            views=int(row["analytics"]["views"])
-            retention=float(row["analytics"]["averageViewPercentage"])
-            if arm not in groups or not vid or vid in seen or not 72<=age<=168 or views<100 or not math.isfinite(retention) or not 0<=retention<=300:continue
-            seen.add(vid)
-            groups[arm].append(retention)
+            arm=row.get("edit_arm");vid=row.get("video_id")
+            age=float(row["age_hours"]);analytics=row["analytics"]
+            views=int(analytics["views"]);retention=float(analytics["averageViewPercentage"])
+            if arm not in groups or not vid or vid in seen or not 72<=age<=672 or views<100 or not math.isfinite(retention) or not 0<=retention<=300:continue
+            duration=row.get("duration_seconds")
+            bucket="unknown" if not duration else "60" if duration<=60 else "120" if duration<=120 else "180" if duration<=180 else "long"
+            key=("3-7d" if age<=168 else "8-14d" if age<=336 else "15-28d",bucket)
+            seen.add(vid);groups[arm].append(retention)
+            cohorts.setdefault(key,{k:[] for k in EDIT_ARMS})[arm].append(retention)
         except (KeyError,TypeError,ValueError,OverflowError):continue
-    import statistics
     metrics={k:dict(n=len(v),mean_retention=round(statistics.mean(v),3) if v else None) for k,v in groups.items()}
-    a,b=(groups[k] for k in EDIT_ARMS)
+    matched=[];n_a=n_b=0
+    for key,by_arm in cohorts.items():
+        a,b=(by_arm[k] for k in EDIT_ARMS)
+        if min(len(a),len(b))<5:continue
+        weight=min(len(a),len(b));n_a+=len(a);n_b+=len(b)
+        matched.append((key,weight,statistics.mean(b)-statistics.mean(a),statistics.variance(a)/len(a)+statistics.variance(b)/len(b)))
     winner=None;interval=None;difference=None
-    if min(len(a),len(b))>=20:
-        difference=statistics.mean(b)-statistics.mean(a)
-        margin=2.1*math.sqrt(statistics.variance(a)/len(a)+statistics.variance(b)/len(b))
+    if min(n_a,n_b)>=20:
+        total=sum(x[1] for x in matched)
+        difference=sum(w*d for _,w,d,_ in matched)/total
+        margin=2.1*math.sqrt(sum((w/total)**2*v for _,w,_,v in matched))
         interval=[round(difference-margin,3),round(difference+margin,3)]
         if interval[0]>3:winner="brisk"
         elif interval[1]<-3:winner="balanced"
     return dict(arms=metrics,preferred=winner,difference_percentage_points=None if difference is None else round(difference,3),
+                matched_samples=dict(balanced=n_a,brisk=n_b),matched_cohorts=[list(x[0]) for x in matched],
                 approximate_interval=interval,status="insufficient_data" if interval is None else "exploratory_preference" if winner else "inconclusive",
-                limitation="Observational feedback from different videos and topics; not causal evidence of retention uplift.")
+                limitation="Age/duration-matched observational feedback from different videos and topics; not causal evidence of retention uplift.")
 
 
 def choose_edit_arm(history,*,randbelow=None):

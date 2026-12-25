@@ -80,9 +80,9 @@ runs a small native/diagram rehearsal under the existing zero-spend switches,
 with real CLIP scoring and a deliberately rejected preview. It cannot access
 YouTube credentials or publish. CLIP evidence is a sampled visual relevance
 heuristic, not proof of factual correctness, photorealism or audience appeal.
-The spatial diagram fallback is not a generative 3D video model. Human geometry
-uses procedural rigid-joint articulation, not a deformable skin rig; mechanical
-motion uses the existing bounded analytical animation and assembly clock.
+The spatial diagram fallback is not a generative 3D video model. Human geometry now uses a bundled CC0 anatomical mesh with deformable
+armature, articulated gestures and fixed-length IK. Mechanical motion uses
+the existing bounded analytical animation and assembly clock.
 
 ### Narration-clock editorial mode
 
@@ -95,3 +95,26 @@ share the same spoken clock; the original narration and existing waveform
 ducking remain intact. The editorial timing report is retained and checked
 again at the publication gate. Timed cue evidence measures frame/sample
 quantization, not a guarantee of perceived perfect synchronization or retention.
+
+
+### Premium visual finish and retention feedback
+
+The native renderer loads a hash-verified clothed anatomical asset derived from
+MakeHuman's CC0 base mesh (see `assets/human/LICENSE.ASSETS.md` and the pinned
+source in its manifest). The renderer uses skin deformation, procedural
+materials, target-aware arm motion and planted feet. This is a procedural,
+anatomically grounded human, not a scanned actor or motion-capture performance.
+Rear-wall wiring, sockets, ventilation, equipment and material variation add
+physical detail while preserving the foreground. The diagram renderer draws
+word-timed directional routes, non-directional associations and persistent
+completed connections. These features use CPU-only native or local rendering.
+
+Editing experiments read actual YouTube Analytics for up to 150 recent uploads
+within 28 days, compare age/duration-matched cohorts of at least five samples per
+arm and at least twenty matched videos per arm, and retain randomized exploration.
+The aggregate `engagement-experiment.json` reports insufficient data when
+appropriate; it never asserts causal audience improvement. Native validation
+records actual evaluated wrist and foot coordinates at action boundaries.
+No new paid service, music model, API credential or publishing condition is
+introduced. Production realism and audience outcomes depend on the actual
+rendered videos and channel data.
