@@ -588,6 +588,10 @@ def everyday_episode(slot, previous, attempts, excluded):
     result = select(slot, previous, attempts, excluded)
     if not result:
         raise NoFreshStory("No fresh eligible technology news or unused documented questions")
+    save_explainer(result)
+
+
+def save_explainer(result):
     episode, digest, selected = result
     generation_summary("Everyday technology question: " + episode["title"])
     Path("candidate.json").write_text(json.dumps(episode, indent=2))
@@ -597,6 +601,15 @@ def everyday_episode(slot, previous, attempts, excluded):
 
 def generate(slot, excluded=()):
     previous = history()
+    if any(e.get("slot")==slot for e in previous):
+        raise ValueError("Duplicate slot")
+    attempts = Attempts(os.getenv("STORY_ATTEMPTS"), time.time())
+    # Give documented full-stack features a turn even on busy news days.
+    if slot.endswith("-13"):
+        from everyday import select
+        feature = select(slot, previous, attempts, excluded, features_only=True)
+        if feature:
+            return save_explainer(feature)
     try:
         discovered = discover_verified(previous)
     except RuntimeError as exc:
@@ -607,9 +620,6 @@ def generate(slot, excluded=()):
     trends = [t for t in discovered if t["source"] not in excluded
               and t["category"]==category(t["title"]) and t["category"]
               and all(category(r["title"]) for r in t["corroboration"])]
-    if any(e.get("slot")==slot for e in previous):
-        raise ValueError("Duplicate slot")
-    attempts = Attempts(os.getenv("STORY_ATTEMPTS"), time.time())
     fresh = attempts.fresh(trends, previous, excluded)
     print(f"{len(fresh)} fresh stories of {len(trends)} verified after source rotation", flush=True)
     if not fresh:

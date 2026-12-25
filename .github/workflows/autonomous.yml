@@ -58,6 +58,13 @@ jobs:
           from episode_generator import reserve_candidate
           demo = reserve_candidate(fresh,"ci-preview",previous,Attempts(None,time.time()))
           print("Local fallback rehearsal:",demo[0]["title"] if demo else "No eligible match")
+          if not demo:
+              from everyday import select
+              from news_discovery import verify_evidence
+              question = select("ci-preview", previous, attempts, ())
+              if question:
+                  verify_evidence(question[2], question[0], time.time())
+              print("Documented question:", question[0]["title"] if question else "Catalog exhausted")
           for t in fresh[:5]:
               print("Eligible publishers:",[r["publisher"] for r in t["corroboration"]])
           PYTHON

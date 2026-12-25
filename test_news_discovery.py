@@ -474,7 +474,7 @@ class EverydayTests(unittest.TestCase):
         from story_rotation import Attempts
         from episode_policy import apply_format
         history = []
-        for i in range(3):
+        for i in range(6):
             episode, digest, story = select(str(i), history, Attempts(None, NOW), ())
             if not i:
                 self.assertIn("WhatsApp", episode["title"])
@@ -486,7 +486,7 @@ class EverydayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_evidence(dict(story, source="https://example.com"), episode, NOW)
             history.append(episode)
-        self.assertIsNone(select("four", history, Attempts(None, NOW), ()))
+        self.assertIsNone(select("seven", history, Attempts(None, NOW), ()))
 
     def test_empty_feed_uses_documentation(self):
         import json
@@ -497,3 +497,13 @@ class EverydayTests(unittest.TestCase):
             episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
             verify_evidence(evidence["selected"], episode, NOW)
             self.assertIn("Technical reference", episode["description"])
+
+    def test_feature_slot_needs_no_headline(self):
+        import json
+        with (patch("episode_generator.history", return_value=[]),
+              patch("episode_generator.discover_verified", side_effect=AssertionError),
+              patch("episode_generator.Path.write_text") as write):
+            generate("2026-12-25-13")
+            episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
+            verify_evidence(evidence["selected"], episode, NOW)
+            self.assertIn("useOptimistic", episode["title"])

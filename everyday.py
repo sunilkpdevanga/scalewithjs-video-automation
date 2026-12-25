@@ -1,4 +1,43 @@
 """Reviewed, non-news questions. Never claim these are trending reports."""
+FEATURES = (
+    ("React 19 useOptimistic: Why your like appears before the server replies",
+     "React", "https://react.dev/reference/react/useOptimistic", (
+        "You like a photo on your smartphone. The heart lights up instantly.",
+        "But the server is still processing your request.",
+        "What if the wireless network drops right now?",
+        "React nineteen offers a hook called use Optimistic for temporary changes.",
+        "The browser can show your like while the server decides.",
+        "Imagine opening the same gallery on a laptop.",
+        "An action starts and the browser draws the temporary heart.",
+        "On success the application updates the confirmed count from the server.",
+        "If the action fails and nothing was saved, React drops the temporary change.",
+        "That disappearing heart is your browser returning to the last confirmed result.")),
+    ("React 19 useFormStatus: Why your Save button never says Saving",
+     "React", "https://react.dev/reference/react-dom/hooks/useFormStatus", (
+        "You update your profile on a laptop and press save.",
+        "The server takes a moment. Did the button even work?",
+        "An unchanged browser on your laptop invites another click.",
+        "React nineteen lets a child component read the form status.",
+        "The browser can show progress while the server processes the form.",
+        "Put a save button component inside the form on your laptop.",
+        "Inside that button call the hook named use Form Status.",
+        "While the parent form submits, use its pending flag to disable the button.",
+        "Your tablet can display Saving until the action finishes.",
+        "The trick is placement. React checks a parent form, never one returned by that same component.")),
+    ("React 19 useActionState: Why a username error appears without a reload",
+     "React", "https://react.dev/reference/react/useActionState", (
+        "Your smartphone says your dream username is available.",
+        "You press save, but someone else just claimed it.",
+        "Only the server can settle that race.",
+        "React nineteen offers a hook called use Action State.",
+        "The browser can display the result returned by your form action.",
+        "Imagine another person registering from a laptop at the same moment.",
+        "A unique constraint in the database prevents both registrations from winning.",
+        "Your server returns a username error to the form action.",
+        "The action returns that message as the next state for React.",
+        "Your smartphone shows the error beside your username without a page reload.")),
+)
+
 CATALOG = (
     ("Why WhatsApp can show two ticks when their phone is off",
      "WhatsApp", "https://faq.whatsapp.com/665923838265756/", (
@@ -40,8 +79,8 @@ CATALOG = (
 
 
 def choices():
-    for title, publisher, url, lines in CATALOG:
-        yield dict(kind="everyday", title=title, source=url, category="Everyday technology",
+    for title, publisher, url, lines in CATALOG + FEATURES:
+        yield dict(kind="everyday", title=title, source=url, category="React features" if publisher == "React" else "Everyday technology",
                    concept="story", corroboration=[dict(publisher=publisher, source=url)]), lines
 
 
@@ -65,10 +104,12 @@ def verify(story, episode):
     raise ValueError("Everyday explainer differs from the documented script")
 
 
-def select(slot, previous, attempts, excluded):
+def select(slot, previous, attempts, excluded, features_only=False):
     from episode_generator import validate, check_local_scenes
     fresh = attempts.fresh([story for story, _ in choices()], previous, excluded)
     for story, lines in choices():
+        if features_only and story["category"] != "React features":
+            continue
         if story not in fresh:
             continue
         try:
