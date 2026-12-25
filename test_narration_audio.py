@@ -33,3 +33,38 @@ class NarrationAudio(unittest.TestCase):
             tighten_phrase(np.zeros_like(self.audio),self.words)
         with self.assertRaisesRegex(ValueError,'Invalid phrase timing'):
             tighten_phrase(self.audio,[(0,len(self.audio)+1,'too long')])
+
+
+class OrderedNarrationWorkers(unittest.TestCase):
+    def test_parallel_matches_serial_and_preserves_order(self):
+        from render import ordered_prefetch
+        def produce(i):
+            return i*2
+        def process(i,value):
+            return (i,value+1)
+        expected=list(ordered_prefetch(range(12),produce,process,1))
+        self.assertEqual(list(ordered_prefetch(range(12),produce,process,2)),expected)
+
+    def test_producer_overlaps_processing(self):
+        from render import ordered_prefetch
+        from threading import Event
+        started=Event()
+        second=Event()
+        def produce(i):
+            if i==1:
+                self.assertTrue(started.wait(2))
+                second.set()
+            return i
+        def process(i,value):
+            if i==0:
+                started.set()
+                self.assertTrue(second.wait(2))
+            return value
+        self.assertEqual(list(ordered_prefetch(range(2),produce,process,2)),[0,1])
+
+    def test_worker_failure_is_not_suppressed(self):
+        from render import ordered_prefetch
+        def process(i,value):
+            raise ValueError("invalid alignment")
+        with self.assertRaisesRegex(ValueError,"invalid alignment"):
+            list(ordered_prefetch(range(3),lambda i:i,process,2))
