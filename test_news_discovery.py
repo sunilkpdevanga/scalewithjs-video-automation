@@ -320,10 +320,11 @@ class RotationTests(unittest.TestCase):
               patch("episode_generator.subject_choices",return_value=[]),
               patch("episode_generator.generation_summary"),
               patch("episode_generator.infer",side_effect=ValueError("bad subject")) as infer):
-            with self.assertRaisesRegex(ValueError,"No publishable"):
-                generate("a")
-            with self.assertRaisesRegex(ValueError,"No fresh"):
-                generate("b")
+            with patch("everyday.select", return_value=None):
+                with self.assertRaisesRegex(ValueError,"No fresh"):
+                    generate("a")
+                with self.assertRaisesRegex(ValueError,"No fresh"):
+                    generate("b")
             self.assertEqual(infer.call_count,1)
 
     def test_rotated_primary_aliases_expiry_and_published_history(self):
@@ -465,3 +466,34 @@ class LocalReserveTests(unittest.TestCase):
         topic,evidence=[json.loads(call.args[0]) for call in save.call_args_list]
         self.assertEqual(topic["source_url"],stories[-1]["source"])
         self.assertEqual(evidence["script_sha256"],validate(topic,[]))
+
+
+class EverydayTests(unittest.TestCase):
+    def test_catalog_rotation_and_release(self):
+        from everyday import select
+        from story_rotation import Attempts
+        from episode_policy import apply_format
+        history = []
+        for i in range(3):
+            episode, digest, story = select(str(i), history, Attempts(None, NOW), ())
+            if not i:
+                self.assertIn("WhatsApp", episode["title"])
+            self.assertEqual(validate(episode, history), digest)
+            apply_format(episode, 46)
+            verify_evidence(story, episode, NOW)
+            with self.assertRaises(ValueError):
+                verify_evidence(story, dict(episode, scenes=[]), NOW)
+            with self.assertRaises(ValueError):
+                verify_evidence(dict(story, source="https://example.com"), episode, NOW)
+            history.append(episode)
+        self.assertIsNone(select("four", history, Attempts(None, NOW), ()))
+
+    def test_empty_feed_uses_documentation(self):
+        import json
+        with (patch("episode_generator.history", return_value=[]),
+              patch("episode_generator.discover_verified", return_value=[]),
+              patch("episode_generator.Path.write_text") as write):
+            generate("demo")
+            episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
+            verify_evidence(evidence["selected"], episode, NOW)
+            self.assertIn("Technical reference", episode["description"])

@@ -263,6 +263,9 @@ def discover_verified(previous):
 
 
 def verify_evidence(selected, topic, now):
+    if selected.get("kind") == "everyday":
+        from everyday import verify
+        return verify(selected, topic)
     reports = selected["corroboration"]
     if not reports or any(r["publisher"] not in HOSTS or not category(r["title"]) for r in reports):
         raise ValueError("Technology reports required")
