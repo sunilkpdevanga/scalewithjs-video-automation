@@ -145,12 +145,16 @@ def select(events,cues,topic):
 def tint(c,f):
     return tuple(min(255,int(k*f)) for k in c)
 
-@lru_cache(maxsize=1)
-def backdrop():
+@lru_cache(maxsize=4)
+def backdrop(theme=None):
     from PIL import Image
     import numpy as np
     y,x=np.ogrid[:1920,:1080]
     light=np.exp(-((x-517)/662)**2-((y-927)/674)**2)
+    if theme:
+        from visual_theme import PALETTES
+        base,accent,_,_=PALETTES[theme]
+        return Image.fromarray(np.stack([np.clip(255*(b*.55+a*.32*light),0,255) for b,a in zip(base,accent)],axis=2).astype('uint8'))
     return Image.fromarray(np.stack([5+10*light,10+24*light,22+36*light],axis=2).astype('uint8'))
 
 @lru_cache(maxsize=8)
@@ -176,10 +180,10 @@ def packet_progress(kind,src,dst,u,index):
         return (phase-.44)/.54
     return (u*2.25+index*.21)%1
 
-def render_frame(kind,u,focus=(),angle=None,props=None):
+def render_frame(kind,u,focus=(),angle=None,props=None,theme=None):
     from PIL import ImageDraw,Image,ImageFilter,ImageChops
     nodes,edges=graph(kind,props)
-    canvas=backdrop().copy()
+    canvas=backdrop(theme).copy()
     draw=ImageDraw.Draw(canvas)
     bloom=Image.new('RGB',(360,640))
     glow=ImageDraw.Draw(bloom)
@@ -322,15 +326,15 @@ def render_clip(out,events,fps=24):
                 if e.get('active_prop'):
                     active = (e['active_prop'],)
                 jobs.append((e['topology'],(t-e['start'])/(e['end']-e['start']),
-                             active,.20*math.sin(t*.49),e.get('device'),e.get('props')))
+                             active,.20*math.sin(t*.49),e.get('device'),e.get('props'),e.get('theme')))
     if not jobs:
         return
     with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
         '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
         from device_view import phone
-        for kind,u,active,angle,device,props in jobs:
-            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle,props)
+        for kind,u,active,angle,device,props,theme in jobs:
+            frame=phone(kind,u,device=='ready') if device else render_frame(kind,u,active,angle,props,theme)
             p.stdin.write(frame.tobytes())
         p.stdin.close()
         if p.wait():
