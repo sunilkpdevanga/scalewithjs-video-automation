@@ -239,12 +239,7 @@ def finish_direct(out,state,*,pre_rendered=False):
                       pre_rendered=pre_rendered)
     print("Assembly: generating caption graphics",flush=True)
     graphics(out,edges,cues,events)
-    if topic.get('slot'):
-        # Keep scheduled narration clean without adding a synthetic music bed.
-        from shutil import copyfile
-        copyfile(out/'voice.wav',out/'mix.wav')
-    else:
-        mix(out,edges)
+    mix(out,edges,events=events,theme=topic.get("theme"))
     print("Assembly: encoding timeline",flush=True)
     edit(out,plans,assets)
     from outro import finalize
