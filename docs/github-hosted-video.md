@@ -75,6 +75,34 @@ or at their enabling values to allow automatic uploads. Monitor run
 summaries and YouTube Studio for confirmed public videos. The normal public
 workflow and schedules consume GitHub Actions compute minutes.
 
+## Four-way CPU rendering for lower elapsed time
+
+The public workflow now prepares one narration, aligned word timeline,
+storyboard and verified asset set. Four independent standard GitHub-hosted
+CPU jobs render disjoint native frame offsets from that same timeline.
+Each worker replays the same persistent object state and uses the same
+camera and lighting settings. The assembler checks worker identity, shared
+plan/settings, file digests and exact non-overlapping native frame coverage,
+then fills only the original quiet-motion interpolation gaps. The master and
+publication audits remain unchanged. Non-world videos skip the matrix.
+
+The four workers keep the same native resolution, sample count and
+word-level action rendering policy. They do not create four independent
+videos. Worker times and rendered frame counts appear in the workflow run
+summary; the full episode is only published if the complete handoff passes.
+The full CI suite runs in the PR path, while production runs the focused
+artifact/publishing and distributed-render contract tests.
+
+Four-way rendering can reduce the *rendering* critical path, not eliminate
+script inference, narration, model and runner setup, asset downloads,
+encoding, semantic audits, GitHub queuing or YouTube processing. A
+10-minute end-to-end SLA has not been established. Private standard Linux
+runners have two CPUs each and Actions charges compute time across all jobs
+after included allowances. Multiple workers and intermediate artifacts may
+consume more compute/storage than a serial run. No GPU or paid video API
+is used. Do not start additional workflows while an older run is still
+rendering unless you intend the extra consumption.
+
 ## Full 100-script regression
 
 Actions → **Private GitHub-hosted full cinematic regression** → Run workflow.

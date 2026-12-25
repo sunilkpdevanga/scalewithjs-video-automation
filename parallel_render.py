@@ -1,0 +1,179 @@
+"""Distributed native frame rendering for independent GitHub-hosted CPU jobs.
+
+Every worker receives the same narrated timeline, scene graph, absolute
+clock and renderer settings. Workers render disjoint native offsets, never
+independent storyboards; final assembly validates their exact union.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import time
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
+
+
+def state_for(out):
+    return json.loads((out/"prepared-state.json").read_text())
+
+
+def has_world(state):
+    return any(e["shot"]=="real_world" for e in state["events"])
+
+
+def configuration(out):
+    from world_plates import native_settings
+    native=native_settings()
+    if native["profile"]!="hosted" or native["device"]!="CPU":
+        raise ValueError("Parallel workers require the hosted CPU profile")
+    return dict(state_sha256=digest(out/"prepared-state.json"),native=native)
+
+
+def frame_paths(rows):
+    names=[]
+    seen=set()
+    for row in rows:
+        group=row["group"]
+        if type(group) is not int or not 0<=group<=9999 or group in seen:
+            raise ValueError("Invalid distributed group manifest")
+        seen.add(group)
+        if any(type(i) is not int or not 0<=i<=999999 for i in row["offsets"]):
+            raise ValueError("Invalid distributed offsets")
+        names.extend(f"native-group-{group:04d}/frame-{i:06d}.png" for i in row["offsets"])
+    if len(set(names))!=len(names):
+        raise ValueError("Duplicate distributed frame offsets")
+    return names
+
+
+def render_partition(out,index,count):
+    from world_plates import motion_plan,_render_groups
+    if not 0<=index<count<=16:
+        raise ValueError("Invalid worker index")
+    state=state_for(out)
+    if not has_world(state) or state["visual_backend"]!="native":
+        raise ValueError("No native scene partition to render")
+    config=configuration(out)
+    folder=(out/"world-plates").resolve()
+    folder.mkdir(exist_ok=True)
+    plan=list(motion_plan(state["events"],24))
+    start=time.monotonic()
+    rows=_render_groups(plan,folder,Path(__file__).resolve().parent,folder/"world",24,
+        state["records"],None,False,config["native"],partition=(index,count))
+    paths=frame_paths(rows)
+    files={name:digest(folder/name) for name in paths}
+    if set(files)!={str(p.relative_to(folder)) for p in folder.glob("native-group-*/frame-*.png")}:
+        raise ValueError("Unexpected worker frame inventory")
+    traces={}
+    if index==0:
+        traces={p.name:digest(p) for p in folder.glob("entity-trace-*.json")}
+    else:
+        for p in folder.glob("entity-trace-*.json"):
+            p.unlink()
+    report=dict(index=index,count=count,groups=rows,frames=files,traces=traces,
+                seconds=round(time.monotonic()-start,2),**config)
+    (folder/f"shard-{index}.json").write_text(json.dumps(report,indent=2))
+    print(f"Worker {index+1}/{count}: {len(files)} native frames in {report['seconds']}s",flush=True)
+    return report
+
+
+def stage_partition(out,report,artifact):
+    """Stage an explicit directory; artifact path flattening cannot drop the group."""
+    folder=out/"world-plates"
+    artifact.mkdir(exist_ok=False)
+    for name in [*report["frames"],*report["traces"],f"shard-{report['index']}.json"]:
+        target=artifact/name
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.move(str(folder/name),target)
+
+
+def merge(out,shards,count):
+    """Require every worker, exact plan/settings, disjoint offsets and file hashes."""
+    expected=configuration(out)
+    reports={}
+    files={}
+    traces={}
+    groups={}
+    for path in shards.glob("*/shard-*.json"):
+        report=json.loads(path.read_text())
+        i=report["index"]
+        if (type(i) is not int or not 0<=i<count or i in reports or report["count"]!=count
+                or path.name!=f"shard-{i}.json"
+                or any(report.get(k)!=v for k,v in expected.items())):
+            raise ValueError("Inconsistent distributed render manifest")
+        names=set(frame_paths(report["groups"]))
+        if names!=set(report["frames"]):
+            raise ValueError("Incomplete distributed frame inventory")
+        reports[i]=report
+        for row in report["groups"]:
+            groups.setdefault(row["group"],{})[i]=row["offsets"]
+        for name,sha in report["frames"].items():
+            source=path.parent/name
+            if name in files or not source.is_file() or digest(source)!=sha:
+                raise ValueError("Duplicate, missing or changed native frame")
+            files[name]=source
+        for name,sha in report["traces"].items():
+            if i!=0 or not re.fullmatch(r"entity-trace-[0-9]{4}\.json",name):
+                raise ValueError("Unexpected worker trace")
+            source=path.parent/name
+            if not source.is_file() or digest(source)!=sha:
+                raise ValueError("Changed entity trace")
+            traces[name]=source
+    if set(reports)!=set(range(count)):
+        raise ValueError("Missing distributed render worker")
+    # Each worker should have exactly its share of the ordered union. The
+    # final world assembler independently recomputes expected native offsets.
+    for g,partitions in groups.items():
+        if set(partitions)!=set(range(count)):
+            raise ValueError("Missing native group partition")
+        union=sorted(x for part in partitions.values() for x in part)
+        if any(partitions[i]!=union[i::count] for i in range(count)):
+            raise ValueError("Incorrect native frame partition")
+    folder=out/"world-plates"
+    folder.mkdir(exist_ok=True)
+    for name,source in {**files,**traces}.items():
+        target=folder/name
+        if target.exists():
+            raise ValueError("Unsafe duplicate merge target")
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.move(str(source),target)
+    stats=dict(workers=count,native_frames=len(files),worker_seconds=
+               [reports[i]["seconds"] for i in range(count)])
+    (out/"parallel-performance.json").write_text(json.dumps(stats,indent=2))
+    print(f"Merged {stats['native_frames']} native frames from {count} CPU workers",flush=True)
+    return stats
+
+
+def finish(out,shards,count):
+    from director import finish_direct
+    state=state_for(out)
+    distributed=has_world(state)
+    if distributed:
+        stats=merge(out,shards,count)
+        print("Worker render durations:",stats["worker_seconds"],flush=True)
+    start=time.monotonic()
+    finish_direct(out,state,pre_rendered=distributed)
+    print(f"Assemble and encode: {time.monotonic()-start:.1f}s",flush=True)
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("operation",choices=["has-world","shard","finish"])
+    p.add_argument("--out",type=Path,default=Path("output"))
+    p.add_argument("--worker",type=int,default=0)
+    p.add_argument("--count",type=int,default=4)
+    p.add_argument("--shards",type=Path,default=Path("shards"))
+    p.add_argument("--artifact",type=Path)
+    a=p.parse_args()
+    if a.operation=="has-world":
+        print(str(has_world(state_for(a.out))).lower())
+    elif a.operation=="shard":
+        report=render_partition(a.out,a.worker,a.count)
+        if a.artifact:
+            stage_partition(a.out,report,a.artifact)
+    else:
+        finish(a.out,a.shards,a.count)

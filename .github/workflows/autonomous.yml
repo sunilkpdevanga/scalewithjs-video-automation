@@ -16,16 +16,21 @@ permissions:
 concurrency:
   group: scale-short-${{ github.ref }}
   cancel-in-progress: false
+env:
+  SCALEWORLD_RENDER_PROFILE: hosted
+  SCALEWORLD_CYCLES_DEVICE: CPU
+  SCALEWORLD_CYCLES_DENOISE: ${{ vars.SCALEWORLD_CYCLES_DENOISE || '0' }}
+  OMP_NUM_THREADS: '2'
 jobs:
-  generate:
-    name: 1. Trending 3D video and email
+  prepare:
+    name: 1. Trending script, narration and storyboard
     if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 35
     outputs:
-      artifact: ${{ steps.artifact.outputs.artifact-id }}
+      ready: ${{ steps.plan.outputs.ready }}
+      world: ${{ steps.plan.outputs.world }}
       slot: ${{ steps.slot.outputs.slot }}
-      sha256: ${{ steps.render.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +46,7 @@ jobs:
           python -m pip install 'numpy<2' pillow
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
           python - <<'PYTHON'
           import time
@@ -93,15 +98,6 @@ jobs:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         run: python -I youtube_interest.py
-      - name: Verify free Blender CPU rendering environment
-        if: (steps.slot.outputs.slot != '' && steps.channel.outputs.available == 'true') || github.event_name == 'pull_request'
-        timeout-minutes: 8
-        run: |
-          sudo apt-get -o Acquire::Retries=2 update -qq
-          sudo apt-get install -y --no-install-recommends blender
-          blender --version
-          timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
-          python -m unittest test_context_storyboard -v
       - name: Install local inference engine
         if: steps.channel.outputs.available == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |
@@ -137,31 +133,118 @@ jobs:
           # avoiding spaCy's runtime compatibility-table request.
           python -m pip install --retries 5 --timeout 60 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
           python -c "import spacy; spacy.load('en_core_web_sm'); print('Narration language model ready')"
-      - name: Render and audit candidate
-        id: render
+          blender --version
+          timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
+          python -m unittest test_context_storyboard -v
+      - name: Prepare single narrated timeline
+        id: plan
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
-        env:
-          OMP_NUM_THREADS: '2'
-          SCALEWORLD_RENDER_PROFILE: hosted
-          SCALEWORLD_CYCLES_DEVICE: CPU
-          SCALEWORLD_CYCLES_DENOISE: ${{ vars.SCALEWORLD_CYCLES_DENOISE || '0' }}
         run: |
           status=0
-          CHANNEL_UPLOADS=channel-uploads.json python director.py --topic candidate.json || status=$?
+          CHANNEL_UPLOADS=channel-uploads.json python director.py --topic candidate.json --prepare-only || status=$?
           ollama stop qwen2.5:3b || true
           if [[ "$status" == 78 ]]; then
             echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [[ "$status" != 0 ]]; then exit "$status"; fi
-          python audit_video.py
-          python -m unittest -v
           cp trend-evidence.json output/
+          echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.ready == 'true'
+        with:
+          name: prepared-${{ github.run_id }}
+          path: output/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  world:
+    name: 2. Blender CPU worker ${{ matrix.worker }}
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'true' && needs.prepare.outputs.world == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: true
+      max-parallel: 4
+      matrix:
+        worker: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ github.run_id }}
+          path: output
+      - name: Install Blender for native CPU frames
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get install -y --no-install-recommends blender libgl1-mesa-dri libegl1 libgl1 ffmpeg
+      - name: Render disjoint slice of native frames
+        run: python parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-shard-${{ github.run_id }}-${{ matrix.worker }}
+          path: shard-output/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  generate:
+    name: 3. Merge, encode and audit video
+    needs: [prepare, world]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.ready == 'true' && (needs.world.result == 'success' || (needs.world.result == 'skipped' && needs.prepare.outputs.world == 'false'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+      slot: ${{ needs.prepare.outputs.slot }}
+      sha256: ${{ steps.render.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ github.run_id }}
+          path: output
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.world == 'true'
+        with:
+          pattern: world-shard-${{ github.run_id }}-*
+          path: shards
+          merge-multiple: false
+      - name: Install CPU assembly and semantic audit dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1 fonts-dejavu-core g++
+          python -m pip install --retries 5 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --retries 5 pillow 'transformers<5' 'numpy<2'
+      - name: Render and audit candidate
+        id: render
+        run: |
+          python parallel_render.py finish --count 4
+          python audit_video.py
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f output/parallel-performance.json ]]; then
+            echo "### Parallel renderer timings" >> "$GITHUB_STEP_SUMMARY"
+            cat output/parallel-performance.json >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
-        if: steps.slot.outputs.slot != '' && steps.render.outputs.sha256 != ''
+        if: steps.render.outputs.sha256 != ''
         id: artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
@@ -190,9 +273,9 @@ jobs:
         run: python notify_stage.py render
 
   publish:
-    name: 2. Public YouTube upload and email
-    needs: generate
-    if: vars.FREE_ACTIONS_CONFIRMED != 'false' && (github.event_name == 'pull_request' || (vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.generate.outputs.artifact != ''))
+    name: 4. Public YouTube upload and email
+    needs: [prepare, generate]
+    if: always() && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.prepare.result == 'success') || (github.event_name != 'pull_request' && needs.generate.result == 'success' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.generate.outputs.artifact != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:

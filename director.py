@@ -97,7 +97,7 @@ def sequence(plans):
     for key,group in groupby(plans):
         yield key,len(list(group))
 
-def materialize(out,events,edges,assets,records=None,visual_backend="native"):
+def materialize(out,events,edges,assets,records=None,visual_backend="native",pre_rendered=False):
     """Render each scene family in chronological order, then interleave streams."""
     import subprocess,sys
     from master import plates
@@ -111,7 +111,7 @@ def materialize(out,events,edges,assets,records=None,visual_backend="native"):
         render_clip(out,events)
     if 'real_world' in plans:
         from world_plates import render_world_clip
-        render_world_clip(out,events,records=records,visual_backend=visual_backend)
+        render_world_clip(out,events,records=records,visual_backend=visual_backend,pre_rendered=pre_rendered)
     if 'commerce' in plans:
         run(sys.executable,'shop_assets.py',out)
         run('g++','-std=c++17','-O3','-ffast-math','-march=native','-fopenmp','commerce.cpp','-o',out/'store')
@@ -165,10 +165,7 @@ def edit(out,plans,assets):
             if process.wait():
                 raise RuntimeError('Scene decode failed')
 
-def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native"):
-    from master import graphics
-    from soundtrack import mix
-    from render import verify
+def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native"):
     from story_engine import automatic
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
     from architecture import select
@@ -208,7 +205,18 @@ def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native")
     import os,shutil,subprocess
     if os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted" and shutil.which("ollama"):
         subprocess.run(["ollama","stop","qwen2.5:3b"],check=False,timeout=60)
-    plans=materialize(out,events,edges,assets,records,visual_backend=visual_backend)
+    return dict(topic=topic,events=events,edges=edges,cues=cues,assets=assets,
+                records=records,short=short,visual_backend=visual_backend)
+
+
+def finish_direct(out,state,*,pre_rendered=False):
+    from master import graphics
+    from soundtrack import mix
+    from render import verify
+    topic,events,edges,cues,assets,records,short,visual_backend=(
+        state[key] for key in ("topic","events","edges","cues","assets","records","short","visual_backend"))
+    plans=materialize(out,events,edges,assets,records,visual_backend=visual_backend,
+                      pre_rendered=pre_rendered)
     graphics(out,edges,cues,events)
     if topic.get('slot'):
         # Keep scheduled narration clean without adding a synthetic music bed.
@@ -228,6 +236,19 @@ def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native")
         apply_format(topic,duration)
     (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges),indent=2))
 
+def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",prepare_only=False):
+    import time
+    start=time.monotonic()
+    state=prepare_direct(out,topic,rules,edges,cues,assets,short,visual_backend)
+    print(f"Storyboard and asset preparation: {time.monotonic()-start:.1f}s",flush=True)
+    if prepare_only:
+        if visual_backend!="native":
+            raise ValueError("Distributed rendering supports native CPU only")
+        (out/"prepared-state.json").write_text(json.dumps(state,indent=2))
+    else:
+        finish_direct(out,state)
+
+
 if __name__=='__main__':
     import argparse
     from master import reference_track
@@ -241,6 +262,7 @@ if __name__=='__main__':
     parser.add_argument('--natural-duration',action='store_true')
     parser.add_argument('--out',type=Path,default=Path('output'))
     parser.add_argument('--reference',action='store_true')
+    parser.add_argument('--prepare-only',action='store_true',help='Prepare narration and storyboard for distributed rendering')
     parser.add_argument('--visual-backend',choices=['native','hybrid'],default='native',help='Hybrid requires local Wan2.2 checkpoint and CUDA GPU')
     args=parser.parse_args()
     if not .85<=args.speed<=1.25:
@@ -266,7 +288,7 @@ if __name__=='__main__':
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     try:
-        direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short,visual_backend=args.visual_backend)
+        direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short,visual_backend=args.visual_backend,prepare_only=args.prepare_only)
     except ValueError as exc:
         if args.visual_backend=="hybrid":
             raise
@@ -291,8 +313,9 @@ if __name__=='__main__':
             raise
         shutil.rmtree(args.out)
         env=dict(os.environ,FAILED_VISUAL_TOPICS=json.dumps(excluded))
+        flags=["--prepare-only"] if args.prepare_only else []
         child=subprocess.run([sys.executable,__file__,"--topic","candidate.json",
-                        "--out",str(args.out),"--speed",str(args.speed)],env=env,check=False)
+                        "--out",str(args.out),"--speed",str(args.speed),*flags],env=env,check=False)
         if child.returncode==78:
             sys.exit(78)
         child.check_returncode()

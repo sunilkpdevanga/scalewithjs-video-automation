@@ -150,8 +150,14 @@ def verify_motion(bake, shots, *, entity_world=False):
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
-def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None, ai_session=None):
+def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None, ai_session=None,
+                   *, partition=None, pre_rendered=False):
+    if partition is not None and (not native_config or encoder or ai_session or native_preview or pre_rendered):
+        raise ValueError("Frame partitions require native CPU rendering only")
+    if pre_rendered and (not native_config or not encoder or ai_session or native_preview):
+        raise ValueError("Pre-rendered frames require a native master")
     offsets={}
+    partition_rows=[]
     from entity_world import compile_world, FAMILIES
     use_graph=bool(native_config or native_preview)
     worlds=compile_world(plan,fps) if use_graph else {}
@@ -191,7 +197,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 source=folder/record["file"]
                 if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
                     raise ValueError("Blender track changed after verification")
-                if native_config and encoder:
+                if native_config and (encoder or partition is not None):
                     from assembly import validate
                     recipe=validate(record["recipe"])
                     render_prop="assembly"
@@ -223,9 +229,10 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         actions=sorted({(c["at"],c["kind"],c["object_id"]):c
                         for c in previous_actions+actions}.values(),key=lambda c:(c["at"],c["index"]))
         native_dir=None
-        if native_config and encoder:
+        if native_config and (encoder or partition is not None):
             native_dir=folder/("native-group-%04d"%group_index)
-            native_dir.mkdir()
+            if not pre_rendered:
+                native_dir.mkdir()
         # Only the persistent graph has complete action-state coverage. Sample
         # quiet frames there; all other renderers remain native every frame.
         sample_world=worlds.get(scope) if prop=="entity_world" else None
@@ -234,16 +241,40 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         if native_dir and stride>1:
             from hosted_render import sample_offsets
             sample_indices=sample_offsets(shots,sample_world,stride)
-        track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
+        length=sum(s["stop"]-s["first"] for s in shots)
+        expected=sample_indices if sample_indices is not None else list(range(length))
+        if partition is not None:
+            index,count=partition
+            if not 0<=index<count<=16:
+                raise ValueError("Invalid frame partition")
+            sample_indices=expected[index::count]
+            partition_rows.append(dict(group=group_index,offsets=sample_indices))
+            if not sample_indices:
+                native_dir.rmdir()
+                continue
+        if not pre_rendered:
+            track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
                                          native_preview=native_preview,recipe=recipe,
                                          entity_world=worlds.get(scope) if prop=="entity_world" else None,
                                          entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if prop=="entity_world" else None,
                                          native_render=dict(native_config, directory=str(native_dir), sample_indices=sample_indices)
                                          if native_dir else None)))
-        bake = folder/"world.bin"
-        subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
-                        src/"real_world_scene.py","--",render_prop,track,bake],check=True)
-        verify_motion(bake, shots,entity_world=prop=="entity_world")
+            bake = folder/"world.bin"
+            threads=max(1,min(4,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else os.cpu_count() or 2))
+            # The hosted worker allocates the runner's actual CPU count rather
+            # than starting excessive competing Blender processes.
+            if os.environ.get("GITHUB_ACTIONS")=="true":
+                threads=min(threads,2 if native_config and native_config.get("profile")=="hosted" else 4)
+            else:
+                threads=min(threads,2)
+            subprocess.run(["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
+                            src/"real_world_scene.py","--",render_prop,track,bake],check=True)
+            verify_motion(bake, shots,entity_world=prop=="entity_world")
+        if partition is not None or pre_rendered:
+            wanted=set(sample_indices if partition is not None else expected)
+            actual={int(p.stem.split("-")[-1]) for p in native_dir.glob("frame-*.png")}
+            if wanted!=actual:
+                raise ValueError("Incomplete or overlapping distributed native frames")
         if encoder:
             if native_dir:
                 length=sum(s["stop"]-s["first"] for s in shots)
@@ -260,6 +291,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 shutil.rmtree(native_dir)
             else:
                 subprocess.run([exe,bake],stdout=encoder.stdin,check=True)
+    return partition_rows
 
 
 def native_settings():
@@ -288,7 +320,7 @@ def native_settings():
 
 
 def render_world_clip(out, events, fps=24, records=None, native_preview=False,
-                      native_preview_only=False, renderer="native", visual_backend="native"):
+                      native_preview_only=False, renderer="native", visual_backend="native", pre_rendered=False):
     folder = (out / "world-plates").resolve()
     folder.mkdir(exist_ok=True)
     src = Path(__file__).resolve().parent
@@ -322,7 +354,8 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
             "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
             out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
-            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config,ai_session)
+            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config,ai_session,
+                           pre_rendered=pre_rendered)
             encoder.stdin.close()
             if encoder.wait():
                 raise RuntimeError("World encode failed")
