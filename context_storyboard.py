@@ -172,6 +172,26 @@ def enrich_grounded_rows(rows, words):
     return rows
 
 
+def grounded_actions(words):
+    """Refine supported verb cues using nearby concrete narration entities."""
+    from narration_actions import build
+    from entity_world import TERMS
+    tokens=[w for w,_ in words]
+    rows=[]
+    for cue in build(words):
+        i=cue["index"]
+        if classify(tokens[i])!=cue["kind"]:continue
+        candidates=[]
+        for j in range(max(0,i-4),min(len(tokens),i+5)):
+            for term in TERMS:
+                parts=term.split()
+                if j+len(parts)<=i+5 and tokens[j:j+len(parts)]==parts:
+                    candidates.append((abs(j-i),j<i,-len(parts),term))
+        if candidates:
+            rows.append(dict(index=i,kind=cue["kind"],target=min(candidates)[-1]))
+    return validate_actions(rows,words)
+
+
 def apply(events, infer):
     """AI chooses among pre-grounded scene cues; no inference for unsupported words."""
     import json
@@ -218,7 +238,7 @@ def apply(events, infer):
                         last_index=cue["index"]
                         if len(rows)>=3:break
                     event["context_plan"]=validate(enrich_grounded_rows(rows,event["spoken"]),event["spoken"],event["start"],event["end"])
-                    event["storyboard_actions"]=[]
+                    event["storyboard_actions"]=grounded_actions(event["spoken"])
                     pending.remove(i)
                     print(f"Storyboard scene {i+1}/{len(selected)}: validated",flush=True)
                 except (ValueError,KeyError,TypeError,AttributeError) as exc:
@@ -240,7 +260,7 @@ def apply(events, infer):
             if len(rows)>=3:break
         try:
             event["context_plan"]=validate(enrich_grounded_rows(rows,event["spoken"]),event["spoken"],event["start"],event["end"])
-            event["storyboard_actions"]=[]
+            event["storyboard_actions"]=grounded_actions(event["spoken"])
             recovered+=1
         except (ValueError,KeyError,TypeError):
             continue
