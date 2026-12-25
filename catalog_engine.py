@@ -207,10 +207,12 @@ def draft(row,proof,slot,infer,deadline=None):
         "server, router, screen, processor, database; abstract explanations are allowed. "
         "No call to action (added separately). Short title under 100 characters. "
         +json.dumps(dict(topic=row["topic"],product=row["product"],feature=row["feature"],objective=row["objective"],lesson=row["lesson"],excerpt=proof["excerpt"])))
-    from content_optimization import choose_hook,title,keywords,title_options
+    from content_optimization import choose_hook,title,keywords,title_options,rank_descriptions,experiment_arm
     from episode_generator import history
     schema["properties"]["hook_options"]={"type":"array","items":{"type":"string"},"maxItems":4}
     prompt+=" Also return hook_options: four alternative openings using exactly the same words as hook, with different order or punctuation."
+    arm=experiment_arm()
+    prompt+=(" Start with a concrete user problem before explaining the mechanism." if arm=="problem-first" else " Start with a surprising mechanism, then explain its practical consequence.")
     raw=validated_narration(row,prompt,schema,infer,KEYS,deadline)
     raw["hook"]=choose_hook(raw["hook"],raw.pop("hook_options",[]),row,history())
     # Preserve the catalog's actual subject in the YouTube metadata. Use the
@@ -226,6 +228,9 @@ def draft(row,proof,slot,infer,deadline=None):
     episode["title_candidates"]=title_options(row)
     episode["description_candidates"]=[episode["description"],f"{row['product']}: {row['feature']} — {row['objective']}.\\n\\n"+episode["description"],f"Technology explainer: {row['topic']}.\\n\\n"+episode["description"]]
     episode["description_candidates"]=[v for v in dict.fromkeys(episode["description_candidates"]) if len(v)<=4800]
+    episode["description_candidates"]=rank_descriptions([v.replace("\\n","\n") for v in episode["description_candidates"]],row)
+    episode["description"]=episode["description_candidates"][0]
+    episode["story_arm"]=arm
     episode["hook_style"]="question" if raw["hook"].endswith("?") else "problem"
     check_local_scenes(episode)
     return episode
