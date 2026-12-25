@@ -174,7 +174,9 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     workers=max(1,min(2,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 1)))
     jobs=[(i,phrase) for i,(_,_,script) in enumerate(scenes) for phrase in sentences(script)]
     def produce(job):
-        return list(pipeline(job[1],voice='af_heart',speed=speed))
+        phrase=job[1]
+        variation=.96 if phrase.rstrip().endswith('?') else 1.03 if job[0]==0 else 1.0
+        return list(pipeline(phrase,voice='af_heart',speed=max(.8,min(1.35,speed*variation))))
     def process(job,results):
         audio=np.concatenate([np.asarray(r.audio) for r in results])
         if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
