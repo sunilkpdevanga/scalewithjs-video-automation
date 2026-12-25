@@ -53,7 +53,16 @@ def card(out,theme=None):
             for j,(s,h,size,c) in enumerate(lines):
                 u=smooth((t-.06*j)/.31)
                 if u:
-                    d.text((540,h+42*(1-u)),s,font=font(size),fill=c,anchor='mm')
+                    if theme:
+                        from visual_theme import readable_foreground
+                        # Opaque backing guarantees contrast even on a gradient or moving decoration.
+                        ink=tuple(round(v*255) for v in readable_foreground((.025,.025,.025)))
+                        pos=(540,h+42*(1-u))
+                        bounds=d.textbbox(pos,s,font=font(size),anchor='mm')
+                        d.rounded_rectangle((bounds[0]-14,bounds[1]-8,bounds[2]+14,bounds[3]+8),radius=12,fill=(6,6,6))
+                        d.text(pos,s,font=font(size),fill=ink,anchor='mm')
+                    else:
+                        d.text((540,h+42*(1-u)),s,font=font(size),fill=c,anchor='mm')
             d.rounded_rectangle((390,1320,390+300*smooth(t/CARD),1327),3,fill=accent_color)
             p.stdin.write(im.tobytes())
         p.stdin.close()
