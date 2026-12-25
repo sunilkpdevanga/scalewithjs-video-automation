@@ -280,6 +280,7 @@ def assemble(recipe):
             obj.data.materials.append(mat)
         obj.rotation_euler=[math.radians(v) for v in part["angles"]]
         obj["mobile"]=part["moving"]
+        obj["assembly_component"]=True
         made.append(obj)
     bpy.context.view_layer.update()
     corners=[obj.matrix_world@Vector(c) for obj in made for c in obj.bound_box]
@@ -319,6 +320,7 @@ def bake(scene, camera, prop, track, output):
     shots, fps = track["shots"], track["fps"]
     choreography=track.get("actions",[])
     from cinematic_profiles import camera_variant, action_envelope
+    from cinematic_assets import assembly_separation, separation_offset
     theme=track.get("theme") or "midnight teal"
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
     def cue(*keys):
@@ -371,6 +373,7 @@ def bake(scene, camera, prop, track, output):
                 broken=ease((t-fall)/.85)*(1-ease((t-min(restore,reopen))/1.15))
                 water=.52*ease((t-rise)/1.5)*(1-ease((t-brace)/2))
                 if rig:
+                    separation=assembly_separation(actions,t)
                     from mathutils import Matrix
                     axis=rig["axis"]
                     phase=(t-shot["at"])
@@ -408,6 +411,8 @@ def bake(scene, camera, prop, track, output):
                         if o.get("mobile"):
                             o.location=rig["pivot"]+spin@(p-rig["pivot"])+shift
                             o.rotation_euler=(spin@rotations[i]).to_euler()
+                        if o.get("assembly_component") and separation:
+                            o.location+=Vector(separation_offset(p,rig["pivot"],separation))
                     elif prop=="reaction":
                         reaction.animate(o,p,shot,t,pose)
                     elif prop in tech_scenes.GROUPS:
