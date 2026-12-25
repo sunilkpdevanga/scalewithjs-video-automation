@@ -203,4 +203,22 @@ def apply(events, infer):
         except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
             print("Storyboard batch fallback:",type(exc).__name__,flush=True)
             break
-    print(f"Storyboard: {len(selected)-len(pending)} AI plans, {len(pending)} existing visual planner fallbacks; {time.monotonic()-started:.1f}s",flush=True)
+    ai_count=len(selected)-len(pending)
+    recovered=0
+    for i in sorted(pending):
+        event,choices=selected[i]
+        opening=choices[0]
+        rows=[dict(opening,index=0,camera="establish")]
+        last=opening["index"]
+        for cue in choices:
+            if cue["index"]-last<8 or cue["scene"]==rows[-1]["scene"]:continue
+            rows.append(dict(cue,camera="detail" if len(rows)%2 else "tracking"))
+            last=cue["index"]
+            if len(rows)>=3:break
+        try:
+            event["context_plan"]=validate(rows,event["spoken"],event["start"],event["end"])
+            event["storyboard_actions"]=[]
+            recovered+=1
+        except (ValueError,KeyError,TypeError):
+            continue
+    print(f"Storyboard: {ai_count} AI plans, {recovered} grounded recovery plans, {len(pending)-recovered} existing visual planner fallbacks; {time.monotonic()-started:.1f}s",flush=True)
