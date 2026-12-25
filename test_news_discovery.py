@@ -426,3 +426,42 @@ class SpeechRepairTests(unittest.TestCase):
             self.assertEqual(model.call_count,1)
         with patch("episode_generator.model_json",return_value=dict(edits,solution="Try another way to edit")):
             self.assertRaisesRegex(ValueError,"technology",repair_context,data,reports,3)
+
+
+class LocalReserveTests(unittest.TestCase):
+    def story(self,title,slug):
+        return verified_stories([article("BBC","www.bbc.com",slug,title),
+                                 article("TechCrunch","techcrunch.com",slug,title)],[],NOW)[0]
+
+    @patch("episode_generator.time.time",return_value=NOW)
+    def test_all_local_explanations_and_duplicate_guard(self,clock):
+        from episode_generator import reserve_candidate
+        from story_rotation import Attempts
+        for index,title in enumerate(("New iPhone camera design changes","Windows Photos editor changes",
+                                      "Data breach at example website","iOS beta update arrives","AI models change again")):
+            with self.subTest(title=title):
+                trend=self.story(title,str(index))
+                args=Attempts(None,NOW)
+                result=reserve_candidate([trend],"first",[],args)
+                self.assertIsNotNone(result)
+                topic,digest,_=result
+                self.assertEqual(validate(topic,[]),digest)
+                self.assertIsNone(reserve_candidate([trend],"second",[topic],args))
+                trend["corroboration"].pop()
+                self.assertIsNone(reserve_candidate([trend],"third",[],args))
+
+    @patch("episode_generator.time.time",return_value=NOW)
+    def test_six_model_failures_then_seventh_story(self,clock):
+        import json
+        stories=[self.story("Cloud database outage disrupts browser services",str(i)) for i in range(6)]
+        stories.append(self.story("Microsoft Windows Photos editor update","photos"))
+        with (patch("episode_generator.history",return_value=[]),
+              patch("episode_generator.discover_verified",return_value=stories),
+              patch("episode_generator.subject_choices",side_effect=TimeoutError) as model,
+              patch("episode_generator.generation_summary"),
+              patch("episode_generator.Path.write_text") as save):
+            generate("test-slot")
+        self.assertEqual(model.call_count,6)
+        topic,evidence=[json.loads(call.args[0]) for call in save.call_args_list]
+        self.assertEqual(topic["source_url"],stories[-1]["source"])
+        self.assertEqual(evidence["script_sha256"],validate(topic,[]))
