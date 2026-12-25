@@ -40,6 +40,20 @@ class EntityWorldTests(unittest.TestCase):
         self.assertFalse(snapshot(world,remove["end"])[remove["target"]]["visible"])
         self.assertTrue(snapshot(world,150)[remove["target"]]["visible"])
 
+    def test_regression_actual_word_clock_and_context_carry(self):
+        from regression_full import timed_events,aggregate
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        case=build_case(0)
+        cues=[(0,1.1,[(.1,.3,"Database"),(.5,.9,"records")]),
+              (1.1,2.2,[(1.3,1.5,"It"),(1.6,1.8,"waits")])]
+        events=timed_events(case,cues,2.2)
+        self.assertEqual(events[0]["spoken"],[["database",.1],["records",.5]])
+        self.assertEqual(events[1]["prop"],events[0]["prop"])
+        self.assertEqual(events[0]["end"],events[1]["start"])
+        with TemporaryDirectory() as folder:
+            self.assertFalse(aggregate(Path(folder))["premium_regression_pass"])
+
     def test_all_100_full_scripts_compile_with_exact_action_frames(self):
         cases=[build_case(i) for i in range(100)]
         plan=list(motion_plan(list(full_events(cases)),24))

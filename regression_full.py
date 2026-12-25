@@ -29,11 +29,12 @@ def digest(path):
 def timed_events(case, cues, duration):
     """Retain the original Kokoro word timestamps through every sentence."""
     events=[]
+    active=case["subject"]
     for i,(start,end,words) in enumerate(cues):
         spoken=[[w,a] for a,b,phrase in words for w in tokens(phrase)]
         text=" "+" ".join(w for w,_ in spoken)+" "
         terms=sorted((term for term in SETS if " "+term+" " in text),key=lambda t:-len(t))
-        active=terms[0] if terms else case["subject"]
+        active=terms[0] if terms else active
         events.append(dict(shot="real_world",prop="media:"+active,subjects=list(dict.fromkeys(terms+[active])),
             start=0 if i==0 else start,end=cues[i+1][0] if i+1<len(cues) else duration,
             at=start,spoken=spoken,continuity_id=f"regression-{case['index']:03}"))
@@ -64,15 +65,27 @@ def run_case(index, root, *, ai=False):
         if old.get("key")==key and old.get("status")=="pass" and all(
                 (folder/name).is_file() and digest(folder/name)==sha for name,sha in old["files"].items()):
             return old
+    # A crashed or rejected run may leave partial native frames. Clear only
+    # this harness-owned render directory before attempting this case again.
+    render_dir=folder/"world-plates"
+    if render_dir.exists():
+        import shutil
+        shutil.rmtree(render_dir)
     try:
         edges,cues=narrate(folder,case["episode"]["scenes"],short=False,whole_sentences=True)
         events=timed_events(case,cues,edges[-1])
         if ai:
             from context_storyboard import apply
             from episode_generator import model_json
-            apply(events,model_json)
-            if any(not event.get("context_plan") for event in events):
-                raise ValueError("AI storyboard fallback is not a full-AI regression pass")
+            from cinematic_storyboard import spoken_context
+            grounded=[event for event in events if list(spoken_context(event["spoken"],all_families=True))]
+            # Generic connective narration may have no concrete new scene.
+            # Preserve the previous world instead of forcing ungrounded model evidence.
+            if not grounded:
+                raise ValueError("No grounded context for AI storyboard")
+            apply(grounded,model_json)
+            if any(not event.get("context_plan") for event in grounded):
+                raise ValueError("AI storyboard fallback on grounded narration")
         plan=list(motion_plan(events,FPS))
         atomic_json(folder/"script.json",dict(script=case["script"],events=events,cues=cues))
         render_world_clip(folder,events,FPS,records={})

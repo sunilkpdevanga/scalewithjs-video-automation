@@ -13,7 +13,7 @@ on:
         options: [GPU, CPU]
         default: GPU
       ai:
-        description: "Require local language-model storyboard for every narration sentence"
+        description: "Require local language-model storyboard for grounded narration"
         type: boolean
         default: true
 permissions:
