@@ -57,3 +57,20 @@ jobs:
           assert not layout('assembly','midnight teal')
           print('Procedural environment determinism and geometry bounds passed')
           PY
+
+      - name: Verify cinematic camera motion bounds
+        run: |
+          python - <<'PY'
+          import math
+          from hosted_render import camera_direction
+          for composition in ('establish','medium','detail','tracking'):
+              for subject in ('handset','storage','silicon'):
+                  for index in range(4):
+                      for multiple in (False,True):
+                          for frame in range(101):
+                              pose=camera_direction(composition,subject,index,frame/100,multiple)
+                              assert all(math.isfinite(v) for v in pose.values())
+                              assert abs(pose['angle'])<=1 and .7<=pose['distance']<=1.1 and 0<pose['height']<=.6
+          assert camera_direction('medium','storage',0,.5,False)!=camera_direction('detail','storage',0,.5,False)
+          print('Cinematic camera motion bounds passed')
+          PY
