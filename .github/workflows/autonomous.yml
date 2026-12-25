@@ -271,6 +271,7 @@ jobs:
             output/summary.md
             output/parallel-performance.json
             output/production-quality.json
+            output/audio-quality.json
             output/thumbnail.jpg
             output/thumbnail-report.json
             output/semantic-master.json
