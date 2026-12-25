@@ -75,6 +75,8 @@ def camera_direction(composition, subject, index, progress, multiple):
                     distance=.93-.10*ease,height=.21)
     if composition=="tracking":
         return dict(angle=-.38+.70*ease,distance=.99,height=.24)
+    if composition=="medium":
+        return dict(angle=.16-.32*ease,distance=.97-.04*ease,height=.28)
     return dict(angle=(.30 if index%2==0 else -.28)+(-.44 if index%2==0 else .46)*ease,
                 distance=1-.1*ease,height=.32)
 
