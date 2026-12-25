@@ -518,6 +518,8 @@ def generate(slot, excluded=()):
         diagram = kind if kind in NAMES else None
         reports = trend["corroboration"]
         print(f"Draft {attempt+1}/6:",trend["category"],trend["source"],trend["priority"],flush=True)
+        print("Reporting:", [r["publisher"] for r in reports],
+              "YouTube interest:", [v["source"] for v in trend.get("youtube_interest", [])], flush=True)
         technology_direction = (f"Name {NAMES[diagram]} in a middle beat and explain what it actually does. "
                                 "Use that term only for a mechanism relevant to the reported problem." if diagram else "")
         prompt = f"""Use the corroborated news story below as the hook for a 3D explainer in the category {trend["category"]}.
@@ -526,7 +528,7 @@ First three sentences show a user's technical problem. Next two explain the solu
 Last five show how that technology works step by step and reveal the outcome.
 Name the technology explicitly in EACH section, using common terms such as browser, software, server,
 database or AI only when relevant. Avoid general news, space, celebrity, sports and finance.
-Use only facts supported by the supplied reports for the event. Separate general explanation from reported facts.
+Name the actual product or service and the specific reported event in the opening problem. Use only facts supported by the supplied reports for the event. Separate general explanation from reported facts.
 Do not infer a cause for the specific event, invent quotes or claim a solution happened. Do not offer personalized medical,
 legal or financial advice. Focus on the public impact and avoid descriptions of violent methods.
 Include two specific headline terms in the spoken script. Stay on the subject shared by both reports.

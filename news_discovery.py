@@ -11,6 +11,14 @@ from xml.etree import ElementTree
 from trend_discovery import CONCEPTS
 
 FEEDS = (
+    ("Tom's Hardware","https://www.tomshardware.com/feeds/all"),
+    ("Android Police","https://www.androidpolice.com/feed/"),
+    ("TechSpot","https://www.techspot.com/backend.xml"),
+    ("SecurityWeek","https://www.securityweek.com/feed/"),
+    ("SiliconANGLE","https://siliconangle.com/feed/"),
+    ("VentureBeat","https://venturebeat.com/feed/"),
+    ("ZDNET","https://www.zdnet.com/news/rss.xml"),
+    ("InfoQ","https://feed.infoq.com/"),
     ("BBC","https://feeds.bbci.co.uk/news/technology/rss.xml"),
     ("The Guardian","https://www.theguardian.com/technology/rss"),
     ("TechCrunch","https://techcrunch.com/feed/"),
@@ -28,6 +36,7 @@ FEEDS = (
 )
 HOSTS={name:{urlsplit(url).hostname} for name,url in FEEDS}
 HOSTS.update({
+    "InfoQ":{"www.infoq.com","infoq.com"},
     "BBC":{"www.bbc.com","www.bbc.co.uk","bbc.com","bbc.co.uk"},
     "Ars Technica":{"arstechnica.com"},
     "MacRumors":{"www.macrumors.com"},
@@ -175,11 +184,39 @@ def verified_stories(items, previous, now):
     return list(first.values()) + [row for row in candidates if row != first[row["category"]]]
 
 
+def rank_interest(stories, videos, now):
+    generic = words("new update latest security software tech technology best launch released review news google apple microsoft android phone video feature users how why what this your you all will can here")
+    for story in stories:
+        hits = []
+        for video in videos:
+            if not 0 <= now-video["sampled"] <= 3600:
+                continue
+            left = words(video["title"])-generic
+            for report in story["corroboration"]:
+                right = words(report["title"])-generic
+                common = left & right
+                if (len(common)>=2 and any(len(t)>=4 and t.isalpha() for t in common)
+                        and len(common)/max(1,min(len(left),len(right)))>=.5):
+                    hits.append(video)
+                    break
+        story["youtube_interest"] = sorted(hits,key=lambda v:-v["views_per_hour"])[:3]
+    # Prefer matched stories. Preserve the discovery order among unmatched stories.
+    return sorted(stories,key=lambda s: -(s["youtube_interest"][0]["views_per_hour"] * s["priority"]
+                                          if s["youtube_interest"] else 0))
+
+
 def discover_verified(previous):
     now = time.time()
     with ThreadPoolExecutor(max_workers=12) as pool:
         items = [item for batch in pool.map(lambda feed: read_feed(feed, now), FEEDS) for item in batch]
-    return verified_stories(items, previous, now)
+    from pathlib import Path
+    import json
+    path = Path("youtube-interest.json")
+    videos = json.loads(path.read_text()) if path.is_file() else []
+    stories = rank_interest(verified_stories(items, previous, now), videos, now)
+    print(f"Technology discovery: {len(set(i['publisher'] for i in items))} publishers, "
+          f"{len(stories)} corroborated stories, {sum(bool(s['youtube_interest']) for s in stories)} YouTube matches")
+    return stories
 
 
 def verify_evidence(selected, topic, now):
