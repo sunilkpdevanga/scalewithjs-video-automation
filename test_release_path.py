@@ -144,4 +144,4 @@ class HostedArtifactContract(unittest.TestCase):
         self.assertIn("torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu",publish)
         self.assertIn("transformers<5",publish)
         self.assertIn("python scheduled_release.py check",publish)
-        self.assertIn("python scheduled_release.py publish",publish)
+        self.assertIn("python -u progress_runner.py scheduled_release.py publish",publish)
