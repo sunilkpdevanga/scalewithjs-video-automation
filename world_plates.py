@@ -51,7 +51,15 @@ def _motion_plan(events, fps=24):
         # multiple infrastructure entities; in that case stage the actual transfer.
         from entity_world import mentions
         kinds={kind for _,kind in mentions(" ".join(w for w,_ in e.get("spoken",[])))}
-        infrastructure={"server","database","replica","cache","router","queue","model"}
+        infrastructure={"server","resolver","database","replica","cache","router","queue","model"}
+        if e.get("editorial_native"):
+            first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
+            if stop>first:
+                yield dict(subject=e["prop"],model=True,first=first,stop=stop,at=e["at"],
+                           words=e["spoken"],actions=action_cues,camera="tracking",
+                           illustrates=" and ".join(sorted(kinds)))
+            previous=None
+            continue
         if i in reaction_plan and not (kinds & infrastructure and len(kinds)>1):
             first, stop = (math.ceil(e[k]*fps) for k in ("start","end"))
             if stop>first:
@@ -124,6 +132,7 @@ def motion_plan(events, fps=24):
             if event.get("theme"):
                 cut["theme"]=event["theme"]
             cut["event_spoken"]=event.get("spoken",cut.get("words",[]))
+            if event.get("editorial"):cut["editorial"]=True
             yield cut
     yield from continuity(scoped())
 

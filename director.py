@@ -172,6 +172,9 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     started=time.monotonic()
     from story_engine import automatic
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
+    if topic.get("slot") and visual_backend=="native":
+        from editorial_sync import align
+        events=align(events,cues,edges[-1])
     from architecture import select
     select(events,cues,topic)
     # Every visual (including architecture) must have an independent speech clock.
@@ -268,7 +271,7 @@ def finish_direct(out,state,*,pre_rendered=False):
         duration=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=duration","-of","csv=p=0",out/"short.mp4"]))
         apply_format(topic,duration)
-    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy")),indent=2))
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
 
 def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",prepare_only=False):
     import time

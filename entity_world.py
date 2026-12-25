@@ -11,15 +11,16 @@ from tech_scenes import GROUPS
 
 # Original asset families, never arbitrary model-generated Python or file paths.
 ALIASES = {
-    "phone": ("phone", "smartphone", "iphone", "mobile phone", "handset", "app", "mobile app", "screen"),
+    "phone": ("phone", "smartphone", "iphone", "mobile phone", "mobile device", "handset", "app", "mobile app", "screen"),
     "laptop": ("laptop", "macbook", "notebook", "notebook computer", "dashboard", "web dashboard"),
     "tablet": ("tablet", "ipad"),
     "chip": ("chip", "processor", "cpu", "gpu", "microchip", "microprocessor", "semiconductor"),
     "database": ("database", "data storage", "storage drive", "cloud storage", "primary database"),
     "replica": ("replica", "read replica", "database replica", "replicas"),
     "cache": ("cache", "edge cache"),
-    "resolver": ("dns resolver","dns server","local dns","dns","name server"),
-    "address": ("ip address","ip addresses","host name","hostname","domain name","domain names","address mapping"),
+    "resolver": ("dns resolver","dns server","local dns","dns","name server","resolver"),
+    "address": ("ip address","ip addresses","address mapping"),
+    "hostname": ("host name","hostname","host names","domain name","domain names"),
     "router": ("router", "wifi", "wi fi", "wireless network", "balancer", "rate limiter"),
     "camera": ("camera", "webcam", "camera lens", "camera feed", "security camera", "sensor"),
     "glasses": ("smart glasses", "glasses", "smartglasses", "ar glasses"),
@@ -90,7 +91,7 @@ def compile_world(plan, fps):
         for shot in shots:
             text=" ".join(w for w,_ in shot["words"])
             spoken_kinds=[kind for _,kind in mentions(text)]
-            primary=ensure(next((kind for kind in spoken_kinds if kind in {"resolver","address"}),FALLBACK[shot["subject"]])
+            primary=ensure(next((kind for kind in spoken_kinds if kind in {"resolver","address","hostname"}),FALLBACK[shot["subject"]])
                            if shot["subject"]=="network" else FALLBACK[shot["subject"]])
             local=[primary]
             for _,kind in mentions(text+" "+" ".join(shot.get("objects",[]))):
@@ -112,7 +113,7 @@ def compile_world(plan, fps):
                 # Transfer endpoints use ordered narration roles, not a decorative icon.
                 near=mentions(context)
                 target=canonical(cue.get("target","")) or primary
-                if cue["kind"] in {"send","confirm"}:
+                if cue["kind"] in {"send","confirm","compare"}:
                     word=cue.get("word","")
                     verb=i-start if 0<=i-start<len(words) else next((j for j,w in enumerate(words) if w==word),len(words)//2)
                     actor=next((kind for i,kind in reversed(near) if i<verb),primary)
@@ -120,6 +121,9 @@ def compile_world(plan, fps):
                     dest=next((kind for j,kind in near if j>prep and kind!=actor),
                               next((kind for j,kind in near if j>verb and kind!=actor),target))
                     target=dest
+                    if cue["kind"]=="compare":
+                        following=list(dict.fromkeys(kind for j,kind in near if j>verb))
+                        if len(following)>=2:actor,target=following[:2]
                 else:
                     actor=primary
                     verb=i-start
@@ -140,6 +144,10 @@ def compile_world(plan, fps):
             # Retain all grounded endpoints; the renderer chooses composition around these.
             shot["entity_ids"]=local
             shot["primary_entity"]=primary
+            if shot.get("editorial"):
+                # Actual mention onsets, independent of camera cuts.
+                shot["entity_focus"]=[dict(entity=kind,frame=math.ceil(shot["words"][index][1]*fps))
+                    for index,kind in mentions(text) if index<len(shot["words"])]
             for kind in local:
                 entities[kind]["first_frame"]=min(entities[kind]["first_frame"],shot["first"])
         actions.sort(key=lambda a:(a["frame"],a["id"]))

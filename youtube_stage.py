@@ -14,7 +14,7 @@ from render import verify
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
 WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
-EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json'}
+EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json'}
 
 
 def extract_review(z, folder, scheduled):
@@ -49,6 +49,8 @@ def extract_review(z, folder, scheduled):
                     rejected(json.loads(z.read("semantic-preview.json"))) or
                     rejected(json.loads(z.read("semantic-master.json")))):
                 raise ValueError("Failed or inconsistent semantic recovery evidence")
+        if reviewed.get("editorial_policy")=="editorial-sync-v1" and "editorial-sync.json" not in names:
+            raise ValueError("Missing editorial sync evidence")
         real_world=any(event.get('shot')=='real_world' for event in events)
         cuts=any(cut.get('words') for event in events for cut in event.get('cuts',[]))
         if real_world and not WORLD_FILES<=names:

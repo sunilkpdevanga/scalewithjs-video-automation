@@ -9,7 +9,7 @@ _ACTION_WORDS = {
     "scan": {"scan", "scans", "scanned", "scanning", "capture", "captures", "captured", "capturing"},
     "verify": {"verify", "verifies", "verified", "verifying", "authenticate", "authenticates",
                "authenticated", "authenticating"},
-    "compare": {"compare", "compares", "compared", "comparing", "checks", "check", "checked"},
+    "compare": {"compare", "compares", "compared", "comparing", "checks", "check", "checked", "map", "maps", "mapped", "resolve", "resolves", "resolved"},
     "send": {"send", "sends", "sent", "sending", "transmit", "transmits", "transmitted",
              "transmitting", "travel", "travels", "traveled", "travelled", "travelling", "moves", "move", "moved"},
     "record": {"record", "records", "recorded", "recording", "write", "writes", "wrote", "written",

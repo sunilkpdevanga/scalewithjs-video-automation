@@ -17,6 +17,9 @@ def main():
     # First verify actual native outputs and persist all evidence independently
     # of whether the installed semantic model accepts the sample.
     native=event("the user sends a request to the server",prop="handset")
+    native["editorial"]=True
+    from mechanism_visual import select
+    select([native],{})
     state=dict(events=[native],records={})
     assign_cuts(state["events"])
     from visual_recovery import preview_frames
@@ -24,6 +27,7 @@ def main():
     (out/"native-semantic.json").write_text(json.dumps(native_rows,indent=2))
     # Deliberately wrong preview, then production correction from the same words.
     wrong=event("the dns resolver maps ip address to host name")
+    wrong["editorial"]=True
     candidate=dict(events=[wrong],records={})
     assign_cuts(candidate["events"])
     initial=True
@@ -51,7 +55,16 @@ def main():
         proc.stdin.close()
         if proc.wait(timeout=60):raise RuntimeError("Demo media encode failed")
     rows=audit(path,cuts_for(candidate["events"]),fps,out/"semantic-master.json",absolute_frames=True)
-    result=dict(native_comparisons=len(native_rows),native_gate=not rejected(native_rows),
+    from soundtrack import mix
+    from editorial_sync import verify
+    import numpy as np,wave
+    with wave.open(str(out/"voice.wav"),"wb") as w:
+        w.setparams((1,2,48000,0,"NONE",""))
+        w.writeframes((np.sin(np.arange(round(e["end"]*48000))*.04)*1200).astype("<i2").tobytes())
+    mix(out,[0,e["end"]],candidate["events"])
+    timing=verify(out,candidate["events"])
+    result=dict(editorial_sound_cues=len(timing["sound_cues"]),max_clock_quantization_ms=timing["max_audio_to_frame_ms"],
+        audio_fixture="synthetic tone tests clock; not production narration",native_comparisons=len(native_rows),native_gate=not rejected(native_rows),
         corrected_comparisons=len(rows),corrected_gate=not rejected(rows),
         recovery_seconds=round(time.monotonic()-start,2),total_seconds=round(time.monotonic()-now,2),
         publication=False,scope="nonpublishing preview/encode/semantic rehearsal, not complete narrated production workflow")

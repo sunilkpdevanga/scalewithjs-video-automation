@@ -83,3 +83,15 @@ heuristic, not proof of factual correctness, photorealism or audience appeal.
 The spatial diagram fallback is not a generative 3D video model. Human geometry
 uses procedural rigid-joint articulation, not a deformable skin rig; mechanical
 motion uses the existing bounded analytical animation and assembly clock.
+
+### Narration-clock editorial mode
+
+Native catalog episodes now use exact Kokoro word onsets for shot changes,
+split prolonged compositions on grounded subject/action cues, replace generic
+chapter diagrams, and route supported named interactions to native Blender
+environments. Mapping/lookup associations display distinct physical record
+objects rather than a generic phone screen. Short low-level action accents
+share the same spoken clock; the original narration and existing waveform
+ducking remain intact. The editorial timing report is retained and checked
+again at the publication gate. Timed cue evidence measures frame/sample
+quantization, not a guarantee of perceived perfect synchronization or retention.

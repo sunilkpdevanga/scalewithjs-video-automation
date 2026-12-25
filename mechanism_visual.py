@@ -11,7 +11,7 @@ import re
 # Roles span all catalog categories. The catalog's own feature vocabulary
 # supplies additional open-ended concepts with a neutral information-card shape.
 VOCAB={
- "device":("mobile device","mobile phone","smartphone","phone","tablet","laptop","computer","client","device","app"),
+ "device":("mobile device","mobile phone","mobile data","smartphone","phone","tablet","laptop","computer","client","device","app"),
  "server":("dns resolver","dns server","local dns","dns","resolver","name server","server","cloud","host","worker","service","api","router","gateway","load balancer"),
  "record":("ip address","ip addresses","hostname","host name","host names","domain name","domain names","address","addresses","mapping","record","records","metadata","identifier","token","document","file","request","response","packet","message","data"),
  "storage":("database","read replica","replica","cache","redis","storage","memory","transaction log","index","queue","buffer","backup"),
@@ -51,8 +51,8 @@ def terms():
     from catalog_index import blocks
     table={norm(v):k for k,vs in VOCAB.items() for v in vs}
     # Only catalog feature phrases, not arbitrary stopwords or model output.
-    for _,_,_,features,_ in blocks():
-        for v in features:
+    for _,_,products,features,_ in blocks():
+        for v in (*products,*features):
             key=norm(v)
             if key and len(key.split())<=5:
                 table.setdefault(key,"concept")
@@ -94,7 +94,7 @@ def build(event,neighbors=(),*,attempt=0):
         if m["id"] not in chosen and len(chosen)<limit:
             chosen[m["id"]]=m
     if not chosen:return None
-    if not own and not earlier:return None
+    if not own and not earlier and not event.get("editorial"):return None
     nodes=sorted(chosen.values(),key=lambda x:(x["at"],x["id"]))
     own_ids={m["id"] for m in own}
     # Only render an animated flow for an actual non-negated uttered verb
@@ -120,6 +120,8 @@ def select(events,topic):
         if not event.get("spoken"):continue
         neighbors=events[max(0,i-2):i]+events[i+1:i+3]
         visual=build(event,neighbors)
+        if not visual and event.get("editorial"):
+            visual=build(event,events[max(0,i-6):i]+events[i+1:i+3])
         if not visual:continue
         nodes=visual["nodes"]; own=set(visual["local_ids"])
         roles={n["role"] for n in nodes if n["id"] in own}
@@ -130,18 +132,51 @@ def select(events,topic):
         # and repeated phone prop when a technical mechanism is present.
         generic=event.get("shot")=="architecture" and event.get("topology")=="story" or (
             event.get("shot")=="real_world" and event.get("prop") in {"phone","handset","media:server","media:phone","media:smartphone"})
-        if generic and abstract and len(nodes)>=2 and not (roles and roles<=PHYSICAL):
+        if event.get("editorial") and generic:
+            from entity_world import mentions as native_mentions
+            from narration_actions import build as native_actions
+            kinds={kind for _,kind in native_mentions(" ".join(w for w,_ in event["spoken"]))}
+            transfers=[a for a in native_actions(event["spoken"]) if a["kind"] in {"send","confirm"}]
+            demonstration=(bool(kinds&{"phone","laptop","tablet","person"}) and bool(kinds&{"resolver","router","server","database","cache","model"}) and
+                           bool(set(w for w,_ in event["spoken"])&{"uses","use","establishes","implements","connects","sends","receives","checks","accesses"}))
+            interaction=transfers and len(kinds)>=2 and kinds&{"server","resolver","router","database","cache","replica","queue","model"} and any(a["directed"] for a in visual["actions"])
+            relation=bool(kinds&{"address","hostname","resolver","database","cache","replica","server","lock"}) and len(kinds)>=2 and any(a["kind"]=="compare" for a in native_actions(event["spoken"])) and any(a["label"] in {"Mapping","Resolution","Comparison","Verification"} for a in visual["actions"])
+            if demonstration or interaction or relation:
+                # Stage genuine packet motion between named native assets
+                # rather than routing all technical narration to diagram cards.
+                prop="network" if kinds&{"resolver","router","address","hostname"} else "storage" if kinds&{"database","cache","replica"} and "server" not in kinds else "rack"
+                event.update(shot="real_world",prop=prop,editorial_native=True,topology=None)
+                for k in ("device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
+                    event.pop(k,None)
+                continue
+        if event.get("editorial") and event["shot"]=="architecture" and event.get("topology")=="story":
+            # Generic chapter blocks never communicate real mechanisms. A
+            # grounded hero object is preferable even for a one-entity beat.
             apply(event,visual)
+        elif generic and abstract and len(nodes)>=2 and not (roles and roles<=PHYSICAL):
+            apply(event,visual)
+        elif event.get("editorial") and generic and event.get("prop") in {"media:server","media:phone","media:smartphone","phone","handset"}:
+            # Never linger on an unrelated generic prop during connective
+            # narration: carry forward actual earlier speech concepts.
+            spoken_ids={n["id"] for n in mentions(event["spoken"])}
+            direct_device=bool(spoken_ids&{"mobile device","phone","smartphone","mobile phone","device","app"})
+            if not direct_device or event.get("prop")=="media:server":
+                apply(event,visual)
 
 def apply(event,visual):
     event.update(shot="architecture",topology="mechanism",mechanism=visual)
-    for k in ("device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
+    for k in ("device","props","active_prop","focus","cuts","context_plan","storyboard_actions","editorial_native","prop"):
         event.pop(k,None)
 
 def evidence(event):
     visual=event.get("mechanism")
     if not visual:return []
     return [n["id"] for n in visual["nodes"]]
+
+@lru_cache(maxsize=48)
+def _font(n):
+    from PIL import ImageFont
+    return ImageFont.truetype("DejaVuSans-Bold.ttf",n)
 
 def render(event,t,size=(540,960)):
     """Actual time-dependent perspective/isometric objects and labeled relationships."""
@@ -152,7 +187,7 @@ def render(event,t,size=(540,960)):
     def rgb(c,scale=1):return tuple(max(0,min(255,round(v*255*scale))) for v in c)
     ac=rgb(accent(theme)); body=rgb(base); rim=rgb(metal)
     im=Image.new("RGB",(540,960),rgb(bg,.65));d=ImageDraw.Draw(im)
-    def font(n):return ImageFont.truetype("DejaVuSans-Bold.ttf",n)
+    def font(n):return _font(n)
     def text(x,y,s,n=20,col=(241,247,252)):
         d.text((x,y),s,font=font(n),fill=col,anchor="mm")
     # Dark matte stage with fine perspective lines; no unrelated scenery.
@@ -170,9 +205,20 @@ def render(event,t,size=(540,960)):
     if vis["variant"]==1 and num>=3:slots=[(540-x,y) for x,y in slots]
     if vis["variant"]==2 and num==2:slots=[(145,420),(395,420)]
     if vis["variant"]==3 and num>=2:slots=[(x, y-25 if i%2==0 else y+12) for i,(x,y) in enumerate(reversed(slots))]
-    pos={n["id"]:(x+shift,y) for n,(x,y) in zip(nodes,slots)}
     latest=next((x for x in reversed(vis["focus"]) if x["at"]<=t),None)
     act=next((a for a in reversed(vis["actions"]) if a["at"]<=t<=a["at"]+1.3),None)
+    if event.get("editorial"):
+        # Composition changes follow actual spoken focus. Preserve anchors
+        # and all relationship endpoints, with a restrained word-triggered push.
+        current=act["target"] if act else latest["id"] if latest else None
+        trigger=act["at"] if act else latest["at"] if latest else event["start"]
+        pulse=math.sin(math.pi*min(1,max(0,(t-trigger)/.66)))
+        if num==1:slots=[(270,410)]
+        elif num==2:slots=[(145,395),(395,395)] if act and act["source"] and act["source"]!=act["target"] else [(270,270),(270,510)]
+        elif num>=3 and int(event["start"]*10)%2:slots=[(540-x,y) for x,y in slots]
+        slots=[(round(x+(270-x)*.08*pulse),round(y-9*pulse)) if n["id"]==current else (x,y)
+               for n,(x,y) in zip(nodes,slots)]
+    pos={n["id"]:(x+shift,y) for n,(x,y) in zip(nodes,slots)}
     def block(x,y,w,h,depth,c):
         x0,x1=x-w//2,x+w//2;y0=y-h//2;y1=y+h//2
         d.polygon([(x0,y0),(x0+depth,y0-depth),(x1+depth,y0-depth),(x1,y0)],fill=rgb(metal,.85))
@@ -180,9 +226,10 @@ def render(event,t,size=(540,960)):
         d.rounded_rectangle((x0,y0,x1,y1),radius=6,fill=c,outline=rim,width=2)
     # Connect associations without inventing a directional path. Animated packets
     # are only triggered by the exact spoken directional action.
-    for a,b in zip(nodes,nodes[1:]):
-        x,y=pos[a["id"]];xx,yy=pos[b["id"]]
-        d.line((x,y,xx,yy),fill=rim,width=4)
+    if not event.get("editorial"):
+        for a,b in zip(nodes,nodes[1:]):
+            x,y=pos[a["id"]];xx,yy=pos[b["id"]]
+            d.line((x,y,xx,yy),fill=rim,width=4)
     if act and act["source"] in pos and act["target"] in pos and act["source"]!=act["target"]:
         x,y=pos[act["source"]];xx,yy=pos[act["target"]]
         d.line((x,y,xx,yy),fill=ac,width=6)
@@ -190,10 +237,23 @@ def render(event,t,size=(540,960)):
             q=min(1,(t-act["at"])/.85)
             px=x+(xx-x)*q;py=y+(yy-y)*q
             d.ellipse((px-8,py-8,px+8,py+8),fill=(255,255,255),outline=ac,width=3)
+        elif event.get("editorial"):
+            # A pulsed association is not a fabricated directional transfer.
+            q=min(1,max(0,(t-act["at"])/.65))
+            for z in (q,1-q):
+                px=x+(xx-x)*z;py=y+(yy-y)*z
+                d.ellipse((px-6,py-6,px+6,py+6),fill=(255,255,255),outline=ac,width=2)
     for n in nodes:
         x,y=pos[n["id"]];role=n["role"]
         active=bool(latest and latest["id"]==n["id"] or act and act["target"]==n["id"])
         c=ac if active else body
+        if active and event.get("editorial"):
+            # Lit stage and a growing ring, not a caption-only change.
+            age=max(0,t-(act["at"] if act else latest["at"] if latest else t))
+            radius=75+round(14*min(1,age/.33))
+            for rr in range(radius+18,radius,-4):
+                d.ellipse((x-rr,y-rr//2,x+rr,y+rr//2),outline=rgb(accent(theme),.15+.27*(radius+18-rr)/18),width=3)
+            d.ellipse((x-radius,y-radius//2,x+radius,y+radius//2),outline=ac,width=3)
         d.ellipse((x-92,y+61,x+92,y+88),fill=rgb(bg,.35))
         if role=="device":
             block(x,y,74,138,10,c);d.rounded_rectangle((x-28,y-57,x+28,y+57),8,fill=(14,28,39),outline=rim)
@@ -229,6 +289,16 @@ def render(event,t,size=(540,960)):
         elif role=="security":
             d.arc((x-35,y-64,x+35,y+7),180,360,fill=rim,width=10)
             block(x,y+18,100,78,12,c);d.ellipse((x-7,y+6,x+7,y+20),fill=(25,35,45))
+        elif role=="record":
+            # Named record visibly resembles a record, rather than a blank phone.
+            block(x,y,132,98,10,c)
+            d.rounded_rectangle((x-55,y-39,x+55,y+37),5,fill=(13,27,39),outline=rim)
+            name=n["id"].upper()
+            fs=14
+            while fs>8 and d.textlength(name,font=font(fs))>100:fs-=1
+            text(x,y-19,name,fs)
+            for j in range(2):
+                d.line((x-42,y+4+j*17,x+42-j*13,y+4+j*17),fill=ac if active else rim,width=4)
         else:
             block(x,y,125,92,12,c)
             for j in range(3):d.rounded_rectangle((x-48,y-27+j*24,x+44-j*8,y-15+j*24),4,fill=rim if j else ac)
@@ -239,8 +309,8 @@ def render(event,t,size=(540,960)):
         fs=16
         while fs>9 and d.textlength(label,font=font(fs))>width-12:fs-=1
         text(x,y+104,label,fs)
-    label=act["label"].upper() if act else "RELATED CONCEPTS"
-    text(270,126,label,22,(242,247,252))
+    label=act["label"].upper() if act else latest["id"].upper() if event.get("editorial") and latest else nodes[0]["id"].upper() if event.get("editorial") else "RELATED CONCEPTS"
+    text(270,126,label,min(22,max(11,int(440/max(1,len(label))))),(242,247,252))
     d.line((38,744,502,744),fill=rim,width=2)
     d.line((38,744,38+464*u,744),fill=ac,width=4)
     # All captions/branding are applied by the master, not baked into geometry.

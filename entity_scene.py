@@ -120,9 +120,9 @@ def build(world, box, cylinder, paint):
                 c("data platter",(0,0,z),.54,.21,body)
                 c("separator",(0,0,z+.12),.54,.035,graphite)
                 b("activity light",(0,-.543,z),(.25,.022,.045),teal,.008)
-        elif kind=="address":
-            b("address record board",(0,0,.74),(1.40,.12,1.22),graphite,.05)
-            for j,(name,value) in enumerate((("TYPE","ADDRESS"),("NAME","HOST"),("KEY","IP"))):
+        elif kind in {"address","hostname"}:
+            b(kind+" record board",(0,0,.74),(1.40,.12,1.22),graphite,.05)
+            for j,(name,value) in enumerate((("TYPE","ADDRESS"),("KEY","IP"),("VALUE","IP ADDRESS")) if kind=="address" else (("TYPE","NAME"),("KEY","HOST"),("VALUE","HOSTNAME"))):
                 z=1.12-j*.34
                 b("record field",(0,-.08,z),(1.23,.032,.27),glass,.014)
                 label("record "+name,(-.34,-.102,z),name,.095,paper)
@@ -183,6 +183,7 @@ def build(world, box, cylinder, paint):
             b(role+" state indicator",(0,-.84,.27),(1.03,.065,.11),mat,.02,role)
         for j in range(3):
             b("stored data layer "+str(j),(0,-.50,.15+j*.12),(.43,.15,.065),teal,.014,"data_"+str(j))
+        b("relationship light",(0,0,.80),(1,.055,.055),teal,.008,"association")
         b("transfer packet",(0,0,.84),(.23,.21,.15),teal,.035,"packet")
         # Actual trajectory markers, not a floating static diagram. The
         # renderer activates these only after the exact narrated send onset.
@@ -266,6 +267,18 @@ def animate(world, shot, frame, base):
                     o.location.z-=.8*(1-q)
         elif role.startswith("data_"):
             if not state["visible"] or state["records"]<=int(role[-1]): o.location.z-=15
+        elif role=="association":
+            a=next((a for a in reversed(active) if a["actor"]==eid and a["kind"]=="compare" and a["target"]!=eid),None)
+            if a:
+                start=Vector(entities[eid]["position"])+Vector((0,-.76,.66))
+                finish=Vector(entities[a["target"]]["position"])+Vector((0,-.76,.66))
+                delta=finish-start
+                q=(frame-a["frame"])/max(1,a["end"]-a["frame"])
+                length=max(.02,delta.length*min(1,q*3))
+                o.location=start.lerp(finish,.5)
+                o.rotation_euler=delta.to_track_quat("X","Z").to_euler()
+                o.scale.x=length
+            else:o.location.z-=15
         elif role=="packet" or role.startswith("trail_"):
             a=next((a for a in reversed(active) if a["actor"]==eid and a["kind"] in {"send","confirm"}),None)
             if a:
@@ -297,4 +310,24 @@ def focus(world,shot,frame):
     center=sum(chosen,Vector((0,0,0)))/len(chosen)
     span=max((p-center).length for p in chosen)
     center.z=1.27
-    return center,max(4.2,4.9+span*2.9)
+    distance=max(4.2,4.9+span*2.9)
+    if shot.get("editorial"):
+        # Track the receiver of a real narrated interaction without cropping
+        # out the initiating object. Absolute action time survives frame shards.
+        active=next((a for a in reversed(world["actions"]) if a["frame"]<=frame<=a["end"]+8 and a["target"] in ids),None)
+        if active:
+            q=max(0,min(1,(frame-active["frame"])/max(1,active["end"]-active["frame"])))
+            strength=.15*math.sin(math.pi*q*.75)
+            target=positions[active["target"]]
+            center.x+=(target.x-center.x)*strength
+            center.y+=(target.y-center.y)*strength
+            distance*=1+.04*strength
+        else:
+            cue=next((a for a in reversed(shot.get("entity_focus",[])) if a["frame"]<=frame and a["entity"] in positions),None)
+            if cue:
+                age=(frame-cue["frame"])/24
+                ease=min(1,max(0,age/.28))
+                target=positions[cue["entity"]]
+                center.x+=(target.x-center.x)*.12*ease
+                center.y+=(target.y-center.y)*.12*ease
+    return center,distance

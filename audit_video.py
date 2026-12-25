@@ -55,6 +55,10 @@ def audit(out):
             raise ValueError("Missing narration-semantic coverage for an episode scene")
         preview=json.loads((out/"semantic-preview.json").read_text())
         if rejected(preview):raise ValueError("Missing successful pre-render semantic validation")
+    if review.get("editorial_policy")=="editorial-sync-v1":
+        from editorial_sync import verify as verify_clock
+        clock_report=verify_clock(out,events)
+        print(f"Editorial sync: {clock_report['word_count']} words, {len(clock_report['sound_cues'])} timed accents; maximum quantization {clock_report['max_audio_to_frame_ms']} ms",flush=True)
     if review["topic"].get("visual_backend")=="hybrid":
         from video_ai import verify_manifest
         verify_manifest(out/"world-plates"/"generated",cuts)

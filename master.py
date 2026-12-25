@@ -40,8 +40,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     def bar(a,b,x,y,w,h,color,alpha='00',layer=0):
         add(a,b,rf'\an7\pos({x},{y})\p1\1c&H{color}&\alpha&H{alpha}&',
             f'm 0 0 l {w} 0 {w} {h} 0 {h}',layer)
+    editorial=bool(events and all(e.get("editorial") for e in events))
     for y in range(0,1920,8):
-        darkness=max(.80*min(1,(655-y)/380),.68*min(1,(y-1080)/480))
+        darkness=max((.38 if editorial else .80)*min(1,(655-y)/380),(.45 if editorial else .68)*min(1,(y-1080)/480))
         if darkness>0:
             bar(0,edges[-1],0,y,1080,8,'100802',f'{round(255*(1-darkness)):02X}')
     titles=['Cache stampede','Cache hit','Key expired','Database overload','One shared fetch','Plan for failure']
@@ -93,7 +94,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         size=min(85,round(1480/max(1,len(title))))
         bar(a,b,76,169,42,8,col)
         add(a,b,rf'\an4\pos(141,173)\fs32\fsp3\1c&H{col}&','BEYOND THE STACK')
-        if event.get('shot')!="real_world":
+        if event.get("editorial") and event.get("topology")=="mechanism":
+            # The renderer carries the actual key concept, action and focus.
+            # Remove generic chapter numbers/headings and preserve subtitles.
+            bar(a,b,77,405,863,5,'756452','47')
+            bar(a,b,77,405,int(863*b/edges[-1]),5,col)
+        elif event.get('shot')!="real_world":
             add(a,b,r'\an6\pos(937,173)\fs30\fnDejaVu Sans Mono\c&HF5EAE3&',f'{i+1:02} / {len(events):02}')
             add(a,b,rf'\an4\move(76,291,76,258,0,210)\fad(80,65)\fs{size}\shad2',title)
             add(a,b,r'\an4\pos(79,340)\fad(105,60)\fs40\b0\shad2\c&HFAEDE0&',detail)

@@ -26,6 +26,15 @@ def cuts_for(events,fps=24):
                 for j,a in enumerate(e["mechanism"]["actions"]):
                     actions.append(dict(at=a["at"],kind=a["label"].lower(),target=a["target"],
                         object_id=a["target"],context=" ".join(w for w,_ in words)))
+                if e.get("editorial"):
+                    previous=None
+                    for f in e["mechanism"]["focus"]:
+                        if f["id"]==previous:continue
+                        previous=f["id"]
+                        if e["start"]+.18<=f["at"]<=e["end"]-.32 and all(not a["at"]-.31<=f["at"]<=a["at"]+1.3 for a in actions):
+                            actions.append(dict(at=f["at"],kind="focus",target=f["id"],object_id=f["id"],
+                                context=" ".join(w for w,_ in words)))
+                            break
             elif e["shot"]=="architecture":
                 from architecture import graph
                 nodes,_=graph(e["topology"],e.get("props"))

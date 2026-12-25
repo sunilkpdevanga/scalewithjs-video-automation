@@ -198,7 +198,7 @@ def apply(events, infer):
     import time
     selected=[]
     for event in events:
-        if event["shot"]!="real_world" or not event.get("spoken"):continue
+        if event["shot"]!="real_world" or not event.get("spoken") or event.get("editorial_native"):continue
         words=[w for w,_ in event["spoken"]]
         choices=[]
         for scene,terms in GROUPS.items():
