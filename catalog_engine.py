@@ -202,8 +202,8 @@ def draft(row,proof,slot,infer,deadline=None):
         "about proprietary internals. Use the verified excerpt when present; otherwise explain only established general mechanisms, not current product details. "
         "Avoid unsupported claims, numbers, guarantees or news. Ten complete spoken beats in order: "
         +", ".join(KEYS)+". Aim for 85 to 120 total words. Explicitly name the exact catalog feature and product in spoken beats, not just the title; "
-        "explain the distinct learning objective. Name different concrete renderable objects such as phone, "
-        "server, router, screen, processor, database in the opening, middle and ending only when relevant. "
+        "explain the distinct learning objective. When relevant, name concrete renderable objects such as phone, "
+        "server, router, screen, processor, database; abstract explanations are allowed. "
         "No call to action (added separately). Short title under 100 characters. "
         +json.dumps(dict(topic=row["topic"],product=row["product"],feature=row["feature"],objective=row["objective"],lesson=row["lesson"],excerpt=proof["excerpt"])))
     raw=validated_narration(row,prompt,schema,infer,KEYS,deadline)
@@ -211,7 +211,7 @@ def draft(row,proof,slot,infer,deadline=None):
     # shorter canonical form only when the complete topic exceeds the cap.
     raw["title"]=row["topic"] if len(row["topic"])<=100 else f"{row['product']}: {row['feature']} — {row['objective']}"
     if len(raw["title"])>100:raise ValueError("Catalog title exceeds metadata limit")
-    episode=compile_episode(label_spoken_props(raw),"story",slot,row["domain"])
+    episode=compile_episode(label_spoken_props(raw,catalog_visuals=True),"story",slot,row["domain"],catalog_visuals=True)
     episode.update(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
                    catalog_version=VERSION,category=row["category"],source_url=proof["url"],news_sources=[proof["url"]] if proof["url"] else [])
     source_note=f"Technical reference: {proof['url']}" if proof["url"] else "No external reference verified for this illustrative explanation."
