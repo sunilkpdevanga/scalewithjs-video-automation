@@ -54,6 +54,28 @@ def storyboard(events):
         result[i] = dict(action=action, device=device, at=at,
                          carry=action=="light" and result.get(i-1,{}).get("action")=="preview", delayed=action=="tap" and "heart" in following,
                          light_at=times.get("lights",times.get("red",at)))
+    # A single sentence can describe several successive visible actions.
+    # Retain the original tap/light timing, then schedule later state changes.
+    transitions = {
+        "send": {"sends","sending","transmits","transmitting"},
+        "confirm": {"confirms","confirmed","succeeds","saved"},
+        "fail": {"fails","failed","rejected"},
+        "undo": {"reverts","undoes","rollback"},
+        "disconnect": {"disconnects","offline"},
+        "restore": {"restores","restored"},
+    }
+    for i,shot in result.items():
+        if shot["action"] not in {"tap","light","send","preview"}:
+            continue
+        beats=[]
+        for word,when in events[i]["spoken"]:
+            if when <= max(shot["at"],shot["light_at"]):
+                continue
+            action=next((name for name,terms in transitions.items() if word in terms),None)
+            if action and action != (beats[-1][0] if beats else shot["action"]):
+                beats.append((action,when))
+        if beats:
+            shot["reaction_beats"]=beats
     result.update(device_actions.device_story(events,result))
     return result
 
@@ -67,9 +89,13 @@ def state(shot,t,fps):
     if "family" in shot:
         return device_actions.pose(shot,t)
     action = shot["action"]
+    trigger = shot["at"]
+    for next_action,when in shot.get("reaction_beats",[]):
+        if t >= when:
+            action,trigger=next_action,when
     start = shot["first"]/fps
     u = (t-start)/max(.01,shot["stop"]/fps-start)
-    dt = t-shot["at"]
+    dt = t-trigger
     touch = max(start+.12,shot["at"])
     press = smooth((t-touch+.28)/.28)*(1-smooth((t-touch-.06)/.42))
     if action=="tap":
