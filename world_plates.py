@@ -177,6 +177,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
     for group_index, ((prop, scope), group) in enumerate(groupby(plan,key=group_key)):
         track = folder/"track.json"
         shots = list(group)
+        print(f"Native scene group {group_index+1}: {prop}, {sum(s['stop']-s['first'] for s in shots)} timeline frames",flush=True)
         render_prop=prop
         recipe=None
         if prop.startswith("generated:"):
