@@ -542,6 +542,8 @@ def bake(scene, camera, prop, track, output):
                 aim(camera,focus_target)
                 if track.get("native_render") or track.get("native_preview"):
                     camera.data.dof.focus_distance=(camera.location-focus_target).length
+                    # Keep framing stable; vary depth of field by editorial composition.
+                    camera.data.dof.aperture_fstop={"detail":4.5,"tracking":5.6,"establish":8.0}.get(shot.get("composition"),5.6)
                 bpy.context.view_layer.update()
                 if world and track.get("entity_trace"):
                     # Record actual evaluated mesh transforms at meaningful boundaries.
