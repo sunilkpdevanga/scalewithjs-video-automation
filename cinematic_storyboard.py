@@ -83,7 +83,11 @@ def continuity(plan):
     ledger = {}
     scene_origins = {}
     last_scope = None
+    last_stop = None
     for shot in plan:
+        if shot['stop']<=shot['first'] or (last_stop is not None and shot['first']<last_stop):
+            raise ValueError('Overlapping or empty cinematic shot')
+        last_stop=shot['stop']
         scope=shot.get("continuity_id","episode")
         if last_scope is not None and scope != last_scope:
             ledger.clear()
@@ -100,6 +104,9 @@ def continuity(plan):
                                      target=cue["target"],
                                      interactions=prior.get("interactions",0)+1)
         shot["state_after"] = {key: dict(value) for key,value in ledger.items()}
+        for key, prior in shot["state_before"].items():
+            if key not in shot["state_after"] or shot["state_after"][key]["interactions"]<prior["interactions"]:
+                raise ValueError("Cinematic object state continuity lost")
         # Alternate wide/medium/macro only where a real new context is shown.
         # Same-family neighboring shots retain one continuous camera path.
         shot["composition"] = shot.get("camera") or (
