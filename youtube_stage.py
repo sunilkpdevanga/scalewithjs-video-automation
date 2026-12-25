@@ -14,18 +14,26 @@ from render import verify
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
 WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
-EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json'}
+EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','human-motion.json','engagement-experiment.json'}
+
+
+def validate_archive_names(members, scheduled):
+    # Exact allowlist: diagnostics are optional, arbitrary paths are not.
+    expected=FILES | ({'trend-evidence.json'} if scheduled else set())
+    names=set(members)
+    samples={name for name in names if re.fullmatch(r'world-plates/native-samples-[0-9]{4}\.json',name)}
+    allowed=expected | (EXTRA_FILES | samples if scheduled else set())
+    if not expected<=names<=allowed or len(members)!=len(names):
+        missing=sorted(expected-names)
+        unexpected=sorted(names-allowed)
+        raise ValueError(f'Unexpected review archive: missing={missing[:10]!r}, unexpected={unexpected[:10]!r}, duplicate={len(members)!=len(names)}')
+    return names,samples
 
 
 def extract_review(z, folder, scheduled):
     # The Actions artifact includes only named review evidence, not arbitrary
     # inputs or executable content. Keep the older private preview contract.
-    expected=FILES | ({'trend-evidence.json'} if scheduled else set())
-    names=set(z.namelist())
-    samples={name for name in names if re.fullmatch(r'world-plates/native-samples-[0-9]{4}\.json',name)}
-    allowed=expected | (EXTRA_FILES | samples if scheduled else set())
-    if not expected<=names<=allowed or len(z.infolist())!=len(names):
-        raise ValueError('Unexpected review archive')
+    names,samples=validate_archive_names(z.namelist(),scheduled)
     if sum(info.file_size for info in z.infolist())>450_000_000:
         raise ValueError('Review archive too large')
     for name in names:

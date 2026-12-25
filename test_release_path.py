@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from daily_publish import CHANNEL, publish, verify_source, validate, IST, datetime
 from episode_generator import validate as script_hash
 import test_episode_generator as fixtures
-from youtube_stage import REPO, FILES, download, extract_review
+from youtube_stage import REPO, FILES, EXTRA_FILES, download, extract_review, validate_archive_names
 
 class Contract(unittest.TestCase):
     def test_three_scheduled_artifacts(self):
@@ -133,6 +133,48 @@ class HostedArtifactContract(unittest.TestCase):
             files[path]=json.dumps(report)
             with self.assertRaisesRegex(ValueError,"frame evidence"):
                 self.extract(files,folder)
+
+    def test_producer_consumer_manifest_matches_exactly(self):
+        # Check the real production upload block, not an incomplete synthetic ZIP.
+        # Any future added diagnostic must be deliberately allowed before release.
+        import re
+        workflow=Path(".github/workflows/autonomous.yml").read_text()
+        block=workflow.split("id: artifact\n",1)[1].split("if-no-files-found:",1)[0]
+        paths=set(re.findall(r"^\s+output/([^\s]+)\s*$",block,re.M))
+        expected=FILES | EXTRA_FILES | {"trend-evidence.json","world-plates/native-samples-*.json"}
+        self.assertEqual(paths,expected)
+        validate_archive_names(sorted(paths-{"world-plates/native-samples-*.json"}|{"world-plates/native-samples-0000.json"}),True)
+
+    def test_new_diagnostic_members_are_optional_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files=self.files()
+            files["engagement-experiment.json"]='{"status":"insufficient_data"}'
+            files["human-motion.json"]='[]'
+            self.extract(files,Path(tmp)/"approved")
+            self.assertTrue((Path(tmp)/"approved"/"engagement-experiment.json").exists())
+            # Do not relax the trust boundary for arbitrary JSON or executables.
+            for name in ("anything.json","human-motion.json.py","../engagement-experiment.json"):
+                with self.subTest(name=name),self.assertRaisesRegex(ValueError,"Unexpected review archive"):
+                    validate_archive_names([*files,name],True)
+            with self.assertRaisesRegex(ValueError,"duplicate=True"):
+                validate_archive_names([*files,"human-motion.json"],True)
+            with self.assertRaisesRegex(ValueError,"Unexpected review archive"):
+                validate_archive_names([*FILES,"human-motion.json"],False)
+
+    def test_replay_only_failed_before_upload_and_successful_assembly(self):
+        from handoff_validation import failed_handoff
+        run=dict(path=".github/workflows/autonomous.yml",head_repository=dict(full_name=REPO),
+                 head_branch="main",run_attempt=1,conclusion="failure",event="workflow_dispatch")
+        render=dict(name="3. Merge, encode and audit video",conclusion="success")
+        publish=dict(name="4. Public YouTube upload and email",conclusion="failure",steps=[
+            dict(name="Validate audited render from this run",conclusion="failure"),
+            dict(name="Publish the audited video on ScaleWithJS",conclusion="skipped")])
+        self.assertEqual(failed_handoff(run,[render,publish]),publish)
+        self.assertFalse(failed_handoff(dict(run,head_branch="other"),[render,publish]))
+        self.assertFalse(failed_handoff(run,[dict(render,conclusion="failure"),publish]))
+        self.assertFalse(failed_handoff(run,[render,dict(publish,steps=[
+            dict(name="Validate audited render from this run",conclusion="success"),
+            dict(name="Publish the audited video on ScaleWithJS",conclusion="failure")])]))
 
     def test_workflow_uploads_full_evidence_and_installs_cpu_semantic_gate(self):
         workflow=Path(".github/workflows/autonomous.yml").read_text()
