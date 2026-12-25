@@ -65,6 +65,9 @@ def audit(out):
         # A high rate of mismatches is a production failure, not a valid video.
         if flagged>max(2,len(report)//4):
             raise ValueError("Rendered master failed narration-semantic review: "+semantic_note)
+    if review['topic'].get('slot'):
+        from production_quality import gate
+        gate(out,events)
     designs=[e['topology'] for e in events if e.get('topology')]
     (out/'summary.md').write_text(f"""## ScaleWithJS private review
 
