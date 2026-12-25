@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from daily_publish import CHANNEL, publish, verify_source, validate, IST, datetime
 from episode_generator import validate as script_hash
 import test_episode_generator as fixtures
-from youtube_stage import REPO, FILES, download
+from youtube_stage import REPO, FILES, download, extract_review
 
 class Contract(unittest.TestCase):
     def test_three_scheduled_artifacts(self):
@@ -36,8 +36,9 @@ class Contract(unittest.TestCase):
                     archive.writestr('review.json',json.dumps(review))
                     archive.writestr('trend-evidence.json',json.dumps(evidence))
                     archive.writestr('short.mp4',b'movie')
-                    for name in FILES-{'short.mp4','review.json'}:
+                    for name in FILES-{'short.mp4','review.json','direction.json'}:
                         archive.writestr(name,b'test')
+                    archive.writestr('direction.json','[]')
                 data=z.getvalue()
                 meta=dict(expired=False,size_in_bytes=len(data),workflow_run=dict(id=42),
                     name='ScaleWithJS-HD-42-1',digest='sha256:'+hashlib.sha256(data).hexdigest())
@@ -68,3 +69,79 @@ class Contract(unittest.TestCase):
                 client.already_uploaded.return_value=True
                 self.assertRaises(ValueError,publish,folder,record,client)
                 client.upload.assert_called_once()
+
+
+class HostedArtifactContract(unittest.TestCase):
+    def files(self):
+        from hosted_render import sample_offsets
+        shot=dict(subject="rack",first=0,stop=12,continuity_id="episode")
+        world=dict(actions=[dict(frame=4,end=6)],entities=[dict(first_frame=0)])
+        samples=sample_offsets([shot],world,2)
+        derived=sorted(set(range(12))-set(samples))
+        files={name:b"fixture" for name in FILES | {"trend-evidence.json"}}
+        files.update({
+            "direction.json":json.dumps([dict(shot="real_world",cuts=[dict(words=[["server",0]])])]),
+            "world-plates/renderer.json":json.dumps(dict(renderer="native",visual_backend="native",
+                    native=dict(profile="hosted",device="CPU",quiet_stride=2))),
+            "world-plates/motion.json":json.dumps([shot]),
+            "world-plates/entity-worlds.json":json.dumps({"episode":world}),
+            "world-plates/semantic-audit.json":"[]",
+            "semantic-master.json":"[]",
+            "world-plates/native-samples-0000.json":json.dumps(dict(total_frames=12,
+                native_frames=len(samples),interpolated_frames=len(derived),
+                native_offsets=samples,interpolated_offsets=derived)),
+        })
+        return files
+
+    def extract(self,files,folder,scheduled=True):
+        data=BytesIO()
+        with ZipFile(data,"w") as z:
+            for name,value in files.items():
+                z.writestr(name,value)
+        with ZipFile(data) as z:
+            extract_review(z,folder,scheduled)
+
+    def test_hosted_cinematic_artifact_retains_and_revalidates_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)/"approved"
+            files=self.files()
+            self.extract(files,folder)
+            self.assertEqual({str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file()},set(files))
+
+    def test_missing_render_evidence_blocks_publication(self):
+        for name in ("world-plates/renderer.json","world-plates/motion.json",
+                "world-plates/entity-worlds.json","world-plates/native-samples-0000.json",
+                "world-plates/semantic-audit.json","semantic-master.json"):
+            with self.subTest(name=name),tempfile.TemporaryDirectory() as tmp:
+                files=self.files()
+                del files[name]
+                with self.assertRaises((ValueError,FileNotFoundError)):
+                    self.extract(files,Path(tmp)/"approved")
+
+    def test_unexpected_path_and_tampered_samples_block_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)/"approved"
+            files=self.files()
+            files["world-plates/../../unexpected.py"]="untrusted"
+            with self.assertRaisesRegex(ValueError,"Unexpected review archive"):
+                self.extract(files,folder)
+            self.assertFalse(folder.exists())
+            files=self.files()
+            path="world-plates/native-samples-0000.json"
+            report=json.loads(files[path])
+            report["native_offsets"].remove(4)
+            files[path]=json.dumps(report)
+            with self.assertRaisesRegex(ValueError,"frame evidence"):
+                self.extract(files,folder)
+
+    def test_workflow_uploads_full_evidence_and_installs_cpu_semantic_gate(self):
+        workflow=Path(".github/workflows/autonomous.yml").read_text()
+        for name in ("world-plates/renderer.json","world-plates/motion.json",
+                     "world-plates/entity-worlds.json","world-plates/semantic-audit.json",
+                     "world-plates/native-samples-*.json","semantic-master.json"):
+            self.assertIn("output/"+name,workflow)
+        publish=workflow.split("\n  publish:",1)[1]
+        self.assertIn("torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu",publish)
+        self.assertIn("transformers<5",publish)
+        self.assertIn("python scheduled_release.py check",publish)
+        self.assertIn("python scheduled_release.py publish",publish)

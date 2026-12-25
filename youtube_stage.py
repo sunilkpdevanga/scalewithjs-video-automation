@@ -13,6 +13,49 @@ from render import verify
 
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
+WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
+EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json'}
+
+
+def extract_review(z, folder, scheduled):
+    # The Actions artifact includes only named review evidence, not arbitrary
+    # inputs or executable content. Keep the older private preview contract.
+    expected=FILES | ({'trend-evidence.json'} if scheduled else set())
+    names=set(z.namelist())
+    samples={name for name in names if re.fullmatch(r'world-plates/native-samples-[0-9]{4}\.json',name)}
+    allowed=expected | (EXTRA_FILES | samples if scheduled else set())
+    if not expected<=names<=allowed or len(z.infolist())!=len(names):
+        raise ValueError('Unexpected review archive')
+    if sum(info.file_size for info in z.infolist())>450_000_000:
+        raise ValueError('Review archive too large')
+    for name in names:
+        limit=400_000_000 if name=='short.mp4' else (8_000_000 if name in EXTRA_FILES or name in samples else 2_000_000)
+        if z.getinfo(name).file_size>limit:
+            raise ValueError('Invalid artifact size')
+    if scheduled:
+        events=json.loads(z.read('direction.json'))
+        real_world=any(event.get('shot')=='real_world' for event in events)
+        cuts=any(cut.get('words') for event in events for cut in event.get('cuts',[]))
+        if real_world and not WORLD_FILES<=names:
+            raise ValueError('Missing cinematic render evidence')
+        if cuts and 'semantic-master.json' not in names:
+            raise ValueError('Missing master semantic evidence')
+        if real_world:
+            renderer=json.loads(z.read('world-plates/renderer.json'))
+            native=renderer.get('native') or {}
+            if renderer.get('renderer')!='native' or renderer.get('visual_backend')!='native' or native.get('profile')!='hosted':
+                raise ValueError('Expected GitHub-hosted native render evidence')
+    folder.mkdir()
+    for name in names:
+        path=folder/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(z.read(name))
+    # Recompute sample evidence before the assembled-frame CLIP audit, even
+    # if no word cuts were retained. Missing world graphs/samples fail closed.
+    if scheduled and real_world:
+        from hosted_render import verify_evidence
+        verify_evidence(folder/'world-plates')
+
 
 def validate_inputs(artifact,digest):
     if not re.fullmatch('[1-9][0-9]{0,19}',artifact) or not re.fullmatch('[a-f0-9]{64}',digest):
@@ -40,15 +83,8 @@ def download(artifact,digest,folder,*,scheduled=False,active_id=None):
     if meta.get('digest')!='sha256:'+hashlib.sha256(data).hexdigest():
         raise ValueError('Artifact archive digest mismatch')
     from io import BytesIO
-    expected=FILES | ({"trend-evidence.json"} if scheduled else set())
     with ZipFile(BytesIO(data)) as z:
-        if set(z.namelist())!=expected or len(z.infolist())!=len(expected):
-            raise ValueError('Unexpected review archive')
-        folder.mkdir()
-        for name in expected:
-            if z.getinfo(name).file_size>(400_000_000 if name=='short.mp4' else 2_000_000):
-                raise ValueError('Invalid artifact size')
-            (folder/name).write_bytes(z.read(name))
+        extract_review(z,folder,scheduled)
     if hashlib.sha256((folder/'short.mp4').read_bytes()).hexdigest()!=digest:
         raise ValueError('MP4 differs from reviewed SHA-256')
     audit(folder)

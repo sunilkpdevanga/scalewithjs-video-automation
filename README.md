@@ -13,7 +13,9 @@ and semantic-routing regression with `python regression_100.py`.
 All workflows run on standard GitHub-hosted Linux CPU runners. See
 [GitHub-hosted video](docs/github-hosted-video.md) for the private preview,
 CPU rendering settings, local AI storyboard and narration, and the complete
-100-script hosted regression. No personal GPU or paid video API is required.
+100-script hosted regression. No personal GPU or paid video API is required. The active daily workflow automatically
+posts an audited new public video to @scalewithjs at completion of an eligible
+scheduled or manual run; previews and regressions never publish.
 The hosted profile prioritizes bounded CPU time and is not certified as
 commercial neural video generation or native Full HD at every output frame.
 
