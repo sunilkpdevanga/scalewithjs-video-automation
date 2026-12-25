@@ -144,25 +144,57 @@ def tighten_phrase(audio, words, *, first=False):
 
     return np.concatenate(parts),[(translate(a),translate(b),word) for a,b,word in words]
 
+def ordered_prefetch(items, produce, process, workers=2):
+    """Single producer, bounded concurrent processing, original output order."""
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
+    if workers <= 1:
+        for item in items:
+            yield process(item,produce(item))
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending=deque()
+        for item in items:
+            pending.append(pool.submit(process,item,produce(item)))
+            if len(pending)>=workers:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
 def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
+    import os,time
+    start=time.monotonic()
     pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
+    print(f"Kokoro initialization: {time.monotonic()-start:.1f}s",flush=True)
     cues,edges,parts = [],[0],[]
     count = 0
-    for _,_,script in scenes:
-        for phrase in sentences(script):
-            results = list(pipeline(phrase,voice='af_heart',speed=speed))
-            audio = np.concatenate([np.asarray(r.audio) for r in results])
-            if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
-                raise ValueError('Invalid Kokoro audio')
-            words = aligned_words(phrase,results,0)
-            audio,words = tighten_phrase(audio,words,first=count==0)
-            words = [(a+count,b+count,word) for a,b,word in words]
-            parts.append(audio)
-            cues.append((count,count+len(audio),words))
-            count += len(audio)
+    workers=max(1,min(2,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 1)))
+    jobs=[(i,phrase) for i,(_,_,script) in enumerate(scenes) for phrase in sentences(script)]
+    def produce(job):
+        return list(pipeline(job[1],voice='af_heart',speed=speed))
+    def process(job,results):
+        audio=np.concatenate([np.asarray(r.audio) for r in results])
+        if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
+            raise ValueError('Invalid Kokoro audio')
+        return job[0],audio,aligned_words(job[1],results,0)
+    scene=0
+    for i,audio,words in ordered_prefetch(jobs,produce,process,workers):
+        while scene<i:
+            edges.append(count)
+            scene+=1
+        audio,words=tighten_phrase(audio,words,first=count==0)
+        words=[(a+count,b+count,word) for a,b,word in words]
+        parts.append(audio)
+        cues.append((count,count+len(audio),words))
+        count+=len(audio)
+    while scene<len(scenes):
         edges.append(count)
+        scene+=1
+    print(f"Narration synthesis and alignment: {time.monotonic()-start:.1f}s; {len(jobs)} phrases; {workers} workers",flush=True)
+    encode_start=time.monotonic()
     # Adjust tempo once across the episode, including every cue boundary.
     seconds = count/SOURCE_RATE
     tempo = episode_tempo(seconds) if short and whole_sentences else tempo_for(seconds,short)
@@ -175,6 +207,7 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
         f'atempo={tempo},{VOICE_FILTER}','-ar',EXPORT_RATE,out/'voice.wav')
     with wave.open(str(out/'voice.wav')) as w:
         scale = w.getnframes()/w.getframerate()/count
+    print(f'Narration audio encoding: {time.monotonic()-encode_start:.1f}s',flush=True)
     return [t*scale for t in edges],[(a*scale,b*scale,[(x*scale,y*scale,w) for x,y,w in p]) for a,b,p in cues]
 
 def clock(t,srt=False):
