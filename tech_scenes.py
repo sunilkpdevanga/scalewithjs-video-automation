@@ -277,9 +277,16 @@ def action_clock(shot,t,fps):
     start, end = shot["first"]/fps, shot["stop"]/fps
     inbound = {"download","downloads","receive","receives","write","writes","store","stores","save","saves","saved"}
     outbound = {"upload","uploads","send","sends","read","reads","retrieve","retrieves","fetch","fetches","open","opens"}
-    verb,at = next(((w,at) for w,at in shot["words"] if w in inbound|outbound),("",start))
-    at = max(start,min(end-1/fps,at))
-    x=max(0,min(1,(t-at)/max(1/fps,end-at-1/fps)))
+    cues=[(w,at) for w,at in shot["words"] if w in inbound|outbound]
+    if not cues:
+        cues=[("",start)]
+    # Each transfer starts at its own spoken cue, rather than replaying
+    # the first verb for the entire shot.
+    index=max((i for i,(_,at) in enumerate(cues) if at<=t),default=0)
+    verb,at=cues[index]
+    stop=cues[index+1][1] if index+1<len(cues) else end
+    at=max(start,min(end-1/fps,at))
+    x=max(0,min(1,(t-at)/max(1/fps,stop-at-1/fps)))
     return x*x*(3-2*x), -1 if verb in inbound else 1
 
 
