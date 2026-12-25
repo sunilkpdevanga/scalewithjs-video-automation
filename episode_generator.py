@@ -229,6 +229,11 @@ def label_spoken_props(data):
         content = " "+" ".join(normalize(data[beat]) for beat in group)+" "
         additional = [term for term in data.get("_subjects",[]) if " "+term+" " in content]
         labels = dict.fromkeys(additional+[word for word in labels if word not in SETS or word in additional])
+        # Apply the same label constraints as story_props before ranking.
+        spoken = [" " + normalize(data[beat]) + " " for beat in group]
+        labels = {label: None for label in labels
+                  if re.fullmatch(r"[A-Za-z][A-Za-z '-]{2,24}", label)
+                  and any(" " + normalize(label) + " " in beat for beat in spoken)}
         if not labels:
             raise ValueError(f"Include a supported real-world object in {key} ({', '.join(group)})")
         choices.append(labels)
