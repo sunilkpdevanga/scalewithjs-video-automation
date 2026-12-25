@@ -182,7 +182,32 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true'",w)
         self.assertNotIn("discover_verified",w)
         self.assertNotIn("from everyday import",w)
-        from visual_theme import PALETTES,choose_cinematic
+        from visual_theme import PALETTES,choose_cinematic,select_episode_theme,ass_accent
+        from unittest.mock import patch
+        with patch('secrets.choice',side_effect=lambda choices: choices[0]):
+            first=select_episode_theme()
+            second=select_episode_theme([{'theme':first}])
+            self.assertNotEqual(first,second)
+            self.assertEqual(select_episode_theme(existing=first),first)
+            self.assertRegex(ass_accent(first),r'^[0-9A-F]{6}
+        self.assertEqual(len(PALETTES),10000)
+        self.assertEqual(len(set(PALETTES.values())),10000)
+        self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),1700)
+
+    def test_upload_history_has_catalog_markers(self):
+        from youtube_interest import uploads,CHANNEL
+        channel=dict(id=CHANNEL,contentDetails=dict(relatedPlaylists=dict(uploads="mine")))
+        row=sample()
+        upload=dict(id="a",status=dict(uploadStatus="processed"),snippet=dict(title=row["topic"],channelId=CHANNEL,
+              tags=["catalog-key-"+row["key"],"catalog-cat-"+row["id"][4:],"catalog-family-"+row["family"]],description=""))
+        with patch("youtube_interest.request",side_effect=[dict(items=[channel]),dict(items=[dict(contentDetails=dict(videoId="a"))]),dict(items=[upload])]):
+            saved=uploads("token")[0]
+        self.assertEqual(saved["catalog_id"],row["id"])
+        self.assertEqual(saved["catalog_key"],row["key"])
+        self.assertEqual(saved["catalog_family"],row["family"])
+
+if __name__=="__main__":unittest.main()
+)
         self.assertEqual(len(PALETTES),10000)
         self.assertEqual(len(set(PALETTES.values())),10000)
         self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),1700)
