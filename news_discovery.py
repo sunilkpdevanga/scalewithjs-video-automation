@@ -34,6 +34,47 @@ FEEDS = (
     ("Wired","https://www.wired.com/feed/rss"),
     ("The Register","https://www.theregister.com/headlines.atom"),
 )
+# Additional editorial sources for thin news cycles. No API keys or paid feeds.
+EXTRA_FEEDS = (
+    ("9to5Mac","https://9to5mac.com/feed/"),
+    ("AppleInsider","https://appleinsider.com/rss/news/"),
+    ("Macworld","https://www.macworld.com/feed"),
+    ("iPhone in Canada","https://www.iphoneincanada.ca/feed/"),
+    ("SamMobile","https://www.sammobile.com/feed/"),
+    ("Droid Life","https://www.droid-life.com/feed/"),
+    ("Android Central","https://www.androidcentral.com/feeds/all"),
+    ("GSMArena","https://www.gsmarena.com/rss-news-reviews.php3"),
+    ("PhoneArena","https://www.phonearena.com/feed"),
+    ("Windows Latest","https://www.windowslatest.com/feed/"),
+    ("Windows Central","https://www.windowscentral.com/feeds/all"),
+    ("Neowin","https://www.neowin.net/news/rss/"),
+    ("The New Stack","https://thenewstack.io/feed/"),
+    ("DevClass","https://devclass.com/feed/"),
+    ("TechRepublic","https://www.techrepublic.com/rssfeeds/articles/"),
+    ("TechPowerUp","https://www.techpowerup.com/rss/news"),
+    ("VideoCardz","https://videocardz.com/feed"),
+    ("Phoronix","https://www.phoronix.com/rss.php"),
+    ("The Record","https://therecord.media/feed"),
+    ("Dark Reading","https://www.darkreading.com/rss.xml"),
+    ("Help Net Security","https://www.helpnetsecurity.com/feed/"),
+    ("KrebsOnSecurity","https://krebsonsecurity.com/feed/"),
+    ("Security Affairs","https://securityaffairs.com/feed"),
+    ("CyberScoop","https://cyberscoop.com/feed/"),
+    ("Security Boulevard","https://securityboulevard.com/feed/"),
+)
+FEEDS += EXTRA_FEEDS
+# Related publications cannot corroborate each other.
+GROUPS = {name:group for group,names in enumerate((
+    ("Tom's Hardware","TechRadar","Android Central","Windows Central"),
+    ("9to5Mac","9to5Google"), ("Ars Technica","Wired"),
+    ("The Register","DevClass"),
+)) for name in names}
+
+
+def publisher_group(name):
+    return GROUPS.get(name,name)
+
+
 HOSTS={name:{urlsplit(url).hostname} for name,url in FEEDS}
 HOSTS.update({
     "InfoQ":{"www.infoq.com","infoq.com"},
@@ -51,8 +92,8 @@ AREAS = {
     "Software engineering": r"javascript|typescript|node\.?js|react(?:js)?|next\.?js|python|rust|npm|github|gitlab|developer tools?|programming|open.source|software|web development|apis?|coding|compiler|framework|webassembly|sdk",
     "Cloud and system design": r"cloud(?:flare)?|aws|azure|kubernetes|docker|databases?|redis|postgres(?:ql)?|mysql|mongodb|servers?|cdn|dns|internet outage|service outage|data cent(?:er|re)s?|caching|load balanc\w*|rate limit\w*|microservices?|latency|system design|distributed systems?",
     "Cybersecurity": r"cyber[ -]?(?:security|attacks?|threats?|crime|defen[cs]e|espionage)|ransomware|malware|data breach\w*|phishing|zero.day|vulnerabilit\w*|passwords?|passkeys?|encryption|spyware|security (?:patch|update|flaw|bug)|authentication|privacy settings|hackers?|botnets?",
-    "Artificial intelligence": r"ai|artificial intelligence|machine learning|chatgpt|openai|anthropic|claude|gemini|copilot|llms?|language models?|chatbots?|neural networks?|deepseek|deepfakes?|generative models?",
-    "Digital products": r"android|ios|iphone\w*|ipados|macos|windows (?:ten|eleven|1[01])|linux|chrome(?:ium)?|firefox|safari browser|browsers?|smartphones?|smart glasses|whatsapp|instagram|youtube|gmail|google (?:maps|search|drive|photos|play)|messaging apps?|mobile apps?|digital payments?|payment gateway|upi|wi.fi|bluetooth|operating systems?|websites?",
+    "Artificial intelligence": r"ai|anthropic|gemini|artificial intelligence|machine learning|chatgpt|openai|anthropic|claude|gemini|copilot|llms?|language models?|chatbots?|neural networks?|deepseek|deepfakes?|generative models?",
+    "Digital products": r"android|samsung galaxy|google pixel|macbook\w*|airpods|ipad\w*|ios|iphone\w*|ipados|macos|windows (?:ten|eleven|1[01])|linux|chrome(?:ium)?|firefox|safari browser|browsers?|smartphones?|smart glasses|whatsapp|instagram|youtube|gmail|google (?:maps|search|drive|photos|play)|messaging apps?|mobile apps?|digital payments?|payment gateway|upi|wi.fi|bluetooth|operating systems?|websites?",
     "Computing hardware": r"semiconductors?|microchips?|processors?|gpus?|cpus?|graphics cards?|memory chips?|chipsets?|quantum computing|robotics",
 }
 OFF_TOPIC = re.compile(r"\b(?:spacex|rockets?|starship|nasa|genomes?|mistletoe|astronomy|wildfires?|floods?|earthquake|cricket|football|elections?|politics|federal agency|regulate ai|box office|celebrity|stock price|shares (?:rise|fall|jump)|earnings|quarterly results|fundraising|raises? \$|black friday|discounts?|coupon|deals?|gift guide|horoscope)\b",re.I)
@@ -87,7 +128,7 @@ def parse_feed(raw, publisher, now):
     root=ElementTree.fromstring(raw)
     atom="{http://www.w3.org/2005/Atom}"
     entries=root.findall(atom+"entry")
-    for position,item in enumerate((entries or root.findall("./channel/item"))[:40]):
+    for position,item in enumerate((entries or root.findall("./channel/item"))[:90]):
         try:
             if entries:
                 date=datetime.fromisoformat((item.findtext(atom+"published") or item.findtext(atom+"updated") or "").replace("Z","+00:00"))
@@ -125,7 +166,7 @@ def words(title):
 
 
 def similarity(first, second):
-    if first["publisher"] == second["publisher"] or first["source"] == second["source"]:
+    if publisher_group(first["publisher"]) == publisher_group(second["publisher"]) or first["source"] == second["source"]:
         return 0
     if abs(first["timestamp"] - second["timestamp"]) > 36 * 3600:
         return 0
@@ -159,9 +200,9 @@ def verified_stories(items, previous, now):
         remaining = [row for row in remaining if row["source"] not in urls]
         if urls & seen:
             continue
-        independent = {primary["publisher"]: primary}
+        independent = {publisher_group(primary["publisher"]): primary}
         for _, row in matches:
-            independent.setdefault(row["publisher"], row)
+            independent.setdefault(publisher_group(row["publisher"]), row)
         title = primary["title"]
         topic = category(title)
         age = max(0, (now - primary["timestamp"]) / 3600)
@@ -209,6 +250,8 @@ def discover_verified(previous):
     now = time.time()
     with ThreadPoolExecutor(max_workers=12) as pool:
         items = [item for batch in pool.map(lambda feed: read_feed(feed, now), FEEDS) for item in batch]
+    if not items:
+        raise RuntimeError("No current feed entries available. Check the discovery providers.")
     from pathlib import Path
     import json
     path = Path("youtube-interest.json")
@@ -235,6 +278,6 @@ def verify_evidence(selected, topic, now):
         if (article_url(row["source"], row["publisher"]) != row["source"]
                 or not -300 <= now - row["timestamp"] <= HOURS * 3600 + 3600):
             raise ValueError("Stale or invalid news source")
-    if len({row["publisher"] for row in reports}) != len(reports) or not any(
+    if len({publisher_group(row["publisher"]) for row in reports}) != len(reports) or not any(
             similarity(first, row) >= .40 for row in reports[1:]):
         raise ValueError("No independently corroborated story")

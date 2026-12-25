@@ -34,13 +34,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Read prior attempt history for discovery check
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .rotation/attempts.json
+          key: stories-v1-check-${{ github.run_id }}
+          restore-keys: stories-v1-
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -m pip install 'numpy<2'
           python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
-          python -c "from news_discovery import discover_verified; discover_verified([])"
+          python - <<'PYTHON'
+          import time
+          from episode_generator import history, Attempts, discover_verified
+          previous = history()
+          trends = discover_verified(previous)
+          attempts = Attempts(".rotation/attempts.json",time.time())
+          fresh = attempts.fresh(trends, previous, ())
+          print("Discovery replay:",len(attempts.recent),"blocked URLs,",len(fresh),"fresh verified stories")
+          for t in fresh[:5]:
+              print("Eligible publishers:",[r["publisher"] for r in t["corroboration"]])
+          PYTHON
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -105,7 +122,7 @@ jobs:
           path: .rotation/attempts.json
           key: stories-v1-${{ github.run_id }}
       - name: Install rendering dependencies
-        if: steps.slot.outputs.slot != ''
+        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
@@ -113,7 +130,7 @@ jobs:
           python -m pip install kokoro==0.9.4 pillow 'transformers<5' 'numpy<2'
       - name: Render and audit candidate
         id: render
-        if: steps.slot.outputs.slot != ''
+        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         env:
           OMP_NUM_THREADS: '2'
         run: |
@@ -125,7 +142,7 @@ jobs:
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: steps.slot.outputs.slot != ''
+        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         id: artifact
         with:
           name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
@@ -140,7 +157,7 @@ jobs:
           retention-days: 1
 
       - name: Email render receipt
-        if: steps.slot.outputs.slot != ''
+        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         continue-on-error: true
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
