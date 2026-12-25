@@ -68,6 +68,8 @@ def audit(out):
     if review['topic'].get('slot'):
         from production_quality import gate
         gate(out,events)
+        from audio_quality import report as audio_report
+        audio_report(out)
     designs=[e['topology'] for e in events if e.get('topology')]
     (out/'summary.md').write_text(f"""## ScaleWithJS private review
 
