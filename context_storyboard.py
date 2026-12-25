@@ -129,7 +129,9 @@ def plan(event, infer):
             "verb: use its exact word index, supported action kind, and an object phrase present within four "
             "words of that verb. Do not invent events or targets. "
             +json.dumps({"words":list(enumerate(w for w,_ in words)),"families":GROUPS}))
+    print("Storyboard: requesting local model",flush=True)
     response=infer(prompt,42,schema)
+    print("Storyboard: local model response received",flush=True)
     scenes=validate(response["shots"],words,event["start"],event["end"])
     try:
         actions=validate_actions(response.get("actions",[]),words)
@@ -139,10 +141,11 @@ def plan(event, infer):
     return scenes,actions
 
 def apply(events, infer):
-    for event in events:
-        if event["shot"]!="real_world":
-            continue
+    selected=[event for event in events if event["shot"]=="real_world"]
+    for i,event in enumerate(selected,1):
+        print(f"Storyboard scene {i}/{len(selected)}: planning {event.get('prop','scene')}",flush=True)
         try:
             event["context_plan"],event["storyboard_actions"]=plan(event,infer)
+            print(f"Storyboard scene {i}/{len(selected)}: complete",flush=True)
         except (ValueError,KeyError,TypeError,OSError) as exc:
             print("Context storyboard fallback:",type(exc).__name__)
