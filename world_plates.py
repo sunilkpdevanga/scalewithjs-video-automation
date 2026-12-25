@@ -155,3 +155,6 @@ def render_world_clip(out, events, fps=24, records=None):
         "-show_entries","stream=nb_frames","-of","csv=p=0",out/"real-world.mp4"])
     if int(count) != total:
         raise ValueError("Incomplete animated world stream")
+    # Audit the actual encoded stream, not merely the storyboard or source mesh.
+    from rendered_semantics import audit
+    audit(out/"real-world.mp4",plan,fps,folder/"semantic-audit.json")
