@@ -737,7 +737,13 @@ def render(prop, track, output):
         scene.world=bpy.data.worlds.new("Studio ambience")
         scene.world.use_nodes=True
         scene.world.node_tree.nodes["Background"].inputs[0].default_value=(*PALETTES[theme][0],1)
-        for name,loc,power,size in (("Key",(-3,-4,6),1100,3),("Fill",(4,-2,4),240,3),("Rim",(1,3,5),1650,2.6)):
+        # Stable lighting per scene/theme: every distributed worker sees the same rig.
+        import hashlib
+        lighting_seed=hashlib.sha256((prop+":"+theme).encode()).digest()
+        key_side=-1 if lighting_seed[0]%2==0 else 1
+        softness=2.8+lighting_seed[1]/255*1.2
+        fill_power=240+lighting_seed[2]/255*100
+        for name,loc,power,size in (("Key",(key_side*3,-4,6),1100,softness),("Fill",(-key_side*4,-2,4),fill_power,3),("Rim",(-key_side,3,5),1650,2.6)):
             light=bpy.data.lights.new(name,"AREA")
             light.energy=power
             light.color=tuple(.65+.35*v/max(.01,max(PALETTES[theme][1 if name=="Rim" else 2])) for v in PALETTES[theme][1 if name=="Rim" else 2])
