@@ -183,8 +183,9 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn("discover_verified",w)
         self.assertNotIn("from everyday import",w)
         from visual_theme import PALETTES,choose_cinematic
-        self.assertEqual(len(PALETTES),1000)
-        self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),800)
+        self.assertEqual(len(PALETTES),10000)
+        self.assertEqual(len(set(PALETTES.values())),10000)
+        self.assertGreater(len({choose_cinematic({"id":i}) for i in range(2000)}),1700)
 
     def test_upload_history_has_catalog_markers(self):
         from youtube_interest import uploads,CHANNEL
