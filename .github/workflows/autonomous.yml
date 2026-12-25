@@ -248,6 +248,7 @@ jobs:
             output/direction.json
             output/review.json
             output/summary.md
+            output/production-quality.json
             output/semantic-master.json
             output/world-plates/renderer.json
             output/world-plates/motion.json
