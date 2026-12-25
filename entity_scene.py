@@ -191,6 +191,13 @@ def animate(world, shot, frame, base):
         if not eid: continue
         role=o["entity_role"]; state=states[eid]
         o.location=p
+        # Keep articulated segments attached to the same body displacement.
+        body_lift=0.0
+        for action in active:
+            if action["target"]==eid:
+                q=(frame-action["frame"])/max(1,action["end"]-action["frame"])
+                body_lift+=.10*math.sin(math.pi*q)
+                if action["kind"]=="remove": body_lift-=q*.7
         status=state["status"]
         if role=="body":
             if not state["visible"]: o.location.z-=15
@@ -219,6 +226,7 @@ def animate(world, shot, frame, base):
                     o.rotation_euler.x=angle
                 else:
                     o.rotation_euler.x=0
+            if state["visible"]: o.location.z+=body_lift
         elif role=="shackle":
             if not state["visible"]: o.location.z-=15
             elif status in {"open","unlocked","restored"}: o.location.z+=.22
