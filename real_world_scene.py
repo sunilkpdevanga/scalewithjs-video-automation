@@ -294,6 +294,10 @@ def assemble(recipe):
         obj["mobile"]=part["moving"]
         obj["assembly_component"]=True
         made.append(obj)
+    # Select a stationary panel only when one exists; never remove a moving mechanism.
+    panels=[obj for obj in made if obj.name.startswith("Panel") and not obj.get("mobile")]
+    if panels and len(made)>1:
+        max(panels,key=lambda obj:obj.dimensions.x*obj.dimensions.y*obj.dimensions.z)["cutaway_panel"]=True
     bpy.context.view_layer.update()
     corners=[obj.matrix_world@Vector(c) for obj in made for c in obj.bound_box]
     low,high=[Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min,max)]
@@ -426,6 +430,11 @@ def bake(scene, camera, prop, track, output):
                             o.rotation_euler=(spin@rotations[i]).to_euler()
                         if o.get("assembly_component") and separation:
                             o.location+=Vector(separation_offset(p,rig["pivot"],separation))
+                        if o.get("cutaway_panel"):
+                            # A narrated cutaway opens a physical panel, exposing the interior.
+                            # The mesh remains in the shared native and exported geometry.
+                            from cinematic_assets import panel_reveal
+                            o.location.x+=1.8*panel_reveal(actions,t)
                     elif prop=="reaction":
                         reaction.animate(o,p,shot,t,pose)
                     elif prop in tech_scenes.GROUPS:
