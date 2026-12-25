@@ -42,3 +42,18 @@ jobs:
           name: catalog-integrity
           path: catalog-integrity.json
           retention-days: 1
+
+      - name: Verify procedural environment geometry
+        run: |
+          python - <<'PY'
+          from procedural_environment import layout, SUPPORTED, OUTDOOR, TECH
+          from visual_theme import PALETTES
+          for prop in SUPPORTED | OUTDOOR | TECH | {'entity_world'}:
+              for theme in list(PALETTES)[::100]:
+                  rows=layout(prop,theme,'network lab')
+                  assert rows and len(rows)<=8
+                  assert rows==layout(prop,theme,'network lab')
+                  assert all(all(v>0 for v in dims) for _,_,dims in rows)
+          assert not layout('assembly','midnight teal')
+          print('Procedural environment determinism and geometry bounds passed')
+          PY
