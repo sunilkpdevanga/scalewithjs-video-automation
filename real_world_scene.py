@@ -332,7 +332,7 @@ def bake(scene, camera, prop, track, output):
     shots, fps = track["shots"], track["fps"]
     choreography=track.get("actions",[])
     from cinematic_profiles import camera_variant, action_envelope
-    from cinematic_assets import assembly_separation, separation_offset
+    from cinematic_assets import assembly_separation, separation_offset, suspension_displacement
     theme=track.get("theme") or "midnight teal"
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
     def cue(*keys):
@@ -344,6 +344,7 @@ def bake(scene, camera, prop, track, output):
     if restore < fall:
         restore = 1e6
     reopen = cue("reopened","reopens","reopen","resumed")
+    bump_at = cue("bump","bumps","pothole","potholes")
     def ease(x):
         x=max(0,min(1,x))
         return x*x*(3-2*x)
@@ -461,6 +462,8 @@ def bake(scene, camera, prop, track, output):
                     elif n.startswith(("Car body","Cabin","Tyre","Hub","Headlight","Wheel detail lug","Side mirror","Rear bumper")):
                         travel=(3.4-5.8*ease((progress-.21)/.79) if not reverse else 3.4-1.25*progress) if prop=="road" else 2.5-(2.5 if text & {"stop","stops","stopped"} else 5)*progress
                         o.location.y+=travel
+                        if not n.startswith(("Tyre","Hub","Wheel detail lug")):
+                            o.location.z+=suspension_displacement(t-bump_at)
                         radius=.27 if prop=="road" else .28
                         angle=travel/radius
                         if n.startswith(("Tyre","Hub","Wheel detail lug")):
