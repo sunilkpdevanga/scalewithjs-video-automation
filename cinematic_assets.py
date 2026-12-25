@@ -64,3 +64,12 @@ def suspension_displacement(elapsed):
     if elapsed<0 or elapsed>2.0:
         return 0.0
     return .065*math.exp(-3.5*elapsed)*math.sin(13*elapsed)
+
+
+def panel_reveal(words,t):
+    """Persistent cutaway reveal using the same continuous assembly clock."""
+    opening={"cutaway","cutaways","cross-section","crosssection"}
+    closing={"reassemble","reassembled","closed","close"}
+    cues=[("disassemble" if w in opening else "reassemble",at)
+          for w,at in words if w in opening or w in closing]
+    return assembly_separation(cues,t)
