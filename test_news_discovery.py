@@ -402,3 +402,27 @@ class ExhaustedDiscoveryTests(unittest.TestCase):
         from news_discovery import discover_verified
         with patch("news_discovery.read_feed",return_value=[]):
             self.assertRaises(RuntimeError,discover_verified,[])
+
+
+class SpeechRepairTests(unittest.TestCase):
+    def test_product_names_and_quantities(self):
+        from spoken_tech import speak
+        self.assertEqual(speak("iPhone 18 and 18e, Windows 11, Duo 2."),"iPhone eighteen and eighteen E, Windows eleven, Duo two.")
+        self.assertEqual(speak("17.45 million, 1,000 users and 5%."),"seventeen point four five million, one thousand users and five percent.")
+        self.assertEqual(speak("The camera — a new design."),"The camera, a new design.")
+
+    def test_targeted_repair_and_recheck(self):
+        from episode_generator import repair_context
+        reports=[dict(title="Windows Photos editor changes"),dict(title="Microsoft Windows Photos redesign")]
+        data=dict.fromkeys(KEYS,"The app makes this task easier")
+        data.update(hook="The browser now displays a preview",action="The software displays your saved file")
+        edits=dict(hook="Windows Photos changes the editor layout",cause="The Windows Photos controls moved",
+                   solution="The Windows software offers another way to edit")
+        with patch("episode_generator.model_json",return_value=edits) as model:
+            repaired=repair_context(data,reports,1)
+            self.assertEqual(repaired["action"],data["action"])
+            self.assertEqual(model.call_count,1)
+            self.assertEqual(repair_context(repaired,reports,2),repaired)
+            self.assertEqual(model.call_count,1)
+        with patch("episode_generator.model_json",return_value=dict(edits,solution="Try another way to edit")):
+            self.assertRaisesRegex(ValueError,"technology",repair_context,data,reports,3)
