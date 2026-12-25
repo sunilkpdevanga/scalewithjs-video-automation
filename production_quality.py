@@ -1,8 +1,26 @@
-"""Conservative visual defect checks; not a subjective cinematic quality score."""
+"""Conservative master defect checks and transparent technical quality indicators."""
 import json
 import subprocess
-from PIL import Image, ImageStat
+from PIL import Image, ImageStat, ImageFilter
 from io import BytesIO
+
+def frame_metrics(image,at):
+    gray=image.convert("L")
+    stats=ImageStat.Stat(gray)
+    hist=gray.histogram()
+    total=sum(hist)
+    edges=gray.filter(ImageFilter.FIND_EDGES).crop((1,1,gray.width-1,gray.height-1))
+    return dict(seconds=at,contrast=stats.stddev[0],brightness=stats.mean[0],
+                black_fraction=sum(hist[:5])/total,white_fraction=sum(hist[251:])/total,
+                edge_strength=ImageStat.Stat(edges).mean[0])
+
+def assess(samples):
+    if not samples:raise ValueError("No production quality samples")
+    defects=[s for s in samples if s["black_fraction"]>.99 or s["white_fraction"]>.99 or s["contrast"]<1]
+    warnings=[s for s in samples if s["contrast"]<8 or s["edge_strength"]<1 or s["brightness"]<12 or s["brightness"]>243]
+    return dict(samples=samples,defects=defects,warnings=warnings,passed=not defects,
+                technical_sample_pass_percent=round(100*(len(samples)-len(defects))/len(samples),2),
+                scope="Sampled frame defects only; not a cinematic, factual or originality score")
 
 def measure(video,events):
     samples=[]
@@ -12,19 +30,13 @@ def measure(video,events):
         if end<=start:raise ValueError("Invalid production quality scene duration")
         times.extend(start+(end-start)*fraction for fraction in (.2,.5,.8))
     for at in times:
-        data=subprocess.check_output(["ffmpeg","-v","error","-ss",str(at),"-i",str(video),"-frames:v","1","-vf","scale=180:320","-f","image2pipe","-vcodec","png","-"])
+        data=subprocess.check_output(["ffmpeg","-v","error","-ss",str(at),"-i",str(video),"-frames:v","1","-vf","scale=180:320","-f","image2pipe","-vcodec","png","-"],timeout=30)
         with Image.open(BytesIO(data)) as image:
-            gray=image.convert("L")
-            stats=ImageStat.Stat(gray)
-            hist=gray.histogram()
-            total=sum(hist)
-            samples.append(dict(seconds=at,contrast=stats.stddev[0],brightness=stats.mean[0],black_fraction=sum(hist[:5])/total,white_fraction=sum(hist[251:])/total))
-    if not samples:raise ValueError("No production quality samples")
-    defects=[s for s in samples if s["black_fraction"]>.99 or s["white_fraction"]>.99 or s["contrast"]<1]
-    return dict(samples=samples,defects=defects,passed=not defects)
+            samples.append(frame_metrics(image,at))
+    return assess(samples)
 
 def gate(out,events):
     report=measure(out/"short.mp4",events)
     (out/"production-quality.json").write_text(json.dumps(report,indent=2))
     if not report["passed"]:raise ValueError("Master contains blank or nearly uniform scene samples")
-    print("Production quality: sampled visual defect checks passed",flush=True)
+    print(f"Production quality: sampled visual defect checks passed; {len(report['warnings'])} advisory visual warnings",flush=True)
