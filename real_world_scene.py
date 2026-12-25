@@ -23,6 +23,18 @@ def paint(name, rgb, roughness=.45, metal=0):
     shader.inputs["Base Color"].default_value = (*rgb, 1)
     shader.inputs["Roughness"].default_value = roughness
     shader.inputs["Metallic"].default_value = metal
+    # Native procedural microtexture, preserving the selected palette.
+    if any(token in name.lower() for token in ("concrete","asphalt","metal","titanium","rubber","polymer")):
+        nodes=material.node_tree.nodes
+        links=material.node_tree.links
+        noise=nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value=85 if metal>.4 else 38
+        noise.inputs["Detail"].default_value=2
+        bump=nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value=.12 if metal>.4 else .24
+        bump.inputs["Distance"].default_value=.012
+        links.new(noise.outputs["Fac"],bump.inputs["Height"])
+        links.new(bump.outputs["Normal"],shader.inputs["Normal"])
     return material
 
 
