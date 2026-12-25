@@ -101,60 +101,92 @@ def verify_motion(bake, shots):
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
-def render_world_clip(out, events, fps=24, records=None):
+def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview):
+    offsets={}
+    for prop, group in groupby(plan, key=lambda s:s["subject"]):
+        track = folder/"track.json"
+        shots = list(group)
+        if prop.startswith(PREFIX):
+            if not records or prop not in records:
+                raise ValueError("Unverified visual insert")
+            record=records[prop]
+            length=sum(s["stop"]-s["first"] for s in shots)
+            if "recipe" in record:
+                from assembly import segment, studio_command
+                import hashlib
+                source=folder/record["file"]
+                if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
+                    raise ValueError("Blender track changed after verification")
+                part=folder/"active.bin"
+                first=offsets.get(prop,0)
+                segment(source,first,length,part)
+                offsets[prop]=first+length
+                if encoder:
+                    subprocess.run(studio_command(part),stdout=encoder.stdin,check=True)
+            elif encoder:
+                render_insert(folder,record,length,fps,encoder.stdin)
+            continue
+        if prop in SOURCES:
+            if encoder:
+                film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
+            continue
+        track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan,
+                                         native_preview=native_preview)))
+        bake = folder/"world.bin"
+        subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
+                        src/"real_world_scene.py","--",prop,track,bake],check=True)
+        verify_motion(bake, shots)
+        if encoder:
+            subprocess.run([exe,bake],stdout=encoder.stdin,check=True)
+
+
+def render_world_clip(out, events, fps=24, records=None, native_preview=False,
+                      native_preview_only=False):
     folder = (out / "world-plates").resolve()
     folder.mkdir(exist_ok=True)
     src = Path(__file__).resolve().parent
     exe = folder / "world"
-    subprocess.run(["g++","-std=c++17","-O3",src/"world.cpp","-o",exe],check=True)
     plan = list(motion_plan(events, fps))
     if not plan:
         raise ValueError("No world frames")
+    if not native_preview_only:
+        subprocess.run(["g++","-std=c++17","-O3",src/"world.cpp","-o",exe],check=True)
     (folder/"motion.json").write_text(json.dumps(plan,indent=2))
     total = sum(s["stop"]-s["first"] for s in plan)
-    offsets={}
-    with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+    if native_preview_only:
+        _render_groups(plan,folder,src,exe,fps,records,None,native_preview)
+    else:
+        with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
             "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
             out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
-        for prop, group in groupby(plan, key=lambda s:s["subject"]):
-            track = folder/"track.json"
-            shots = list(group)
-            if prop.startswith(PREFIX):
-                if not records or prop not in records:
-                    raise ValueError("Unverified visual insert")
-                record=records[prop]
-                length=sum(s["stop"]-s["first"] for s in shots)
-                if "recipe" in record:
-                    from assembly import segment, studio_command
-                    import hashlib
-                    source=folder/record["file"]
-                    if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
-                        raise ValueError("Blender track changed after verification")
-                    part=folder/"active.bin"
-                    first=offsets.get(prop,0)
-                    segment(source,first,length,part)
-                    offsets[prop]=first+length
-                    subprocess.run(studio_command(part),stdout=encoder.stdin,check=True)
-                else:
-                    render_insert(folder,record,length,fps,encoder.stdin)
-                continue
-            if prop in SOURCES:
-                film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
-                continue
-            track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan)))
-            bake = folder/"world.bin"
-            subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
-                            src/"real_world_scene.py","--",prop,track,bake],check=True)
-            verify_motion(bake, shots)
-            subprocess.run([exe,bake],stdout=encoder.stdin,check=True)
-        encoder.stdin.close()
-        if encoder.wait():
-            raise RuntimeError("World encode failed")
-    count = subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
-        "-show_entries","stream=nb_frames","-of","csv=p=0",out/"real-world.mp4"])
-    if int(count) != total:
-        raise ValueError("Incomplete animated world stream")
+            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview)
+            encoder.stdin.close()
+            if encoder.wait():
+                raise RuntimeError("World encode failed")
+        count = subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
+            "-show_entries","stream=nb_frames","-of","csv=p=0",out/"real-world.mp4"])
+        if int(count) != total:
+            raise ValueError("Incomplete animated world stream")
+    audit_video=out/"real-world.mp4"
+    audit_plan=plan
+    audit_fps=fps
+    if native_preview:
+        import shutil
+        preview_dir=folder/"native-preview"
+        preview_dir.mkdir(exist_ok=True)
+        for i,shot in enumerate(plan):
+            middle=shot["first"]+(shot["stop"]-shot["first"]-1)//2
+            source=folder/("preview-%06d.png"%middle)
+            if not source.is_file():
+                raise ValueError("Missing Blender native preview at frame "+str(middle))
+            shutil.copyfile(source,preview_dir/("%05d.png"%i))
+        audit_video=folder/"native-preview.mp4"
+        subprocess.run(["ffmpeg","-y","-v","error","-framerate","1","-i",
+            preview_dir/"%05d.png","-vf","scale=224:398:flags=lanczos","-c:v","libx264",
+            "-pix_fmt","yuv420p",audit_video],check=True)
+        audit_plan=[dict(shot,first=i,stop=i+1) for i,shot in enumerate(plan)]
+        audit_fps=1
     # Audit the actual encoded stream, not merely the storyboard or source mesh.
     from rendered_semantics import audit
-    audit(out/"real-world.mp4",plan,fps,folder/"semantic-audit.json")
+    audit(audit_video,audit_plan,audit_fps,folder/"semantic-audit.json")

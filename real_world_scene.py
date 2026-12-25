@@ -343,7 +343,11 @@ def bake(scene, camera, prop, track, output):
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
                 # Optional bounded native preview of the actual animated scene.
-                if track.get("native_preview") and frame in {shot["first"],(shot["first"]+shot["stop"]-1)//2,shot["stop"]-1}:
+                preview=track.get("native_preview")
+                midpoint=(shot["first"]+shot["stop"]-1)//2
+                preview_frames={midpoint} if preview=="midpoint" else {
+                    shot["first"],midpoint,shot["stop"]-1}
+                if preview and frame in preview_frames:
                     scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
                     bpy.ops.render.render(write_still=True)
                 floats(matrix(camera)+[1920*camera.data.lens/36])
@@ -463,7 +467,7 @@ def render(prop, track, output):
         scene.render.engine="CYCLES"
         scene.cycles.device="CPU"
         scene.cycles.samples=8
-        scene.cycles.use_denoising=True
+        scene.cycles.use_denoising=getattr(bpy.app.build_options,"openimagedenoise",False)
         scene.render.resolution_x=180
         scene.render.resolution_y=320
         scene.render.resolution_percentage=100

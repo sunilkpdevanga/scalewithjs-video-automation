@@ -38,8 +38,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
-          python -m pip install 'numpy<2'
+          python -m pip install 'numpy<2' pillow
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'transformers<5'
           python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
+          python regression_100.py --report output/regression-100.json
           python - <<'PYTHON'
           import time
           from episode_generator import history, Attempts, discover_verified
@@ -69,7 +72,9 @@ jobs:
         id: fixture
         with:
           name: test-only
-          path: contract.txt
+          path: |
+            contract.txt
+            output/regression-100.json
           retention-days: 1
       - name: Identify IST slot
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
