@@ -206,7 +206,19 @@ def animate(world, shot, frame, base):
             elif role.startswith("arm_"):
                 from cinematic_assets import arm_offset
                 a=next((a for a in reversed(active) if eid in (a["actor"],a["target"]) and a["kind"] in {"send","confirm","scan","open","verify"}),None)
-                if a: o.location+=Vector(arm_offset(frame,a,role[4:]))
+                if a:
+                    # Rotate the entire rigid arm about its shoulder, rather
+                    # than translating disconnected pieces away from the body.
+                    from mathutils import Matrix
+                    origin=Vector(entities[eid]["position"])
+                    pivot=origin+Vector((-.36 if role=="arm_left" else .36,0,.87))
+                    offset=arm_offset(frame,a,role[4:])
+                    angle=offset[1]*3.2
+                    rotation=Matrix.Rotation(angle,3,"X")
+                    o.location=pivot+rotation@(p-pivot)
+                    o.rotation_euler.x=angle
+                else:
+                    o.rotation_euler.x=0
         elif role=="shackle":
             if not state["visible"]: o.location.z-=15
             elif status in {"open","unlocked","restored"}: o.location.z+=.22
