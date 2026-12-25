@@ -59,3 +59,44 @@ def title(row):
 def keywords(row):
     p,f,d,o=(row[k] for k in ("product","feature","domain","objective"))
     return list(dict.fromkeys(v.strip() for v in (p,f,d,"technology explainer",f"{p} {f}",f"{f} explained",f"{p} tutorial",f"{d} explained",o,f"{f} technology",f"{p} explained",f"{d} education") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
+
+
+def rank_descriptions(candidates,row):
+    required=[set(words(row[k])) for k in ("product","feature","objective")]
+    valid=[v for v in candidates if isinstance(v,str) and 0<len(v)<=4800 and not any(c in v for c in "<>")]
+    if not valid:raise ValueError("No valid description")
+    def score(v):
+        opening=set(words(v[:200]))
+        return (sum(bool(k) and k<=opening for k in required),-len(v))
+    return sorted(valid,key=score,reverse=True)
+
+def experiment_arm():
+    import secrets
+    return secrets.choice(("problem-first","mechanism-first"))
+
+def experiment_report(history):
+    """Exploratory randomized between-video comparison, not same-video A/B."""
+    groups={k:[] for k in ("problem-first","mechanism-first")}
+    for row in history:
+        try:
+            arm=row.get("story_arm")
+            age=float(row["age_hours"])
+            analytics=row["analytics"]
+            views=int(analytics["views"])
+            retention=float(analytics["averageViewPercentage"])
+            if arm in groups and 72<=age<=168 and views>=100 and math.isfinite(retention):
+                groups[arm].append(retention)
+        except (KeyError,TypeError,ValueError):continue
+    result={k:dict(n=len(v),mean_retention=sum(v)/len(v) if v else None) for k,v in groups.items()}
+    a,b=groups.values()
+    status="insufficient_data"
+    difference=None
+    interval=None
+    if min(len(a),len(b))>=20:
+        import statistics
+        difference=statistics.mean(b)-statistics.mean(a)
+        margin=2.1*math.sqrt(statistics.variance(a)/len(a)+statistics.variance(b)/len(b))
+        interval=[difference-margin,difference+margin]
+        status="exploratory_difference" if interval[0]>0 or interval[1]<0 else "inconclusive"
+    return dict(arms=result,status=status,difference_percentage_points=difference,approximate_interval=interval,
+                limitation="Age and view eligibility can bias results; not proof of causal uplift.")
