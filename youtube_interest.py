@@ -149,6 +149,8 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--uploads-only" not in sys.argv:
         enrich_analytics(existing,token)
+        # Isolated mode excludes the script directory; trust only this checkout.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from content_optimization import experiment_report
         experiment=experiment_report(existing)
         Path("engagement-experiment.json").write_text(json.dumps(experiment,indent=2))
