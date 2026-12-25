@@ -85,7 +85,7 @@ def uploads(token):
                 history.append(dict(title=snippet["title"], scenes=[], id=marker("episode-"),
                                     slot=marker("slot-"), news_sources=urls,
                                     catalog_id=next((t[8:] for t in tags if re.fullmatch(r"catalog-cat-[0-9]{7}",t)),None),
-                                    catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-")))
+                                    catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-"),theme=marker("theme-")))
         if not batch.get("nextPageToken"):
             return history
         cursor = {"pageToken": batch["nextPageToken"]}
