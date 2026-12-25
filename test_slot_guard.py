@@ -14,20 +14,12 @@ class GuardTests(unittest.TestCase):
             else:
                 self.assertRaises(ValueError,current_slot,now)
 
-    @patch("slot_guard.subprocess.check_output")
     @patch("slot_guard.validate_request")
-    def test_both_orders(self,validate,api):
+    def test_completed_job_without_upload_can_retry(self, validate):
         now=datetime(2026,12,24,20,17,tzinfo=IST)
-        for trigger,other in (("push","schedule"),("schedule","push")):
-            env=dict(GITHUB_EVENT_NAME=trigger,GITHUB_REPOSITORY="owner/repo",GITHUB_RUN_ID="2",CRON="30 14 * * *")
-            previous=dict(event=other,id=1,head_branch="main",created_at="2026-12-24T14:30:04Z",status="completed")
-            api.return_value=json.dumps(dict(workflow_runs=[dict(id=2),previous]))
-            self.assertEqual(identify(now,env),"")
-            previous["created_at"]="2026-12-24T07:30:04Z"
-            api.return_value=json.dumps(dict(workflow_runs=[dict(id=2),previous]))
+        for trigger in ("push", "schedule"):
+            env=dict(GITHUB_EVENT_NAME=trigger,CRON="30,47 14 * * *")
             self.assertEqual(identify(now,env),"2026-12-24-20")
-            api.return_value='{"workflow_runs":[]}'
-            self.assertRaises(ValueError,identify,now,env)
 
     @patch("slot_guard.git")
     @patch("slot_guard.Path.read_text")

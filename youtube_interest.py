@@ -50,14 +50,65 @@ def collect(now, token):
     return sorted(result,key=lambda row:-row["views_per_hour"])
 
 
+
+CHANNEL = "UCwfSYCXcMwT0FKEsp-TW_bw"
+
+
+def uploads(token):
+    def page(method, **params):
+        return request("https://www.googleapis.com/youtube/v3/" + method + "?" + urlencode(params),
+                       headers={"Authorization": "Bearer " + token})
+
+    channel, = page("channels", part="contentDetails", mine="true")["items"]
+    if channel["id"] != CHANNEL:
+        raise ValueError("Wrong upload channel")
+    playlist = channel["contentDetails"]["relatedPlaylists"]["uploads"]
+    history = []
+    cursor = {}
+    while True:
+        batch = page("playlistItems", part="contentDetails", playlistId=playlist, maxResults=50, **cursor)
+        ids = [row["contentDetails"]["videoId"] for row in batch["items"]]
+        if ids:
+            videos = page("videos", part="snippet,status", id=",".join(ids))["items"]
+            if {row["id"] for row in videos} != set(ids):
+                raise ValueError("Incomplete channel upload history")
+            for row in videos:
+                snippet = row["snippet"]
+                if snippet["channelId"] != CHANNEL:
+                    raise ValueError("Unexpected video owner")
+                if row["status"]["uploadStatus"] in ("failed", "deleted", "rejected"):
+                    continue
+                tags = snippet.get("tags", [])
+                def marker(prefix):
+                    return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
+                urls = re.findall(r"https://[^\s]+", snippet.get("description", ""))
+                history.append(dict(title=snippet["title"], scenes=[], id=marker("episode-"),
+                                    slot=marker("slot-"), news_sources=urls))
+        if not batch.get("nextPageToken"):
+            return history
+        cursor = {"pageToken": batch["nextPageToken"]}
+
+
 if __name__ == "__main__":
+    import sys
+    info = json.loads(os.environ.pop("YOUTUBE_OAUTH_JSON"))
+    form = {k:info[k] for k in ("client_id","client_secret","refresh_token")}
+    form["grant_type"]="refresh_token"
+    token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
+    existing = uploads(token)
+    Path("channel-uploads.json").write_text(json.dumps(existing))
+    print("ScaleWithJS uploads checked:", len(existing))
+    if "--uploads-only" in sys.argv:
+        sys.exit(0)
+    if any(row["slot"] == os.environ["VIDEO_SLOT"] for row in existing):
+        print("Slot already uploaded")
+        sys.exit(0)
+    with open(os.environ["GITHUB_OUTPUT"],"a") as output:
+        print("available=true", file=output)
     results = []
     try:
-        info = json.loads(os.environ.pop("YOUTUBE_OAUTH_JSON"))
-        form = {k:info[k] for k in ("client_id","client_secret","refresh_token")}
-        form["grant_type"]="refresh_token"
-        token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
         results = collect(int(time.time()),token)
+
     except (KeyError, OSError, ValueError, TypeError) as exc:
         print("YouTube sampling unavailable",getattr(exc,"code",type(exc).__name__))
     print("Recent YouTube technology videos sampled:",len(results))

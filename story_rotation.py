@@ -1,10 +1,8 @@
-"""Short-lived attempt history, separate from permanent publication history."""
-import json
+"""Only exclude published sources and attempts within the current run."""
 import re
-from pathlib import Path
 from urllib.parse import urlsplit
 
-TTL = 72 * 3600
+
 
 
 def identity(url):
@@ -21,16 +19,7 @@ def sources(story):
 
 class Attempts:
     def __init__(self, path, now):
-        self.path = Path(path) if path else None
-        self.now = now
-        records = {}
-        if self.path:
-            # Bootstrap pre-rollout attempts from the last failed production run.
-            seed = Path(__file__).with_name("prior_attempts.json")
-            records.update(json.loads(seed.read_text()))
-            if self.path.exists():
-                records.update(json.loads(self.path.read_text()))
-        self.recent = {key: stamp for key, stamp in records.items() if 0 <= now-stamp < TTL}
+        self.recent = set()
 
     def fresh(self, trends, previous, excluded):
         blocked = set(self.recent) | {identity(url) for url in excluded}
@@ -46,9 +35,4 @@ class Attempts:
         return result
 
     def record(self, story):
-        if self.path:
-            self.recent.update(dict.fromkeys(sources(story), self.now))
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.recent, sort_keys=True))
-            tmp.replace(self.path)
+        self.recent.update(sources(story))

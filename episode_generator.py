@@ -22,6 +22,8 @@ def normalize(s):
     return " ".join(re.findall(r"\w+", s.lower()))
 
 def history(exclude=None):
+    if os.getenv("CHANNEL_UPLOADS"):
+        return json.loads(Path(os.environ["CHANNEL_UPLOADS"]).read_text())
     episodes = []
     commits = subprocess.check_output(["git", "log", "--all", "--format=%H", "--", "queue/current.json"], text=True).splitlines()
     for commit in commits:
@@ -603,7 +605,7 @@ def generate(slot, excluded=()):
     previous = history()
     if any(e.get("slot")==slot for e in previous):
         raise ValueError("Duplicate slot")
-    attempts = Attempts(os.getenv("STORY_ATTEMPTS"), time.time())
+    attempts = Attempts(None, time.time())
     # Give documented full-stack features a turn even on busy news days.
     if slot.endswith("-13"):
         from everyday import select

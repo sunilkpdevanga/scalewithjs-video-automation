@@ -306,7 +306,7 @@ class TechOnly(unittest.TestCase):
 
 
 class RotationTests(unittest.TestCase):
-    def test_failed_draft_not_retried_or_selected_on_next_run(self):
+    def test_failed_draft_retried_next_run(self):
         from tempfile import TemporaryDirectory
         import os
         title = "Chrome browser security patch fixes password bug"
@@ -325,11 +325,11 @@ class RotationTests(unittest.TestCase):
                     generate("a")
                 with self.assertRaisesRegex(ValueError,"No fresh"):
                     generate("b")
-            self.assertEqual(infer.call_count,1)
+            self.assertEqual(infer.call_count,2)
 
-    def test_rotated_primary_aliases_expiry_and_published_history(self):
+    def test_rotated_primary_aliases_and_published_history(self):
         from tempfile import TemporaryDirectory
-        from story_rotation import Attempts, TTL
+        from story_rotation import Attempts
         def story(url, support):
             return dict(source=url,corroboration=[dict(source=support)])
         a = story("https://www.bbc.co.uk/news/abc?src=feed","https://example.com/b")
@@ -338,9 +338,10 @@ class RotationTests(unittest.TestCase):
         d = story("https://example.com/fresh","https://example.com/d")
         with TemporaryDirectory() as tmp:
             path = tmp+"/attempts.json"
-            Attempts(path,NOW).record(a)
-            self.assertEqual(Attempts(path,NOW+1).fresh([b,c,d],[],[]),[d])
-            expired = Attempts(path,NOW+TTL)
+            current = Attempts(path,NOW)
+            current.record(a)
+            self.assertEqual(current.fresh([b,c,d],[],[]),[d])
+            expired = Attempts(path,NOW+1)
             self.assertEqual(expired.fresh([b,c,d],[],[]),[b,c,d])
             self.assertEqual(expired.fresh([b,c,d],[dict(source_url=a["source"])],[]),[c,d])
 
@@ -507,3 +508,23 @@ class EverydayTests(unittest.TestCase):
             episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
             verify_evidence(evidence["selected"], episode, NOW)
             self.assertIn("useOptimistic", episode["title"])
+
+class UploadHistoryTests(unittest.TestCase):
+    def test_only_own_uploads_paginated(self):
+        from youtube_interest import uploads, CHANNEL
+        channel = dict(id=CHANNEL, contentDetails=dict(relatedPlaylists=dict(uploads="mine")))
+        def page(i):
+            return dict(items=[dict(contentDetails=dict(videoId=i))])
+        def video(i, status):
+            return dict(items=[dict(id=i, status=dict(uploadStatus=status),
+                snippet=dict(title="Existing video", channelId=CHANNEL, tags=["slot-2026-12-25-13","episode-example"],
+                             description="Source: https://example.org/story"))])
+        with patch("youtube_interest.request",side_effect=[
+                dict(items=[channel]), dict(page("a"),nextPageToken="more"),video("a","processed"),
+                page("b"),video("b","failed")]):
+            result = uploads("token")
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["slot"],"2026-12-25-13")
+        self.assertEqual(result[0]["news_sources"],["https://example.org/story"])
+        with patch("youtube_interest.request",return_value=dict(items=[dict(id="other")])):
+            self.assertRaises(ValueError,uploads,"token")

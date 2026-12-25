@@ -22,7 +22,7 @@ FEATURES = (
         "Put a save button component inside the form on your laptop.",
         "Inside that button call the hook named use Form Status.",
         "While the parent form submits, use its pending flag to disable the button.",
-        "Your tablet can display Saving until the action finishes.",
+        "The browser on your tablet can display Saving until the action finishes.",
         "The trick is placement. React checks a parent form, never one returned by that same component.")),
     ("React 19 useActionState: Why a username error appears without a reload",
      "React", "https://react.dev/reference/react/useActionState", (

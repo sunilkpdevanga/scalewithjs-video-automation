@@ -116,14 +116,13 @@ class LocalTechnologyTests(unittest.TestCase):
             with TemporaryDirectory() as folder:
                 render_world_clip(Path(folder),events)
 
-    def test_replacement_history_saved_after_render(self):
+    def test_replacement_reads_channel_only(self):
         from pathlib import Path
         workflow=(Path(__file__).parent/".github/workflows/autonomous.yml").read_text()
-        render=workflow.index("STORY_ATTEMPTS=.rotation/attempts.json python director.py")
-        save=workflow.index("uses: actions/cache/save")
+        render=workflow.index("CHANNEL_UPLOADS=channel-uploads.json python director.py")
+        self.assertNotIn("actions/cache", workflow)
         upload=workflow.index("uses: actions/upload-artifact",render)
-        self.assertLess(render,save)
-        self.assertLess(save,upload)
+        self.assertLess(render,upload)
         self.assertIn("steps.render.outputs.sha256 != ''",workflow[upload:upload+180])
         self.assertIn("if: steps.artifact.outputs.artifact-id != ''",workflow)
 
