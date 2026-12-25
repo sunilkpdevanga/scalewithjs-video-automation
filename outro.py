@@ -54,11 +54,13 @@ def card(out):
         if p.wait():
             raise RuntimeError('End card render failed')
 
-SPOKEN_CTA="Subscribe to Scale with Jay Ess YouTube channel for more."
+SPOKEN_CTA="Subscribe to ScaleWithJS YouTubeChannel for more."
+# Explicit pronunciation, without inserting pauses between brand components.
+PRONUNCIATION_CTA="Subscribe to Scale with Jay Ess YouTube channel for more."
 
 def spoken_cta(g2p):
     """Phonemize the entire sentence with natural linguistic context."""
-    tokens=g2p(SPOKEN_CTA)[0].strip()
+    tokens=g2p(PRONUNCIATION_CTA)[0].strip()
     if not tokens:
         raise ValueError("Missing closing pronunciation")
     return tokens
@@ -74,6 +76,9 @@ def voice(out):
     samples=chunks[0]
     if not np.isfinite(samples).all() or max(abs(samples))<.01:
         raise ValueError('Missing CTA voice')
+    # Trim only verified low-energy gaps; preserve consonants and breaths.
+    from render import compact_silence
+    samples=compact_silence(samples,24000)
     with wave.open(str(out/'closing.wav'),'wb') as w:
         w.setparams((1,2,24000,0,'NONE','NONE'))
         w.writeframes((samples*(.84*32767/max(abs(samples)))).astype('<i2').tobytes())
