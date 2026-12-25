@@ -234,8 +234,8 @@ def resolve(term,folder):
                 return dict(entry,sha256=digest,file=path.name,term=term,span=span,score=score)
             except (OSError,ValueError,subprocess.SubprocessError):
                 continue
-    except (OSError,ValueError,TypeError):
-        pass
+    except (OSError,ValueError,TypeError) as exc:
+        print("Openverse unavailable",term,type(exc).__name__,str(exc)[:120],flush=True)
     raise ValueError("No eligible verified visual for "+term)
 
 
