@@ -283,6 +283,21 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Upload rejected candidate for semantic diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            output/short.mp4
+            output/direction.json
+            output/review.json
+            output/semantic-master.json
+            output/world-plates/semantic-audit.json
+            output/world-plates/entity-worlds.json
+          if-no-files-found: warn
+          retention-days: 1
+
       - name: Preserve render artifacts on assembly failure
         if: failure()
         run: echo 'Prepared timeline and completed render shards retained until their one-day expiry for diagnosis.' >> "$GITHUB_STEP_SUMMARY"
