@@ -1,0 +1,30 @@
+"""Bounded native mesh detail; no external assets or paid services."""
+import math
+
+def vehicle_details(box,cylinder,metal,black,glass,white,road=False):
+    width=.52 if road else .64
+    axle=.68 if road else .78
+    z=.28 if road else .32
+    for x in (-width,width):
+        side=1 if x>0 else -1
+        for y in (-axle,axle):
+            for i in range(5):
+                a=2*math.pi*i/5
+                cylinder("Wheel detail lug",(x+side*.10,y+.085*math.cos(a),z+.085*math.sin(a)),.019,.025,metal,(0,math.pi/2,0))
+        box("Side mirror",(x*1.15,-.30,.86),(.20,.15,.12),black,.035)
+    box("Rear bumper",(0,axle+.28,.38),(width*1.8,.10,.13),metal,.035)
+
+def character_parts(b,c,body,graphite):
+    """Articulated rigid segments with explicit joint roles."""
+    for side,x in (("left",-.36),("right",.36)):
+        c(side+" shoulder",(x,0,.87),.105,.16,body,(0,math.pi/2,0))
+        b(side+" upper arm",(x,0,.70),(.17,.19,.29),body,.06,"arm_"+side)
+        b(side+" forearm",(x,-.05,.45),(.15,.17,.24),body,.05,"arm_"+side)
+        c(side+" hand",(x,-.05,.30),.075,.11,body,role="arm_"+side)
+    for side,x in (("left",-.21),("right",.21)):
+        b(side+" shoe",(x,-.07,.07),(.23,.35,.13),graphite,.045,"leg_"+side)
+
+def arm_offset(frame,action,side):
+    q=max(0,min(1,(frame-action["frame"])/max(1,action["end"]-action["frame"])))
+    amount=math.sin(math.pi*q)
+    return (0,-.22*amount,.18*amount) if side=="right" else (0,-.06*amount,.04*amount)
