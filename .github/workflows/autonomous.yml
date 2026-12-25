@@ -112,7 +112,6 @@ jobs:
             export CHANNEL_UPLOADS=channel-uploads.json
           fi
           python episode_generator.py
-          ollama stop qwen2.5:3b
       - name: Install rendering dependencies
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
@@ -128,6 +127,7 @@ jobs:
         run: |
           status=0
           CHANNEL_UPLOADS=channel-uploads.json python director.py --topic candidate.json || status=$?
+          ollama stop qwen2.5:3b || true
           if [[ "$status" == 78 ]]; then
             echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
             exit 0
