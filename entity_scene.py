@@ -110,6 +110,10 @@ def build(world, box, cylinder, paint):
                 for k in range(5):
                     b("vent",(-.39+k*.105,-.526,z),(.065,.015,.12),graphite,.004)
                 b("status LED",(.38,-.53,z),(.065,.018,.045),teal,.006)
+                # Recessed rack handles and a second activity indicator create
+                # readable real equipment details in close-up shots.
+                b("rack handle",(.47,-.56,z),(.055,.13,.15),graphite,.018)
+                b("activity pin",(.25,-.53,z),(.035,.018,.035),amber,.004)
         elif kind in {"database","replica"}:
             for j in range(4):
                 z=.16+j*.25
@@ -130,6 +134,10 @@ def build(world, box, cylinder, paint):
                     b("silicon package",(-.41+j*.41,-.40+k*.40,.25),(.30,.30,.15),body,.018)
                     for q in range(3):
                         b("contact",(-.50+j*.41+q*.09,-.57+k*.40,.215),(.045,.09,.035),amber,.004)
+                        b("circuit trace",(-.50+j*.41+q*.09,-.63+k*.40,.201),(.022,.14,.012),amber,.003)
+            for x in (-.59,.59):
+                for y in (-.58,.58):
+                    c("mounting screw",(x,y,.207),.055,.018,titanium)
         elif kind=="camera":
             b("camera housing",(0,0,.55),(1.15,.62,.72),body,.08)
             c("lens barrel",(0,-.43,.55),.32,.35,graphite,(math.pi/2,0,0))
@@ -163,6 +171,10 @@ def build(world, box, cylinder, paint):
         for j in range(3):
             b("stored data layer "+str(j),(0,-.50,.15+j*.12),(.43,.15,.065),teal,.014,"data_"+str(j))
         b("transfer packet",(0,0,.84),(.23,.21,.15),teal,.035,"packet")
+        # Actual trajectory markers, not a floating static diagram. The
+        # renderer activates these only after the exact narrated send onset.
+        for j in range(4):
+            c("packet trail "+str(j),(0,0,.84),.052*(1-.13*j),.045,teal,role="trail_"+str(j))
         b("scan beam",(0,-.63,.48),(1.12,.035,.045),teal,.006,"scan")
         b("access shutter",(0,-.67,.65),(1.10,.09,.85),red,.035,"barrier")
     # Retain actual material appearances rather than recoloring the whole graph per cut.
@@ -206,10 +218,15 @@ def animate(world, shot, frame, base):
                     o.location.z-=.8*(1-q)
         elif role.startswith("data_"):
             if not state["visible"] or state["records"]<=int(role[-1]): o.location.z-=15
-        elif role=="packet":
+        elif role=="packet" or role.startswith("trail_"):
             a=next((a for a in reversed(active) if a["actor"]==eid and a["kind"] in {"send","confirm"}),None)
             if a:
                 q=(frame-a["frame"])/max(1,a["end"]-a["frame"])
+                if role.startswith("trail_"):
+                    q-=.10*(1+int(role[-1]))
+                    if q<0:
+                        o.location.z-=15
+                        continue
                 start=Vector(entities[eid]["position"]); end=Vector(entities[a["target"]]["position"])
                 o.location=start.lerp(end,q)+Vector((0,-.32,1.24+.35*math.sin(math.pi*q)))
             else: o.location.z-=15

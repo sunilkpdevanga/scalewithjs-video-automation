@@ -226,11 +226,19 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         if native_config and encoder:
             native_dir=folder/("native-group-%04d"%group_index)
             native_dir.mkdir()
+        # Only the persistent graph has complete action-state coverage. Sample
+        # quiet frames there; all other renderers remain native every frame.
+        sample_world=worlds.get(scope) if prop=="entity_world" else None
+        stride=native_config.get("quiet_stride",1) if native_config and sample_world else 1
+        sample_indices=None
+        if native_dir and stride>1:
+            from hosted_render import sample_offsets
+            sample_indices=sample_offsets(shots,sample_world,stride)
         track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
                                          native_preview=native_preview,recipe=recipe,
                                          entity_world=worlds.get(scope) if prop=="entity_world" else None,
                                          entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if prop=="entity_world" else None,
-                                         native_render=dict(native_config, directory=str(native_dir))
+                                         native_render=dict(native_config, directory=str(native_dir), sample_indices=sample_indices)
                                          if native_dir else None)))
         bake = folder/"world.bin"
         subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
@@ -239,6 +247,10 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         if encoder:
             if native_dir:
                 length=sum(s["stop"]-s["first"] for s in shots)
+                if stride>1:
+                    from hosted_render import expand_sequence
+                    expand_sequence(native_dir,shots,sample_world,stride,
+                                    folder/("native-samples-%04d.json"%group_index))
                 if len(list(native_dir.glob("frame-*.png")))!=length:
                     raise ValueError("Incomplete native Blender frame sequence")
                 subprocess.run(["ffmpeg","-nostdin","-v","error","-framerate",str(fps),
@@ -253,9 +265,10 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
 def native_settings():
     """Bound native rendering costs, keep final aspect ratio and allow full HD."""
     profile=os.environ.get("SCALEWORLD_RENDER_PROFILE","balanced").lower()
-    if profile not in {"balanced","premium"}:
+    if profile not in {"balanced","hosted","premium"}:
         raise ValueError("Unknown native render profile")
     premium=profile=="premium"
+    hosted=profile=="hosted"
     width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","1080" if premium else "540"))
     samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "4"))
     engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","CYCLES" if premium else "EEVEE").upper()
@@ -265,9 +278,12 @@ def native_settings():
         raise ValueError("Invalid native world renderer settings")
     device=os.environ.get("SCALEWORLD_CYCLES_DEVICE","CPU").upper()
     backend=os.environ.get("SCALEWORLD_CYCLES_BACKEND","CUDA").upper()
+    if hosted and device!="CPU":
+        raise ValueError("Hosted profile uses standard CPU runner only")
     if device not in {"CPU","GPU"} or backend not in {"CUDA","OPTIX","HIP","METAL","ONEAPI"}:
         raise ValueError("Invalid Cycles device")
     return dict(profile=profile,width=width,height=width*16//9,samples=samples,engine=engine,device=device,gpu_backend=backend,
+                quiet_stride=2 if hosted else 1,
                 denoise=os.environ.get("SCALEWORLD_CYCLES_DENOISE","0")=="1")
 
 
@@ -314,6 +330,9 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
             "-show_entries","stream=nb_frames","-of","csv=p=0",out/"real-world.mp4"])
         if int(count) != total:
             raise ValueError("Incomplete animated world stream")
+        if native_config and native_config.get("profile")=="hosted":
+            from hosted_render import verify_evidence
+            verify_evidence(folder)
         if ai_session:
             ai_session.finish()
             from video_ai import verify_manifest

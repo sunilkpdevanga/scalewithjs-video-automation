@@ -203,6 +203,11 @@ def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native")
         topic["description"]=topic.get("description","")+credits(plan)+attribution(records)
     if visual_backend=="hybrid" and not any(e["shot"]=="real_world" for e in events):
         raise ValueError("Hybrid profile has no eligible real-world scenes")
+    # Qwen is only needed through visual planning/asset preparation. On a
+    # standard 8 GB runner, release its memory before native render and CLIP.
+    import os,shutil,subprocess
+    if os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted" and shutil.which("ollama"):
+        subprocess.run(["ollama","stop","qwen2.5:3b"],check=False,timeout=60)
     plans=materialize(out,events,edges,assets,records,visual_backend=visual_backend)
     graphics(out,edges,cues,events)
     if topic.get('slot'):

@@ -8,6 +8,15 @@ Rendered world footage is checked against its narration by `rendered_semantics.p
 Run the unit suite with `python -m unittest -v`. Run the 100-script generation, rendering,
 and semantic-routing regression with `python regression_100.py`.
 
+## GitHub-hosted workflow (no GPU required)
+
+All workflows run on standard GitHub-hosted Linux CPU runners. See
+[GitHub-hosted video](docs/github-hosted-video.md) for the private preview,
+CPU rendering settings, local AI storyboard and narration, and the complete
+100-script hosted regression. No personal GPU or paid video API is required.
+The hosted profile prioritizes bounded CPU time and is not certified as
+commercial neural video generation or native Full HD at every output frame.
+
 ## Native cinematic world pipeline
 
 Technology and validated generated-model scenes are rendered by Blender itself

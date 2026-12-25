@@ -93,6 +93,8 @@ def run_case(index, root, *, ai=False, visual_backend="native"):
             apply(grounded,model_json)
             if any(not event.get("context_plan") for event in grounded):
                 raise ValueError("AI storyboard fallback on grounded narration")
+            if profile.get("profile")=="hosted":
+                subprocess.run(["ollama","stop","qwen2.5:3b"],check=False,timeout=60)
         plan=list(motion_plan(events,FPS))
         if visual_backend=="hybrid":
             from video_ai import decorate, Budget
@@ -122,6 +124,11 @@ def run_case(index, root, *, ai=False, visual_backend="native"):
         for trace in traces:
             files[str(trace.relative_to(folder))]=digest(trace)
         files["world-plates/entity-worlds.json"]=digest(folder/"world-plates"/"entity-worlds.json")
+        native_samples=sorted((folder/"world-plates").glob("native-samples-*.json"))
+        if profile.get("profile")=="hosted" and not native_samples:
+            raise ValueError("Missing hosted native sampling evidence")
+        for sample in native_samples:
+            files[str(sample.relative_to(folder))]=digest(sample)
         generated_clips=0
         if visual_backend=="hybrid":
             from video_ai import verify_manifest
@@ -162,6 +169,11 @@ def aggregate(root, *, require_ai=True):
                     if not row.get("generated_clips") or not generated:
                         row=dict(row,status="invalid-evidence",error="Missing generated-video evidence")
                     names+=generated
+                if row["key"]["profile"].get("profile")=="hosted":
+                    samples=[name for name in row.get("files",{}) if name.startswith("world-plates/native-samples-")]
+                    if not samples:
+                        row=dict(row,status="invalid-evidence",error="Missing hosted sampling evidence")
+                    names+=samples
                 for name in names+traces:
                     artifact=path.parent/name
                     if not artifact.is_file() or digest(artifact)!=row.get("files",{}).get(name):
@@ -170,11 +182,17 @@ def aggregate(root, *, require_ai=True):
             results.append(row)
     signatures={(r["key"]["commit"],json.dumps(r["key"]["profile"],sort_keys=True),r["key"].get("visual_backend","native")) for r in results}
     passes=[r for r in results if r["status"]=="pass"]
-    premium=(len(results)==len(passes)==SCRIPT_COUNT and len(signatures)==1 and
-             len({r["key"]["script_sha256"] for r in results})==SCRIPT_COUNT and
+    complete=(len(results)==len(passes)==SCRIPT_COUNT and len(signatures)==1 and
+              len({r["key"]["script_sha256"] for r in results})==SCRIPT_COUNT)
+    hosted=(complete and all(r["key"]["profile"].get("profile")=="hosted"
+                            and r["key"]["profile"]["width"]>=540
+                            and r["key"].get("visual_backend","native")=="native"
+                            and (r["key"]["ai_requested"] or not require_ai) for r in results))
+    premium=(complete and
              all(r["key"]["profile"]["width"]==1080 and r["key"]["profile"]["samples"]>=32
+                 and r["key"]["profile"].get("quiet_stride",1)==1 and r["key"]["profile"].get("profile")=="premium"
                  and (r["key"]["ai_requested"] or not require_ai) for r in results))
-    return dict(cases_found=len(results),passed=len(passes),premium_regression_pass=premium,
+    return dict(cases_found=len(results),passed=len(passes),premium_regression_pass=premium,hosted_regression_pass=hosted,
                 hybrid_regression_pass=premium and all(r["key"].get("visual_backend")=="hybrid" and r.get("generated_clips",0)>0 for r in results),
                 # Neither a model score nor a regression suite alone proves production readiness.
                 production_ready=False,results=results)
@@ -188,13 +206,14 @@ def main():
     p.add_argument("--ai",action="store_true")
     p.add_argument("--visual-backend",choices=["native","hybrid"],default="native")
     p.add_argument("--aggregate",action="store_true")
+    p.add_argument("--certification",choices=["hosted","premium"],default="premium")
     a=p.parse_args()
     a.out.mkdir(parents=True,exist_ok=True)
     if a.aggregate:
         report=aggregate(a.out)
         atomic_json(a.out/"regression-summary.json",report)
         print(json.dumps({k:v for k,v in report.items() if k!="results"}))
-        gate="hybrid_regression_pass" if a.visual_backend=="hybrid" else "premium_regression_pass"
+        gate="hosted_regression_pass" if a.certification=="hosted" else "hybrid_regression_pass" if a.visual_backend=="hybrid" else "premium_regression_pass"
         sys.exit(0 if report[gate] else 1)
     if not 0<=a.start<a.start+a.count<=SCRIPT_COUNT:
         p.error("Case range must be inside 0..99")

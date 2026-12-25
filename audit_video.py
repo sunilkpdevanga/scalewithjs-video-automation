@@ -51,6 +51,9 @@ def audit(out):
     if review["topic"].get("visual_backend")=="hybrid":
         from video_ai import verify_manifest
         verify_manifest(out/"world-plates"/"generated",cuts)
+    if cuts and (out/"world-plates"/"renderer.json").exists():
+        from hosted_render import verify_evidence
+        verify_evidence(out/"world-plates")
     semantic_note="No real-world scene cuts."
     if cuts:
         from rendered_semantics import audit as compare_frames

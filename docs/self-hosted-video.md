@@ -1,4 +1,6 @@
-# Self-hosted neural video for ScaleWithJS
+# Optional self-hosted neural video for ScaleWithJS
+
+> **Superseded for this deployment:** All repository workflows now use standard GitHub-hosted CPU execution. See [GitHub-hosted video](github-hosted-video.md). The following notes are retained only for a separate, optional GPU deployment.
 
 This is a new **hybrid** visual backend, not a rebranding of the Blender-only
 renderer. It generates original cinematic B-roll from timed narration using
@@ -92,15 +94,13 @@ configure repository variables `SCALEWORLD_WAN_REPO`,
 `SCALEWORLD_WAN_CHECKPOINT` and optionally `SCALEWORLD_WAN_PYTHON`. These
 are local paths on the runner, not cloud API secrets.
 
-Manually run **Private Wan2.2 cinematic preview** from the Actions page.
+The previous GPU workflow has been replaced by the private GitHub-hosted CPU preview. A separate GPU deployment would need a separately configured workflow.
 It never publishes videos and retains a private downloadable preview and
 generation manifest. GPU generation seconds/jobs are explicitly bounded.
 A failure, GPU OOM, missing model, unusable output or failed semantic check
 blocks success instead of masquerading as a successful premium result.
 
-After approving a preview, use **Private full cinematic regression** with
-`visual_backend=hybrid`, `cycles_device=GPU`, `ai=true` and the configured
-self-hosted runner. This executes the 100 full narrated scripts in shards
+The previous GPU regression workflow has likewise been replaced. In an optional GPU environment, the CLI full regression can use `--visual-backend hybrid --ai`. This executes full narrated scripts in shards
 and requires actual generated-video and Blender frame evidence; failed or
 incomplete cases do not pass. The preview and 100-script run may require
 substantial GPU compute, disk, and time; no per-clip paid API fee does not

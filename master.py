@@ -20,6 +20,8 @@ def reference_track(out,scenes):
     return [0,7.896,15.029,22.404,31.171,40.838,52.30],cues
 
 def graphics(out,edges,cues,events=None):
+    import os,re
+    hosted=os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted"
     ass = r"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -72,6 +74,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if label:
                 add(cut["first"]/24,cut["stop"]/24,
                     r'\an4\pos(72,1418)\fs29\fsp2\shad2\c&HFAEDE0&',label)
+            if hosted:
+                action_names={"send":"TRANSFER","confirm":"RESPONSE","record":"DATA RECORD",
+                              "scan":"SCAN","verify":"VERIFICATION","compare":"COMPARISON",
+                              "block":"ACCESS BLOCK","fail":"FAILED ACTION","remove":"REMOVAL",
+                              "restore":"RESTORE","process":"PROCESS","open":"OPEN","tap":"INPUT"}
+                actions=sorted(cut.get("actions",[]),key=lambda action:action["at"])
+                for j,action in enumerate(actions):
+                    title_action=action_names.get(action["kind"])
+                    if not title_action: continue
+                    start=max(cut["first"]/24,action["at"])
+                    end=min(cut["stop"]/24,start+.9,actions[j+1]["at"] if j+1<len(actions) else start+.9)
+                    if end-start<.16: continue
+                    target=re.sub(r"[^A-Za-z0-9 -]","",str(action.get("target",""))).upper()[:24]
+                    bar(start,end,72,220,6,49,"FFE363","00")
+                    add(start,end,r'\an4\pos(92,245)\fs36\fad(45,70)\shad2\c&HFFE363&',
+                        title_action+(" / "+target if target and target!="SCENE" else ""))
         size=min(85,round(1480/max(1,len(title))))
         bar(a,b,76,169,42,8,col)
         add(a,b,rf'\an4\pos(141,173)\fs32\fsp3\1c&H{col}&','BEYOND THE STACK')

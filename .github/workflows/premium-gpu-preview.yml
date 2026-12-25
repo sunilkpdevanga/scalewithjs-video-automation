@@ -1,55 +1,59 @@
-name: Private Wan2.2 cinematic preview
+name: Private GitHub-hosted cinematic preview
 on:
   workflow_dispatch:
     inputs:
-      runner_label:
-        description: "Label of your configured Linux NVIDIA GPU self-hosted runner"
-        default: "scale-gpu"
-        required: true
+      narration:
+        description: "Optional technology narration; leave blank for the built-in demonstration"
+        required: false
         type: string
-      max_generation_seconds:
-        description: "Maximum local Wan generation seconds for this preview"
-        default: "20"
+      subject:
+        description: "Fallback technology subject"
+        default: "server rack"
         required: true
         type: string
 permissions:
   contents: read
 concurrency:
-  group: private-wan-gpu-preview
+  group: private-hosted-cinematic-preview
   cancel-in-progress: false
 jobs:
   preview:
-    runs-on: [self-hosted, linux, "${{ inputs.runner_label }}"]
-    timeout-minutes: 180
+    if: vars.FREE_ACTIONS_CONFIRMED != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
     env:
-      SCALEWORLD_WAN_REPO: ${{ vars.SCALEWORLD_WAN_REPO }}
-      SCALEWORLD_WAN_CHECKPOINT: ${{ vars.SCALEWORLD_WAN_CHECKPOINT }}
-      SCALEWORLD_WAN_PYTHON: ${{ vars.SCALEWORLD_WAN_PYTHON }}
-      SCALEWORLD_AI_MAX_SECONDS: ${{ inputs.max_generation_seconds }}
-      SCALEWORLD_AI_MAX_JOBS: "8"
-      SCALEWORLD_RENDER_PROFILE: premium
-      SCALEWORLD_CYCLES_DEVICE: GPU
-      SCALEWORLD_CYCLES_BACKEND: CUDA
-      SCALEWORLD_CYCLES_DENOISE: "1"
+      SCALEWORLD_RENDER_PROFILE: hosted
+      SCALEWORLD_CYCLES_DEVICE: CPU
+      OMP_NUM_THREADS: "2"
+      PIP_NO_CACHE_DIR: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify local dependencies and GPU
-        run: |
-          nvidia-smi
-          blender --version
-          ffmpeg -version
-          python -c 'import kokoro, torch, transformers, PIL'
-          python -c 'from video_ai import Wan; print(Wan().provenance)'
-      - name: Check offline routing and encode contracts
-        run: python -m unittest test_video_ai test_entity_world test_narration_actions -v
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU-only workflow dependencies
+        run: bash scripts/hosted-dependencies.sh
+      - name: Start local AI storyboard model
+        run: bash scripts/hosted-ollama.sh
+      - name: Check offline animation contracts
+        run: python -m unittest test_hosted_render test_entity_world test_narration_actions test_video_ai -v
       - name: Render actual private preview with aligned speech
-        run: python premium_preview.py --out private-preview
+        env:
+          PREVIEW_NARRATION: ${{ inputs.narration }}
+          PREVIEW_SUBJECT: ${{ inputs.subject }}
+        run: |
+          flags=()
+          if [[ -n "$PREVIEW_NARRATION" ]]; then
+            printf '%s\n' "$PREVIEW_NARRATION" > /tmp/preview-narration.txt
+            flags+=(--script /tmp/preview-narration.txt)
+          fi
+          python premium_preview.py --out private-preview --subject "$PREVIEW_SUBJECT" --ai-storyboard --visual-backend native "${flags[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: private-wan-preview
+          name: private-hosted-cinematic-preview
           path: |
             private-preview/premium-preview.mp4
             private-preview/preview-plan.json
@@ -58,7 +62,8 @@ jobs:
             private-preview/world-plates/motion.json
             private-preview/world-plates/renderer.json
             private-preview/world-plates/semantic-audit.json
-            private-preview/world-plates/generated/manifest.json
-            private-preview/world-plates/generated/*.mp4
+            private-preview/world-plates/entity-worlds.json
+            private-preview/world-plates/entity-trace-*.json
+            private-preview/world-plates/native-samples-*.json
           if-no-files-found: warn
           retention-days: 7

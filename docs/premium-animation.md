@@ -1,5 +1,7 @@
 # Persistent native cinematic animation
 
+> **Current deployment:** See [GitHub-hosted video](github-hosted-video.md) for the CPU-only workflows and hosted render profile. Native full-HD premium mode below remains optional and is not the scheduled runner profile.
+
 ## What changed
 
 The native technology renderer compiles a bounded, declarative **episode world**, not a fresh isolated prop for each cut. The AI storyboard can propose grounded objects, material types, camera intent and physical environment. The compiler resolves supported asset classes and narration-grounded action endpoints on a continuous speech clock. It does not execute AI code or download arbitrary geometry.

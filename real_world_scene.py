@@ -353,6 +353,8 @@ def bake(scene, camera, prop, track, output):
         for segment in reversed(shots):
             camera_ends.setdefault(segment.get("camera_start",segment["first"]),segment["stop"])
         native_index=0
+        sample_indices=(track.get("native_render") or {}).get("sample_indices")
+        sample_indices=set(sample_indices) if sample_indices is not None else None
         for index,shot in enumerate(shots):
             text={w for w,t in shot["words"]}
             reverse=bool(text & {"drop","drops","lost","down","empty","drain","fall","decrease","spent","paid"})
@@ -527,10 +529,16 @@ def bake(scene, camera, prop, track, output):
                             break
                 if world:
                     focus_target,distance=entity_scene.focus(world,shot,frame)
-                    # A continuous dolly with a stable view of all action endpoints.
-                    angle=.17-.34*ease(u)
+                    # Preserve all action endpoints while varying editorial composition.
+                    from hosted_render import camera_direction
+                    ids=set(shot.get("entity_ids",[]))
+                    for a in world["actions"]:
+                        if a["frame"]<=frame<=a["end"]: ids.update((a["actor"],a["target"]))
+                    design=camera_direction(shot.get("composition"),shot["subject"],index,u,len(ids)>1)
+                    angle=design["angle"]
+                    distance*=design["distance"]
                     camera.location=focus_target+Vector((distance*math.sin(angle),
-                        -distance*math.cos(angle),distance*.22))
+                        -distance*math.cos(angle),distance*design["height"]))
                 aim(camera,focus_target)
                 if track.get("native_render") or track.get("native_preview"):
                     camera.data.dof.focus_distance=(camera.location-focus_target).length
@@ -548,8 +556,9 @@ def bake(scene, camera, prop, track, output):
                 # Optional bounded native preview of the actual animated scene.
                 native=track.get("native_render")
                 if native:
-                    scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
-                    bpy.ops.render.render(write_still=True)
+                    if sample_indices is None or native_index in sample_indices:
+                        scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
+                        bpy.ops.render.render(write_still=True)
                     native_index+=1
                 preview=track.get("native_preview")
                 midpoint=(shot["first"]+shot["stop"]-1)//2
