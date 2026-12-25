@@ -249,6 +249,8 @@ jobs:
             output/review.json
             output/summary.md
             output/production-quality.json
+            output/thumbnail.jpg
+            output/thumbnail-report.json
             output/semantic-master.json
             output/world-plates/renderer.json
             output/world-plates/motion.json
