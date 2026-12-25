@@ -94,3 +94,17 @@ jobs:
               assert 0<=action_envelope(.5,theme,'send','storage')<=1.2
           print('Cinematic profile catalog and parameter checks passed')
           PY
+
+      - name: Verify production quality defect detection
+        run: |
+          python - <<'PY'
+          from PIL import Image, ImageDraw
+          from production_quality import frame_metrics, assess
+          for color in ('black','white','gray'):
+              assert not assess([frame_metrics(Image.new('RGB',(180,320),color),0)])['passed']
+          image=Image.new('RGB',(180,320),'black')
+          ImageDraw.Draw(image).rectangle((20,20,150,290),fill='white')
+          report=assess([frame_metrics(image,0)])
+          assert report['passed'] and report['technical_sample_pass_percent']==100
+          print('Production quality synthetic frame checks passed')
+          PY
