@@ -685,6 +685,8 @@ def render(prop, track, output):
 
     from visual_theme import choose, recolor, PALETTES
     theme=data.get("theme") or choose(data.get("plan") or data.get("shots") or [])
+    from procedural_environment import build as build_environment
+    build_environment(prop,theme,box,concrete)
     if prop!="assembly":
         for material in bpy.data.materials:
             if material.use_nodes:
