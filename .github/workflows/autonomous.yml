@@ -109,7 +109,7 @@ jobs:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
         run: |
           export CHANNEL_UPLOADS=channel-uploads.json
-          python episode_generator.py
+          python -u progress_runner.py episode_generator.py
       - name: Install rendering dependencies
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
@@ -129,7 +129,7 @@ jobs:
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
           status=0
-          CHANNEL_UPLOADS=channel-uploads.json python director.py --topic candidate.json --prepare-only || status=$?
+          CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py --topic candidate.json --prepare-only || status=$?
           ollama stop qwen2.5:3b || true
           if [[ "$status" == 78 ]]; then
             echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
@@ -175,7 +175,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get install -y --no-install-recommends blender libgl1-mesa-dri libegl1 libgl1 ffmpeg
       - name: Render disjoint slice of native frames
-        run: python parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+        run: python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
       - uses: actions/upload-artifact@v4
         with:
           name: world-shard-${{ github.run_id }}-${{ matrix.worker }}
@@ -224,8 +224,8 @@ jobs:
       - name: Render and audit candidate
         id: render
         run: |
-          python parallel_render.py finish --count 4
-          python audit_video.py
+          python -u progress_runner.py parallel_render.py finish --count 4
+          python -u progress_runner.py audit_video.py
           python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
@@ -323,7 +323,7 @@ jobs:
         id: release
         run: |
           python -I youtube_interest.py --uploads-only
-          CHANNEL_UPLOADS=channel-uploads.json python scheduled_release.py publish
+          CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py scheduled_release.py publish
 
       - name: Email public receipt
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
