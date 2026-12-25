@@ -25,3 +25,17 @@ def watch_url(video, kind):
     if kind not in ("short","video"):
         raise ValueError("Invalid video format")
     return "https://www.youtube.com/" + ("shorts/" if kind=="short" else "watch?v=") + video
+
+
+def long_form_policy():
+    """Explicit opt-in targets; existing autonomous Shorts limits remain unchanged."""
+    return dict(min_seconds=300,max_seconds=600,min_words=650,max_words=1400,
+                width=1920,height=1080,chapters=6)
+
+def validate_long_form(seconds,words):
+    policy=long_form_policy()
+    if not policy["min_seconds"]<=seconds<=policy["max_seconds"]:
+        raise ValueError("Long-form duration outside 300–600 seconds")
+    if not policy["min_words"]<=words<=policy["max_words"]:
+        raise ValueError("Long-form narration outside 650–1400 words")
+    return "video"
