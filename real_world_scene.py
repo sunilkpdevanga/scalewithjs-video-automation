@@ -386,6 +386,9 @@ def bake(scene, camera, prop, track, output):
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p
+                    # Procedural scenery is static, never a narrative actor.
+                    if n.startswith("Environment "):
+                        continue
                     if o.get("action_visual"):
                         _animate_action(o,p,t)
                         role=o.get("action_role")
@@ -543,7 +546,10 @@ def bake(scene, camera, prop, track, output):
                 if track.get("native_render") or track.get("native_preview"):
                     camera.data.dof.focus_distance=(camera.location-focus_target).length
                     # Keep framing stable; vary depth of field by editorial composition.
-                    camera.data.dof.aperture_fstop={"detail":4.5,"tracking":5.6,"establish":8.0}.get(shot.get("composition"),5.6)
+                    aperture={"detail":4.5,"tracking":5.6,"establish":8.0}.get(shot.get("composition"),5.6)
+                    if world and len(ids)>1:
+                        aperture=max(8.0,aperture)
+                    camera.data.dof.aperture_fstop=aperture
                 bpy.context.view_layer.update()
                 if world and track.get("entity_trace"):
                     # Record actual evaluated mesh transforms at meaningful boundaries.
