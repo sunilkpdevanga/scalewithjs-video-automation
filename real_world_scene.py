@@ -318,6 +318,8 @@ def bake(scene, camera, prop, track, output):
     trace=[]
     shots, fps = track["shots"], track["fps"]
     choreography=track.get("actions",[])
+    from cinematic_profiles import camera_variant, action_envelope
+    theme=track.get("theme") or "midnight teal"
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
     def cue(*keys):
         return next((t for w,t in actions if w in keys),1e6)
@@ -515,7 +517,7 @@ def bake(scene, camera, prop, track, output):
                 cue=next((event for event in reversed(choreography) if event["at"]<=t),None)
                 if cue:
                     elapsed=t-cue["at"]
-                    focus=(1-math.exp(-12*elapsed))*math.exp(-2.2*elapsed)
+                    focus=action_envelope(elapsed,theme,cue["kind"],prop)
                     distance*=1-.095*focus
                     angle+=.08*focus
                     if cue["kind"] in {"scan","verify","compare"}:
@@ -538,6 +540,7 @@ def bake(scene, camera, prop, track, output):
                     for a in world["actions"]:
                         if a["frame"]<=frame<=a["end"]: ids.update((a["actor"],a["target"]))
                     design=camera_direction(shot.get("composition"),shot["subject"],index,u,len(ids)>1)
+                    design=camera_variant(design,theme,shot["subject"],index,u,len(ids)>1)
                     angle=design["angle"]
                     distance*=design["distance"]
                     camera.location=focus_target+Vector((distance*math.sin(angle),
@@ -747,11 +750,9 @@ def render(prop, track, output):
         scene.world.use_nodes=True
         scene.world.node_tree.nodes["Background"].inputs[0].default_value=(*PALETTES[theme][0],1)
         # Stable lighting per scene/theme: every distributed worker sees the same rig.
-        import hashlib
-        lighting_seed=hashlib.sha256((prop+":"+theme).encode()).digest()
-        key_side=-1 if lighting_seed[0]%2==0 else 1
-        softness=2.8+lighting_seed[1]/255*1.2
-        fill_power=240+lighting_seed[2]/255*100
+        from cinematic_profiles import lighting_variant
+        lighting=lighting_variant(theme,prop)
+        key_side,softness,fill_power=lighting["side"],lighting["softness"],lighting["fill"]
         for name,loc,power,size in (("Key",(key_side*3,-4,6),1100,softness),("Fill",(-key_side*4,-2,4),fill_power,3),("Rim",(-key_side,3,5),1650,2.6)):
             light=bpy.data.lights.new(name,"AREA")
             light.energy=power
