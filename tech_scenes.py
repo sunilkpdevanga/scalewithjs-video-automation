@@ -2,6 +2,14 @@
 import math
 
 GROUPS = {
+    "inference": ("ai models","ai model","artificial intelligence","neural network","neural networks","language models","language model","machine learning","ai agents","ai agent","chatbot","chatbots","llm","llms","chatgpt","gemini","claude"),
+    "update": ("ios beta update","ios update","ios updates","ios beta","android update","software update","software updates","phone update","security update","app update","firmware update"),
+    "handset": ("iphone","iphones","smartphone","smartphones","mobile phone","mobile phones","android phone","mobile app","mobile apps"),
+    "notebook": ("laptop","laptops","macbook","macbooks","notebook computer"),
+    "tablet": ("tablet","tablets","ipad","ipads"),
+    "silicon": ("chip","chips","microchip","processor","processors","gpu","gpus","cpu","cpus","ai chip","ai chips","semiconductor","semiconductors"),
+    "storage": ("database","databases","data storage","storage drive","cloud storage","database replica","read replica"),
+    "network": ("router","routers","wifi","wi fi","wireless network","wireless router","wifi router"),
     "workspace": ("digital tools","digital tool","software tools","software tool","developer tools","web dashboard","dashboard","dashboards"),
     "optics": ("internal camera feed","camera feed","video feed","camera","cameras","webcam","webcams","security camera","camera lens"),
     "wearable": ("smart glasses","glasses","smartglasses","ar glasses","ai glasses"),
@@ -39,7 +47,127 @@ def build(kind, box, cylinder, paint):
         strip("Backdrop",i*.85,2.85,2,.025,6,blue)
     cylinder("Plinth",(0,0,.12),1.48,.22,steel)
     cylinder("Inset",(0,0,.24),1.46,.04,charcoal)
-    if kind=="optics":
+    if kind=="inference":
+        from mathutils import Vector
+        levels=[]
+        for layer,count in enumerate((3,5,5,2)):
+            nodes=[]
+            for j in range(count):
+                center=Vector(((layer-1.5)*.63, .19*math.cos(j*2+layer), 1.53+(j-(count-1)/2)*.47))
+                nodes.append(center)
+                bpy.ops.mesh.primitive_uv_sphere_add(segments=16,ring_count=10,radius=.113,location=center)
+                node=bpy.context.object
+                node.name="Neuron"
+                node["layer"]=layer
+                node.data.materials.append((ivory,cyan,cyan,amber)[layer])
+            levels.append(nodes)
+        for layer in range(3):
+            for j,a in enumerate(levels[layer]):
+                for k,b in enumerate(levels[layer+1]):
+                    if abs(a.z-b.z)>1.1:
+                        continue
+                    edge=cylinder("Connection",(a+b)/2,.011,(b-a).length,blue)
+                    edge.rotation_euler=(b-a).to_track_quat('Z','Y').to_euler()
+                    if (k+j)%2==0:
+                        dot=box("Activation",a,(.068,)*3,amber,.025)
+                        dot["start"]=tuple(a)
+                        dot["delta"]=tuple(b-a)
+                        dot["layer"]=layer
+    elif kind in ("handset","tablet","notebook","update"):
+        laptop=kind=="notebook"
+        w,h = {"update":(1.35,2.78),"handset":(1.35,2.78),"tablet":(1.86,2.54),"notebook":(2.55,1.65)}[kind]
+        z=.36+h/2
+        box("Aluminium shell",(0,0,z),(w,.18,h),steel,.088)
+        box("Screen",(0,-.08,z),(w-.05,.09,h-.055),dark,.044)
+        box("OLED",(0,-.13,z),(w-.14,.025,h-.2),blue,.012)
+        if laptop:
+            box("Keyboard deck",(0,-.59,.34),(w,1.36,.11),steel,.052)
+            for j in range(4):
+                for k in range(13):
+                    box("Key",((k-6)*.176,-.28-j*.147,.408),(.154,.13,.036),charcoal,.012)
+            box("Trackpad",(0,-1.02,.397),(.84,.36,.01),charcoal,.004)
+        else:
+            for j in range(2):
+                box("Side button",(w/2,0,z+.37+.26*j),(.037,.07,.19),steel,.017)
+        strip("Sensor island",0,-.154,z+h*.43,.31,.074,dark)
+        disc("Selfie lens",.097,-.18,z+h*.43,.025,.014,blue)
+        for j in range(3):
+            strip("Reception",.36*w+j*.042,-.16,z+h*.39,.022,.022*(j+1),ivory)
+        if kind=="update":
+            hoop("Update ring",0,-.198,z+.13,.423,.025,steel)
+            for k in range(16):
+                angle=k*math.pi/8
+                marker=disc("Install",.423*math.sin(angle),-.236,z+.13+.423*math.cos(angle),.052,.03,cyan)
+                marker["step"]=k/16
+            strip("Arrow",0,-.22,z+.15,.07,.37,ivory)
+            for side in (-1,1):
+                wing=strip("Arrow",side*.084,-.22,z+.046,.24,.065,ivory)
+                wing.rotation_euler.y=-side*math.pi/4
+        for j in range(0 if kind=="update" else 3):
+            base=z+h*(.245-j*.18)
+            strip("App card",0,-.17,base,w*.79,h*.146,charcoal)
+            disc("Notification",-w*.28,-.208,base,.055*w,.028,(cyan,amber,ivory)[j])
+            for k in range(2):
+                strip("Message",.06*w,-.21,base+.035-k*.07,w*(.37-.12*k),.022,(ivory,steel)[k])
+        strip("Track",0,-.18,z-.275*h,w*.74,.07,dark)
+        bar=strip("Transfer",0,-.21,z-.275*h,w*.74,.06,cyan)
+        bar["span"]=w*.74
+        strip("Home",0,-.19,z-.385*h,.35,.025,ivory)
+        for j in range(0 if kind=="update" else 4):
+            packet=box("Payload",(.27*w,-.28,z),(.093,.093,.093),cyan,.019)
+            packet["delay"]=j/4
+            packet["range"]=h*.62
+    elif kind=="silicon":
+        box("PCB",(0,0,.37),(5.6,5.6,.18),blue)
+        for side in (-1,1):
+            for j in range(13):
+                off=(j-6)*.136
+                for axis in range(2):
+                    pos=[off,side*1.80]
+                    size=[.022,1.72]
+                    if axis:
+                        pos.reverse()
+                        size.reverse()
+                    box("Copper trace",(*pos,.477),(*size,.012),steel,.004)
+                    if j%3==0:
+                        pulse=box("Bus pulse",(*pos,.5),(.065,.065,.038),cyan,.01)
+                        pulse["axis"]=axis
+                        pulse["side"]=side
+                        pulse["phase"]=j/13
+        box("Socket",(0,0,.56),(1.98,1.98,.19),dark)
+        for j in range(4):
+            layer=box("Stack",(0,0,.72+.115*j),((1.82-j*.12),)*2+(.104,),
+                      (steel,blue,amber,charcoal)[j],.04)
+            layer["lift"]=j*.32
+        for i in range(4):
+            for j in range(4):
+                tile=box("Die",((i-1.5)*.31,(j-1.5)*.31,1.135),(.284,.284,.052),cyan if i==j else blue,.012)
+                tile["lift"]=.96
+    elif kind=="storage":
+        for j in range(4):
+            z=.57+j*.49
+            cylinder("Storage platter",(0,0,z),.87,.39,blue)
+            cylinder("Metal edge",(0,0,z+.15),.9,.085,steel)
+            cylinder("Light band",(0,0,z-.125),.882,.026,cyan)
+            for k in range(5):
+                disc("Link",-.21+.105*k,-.87,z,.027,.035,amber if k==4 else cyan)
+        for j in range(10):
+            bit=box("Data block",(0,-1,1.4),(.123,.123,.123),amber if j==0 else cyan,.025)
+            bit["phase"]=j/10
+    elif kind=="network":
+        box("Router",(0,0,.63),(2.16,1.28,.57),ivory,.15)
+        box("Front panel",(0,-.606,.64),(1.98,.115,.29),charcoal)
+        for k in range(8):
+            disc("Link",-.77+k*.22,-.677,.64,.043,.03,amber if k==0 else cyan)
+        for side in (-1,1):
+            cylinder("Antenna",(side*.93,.43,1.54),.065,1.52,charcoal,(0,side*.14,0))
+            for j in range(6):
+                box("Vent",(side*(.26+j*.09),0,.921),(.036,.62,.012),steel,.005)
+        for j in range(3):
+            wave=hoop("Wave",0,0,1.36,.74,.033,cyan)
+            wave.rotation_euler.x=0
+            wave["phase"]=j/3
+    elif kind=="optics":
         cylinder("Pivot",(0,0,.51),.24,.58,steel)
         box("Camera housing",(0,0,1.27),(2.02,.84,1.34),ivory,.25)
         box("Faceplate",(0,-.39,1.27),(1.91,.19,1.24),charcoal,.095)
@@ -115,9 +243,53 @@ def build(kind, box, cylinder, paint):
                 box("Key",(-.81+.18*k,-.91+j*.2,.44),(.154,.156,.059),charcoal,.012)
 
 
-def animate(o,p,i,u,t,words):
+def action_clock(shot,t,fps):
+    """The first transfer verb determines when progress begins and where data travels."""
+    start, end = shot["first"]/fps, shot["stop"]/fps
+    inbound = {"download","downloads","receive","receives","write","writes","store","stores","save","saves","saved"}
+    outbound = {"upload","uploads","send","sends","read","reads","retrieve","retrieves","fetch","fetches","open","opens"}
+    verb,at = next(((w,at) for w,at in shot["words"] if w in inbound|outbound),("",start))
+    at = max(start,min(end-1/fps,at))
+    x=max(0,min(1,(t-at)/max(1/fps,end-at-1/fps)))
+    return x*x*(3-2*x), -1 if verb in inbound else 1
+
+
+def animate(o,p,i,u,t,words,action,direction):
     n=o.name
-    if n.startswith("Code line"):
+    if n.startswith("Neuron"):
+        o.scale=(1+.36*math.exp(-15*(3*u-o["layer"])**2),)*3
+    elif n.startswith("Activation"):
+        from mathutils import Vector
+        progress=max(0,min(1,u*3-o["layer"]))
+        o.location=Vector(o["start"])+Vector(o["delta"])*progress
+        o.scale=(max(.01,math.sin(math.pi*progress)),)*3
+    elif n.startswith("Install"):
+        o.scale=(max(.025,min(1,16*(action-o["step"]))),)*3
+    elif n.startswith("Arrow"):
+        o.location.z=p.z+.065*math.cos(6.28*u)
+    elif n.startswith("Transfer"):
+        o.scale.x=.025+.975*action
+        o.location.x=p.x-o["span"]*(1-o.scale.x)/2
+    elif n.startswith("Payload"):
+        f=(action+o["delay"])%1
+        o.location.z=p.z+direction*(f-.5)*o["range"]
+        o.rotation_euler.y=t*3
+        o.scale=(math.sin(math.pi*f),)*3
+    elif n.startswith("Bus pulse"):
+        o.location[1-o["axis"]]=o["side"]*(2.68-1.67*((t+o["phase"])%1))
+    elif n.startswith(("Stack","Die")):
+        o.location.z=p.z+o["lift"]*(1-action)
+    elif n.startswith("Data block"):
+        phase=(o["phase"]+action*.52)%1
+        angle=phase*math.pi*2
+        o.location=(1.12*math.sin(angle),-1.12*math.cos(angle),1.52+direction*(phase-.5)*2.42)
+        o.rotation_euler.z=angle
+        o.scale=(min(1,math.sin(math.pi*phase)*4),)*3
+    elif n.startswith("Wave"):
+        f=(o["phase"]+u*1.25)%1
+        o.location.z=1+1.48*f
+        o.scale=(.18+1.27*f,.18+1.27*f,math.sin(f*math.pi))
+    elif n.startswith("Code line"):
         o.scale.x=.1+.9*min(1,max(0,6*u-o["row"]))
         o.location.x=p.x-o["width"]*(1-o.scale.x)/2
     elif n.startswith("Progress"):
