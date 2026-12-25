@@ -24,22 +24,11 @@ def normalize(s):
 def history(exclude=None):
     if os.getenv("CHANNEL_UPLOADS"):
         return json.loads(Path(os.environ["CHANNEL_UPLOADS"]).read_text())
-    episodes = []
-    commits = subprocess.check_output(["git", "log", "--all", "--format=%H", "--", "queue/current.json"], text=True).splitlines()
-    for commit in commits:
-        result = subprocess.run(["git", "show", commit+":queue/current.json"], capture_output=True, text=True)
-        if result.returncode == 0:
-            episodes.append(json.loads(result.stdout))
-    for path in Path("episode-history").glob("*.json"):
-        episodes.append(json.loads(path.read_text()))
-    for path in Path("reviews").glob("*.json"):
-        if path == exclude:
-            continue
-        review = json.loads(path.read_text())
-        episodes.append(review.get("episode", dict(title=review["title"], scenes=[], id=None,
-                                                    slot=review["slot"])))
-    episodes.append(json.loads(Path("content/stampede.json").read_text()))
-    return episodes
+    # Offline rehearsals have no channel credentials; never treat drafts as uploads.
+    if os.getenv("GITHUB_EVENT_NAME") in {"schedule","workflow_dispatch","push"}:
+        raise ValueError("Verified ScaleWithJS upload history is required")
+    return []
+
 
 def validate(episode, previous):
     if not isinstance(episode.get("id"), str) or not re.fullmatch(r"[a-z0-9-]{3,70}", episode["id"]):
