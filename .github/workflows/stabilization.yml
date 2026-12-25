@@ -1,0 +1,28 @@
+name: ScaleWithJS stabilization
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stabilization.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          python -m pip install --retries 5 pillow 'numpy<2'
+      - name: Check Python syntax
+        run: python -m compileall -q .
+      - name: Run core regression tests
+        run: python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media test_slot_guard test_context_storyboard test_narration_audio test_parallel_render test_release_path test_daily_public test_scheduled_release -v
