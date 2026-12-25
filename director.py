@@ -166,14 +166,20 @@ def edit(out,plans,assets):
                 raise RuntimeError('Scene decode failed')
 
 def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native"):
+    import time
+    started=time.monotonic()
     from story_engine import automatic
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
     from architecture import select
     select(events,cues,topic)
+    print(f'Initial scene planning: {time.monotonic()-started:.1f}s',flush=True)
+    started=time.monotonic()
     if any(event['shot']=='real_world' for event in events):
         from context_storyboard import apply
         from episode_generator import model_json
         apply(events,model_json)
+    print(f'Context storyboard: {time.monotonic()-started:.1f}s',flush=True)
+    started=time.monotonic()
     assets={**assets,**{k:v['path'] for k,v in topic.get('library',{}).items()}}
     records={}
     if any(e["shot"]=="real_world" for e in events):
@@ -191,6 +197,7 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
                 e["cuts"]=[s for s in plan if math.ceil(e["start"]*24)<=s["first"]<math.ceil(e["end"]*24)]
         from subject_media import prepare, attribution
         records=prepare(plan,out/"world-plates")
+        print(f"Verified visual asset preparation: {time.monotonic()-started:.1f}s",flush=True)
         if records:
             topic["visual_sources"]=records
             for event in events:
