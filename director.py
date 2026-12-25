@@ -256,11 +256,13 @@ if __name__=='__main__':
         excluded=json.loads(os.environ.get("FAILED_VISUAL_TOPICS","[]"))
         excluded.append(topic["source_url"])
         if len(excluded)>=3:
-            raise
+            print("::notice::Visual alternatives exhausted; no publication.")
+            sys.exit(78)
         print("Selecting another verified story after visual rejection",flush=True)
-        from episode_generator import generate, NoFreshStory
+        from episode_generator import everyday_episode, history, Attempts, NoFreshStory
+        import time
         try:
-            generate(topic["slot"],excluded=excluded)
+            everyday_episode(topic["slot"],history(),Attempts(None,time.time()),excluded)
         except NoFreshStory as reason:
             print(f"::notice::{reason}. No publishable visual alternative.")
             sys.exit(78)
