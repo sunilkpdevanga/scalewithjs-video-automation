@@ -40,6 +40,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -m pip install 'numpy<2'
           python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
+          python -c "from news_discovery import discover_verified; discover_verified([])"
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -60,6 +61,11 @@ jobs:
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
         run: python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media -v
+      - name: Sample recent YouTube technology demand before model installation
+        if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+        run: python -I youtube_interest.py
       - name: Install local inference engine
         if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |

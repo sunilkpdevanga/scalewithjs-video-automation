@@ -342,3 +342,30 @@ class RotationTests(unittest.TestCase):
             expired = Attempts(path,NOW+TTL)
             self.assertEqual(expired.fresh([b,c,d],[],[]),[b,c,d])
             self.assertEqual(expired.fresh([b,c,d],[dict(source_url=a["source"])],[]),[c,d])
+
+
+class DemandTests(unittest.TestCase):
+    def test_youtube_interest_reorders_only_verified_stories(self):
+        from news_discovery import rank_interest
+        from youtube_interest import collect
+        title="Chrome browser blocks stolen password attacks"
+        first=dict(priority=3, corroboration=[dict(title="Google launches new Android phone features")])
+        second=dict(priority=1, corroboration=[dict(title=title)])
+        snippet=dict(title="Chrome browser blocks stolen passwords",categoryId="28",
+                     publishedAt="2026-12-23T22:00:00Z",liveBroadcastContent="none")
+        search={"items":[dict(id=dict(videoId="abcdefghijk"))]}
+        detail={"items":[dict(id="abcdefghijk",snippet=snippet,statistics=dict(viewCount="4000"))]}
+        with patch("youtube_interest.request",side_effect=[search,search,detail]) as api:
+            videos=collect(NOW,"test")
+            self.assertEqual(api.call_count,3)
+        self.assertEqual(videos[0]["views_per_hour"],2000)
+        self.assertEqual(videos[0]["regions"],["IN","US"])
+        self.assertEqual(rank_interest([first,second],videos,NOW),[second,first])
+        self.assertFalse(first["youtube_interest"])
+        self.assertEqual(rank_interest([first,second],videos,NOW+7200),[first,second])
+        self.assertEqual(rank_interest([],videos,NOW),[])
+
+    def test_youtube_unavailable(self):
+        from youtube_interest import collect
+        with patch("youtube_interest.request",side_effect=TimeoutError()):
+            self.assertEqual(collect(NOW,"test"),[])
