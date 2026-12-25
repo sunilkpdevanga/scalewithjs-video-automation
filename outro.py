@@ -63,7 +63,10 @@ def spoken_cta(g2p):
     channel=''.join(g2p('YouTube channel')[0].split())
     if not channel or any(p in channel for p in ',;.!?'):
         raise ValueError('Unexpected break in YouTubeChannel pronunciation')
-    return ' '.join((g2p(before.strip())[0].strip(),name,channel,g2p(after.strip()+'.')[0].strip()))
+    subscribe=''.join(g2p('subscribe')[0].split())
+    if not subscribe or any(p in subscribe for p in ',;.!?'):
+        raise ValueError('Unexpected break in Subscribe pronunciation')
+    return ' '.join((subscribe,g2p('to')[0].strip(),name,channel,g2p(after.strip()+'.')[0].strip()))
 
 def voice(out):
     import numpy as np
