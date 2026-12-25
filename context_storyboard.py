@@ -83,10 +83,10 @@ def validate_actions(rows, words):
                                             words[max(0,i-4):i+5])))
     return result
 
-def plan(event, infer):
+def request_for(event):
     words=event["spoken"]
     if not words:
-        return [],[]
+        return None,None
     import json
     schema = {
         "type": "object",
@@ -129,9 +129,18 @@ def plan(event, infer):
             "verb: use its exact word index, supported action kind, and an object phrase present within four "
             "words of that verb. Do not invent events or targets. "
             +json.dumps({"words":list(enumerate(w for w,_ in words)),"families":GROUPS}))
+    return prompt,schema
+
+def plan(event,infer):
+    prompt,schema=request_for(event)
+    if prompt is None:return [],[]
     print("Storyboard: requesting local model",flush=True)
     response=infer(prompt,42,schema)
     print("Storyboard: local model response received",flush=True)
+    return parse_response(event,response)
+
+def parse_response(event,response):
+    words=event["spoken"]
     scenes=validate(response["shots"],words,event["start"],event["end"])
     try:
         actions=validate_actions(response.get("actions",[]),words)
@@ -141,11 +150,30 @@ def plan(event, infer):
     return scenes,actions
 
 def apply(events, infer):
-    selected=[event for event in events if event["shot"]=="real_world"]
-    for i,event in enumerate(selected,1):
-        print(f"Storyboard scene {i}/{len(selected)}: planning {event.get('prop','scene')}",flush=True)
+    import json
+    selected=[event for event in events if event["shot"]=="real_world" and event.get("spoken")]
+    if not selected:return
+    requests=[request_for(event) for event in selected]
+    schema={"type":"object","required":["scenes"],"properties":{"scenes":{"type":"array","items":{
+        "type":"object","required":["event","plan"],"properties":{"event":{"type":"integer"},"plan":requests[0][1]}}}}}
+    responses={}
+    print(f"Storyboard: requesting batch of {len(selected)} scenes",flush=True)
+    try:
+        response=infer("Return one independent plan per numbered event, preserving each event's local word indices. "+json.dumps([{"event":i,"instruction":p} for i,(p,_) in enumerate(requests)]),42,schema)
+        for item in response["scenes"]:
+            i=item["event"]
+            if type(i) is int and 0<=i<len(selected):responses[i]=item["plan"]
+    except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
+        print("Storyboard batch fallback:",type(exc).__name__,flush=True)
+    for i,event in enumerate(selected):
+        try:
+            event["context_plan"],event["storyboard_actions"]=parse_response(event,responses[i])
+            print(f"Storyboard scene {i+1}/{len(selected)}: batch validated",flush=True)
+            continue
+        except (ValueError,KeyError,TypeError,AttributeError):
+            pass
+        print(f"Storyboard scene {i+1}/{len(selected)}: selective retry",flush=True)
         try:
             event["context_plan"],event["storyboard_actions"]=plan(event,infer)
-            print(f"Storyboard scene {i}/{len(selected)}: complete",flush=True)
-        except (ValueError,KeyError,TypeError,OSError) as exc:
-            print("Context storyboard fallback:",type(exc).__name__)
+        except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
+            print("Context storyboard fallback:",type(exc).__name__,flush=True)
