@@ -55,6 +55,9 @@ jobs:
           attempts = Attempts(".rotation/attempts.json",time.time())
           fresh = attempts.fresh(trends, previous, ())
           print("Discovery replay:",len(attempts.recent),"blocked URLs,",len(fresh),"fresh verified stories")
+          from episode_generator import reserve_candidate
+          demo = reserve_candidate(fresh,"ci-preview",previous,Attempts(None,time.time()))
+          print("Local fallback rehearsal:",demo[0]["title"] if demo else "No eligible match")
           for t in fresh[:5]:
               print("Eligible publishers:",[r["publisher"] for r in t["corroboration"]])
           PYTHON
