@@ -1,13 +1,15 @@
 """Original deterministic sound cues generated at the voice sample rate."""
 import wave
 
-def mix(out,edges):
+def mix(out,edges,events=(),theme=None):
     import numpy as np
     with wave.open(str(out/'voice.wav')) as f:
         if (f.getframerate(),f.getnchannels(),f.getsampwidth())!=(48000,1,2):
             raise ValueError('Expected 48k mono PCM16')
         voice = np.frombuffer(f.readframes(f.getnframes()),'<i2')/32768.
-    rng = np.random.default_rng(27)
+    import hashlib
+    seed=int.from_bytes(hashlib.sha256(str(theme or 'default').encode()).digest()[:8],'big')
+    rng = np.random.default_rng(seed)
     t = np.arange(len(voice))/48000
     tau = np.pi*2
     bed = .008*np.sin(tau*66*t)*(.7+.3*np.sin(tau*.3*t))
@@ -29,9 +31,20 @@ def mix(out,edges):
         impact = .056*np.sin(tau*(55*y+1.9*(1-np.exp(-32*y))))*np.exp(-7*y)
         ping = .016*np.sin(tau*[528,660,396,330,792,660][i%6]*y)*np.exp(-11*y)
         bed[left:right] += air+impact+ping
+    # Original, low-level action accents; no external recordings.
+    frequencies={'send':660,'receive':440,'confirm':880,'scan':740,'open':520,'fail':220,'restore':550}
+    for event in events:
+        for cue in event.get('storyboard_actions',[]):
+            hz=frequencies.get(cue.get('kind'))
+            if not hz:continue
+            at=float(cue['at'])
+            left=max(0,int(at*48000)); right=min(len(t),left+9600)
+            if right<=left:continue
+            x=np.arange(right-left)/48000
+            bed[left:right]+=.018*np.sin(tau*hz*x)*np.minimum(1,x*100)*np.exp(-22*x)
     # Duck the sound bed under speech using the local voice envelope.
     energy = np.cumsum(np.r_[0.,np.pad(abs(voice),(1200,1199))])
-    gain = .95/(1+12*(energy[2400:]-energy[:-2400])/2400)
+    gain = .55/(1+18*(energy[2400:]-energy[:-2400])/2400)
     mixed = voice+bed*gain*np.clip(np.minimum(t,t[-1]-t)*8,0,1)
     mixed *= min(1,.89/max(.001,np.max(abs(mixed))))
     with wave.open(str(out/'mix.wav'),'wb') as f:
