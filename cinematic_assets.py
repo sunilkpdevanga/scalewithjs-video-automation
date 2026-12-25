@@ -32,17 +32,24 @@ def arm_offset(frame,action,side):
 
 def assembly_separation(words,t):
     """Absolute narration clock; retain exploded state until reassembly."""
-    amount=0.0
+    origin=target=0.0
+    onset=-1.0
+    def value(at):
+        q=max(0,min(1,(at-onset)/.8))
+        return origin+(target-origin)*q*q*(3-2*q)
     for word,at in sorted(words,key=lambda item:item[1]):
         if at>t:break
         if word in {"disassemble","disassembled","explode","exploded","detach","detached"}:
-            target=1.0
+            next_target=1.0
         elif word in {"assemble","assembled","reassemble","reassembled","install","installed","attach","attached"}:
-            target=0.0
+            next_target=0.0
         else:continue
-        q=max(0,min(1,(t-at)/.8))
-        amount=amount+(target-amount)*q*q*(3-2*q)
-    return amount
+        if next_target==target:continue
+        origin=value(at)
+        target=next_target
+        onset=at
+    return value(t)
+
 
 def separation_offset(position,pivot,amount):
     return tuple((float(a)-float(b))*.65*amount for a,b in zip(position,pivot))
