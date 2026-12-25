@@ -3,7 +3,7 @@ import math
 
 GROUPS = {
     "reaction": (),  # selected by verbs, never by an isolated noun
-    "inference": ("ai models","ai model","artificial intelligence","neural network","neural networks","language models","language model","machine learning","ai agents","ai agent","chatbot","chatbots","llm","llms","chatgpt","gemini","claude"),
+    "inference": ("ai","ai models","ai model","artificial intelligence","neural network","neural networks","language models","language model","machine learning","ai agents","ai agent","chatbot","chatbots","llm","llms","chatgpt","gemini","claude"),
     "update": ("ios beta update","ios update","ios updates","ios beta","android update","software update","software updates","phone update","security update","app update","firmware update"),
     "handset": ("iphone","iphones","smartphone","smartphones","mobile phone","mobile phones","android phone","mobile app","mobile apps"),
     "notebook": ("laptop","laptops","macbook","macbooks","notebook computer"),
@@ -13,8 +13,8 @@ GROUPS = {
     "network": ("router","routers","wifi","wi fi","wireless network","wireless router","wifi router"),
     "workspace": ("digital tools","digital tool","software tools","software tool","developer tools","web dashboard","dashboard","dashboards"),
     "optics": ("internal camera feed","camera feed","video feed","camera","cameras","webcam","webcams","security camera","camera lens"),
-    "wearable": ("smart glasses","glasses","smartglasses","ar glasses","ai glasses"),
-    "intrusion": ("attackers","attacker","hackers","hacker","threat actor","threat actors","cyberattack","cyberattacks","data breach","unauthorized access"),
+    "wearable": ("smart glasses cameras","smart glasses camera","smart glasses","glasses","smartglasses","ar glasses","ai glasses"),
+    "intrusion": ("software flaw","security flaw","vulnerability","vulnerabilities","attackers","attacker","hackers","hacker","threat actor","threat actors","cyberattack","cyberattacks","data breach","unauthorized access"),
     "advisor": ("advisor","advisors","adviser","advisers","financial advisors","financial advisers","financial advisor","financial adviser"),
     "rack": ("server","servers","database server","database servers","server rack","server racks","data center","data centers","data centre","cloud servers"),
 }
