@@ -87,3 +87,15 @@ def accent(theme):
 
 def ass_accent(theme):
     return "".join(f"{round(v*255):02X}" for v in reversed(accent(theme)))
+
+
+def contrast_ratio(a,b):
+    def luminance(rgb):
+        linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in rgb]
+        return sum(v*w for v,w in zip(linear,(.2126,.7152,.0722)))
+    x,y=sorted((luminance(a),luminance(b)))
+    return (y+.05)/(x+.05)
+
+def readable_foreground(background):
+    """Select black or white text for a known solid sRGB background."""
+    return max(((0.,0.,0.),(1.,1.,1.)),key=lambda c:contrast_ratio(c,background))
