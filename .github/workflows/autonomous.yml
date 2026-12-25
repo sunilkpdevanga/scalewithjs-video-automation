@@ -1,13 +1,14 @@
 name: ScaleWithJS daily Short
+run-name: ${{ github.event_name == 'schedule' && format('IST slot {0}', github.event.schedule) || github.event.pull_request.title || github.event.head_commit.message || 'ScaleWithJS manual video' }}
 on:
   push:
     branches: [main]
     paths: ['queue/slots/*.txt']
   workflow_dispatch:
   schedule:
-    - cron: '30 2 * * *'
-    - cron: '30 7 * * *'
-    - cron: '30 14 * * *'
+    - cron: '30,47 2 * * *'
+    - cron: '30,47 7 * * *'
+    - cron: '30,47 14 * * *'
   pull_request:
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
     name: 1. Trending 3D video and email
     if: vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 110
     outputs:
       artifact: ${{ steps.artifact.outputs.artifact-id }}
       slot: ${{ steps.slot.outputs.slot }}
@@ -38,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -m pip install 'numpy<2'
-          python -m unittest test_episode_generator test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
@@ -58,7 +59,7 @@ jobs:
         run: python slot_guard.py
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
-        run: python -m unittest test_episode_generator test_news_discovery test_subject_media -v
+        run: python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media -v
       - name: Install local inference engine
         if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |
@@ -128,7 +129,7 @@ jobs:
     needs: generate
     if: vars.FREE_ACTIONS_CONFIRMED != 'false' && (github.event_name == 'pull_request' || (vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.generate.outputs.artifact != ''))
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 24
     env:
       ARTIFACT_ID: ${{ needs.generate.outputs.artifact }}
       VIDEO_SLOT: ${{ needs.generate.outputs.slot }}
@@ -162,7 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scheduled_release.py check
-      - name: Publish the audited Short on ScaleWithJS
+      - name: Publish the audited video on ScaleWithJS
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
@@ -175,4 +176,5 @@ jobs:
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.release.outputs.video_id }}
+          VIDEO_FORMAT: ${{ steps.release.outputs.video_format }}
         run: python notify_stage.py public

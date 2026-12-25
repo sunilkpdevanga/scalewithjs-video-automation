@@ -260,7 +260,10 @@ class DraftRecovery(unittest.TestCase):
                 return {k:" ".join([k]+["word"]*(14 if n==8 else 7)) for k in schema["required"]}
             with patch("episode_generator.model_json",side_effect=edit):
                 repaired=repair_narration(draft,[],1)
-            self.assertTrue(95<=sum(len(normalize(s).split()) for s in repaired.values())<=125)
+            if n==14:
+                self.assertEqual(repaired,draft)
+                continue
+            self.assertTrue(85<=sum(len(normalize(s).split()) for s in repaired.values())<=125)
             self.assertEqual(repaired["payoff"],draft["payoff"])
 
     def test_invalid_revision_stays_blocked(self):

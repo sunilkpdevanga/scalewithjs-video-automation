@@ -203,6 +203,12 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     from outro import finalize
     finalize(out,cues)
     digest=verify(out,short=short)
+    if short and topic.get("slot"):
+        from episode_policy import apply_format
+        import subprocess
+        duration=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
+            "-show_entries","stream=duration","-of","csv=p=0",out/"short.mp4"]))
+        apply_format(topic,duration)
     (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges),indent=2))
 
 if __name__=='__main__':

@@ -73,6 +73,16 @@ def highlights(cues):
                 n += len(parts)
             yield start,stop,r'\N'.join(rows)
 
+def episode_tempo(seconds):
+    from episode_policy import MAX_SECONDS, video_format
+    # Reserve the four-second closing card and half a second of encoder headroom.
+    tempo=max(1.0,seconds/(MAX_SECONDS-4.5))
+    if tempo>1.15:
+        raise ValueError("Narration exceeds four minutes at natural speed")
+    video_format(seconds/tempo+4)
+    return tempo
+
+
 def tempo_for(seconds,short):
     # Keep natural speech when it fits. Reserve four seconds for the outro.
     if not short:
@@ -137,7 +147,8 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
             count += len(audio)
         edges.append(count)
     # Adjust tempo once across the episode, including every cue boundary.
-    tempo = tempo_for(count/SOURCE_RATE,short)
+    seconds = count/SOURCE_RATE
+    tempo = episode_tempo(seconds) if short and whole_sentences else tempo_for(seconds,short)
     if not .8 <= tempo <= 1.35:
         raise ValueError('Revise the script for natural speed')
     with wave.open(str(out/'raw.wav'),'wb') as w:
@@ -201,7 +212,10 @@ def verify(out,short=True):
     v,a = info
     if (v['width'],v['height'],v['codec_name'],a['codec_name'])!=(1080,1920,'h264','aac'):
         raise ValueError('Wrong media format')
-    if (short and not 45<=float(v['duration'])<=60) or abs(float(v['duration'])-float(a['duration']))>.1:
+    if short:
+        from episode_policy import video_format
+        video_format(float(v["duration"]))
+    if abs(float(v['duration'])-float(a['duration']))>.1:
         raise ValueError('Duration or sync outside tolerance')
     log = subprocess.run(['ffmpeg','-v','info','-xerror','-i',video,'-vf',
         'blackdetect=d=0.6,freezedetect=d=1.5','-af','silencedetect=n=-45dB:d=1.5',

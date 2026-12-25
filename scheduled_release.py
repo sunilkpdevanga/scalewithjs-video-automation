@@ -50,10 +50,11 @@ if __name__ == "__main__":
                 or record["slot"] != os.environ["VIDEO_SLOT"]):
             raise ValueError("Artifact changed")
         video = publish(FOLDER, record, YouTube())
-        url = "https://www.youtube.com/shorts/" + video
+        from episode_policy import watch_url
+        kind=record["episode"].get("format","short")
+        url=watch_url(video,kind)
         print("Public visibility confirmed", url)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            output.write(f"video_id={video}\n")
+            output.write(f"video_id={video}\nvideo_format={kind}\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write(f"[Public Short]({url})\n")
-
+            summary.write(f"[Public {kind}]({url})\n")
