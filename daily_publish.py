@@ -79,7 +79,7 @@ def publish(folder,record,client):
     if any(client.already_uploaded(marker) for marker in markers):
         raise ValueError('Existing upload found')
     result=client.upload(folder/'short.mp4',dict(
-        snippet=dict(title=topic['title'],description=topic['description'],categoryId='28',tags=['ScaleWithJS',*markers]),
+        snippet=dict(title=topic['title'],description=topic['description'],categoryId='28',tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else [])]),
         status=dict(privacyStatus='public',selfDeclaredMadeForKids=False,containsSyntheticMedia=True)))
     if result['snippet']['channelId']!=CHANNEL or result['status']['privacyStatus']!='public':
         raise RuntimeError('Publication not confirmed. Check Studio before any retry.')
