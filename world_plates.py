@@ -31,6 +31,16 @@ def motion_plan(events, fps=24):
             previous = None
             continue
         words = e["spoken"]
+        if e.get("context_plan"):
+            rows=e["context_plan"]
+            first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
+            for j,row in enumerate(rows):
+                a=first if j==0 else math.ceil(row["at"]*fps)
+                b=stop if j+1==len(rows) else math.ceil(rows[j+1]["at"]*fps)
+                if b>a:
+                    yield dict(subject=row["scene"],model=True,first=a,stop=b,at=row["at"],illustrates=row["evidence"],words=[[w,t] for w,t in words if a<=math.ceil(t*fps)<b])
+            previous=None
+            continue
         # Recognize local technology phrases even if the script model missed them.
         # Longer exact phrases take precedence over single-word components.
         terms = set(e.get("subjects", ())) | (SETS.keys() - {"glasses"})
