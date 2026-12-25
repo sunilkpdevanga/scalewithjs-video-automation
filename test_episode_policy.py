@@ -8,7 +8,7 @@ from episode_generator import KEYS, repair_narration, compile_episode, validate,
 from episode_policy import apply_format, video_format, watch_url
 from notify_stage import receipt
 from render import episode_tempo
-from slot_guard import identify, prior_run
+from slot_guard import identify
 
 
 class Delivery(unittest.TestCase):
@@ -52,11 +52,4 @@ class Delivery(unittest.TestCase):
             env["CRON"]=f"30,47 {utc} * * *"
             now=datetime(2026,12,25,h,17,tzinfo=IST)
             slot=f"2026-12-25-{h:02}"
-            other=dict(id=11,head_branch="main",status="completed",event="schedule",
-                       created_at=now.isoformat(),display_title="IST slot "+env["CRON"])
-            api.return_value=json.dumps(dict(workflow_runs=[dict(id=12)]))
             self.assertEqual(identify(now,env),slot)
-            api.return_value=json.dumps(dict(workflow_runs=[dict(id=12),other]))
-            self.assertEqual(identify(now,env),"")
-            other["display_title"]="IST slot 30,47 "+("2" if utc!=2 else "14")+" * * *"
-            self.assertIsNone(prior_run([other],"12",slot))

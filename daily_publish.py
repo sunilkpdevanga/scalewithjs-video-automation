@@ -65,6 +65,9 @@ def check(folder,record):
 
 def publish(folder,record,client):
     topic=check(folder,record)
+    if os.getenv("CHANNEL_UPLOADS"):
+        from episode_generator import validate as validate_script, history
+        validate_script(topic, history())
     if client.channel()!=CHANNEL:
         raise ValueError('Wrong channel')
     markers=['scalewithjs-'+record['sha256'],'episode-'+topic['id'],'slot-'+record['slot']]
@@ -91,10 +94,10 @@ def verify_source(run,record,folder,*,slot_request=False):
         raise ValueError('Untrusted source')
     topic=check(folder,record)
     if scheduled:
-        from episode_generator import validate as validate_script,history
+        from episode_generator import validate as validate_script
         if record['episode']!=topic:
             raise ValueError('Ledger differs from rendered episode')
-        digest=validate_script(topic,history(Path('reviews')/(record['slot']+'.json')))
+        digest=validate_script(topic,[])
         evidence=json.loads((folder/'trend-evidence.json').read_text())
         if evidence['script_sha256']!=digest or evidence['selected']['source']!=topic['source_url']:
             raise ValueError('Trend or narration mismatch')
@@ -118,4 +121,3 @@ if __name__=='__main__':
             summary.write(f'[Public Short]({url})\n')
     else:
         raise ValueError('Unknown command')
-

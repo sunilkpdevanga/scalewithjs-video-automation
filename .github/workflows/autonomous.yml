@@ -34,13 +34,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Read prior attempt history for discovery check
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v4
-        with:
-          path: .rotation/attempts.json
-          key: stories-v1-check-${{ github.run_id }}
-          restore-keys: stories-v1-
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request'
         run: |
@@ -50,14 +43,21 @@ jobs:
           python - <<'PYTHON'
           import time
           from episode_generator import history, Attempts, discover_verified
-          previous = history()
+          previous = []  # PR rehearsal never reads channel credentials
           trends = discover_verified(previous)
-          attempts = Attempts(".rotation/attempts.json",time.time())
+          attempts = Attempts(None,time.time())
           fresh = attempts.fresh(trends, previous, ())
           print("Discovery replay:",len(attempts.recent),"blocked URLs,",len(fresh),"fresh verified stories")
           from episode_generator import reserve_candidate
           demo = reserve_candidate(fresh,"ci-preview",previous,Attempts(None,time.time()))
           print("Local fallback rehearsal:",demo[0]["title"] if demo else "No eligible match")
+          if not demo:
+              from everyday import select
+              from news_discovery import verify_evidence
+              question = select("ci-preview", previous, attempts, ())
+              if question:
+                  verify_evidence(question[2], question[0], time.time())
+              print("Documented question:", question[0]["title"] if question else "Catalog exhausted")
           for t in fresh[:5]:
               print("Eligible publishers:",[r["publisher"] for r in t["corroboration"]])
           PYTHON
@@ -81,13 +81,15 @@ jobs:
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
         run: python -m unittest test_episode_generator test_episode_policy test_news_discovery test_subject_media -v
-      - name: Sample recent YouTube technology demand before model installation
+      - name: Check ScaleWithJS uploads and sample technology demand
+        id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
+          VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         run: python -I youtube_interest.py
       - name: Install local inference engine
-        if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
+        if: steps.channel.outputs.available == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         run: |
           curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
           sh /tmp/install-ollama.sh
@@ -97,16 +99,9 @@ jobs:
             sleep 2
           done
           ollama pull qwen2.5:3b
-      - name: Restore recent story attempts
-        if: steps.slot.outputs.slot != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: .rotation/attempts.json
-          key: stories-v1-${{ github.run_id }}
-          restore-keys: stories-v1-
       - name: Generate unique candidate
         id: candidate
-        if: steps.slot.outputs.slot != '' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
+        if: steps.channel.outputs.available == 'true' || (github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[live generation]'))
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
         run: |
@@ -114,7 +109,7 @@ jobs:
             export VIDEO_SLOT="ci-$GITHUB_RUN_ID"
           fi
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-            export STORY_ATTEMPTS=.rotation/attempts.json
+            export CHANNEL_UPLOADS=channel-uploads.json
           fi
           python episode_generator.py
           ollama stop qwen2.5:3b
@@ -132,7 +127,7 @@ jobs:
           OMP_NUM_THREADS: '2'
         run: |
           status=0
-          STORY_ATTEMPTS=.rotation/attempts.json python director.py --topic candidate.json || status=$?
+          CHANNEL_UPLOADS=channel-uploads.json python director.py --topic candidate.json || status=$?
           if [[ "$status" == 78 ]]; then
             echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -144,12 +139,6 @@ jobs:
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Remember attempted stories even after draft rejection
-        if: always() && steps.slot.outputs.slot != '' && steps.candidate.outcome != 'skipped' && hashFiles('.rotation/attempts.json') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: .rotation/attempts.json
-          key: stories-v1-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: steps.slot.outputs.slot != '' && steps.render.outputs.sha256 != ''
         id: artifact
@@ -217,7 +206,9 @@ jobs:
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         id: release
-        run: python scheduled_release.py publish
+        run: |
+          python -I youtube_interest.py --uploads-only
+          CHANNEL_UPLOADS=channel-uploads.json python scheduled_release.py publish
 
       - name: Email public receipt
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')

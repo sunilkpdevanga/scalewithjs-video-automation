@@ -306,7 +306,7 @@ class TechOnly(unittest.TestCase):
 
 
 class RotationTests(unittest.TestCase):
-    def test_failed_draft_not_retried_or_selected_on_next_run(self):
+    def test_failed_draft_retried_next_run(self):
         from tempfile import TemporaryDirectory
         import os
         title = "Chrome browser security patch fixes password bug"
@@ -320,15 +320,16 @@ class RotationTests(unittest.TestCase):
               patch("episode_generator.subject_choices",return_value=[]),
               patch("episode_generator.generation_summary"),
               patch("episode_generator.infer",side_effect=ValueError("bad subject")) as infer):
-            with self.assertRaisesRegex(ValueError,"No publishable"):
-                generate("a")
-            with self.assertRaisesRegex(ValueError,"No fresh"):
-                generate("b")
-            self.assertEqual(infer.call_count,1)
+            with patch("everyday.select", return_value=None):
+                with self.assertRaisesRegex(ValueError,"No fresh"):
+                    generate("a")
+                with self.assertRaisesRegex(ValueError,"No fresh"):
+                    generate("b")
+            self.assertEqual(infer.call_count,2)
 
-    def test_rotated_primary_aliases_expiry_and_published_history(self):
+    def test_rotated_primary_aliases_and_published_history(self):
         from tempfile import TemporaryDirectory
-        from story_rotation import Attempts, TTL
+        from story_rotation import Attempts
         def story(url, support):
             return dict(source=url,corroboration=[dict(source=support)])
         a = story("https://www.bbc.co.uk/news/abc?src=feed","https://example.com/b")
@@ -337,9 +338,10 @@ class RotationTests(unittest.TestCase):
         d = story("https://example.com/fresh","https://example.com/d")
         with TemporaryDirectory() as tmp:
             path = tmp+"/attempts.json"
-            Attempts(path,NOW).record(a)
-            self.assertEqual(Attempts(path,NOW+1).fresh([b,c,d],[],[]),[d])
-            expired = Attempts(path,NOW+TTL)
+            current = Attempts(path,NOW)
+            current.record(a)
+            self.assertEqual(current.fresh([b,c,d],[],[]),[d])
+            expired = Attempts(path,NOW+1)
             self.assertEqual(expired.fresh([b,c,d],[],[]),[b,c,d])
             self.assertEqual(expired.fresh([b,c,d],[dict(source_url=a["source"])],[]),[c,d])
 
@@ -465,3 +467,64 @@ class LocalReserveTests(unittest.TestCase):
         topic,evidence=[json.loads(call.args[0]) for call in save.call_args_list]
         self.assertEqual(topic["source_url"],stories[-1]["source"])
         self.assertEqual(evidence["script_sha256"],validate(topic,[]))
+
+
+class EverydayTests(unittest.TestCase):
+    def test_catalog_rotation_and_release(self):
+        from everyday import select
+        from story_rotation import Attempts
+        from episode_policy import apply_format
+        history = []
+        for i in range(6):
+            episode, digest, story = select(str(i), history, Attempts(None, NOW), ())
+            if not i:
+                self.assertIn("WhatsApp", episode["title"])
+            self.assertEqual(validate(episode, history), digest)
+            apply_format(episode, 46)
+            verify_evidence(story, episode, NOW)
+            with self.assertRaises(ValueError):
+                verify_evidence(story, dict(episode, scenes=[]), NOW)
+            with self.assertRaises(ValueError):
+                verify_evidence(dict(story, source="https://example.com"), episode, NOW)
+            history.append(episode)
+        self.assertIsNone(select("seven", history, Attempts(None, NOW), ()))
+
+    def test_empty_feed_uses_documentation(self):
+        import json
+        with (patch("episode_generator.history", return_value=[]),
+              patch("episode_generator.discover_verified", return_value=[]),
+              patch("episode_generator.Path.write_text") as write):
+            generate("demo")
+            episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
+            verify_evidence(evidence["selected"], episode, NOW)
+            self.assertIn("Technical reference", episode["description"])
+
+    def test_feature_slot_needs_no_headline(self):
+        import json
+        with (patch("episode_generator.history", return_value=[]),
+              patch("episode_generator.discover_verified", side_effect=AssertionError),
+              patch("episode_generator.Path.write_text") as write):
+            generate("2026-12-25-13")
+            episode, evidence = [json.loads(call.args[0]) for call in write.call_args_list]
+            verify_evidence(evidence["selected"], episode, NOW)
+            self.assertIn("useOptimistic", episode["title"])
+
+class UploadHistoryTests(unittest.TestCase):
+    def test_only_own_uploads_paginated(self):
+        from youtube_interest import uploads, CHANNEL
+        channel = dict(id=CHANNEL, contentDetails=dict(relatedPlaylists=dict(uploads="mine")))
+        def page(i):
+            return dict(items=[dict(contentDetails=dict(videoId=i))])
+        def video(i, status):
+            return dict(items=[dict(id=i, status=dict(uploadStatus=status),
+                snippet=dict(title="Existing video", channelId=CHANNEL, tags=["slot-2026-12-25-13","episode-example"],
+                             description="Source: https://example.org/story"))])
+        with patch("youtube_interest.request",side_effect=[
+                dict(items=[channel]), dict(page("a"),nextPageToken="more"),video("a","processed"),
+                page("b"),video("b","failed")]):
+            result = uploads("token")
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["slot"],"2026-12-25-13")
+        self.assertEqual(result[0]["news_sources"],["https://example.org/story"])
+        with patch("youtube_interest.request",return_value=dict(items=[dict(id="other")])):
+            self.assertRaises(ValueError,uploads,"token")

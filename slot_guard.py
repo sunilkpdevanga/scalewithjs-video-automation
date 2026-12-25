@@ -1,4 +1,4 @@
-"""Only the first automatic run in a live IST window may render."""
+"""Check the trigger window. The channel upload check owns deduplication."""
 import json
 import os
 from datetime import datetime, timedelta
@@ -33,21 +33,6 @@ def current_slot(now):
     raise ValueError("No open IST slot")
 
 
-def prior_run(runs, current, slot):
-    start = datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST)
-    for run in runs:
-        if str(run["id"]) == str(current) or run["event"] not in ("schedule","push"):
-            continue
-        title=run.get("display_title","")
-        if run["event"]=="schedule" and title.startswith("IST slot "):
-            if SLOTS.get(title[len("IST slot "):]) != start.hour:
-                continue
-        created = datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
-        if (run["head_branch"] == "main" and start <= created < start+timedelta(hours=2)
-                and run["status"] == "completed"):
-            return run["id"]
-
-
 def identify(now, env):
     event = env["GITHUB_EVENT_NAME"]
     if event == "workflow_dispatch":
@@ -71,15 +56,6 @@ def identify(now, env):
         validate_request(env,slot)
     else:
         raise ValueError("Unsupported trigger")
-    # Workflow concurrency serializes main runs, including the publication stage.
-    url = f"repos/{env['GITHUB_REPOSITORY']}/actions/workflows/autonomous.yml/runs?branch=main&per_page=100"
-    runs = json.loads(subprocess.check_output(["gh","api",url]))["workflow_runs"]
-    if not any(str(r["id"]) == env["GITHUB_RUN_ID"] for r in runs):
-        raise ValueError("Cannot confirm this run in Actions history")
-    previous = prior_run(runs, env["GITHUB_RUN_ID"], slot)
-    if previous:
-        print(f"Skipping {slot}, already handled by run {previous}")
-        return ""
     return slot
 
 
