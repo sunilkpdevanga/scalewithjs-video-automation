@@ -28,3 +28,25 @@ def arm_offset(frame,action,side):
     q=max(0,min(1,(frame-action["frame"])/max(1,action["end"]-action["frame"])))
     amount=math.sin(math.pi*q)
     return (0,-.22*amount,.18*amount) if side=="right" else (0,-.06*amount,.04*amount)
+
+
+def assembly_separation(words,t):
+    """Absolute narration clock; retain exploded state until reassembly."""
+    amount=0.0
+    for word,at in sorted(words,key=lambda item:item[1]):
+        if at>t:break
+        if word in {"disassemble","disassembled","explode","exploded","detach","detached"}:
+            target=1.0
+        elif word in {"assemble","assembled","reassemble","reassembled","install","installed","attach","attached"}:
+            target=0.0
+        else:continue
+        q=max(0,min(1,(t-at)/.8))
+        amount=amount+(target-amount)*q*q*(3-2*q)
+    return amount
+
+def separation_offset(position,pivot,amount):
+    return tuple((float(a)-float(b))*.65*amount for a,b in zip(position,pivot))
+
+def ballistic_height(elapsed,height,gravity=9.81):
+    """Analytic free fall against a fixed floor, not a rigid-body solver."""
+    return max(0.0,height-.5*gravity*max(0.0,elapsed)**2)
