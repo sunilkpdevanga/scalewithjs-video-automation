@@ -119,11 +119,11 @@ class LocalTechnologyTests(unittest.TestCase):
     def test_replacement_reads_channel_only(self):
         from pathlib import Path
         workflow=(Path(__file__).parent/".github/workflows/autonomous.yml").read_text()
-        render=workflow.index("CHANNEL_UPLOADS=channel-uploads.json python director.py")
+        render=workflow.index("CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py")
         self.assertNotIn("actions/cache", workflow)
         prepare_upload=workflow.index("uses: actions/upload-artifact",render)
         self.assertLess(render,prepare_upload)
-        finish=workflow.index("python parallel_render.py finish --count 4")
+        finish=workflow.index("python -u progress_runner.py parallel_render.py finish --count 4")
         upload=workflow.index("uses: actions/upload-artifact",finish)
         self.assertIn("steps.render.outputs.sha256 != ''",workflow[upload:upload+180])
         self.assertLess(prepare_upload,finish)
