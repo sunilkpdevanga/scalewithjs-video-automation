@@ -342,6 +342,10 @@ def bake(scene, camera, prop, track, output):
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
+                # Optional bounded native preview of the actual animated scene.
+                if track.get("native_preview") and frame in {shot["first"],(shot["first"]+shot["stop"]-1)//2,shot["stop"]-1}:
+                    scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
+                    bpy.ops.render.render(write_still=True)
                 floats(matrix(camera)+[1920*camera.data.lens/36])
                 for obj in objects:
                     floats(matrix(obj))
@@ -454,6 +458,28 @@ def render(prop, track, output):
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)
     scene.collection.objects.link(camera)
+    if data.get("native_preview"):
+        scene.camera=camera
+        scene.render.engine="CYCLES"
+        scene.cycles.device="CPU"
+        scene.cycles.samples=8
+        scene.cycles.use_denoising=True
+        scene.render.resolution_x=180
+        scene.render.resolution_y=320
+        scene.render.resolution_percentage=100
+        scene.render.image_settings.file_format="PNG"
+        scene.world=bpy.data.worlds.new("Studio ambience")
+        scene.world.use_nodes=True
+        scene.world.node_tree.nodes["Background"].inputs[0].default_value=(.18,.22,.3,1)
+        for name,loc,power,size in (("Key",(-3,-4,6),900,4),("Fill",(4,-2,4),500,3),("Rim",(1,3,5),1100,3)):
+            light=bpy.data.lights.new(name,"AREA")
+            light.energy=power
+            light.shape="DISK"
+            light.size=size
+            obj=bpy.data.objects.new(name,light)
+            scene.collection.objects.link(obj)
+            obj.location=loc
+            aim(obj,(0,0,1.4))
     bake(scene,camera,prop,data,output)
 
 
