@@ -44,13 +44,18 @@ def choose_hook(original, alternatives, row, history):
         return .3*(style=="question")-abs(len(tokens)-10)*.1+feedback
     return max([original,*[v for v in alternatives if isinstance(v,str)]],key=score)
 
-def title(row):
+def title_options(row):
     product,feature,objective=(row[k] for k in ("product","feature","objective"))
     options=[row["topic"],f"{product}: {feature} — {objective}",f"{feature} in {product}: {objective}"]
     options.extend([f"{product} explained: {feature} — {objective}",f"{product} {feature}: {objective} explained",f"{product} — {feature} and {objective}"])
+    options.extend([f"{product}: {objective} with {feature}",f"{feature} explained in {product}: {objective}",f"{product} | {feature} | {objective}",f"{objective}: {product} {feature}"])
     valid=[v for v in dict.fromkeys(options) if len(v)<=100 and not any(c in v for c in "<>\n")]
     if not valid:raise ValueError("Catalog title exceeds metadata limit")
-    return max(valid,key=lambda v: (int(v.lower().startswith(product.lower())), -abs(len(v)-65)))
+    return sorted(valid,key=lambda v: (int(v.lower().startswith(product.lower())), -abs(len(v)-65)),reverse=True)
+
+def title(row):
+    return title_options(row)[0]
 
 def keywords(row):
-    return list(dict.fromkeys(v.strip() for v in (row["product"],row["feature"],row["domain"],"technology explainer") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
+    p,f,d,o=(row[k] for k in ("product","feature","domain","objective"))
+    return list(dict.fromkeys(v.strip() for v in (p,f,d,"technology explainer",f"{p} {f}",f"{f} explained",f"{p} tutorial",f"{d} explained",o,f"{f} technology",f"{p} explained",f"{d} education") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
