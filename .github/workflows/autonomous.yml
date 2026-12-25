@@ -55,7 +55,7 @@ jobs:
           python -m pip install 'numpy<2' pillow
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -140,7 +140,7 @@ jobs:
           python -c "import spacy; spacy.load('en_core_web_sm'); print('Narration language model ready')"
           blender --version
           timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
-          python -m unittest test_context_storyboard -v
+          python -m unittest test_context_storyboard test_visual_recovery -v
       - name: Prepare single narrated timeline
         id: plan
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
@@ -156,6 +156,17 @@ jobs:
           cp trend-evidence.json output/
           echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Preserve rejected preflight evidence
+        if: failure() && steps.candidate.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-preflight-${{ github.run_id }}
+          path: |
+            output/semantic-preview*.json
+            output/semantic-previews/
+            output/visual-recovery.json
+          if-no-files-found: warn
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.ready == 'true'
         with:
@@ -241,7 +252,7 @@ jobs:
         run: |
           set -euo pipefail
           packages=()
-          for pkg in ffmpeg fonts-dejavu-core g++ espeak-ng libsndfile1; do
+          for pkg in ffmpeg fonts-dejavu-core g++; do
             if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
               packages+=("$pkg")
             fi
@@ -256,15 +267,14 @@ jobs:
           echo "Native Blender frames are prepared by the world workers; no Blender installation in merge job"
           echo "Installing CPU Python dependencies"
           python -m pip install --retries 5 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --retries 5 kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' 'spacy>=3.8,<3.9'
-          python -m pip install --retries 5 --timeout 60 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
-          python -c "from kokoro import KPipeline; import spacy; spacy.load('en_core_web_sm'); print('Closing narration dependencies ready')"
+          python -m pip install --retries 5 pillow 'transformers<5' 'numpy<2'
+          test -s output/closing.wav # generated once in the preparation job
       - name: Render and audit candidate
         id: render
         run: |
           python -u progress_runner.py parallel_render.py finish --count 4
-          python -u progress_runner.py audit_video.py
-          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog -q
+          timeout --kill-after=30s 12m python -u progress_runner.py visual_recovery.py --seconds 480
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog test_visual_recovery -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -290,6 +300,8 @@ jobs:
             output/thumbnail.jpg
             output/thumbnail-report.json
             output/semantic-master.json
+            output/semantic-preview.json
+            output/visual-recovery.json
             output/world-plates/renderer.json
             output/world-plates/motion.json
             output/world-plates/entity-worlds.json
@@ -307,7 +319,10 @@ jobs:
             output/short.mp4
             output/direction.json
             output/review.json
-            output/semantic-master.json
+            output/semantic-master*.json
+            output/semantic-preview*.json
+            output/semantic-previews/
+            output/visual-recovery.json
             output/world-plates/semantic-audit.json
             output/world-plates/entity-worlds.json
           if-no-files-found: warn

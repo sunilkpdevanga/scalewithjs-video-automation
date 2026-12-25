@@ -265,7 +265,7 @@ def molecule():
                 rail.rotation_euler=(q-p).to_track_quat("Z","Y").to_euler()
 
 
-def assemble(recipe):
+def assemble(recipe,track=None):
     colors=dict(ivory=(.86,.88,.83),steel=(.32,.4,.51),charcoal=(.024,.035,.048),
         amber=(.95,.43,.04),blue=(.02,.15,.55),teal=(.01,.56,.51),red=(.82,.045,.02),
         green=(.055,.38,.08),wood=(.48,.22,.075))
@@ -297,7 +297,12 @@ def assemble(recipe):
     # Select a stationary panel only when one exists; never remove a moving mechanism.
     panels=[obj for obj in made if obj.name.startswith("Panel") and not obj.get("mobile")]
     if panels and len(made)>1:
-        max(panels,key=lambda obj:obj.dimensions.x*obj.dimensions.y*obj.dimensions.z)["cutaway_panel"]=True
+        panel=max(panels,key=lambda obj:obj.dimensions.x*obj.dimensions.y*obj.dimensions.z)
+        panel["cutaway_panel"]=True
+        if any(w in {"transparent","translucent","see-through"} for shot in (track or {}).get("shots",[]) for w,_ in shot["words"]):
+            clear=paint("Transparent cutaway housing",(.53,.80,.89),.15)
+            clear.node_tree.nodes.get("Principled BSDF").inputs["Transmission Weight"].default_value=.94
+            panel.data.materials.clear();panel.data.materials.append(clear)
     bpy.context.view_layer.update()
     corners=[obj.matrix_world@Vector(c) for obj in made for c in obj.bound_box]
     low,high=[Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min,max)]
@@ -608,8 +613,8 @@ def bake(scene, camera, prop, track, output):
                     native_index+=1
                 preview=track.get("native_preview")
                 midpoint=(shot["first"]+shot["stop"]-1)//2
-                preview_frames={midpoint} if preview=="midpoint" else {
-                    shot["first"],midpoint,shot["stop"]-1}
+                from rendered_semantics import preview_samples
+                preview_frames={midpoint} if preview=="midpoint" else {f for f,_,_ in preview_samples(shot,fps)}
                 if preview and frame in preview_frames:
                     scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
                     bpy.ops.render.render(write_still=True)
@@ -647,7 +652,7 @@ def render(prop, track, output):
     if prop in tech_scenes.GROUPS or prop=="entity_world":
         pass
     elif prop=="assembly":
-        assemble(data["recipe"])
+        assemble(data["recipe"],data)
     elif prop == "helix":
         molecule()
     elif prop == "bridge":

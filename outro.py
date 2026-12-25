@@ -148,8 +148,5 @@ def cutoff(cues):
         raise ValueError('The episode needs content before the subscription prompt')
     return (words[keep-1][1]+words[keep][0])/2
 
-def finalize(out,cues,theme=None):
-    if theme:
-        close(out,end=cutoff(cues),theme=theme)
-    else:
-        close(out,end=cutoff(cues))
+def finalize(out,cues,theme=None,recording=None):
+    close(out,end=cutoff(cues),theme=theme,recording=recording)

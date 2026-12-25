@@ -319,30 +319,31 @@ def render_frame(kind,u,focus=(),angle=None,props=None,theme=None):
         draw.text((x,y-1),txt,font=f,anchor='mm',fill=(239,247,255))
     return canvas
 
+def event_frame(event,t,size=(1080,1920)):
+    if event.get("topology")=="mechanism":
+        from mechanism_visual import render
+        return render(event,t,size)
+    from device_view import phone
+    u=max(0,min(1,(t-event["start"])/(event["end"]-event["start"])))
+    active=next((labels for at,labels in reversed(event.get("focus",[])) if 0<=t-at<1.3),())
+    if event.get("active_prop"):active=(event["active_prop"],)
+    theme=event.get("theme")
+    if event.get("device"):
+        result=phone(event["topology"],u,event["device"]=="ready",theme=theme)
+    else:
+        result=render_frame(event["topology"],u,active,.20*math.sin(t*.49),event.get("props"),theme)
+    return result if result.size==size else result.resize(size)
+
 def render_clip(out,events,fps=24):
-    jobs=[]
-    for e in events:
-        if e['shot']=='architecture':
-            for i in range(math.ceil(e['start']*fps),math.ceil(e['end']*fps)):
-                t=i/fps
-                active=next((labels for at,labels in reversed(e.get('focus',[]))
-                             if 0<=t-at<1.3),())
-                # Keep camera movement continuous across adjacent phrases.
-                if e.get('active_prop'):
-                    active = (e['active_prop'],)
-                jobs.append((e['topology'],(t-e['start'])/(e['end']-e['start']),
-                             active,.20*math.sin(t*.49),e.get('device'),e.get('props'),e.get('theme')))
-    if not jobs:
-        return
+    jobs=[(e,i) for e in events if e['shot']=='architecture'
+          for i in range(math.ceil(e['start']*fps),math.ceil(e['end']*fps))]
+    if not jobs:return
     with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
         '-s','1080x1920','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast',
         '-crf','13','-pix_fmt','yuv420p',out/'architecture.mkv'],stdin=subprocess.PIPE) as p:
-        from device_view import phone
-        for i,(kind,u,active,angle,device,props,theme) in enumerate(jobs,1):
-            if i==1 or i%120==0 or i==len(jobs):
-                print(f"Architecture frame {i}/{len(jobs)}",flush=True)
-            frame=phone(kind,u,device=='ready',theme=theme) if device else render_frame(kind,u,active,angle,props,theme)
-            p.stdin.write(frame.tobytes())
+        for index,(event,frame) in enumerate(jobs,1):
+            if index==1 or index%120==0 or index==len(jobs):
+                print(f"Architecture frame {index}/{len(jobs)}",flush=True)
+            p.stdin.write(event_frame(event,frame/fps).tobytes())
         p.stdin.close()
-        if p.wait():
-            raise RuntimeError('Architecture render failed')
+        if p.wait():raise RuntimeError('Architecture render failed')

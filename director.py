@@ -174,6 +174,14 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
     from architecture import select
     select(events,cues,topic)
+    # Every visual (including architecture) must have an independent speech clock.
+    for i,event in enumerate(events):
+        event["scene_id"]=f"scene-{i:03d}"
+        event["spoken"]=[[w,a] for _,_,group in cues for a,b,word in group
+            if event["start"]<=a<event["end"] for w in tokens(word)]
+    if topic.get("slot"):
+        from mechanism_visual import select as select_mechanisms
+        select_mechanisms(events,topic)
     from visual_theme import select_episode_theme,ass_accent
     from episode_generator import history
     theme=select_episode_theme(history() if topic.get('slot') else (),topic.get('theme'))
@@ -244,7 +252,7 @@ def finish_direct(out,state,*,pre_rendered=False):
     edit(out,plans,assets)
     from outro import finalize
     print('Assembly: rendering closing card',flush=True)
-    finalize(out,cues,theme=topic.get('theme'))
+    finalize(out,cues,theme=topic.get('theme'),recording=out/"closing.wav" if (out/"closing.wav").is_file() else None)
     print('Assembly: verifying final video',flush=True)
     digest=verify(out,short=short)
     if short and topic.get('slot'):
@@ -260,19 +268,30 @@ def finish_direct(out,state,*,pre_rendered=False):
         duration=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=duration","-of","csv=p=0",out/"short.mp4"]))
         apply_format(topic,duration)
-    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges),indent=2))
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy")),indent=2))
 
 def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",prepare_only=False):
     import time
     start=time.monotonic()
     state=prepare_direct(out,topic,rules,edges,cues,assets,short,visual_backend)
     print(f"Storyboard and asset preparation: {time.monotonic()-start:.1f}s",flush=True)
+    if topic.get("slot") and visual_backend=="native":
+        from visual_recovery import preflight,POLICY
+        preflight(out,state,seconds=300)
+        state["semantic_policy"]=POLICY
     if prepare_only:
         if visual_backend!="native":
             raise ValueError("Distributed rendering supports native CPU only")
+        from outro import voice
+        voice(out)
         (out/"prepared-state.json").write_text(json.dumps(state,indent=2))
     else:
+        if state.get("semantic_policy"):
+            (out/"prepared-state.json").write_text(json.dumps(state,indent=2))
         finish_direct(out,state)
+        if state.get("semantic_policy"):
+            from visual_recovery import recover_and_audit
+            recover_and_audit(out)
 
 
 if __name__=='__main__':

@@ -1,0 +1,247 @@
+"""Grounded, compositional technology diagrams. No generated executable code.
+
+Entity types supply reusable geometry, not whole-topic templates. Relationships
+are illustrated only from spoken cues; unspoken context is an association,
+never an invented directional transaction or a claim about product internals.
+"""
+from functools import lru_cache
+import math
+import re
+
+# Roles span all catalog categories. The catalog's own feature vocabulary
+# supplies additional open-ended concepts with a neutral information-card shape.
+VOCAB={
+ "device":("mobile device","mobile phone","smartphone","phone","tablet","laptop","computer","client","device","app"),
+ "server":("dns resolver","dns server","local dns","dns","resolver","name server","server","cloud","host","worker","service","api","router","gateway","load balancer"),
+ "record":("ip address","ip addresses","hostname","host name","host names","domain name","domain names","address","addresses","mapping","record","records","metadata","identifier","token","document","file","request","response","packet","message","data"),
+ "storage":("database","read replica","replica","cache","redis","storage","memory","transaction log","index","queue","buffer","backup"),
+ "processor":("processor","cpu","gpu","chip","microprocessor","circuit","controller","neural network","ai model","machine learning","inference","model","algorithm"),
+ "security":("authentication","authorization","encryption","certificate","public key","private key","password","permission","firewall","identity","privacy","signature","verification","access control"),
+ "energy":("battery","charging","charger","voltage","current","power supply","electricity","solar panel","motor","generator","thermal management","heat sink"),
+ "mechanical":("vehicle","car","wheel","engine","gear","gearbox","brake","suspension","piston","bearing","robot","actuator","pump","turbine","sensor","camera","lens"),
+ "health":("patient","doctor","hospital","heart rate","blood pressure","medical device","health monitor","wearable","oxygen","health record"),
+ "payment":("bank","payment","transaction","upi","wallet","merchant","balance","refund","checkout","credit card","order","inventory"),
+ "person":("user","customer","person","operator","engineer","driver","worker","people"),
+}
+RELATIONS={
+ "map":"Mapping","maps":"Mapping","mapped":"Mapping","mapping":"Mapping",
+ "resolve":"Resolution","resolves":"Resolution","resolved":"Resolution","resolution":"Resolution","lookup":"Lookup",
+ "send":"Transfer","sends":"Transfer","sent":"Transfer","transfer":"Transfer","transfers":"Transfer",
+ "return":"Response","returns":"Response","receive":"Response","receives":"Response",
+ "connect":"Connection","connects":"Connection","route":"Routing","routes":"Routing","routing":"Routing",
+ "record":"Record","records":"Record","store":"Storage","stores":"Storage","write":"Write","writes":"Write","read":"Read","reads":"Read",
+ "compare":"Comparison","compares":"Comparison","verify":"Verification","verifies":"Verification","validate":"Validation","validates":"Validation",
+ "encrypt":"Encryption","encrypts":"Encryption","decrypt":"Decryption","authenticates":"Authentication","authorize":"Authorization",
+ "process":"Processing","processes":"Processing","calculate":"Compute","calculates":"Compute","compute":"Compute",
+ "charge":"Charge","charges":"Charge","discharge":"Discharge","rotate":"Rotation","rotates":"Rotation","moves":"Motion",
+ "measure":"Measurement","measures":"Measurement","detect":"Detection","detects":"Detection","scan":"Scan","scans":"Scan",
+ "prevent":"Prevention","prevents":"Prevention","block":"Block","blocks":"Block","retry":"Retry","retries":"Retry",
+ "sync":"Synchronization","synchronize":"Synchronization","synchronizes":"Synchronization","update":"Update","updates":"Update",
+}
+TRANSFER={"Transfer","Response","Routing","Connection"}
+GENERIC={"data","device","app","user","service","person","record","records","request","response","message","address"}
+PHYSICAL={"mechanical","energy","health","processor"}
+NEGATION={"not","never","without","no","cannot","doesn","don"}
+
+def norm(text):
+    return " ".join(re.findall(r"[a-z0-9]+",str(text).casefold()))
+
+@lru_cache(maxsize=1)
+def terms():
+    from catalog_index import blocks
+    table={norm(v):k for k,vs in VOCAB.items() for v in vs}
+    # Only catalog feature phrases, not arbitrary stopwords or model output.
+    for _,_,_,features,_ in blocks():
+        for v in features:
+            key=norm(v)
+            if key and len(key.split())<=5:
+                table.setdefault(key,"concept")
+    return table
+
+def mentions(words):
+    tokens=[norm(w) for w,_ in words]
+    table=terms(); found=[];i=0
+    while i<len(tokens):
+        hit=None
+        for n in range(min(5,len(tokens)-i),0,-1):
+            phrase=" ".join(tokens[i:i+n])
+            if phrase in table:
+                hit=(n,phrase,table[phrase]);break
+        if not hit:
+            i+=1;continue
+        n,phrase,role=hit
+        # Singular canonical identity for common variants.
+        label={"ip addresses":"ip address","host names":"host name","hostname":"host name",
+               "domain names":"domain name","records":"record","addresses":"address",
+               "local dns":"dns resolver","dns":"dns resolver","dns server":"dns resolver"}.get(phrase,phrase)
+        found.append(dict(id=label,role=role,at=float(words[i][1]),index=i,evidence=phrase))
+        i+=n
+    return found
+
+def build(event,neighbors=(),*,attempt=0):
+    words=event.get("spoken",[])
+    if not words:return None
+    own=mentions(words)
+    earlier=[m for e in neighbors if e["start"]<event["start"] for m in mentions(e.get("spoken",[]))]
+    later=[m for e in neighbors if e["start"]>event["start"] for m in mentions(e.get("spoken",[]))]
+    # Prioritize nearby exact terms, then carry their context through connective
+    # sentences. Stable encounter order keeps shared entities in the same order.
+    def priority(m):return (m["id"] not in GENERIC,m["role"] not in {"device","person"},len(m["evidence"].split()))
+    chosen={}
+    local=sorted(own,key=priority,reverse=True)
+    limit=max(2,4-(attempt>=2))
+    for m in local+sorted(earlier[-14:],key=priority,reverse=True)+sorted(later[:14],key=priority,reverse=True):
+        if m["id"] not in chosen and len(chosen)<limit:
+            chosen[m["id"]]=m
+    if not chosen:return None
+    if not own and not earlier:return None
+    nodes=sorted(chosen.values(),key=lambda x:(x["at"],x["id"]))
+    own_ids={m["id"] for m in own}
+    # Only render an animated flow for an actual non-negated uttered verb
+    # and two grounded nouns on opposite sides. Otherwise show an association.
+    actions=[]
+    for i,(word,at) in enumerate(words):
+        phrase=RELATIONS.get(norm(word))
+        if not phrase or set(norm(w) for w,_ in words[max(0,i-3):i])&NEGATION:continue
+        before=[m for m in own if m["index"]<i and m["id"] in chosen]
+        after=[m for m in own if m["index"]>i and m["id"] in chosen]
+        a=before[-1]["id"] if before else None
+        b=next((m["id"] for m in after if m["id"]!=a),None)
+        target=b or a or next((m["id"] for m in local if m["id"] in chosen),nodes[0]["id"])
+        actions.append(dict(at=float(at),label=phrase,source=a,target=target,
+                            directed=bool(a and b and phrase in TRANSFER)))
+    focus=[dict(at=m["at"],id=m["id"]) for m in own if m["id"] in chosen]
+    return dict(version=1,nodes=[dict(id=n["id"],role=n["role"],evidence=n["evidence"]) for n in nodes],
+                focus=focus,actions=actions,local_ids=sorted(own_ids & chosen.keys()),variant=attempt)
+
+def select(events,topic):
+    """Prefer mechanisms to generic product shots for abstract, relational beats."""
+    for i,event in enumerate(events):
+        if not event.get("spoken"):continue
+        neighbors=events[max(0,i-2):i]+events[i+1:i+3]
+        visual=build(event,neighbors)
+        if not visual:continue
+        nodes=visual["nodes"]; own=set(visual["local_ids"])
+        roles={n["role"] for n in nodes if n["id"] in own}
+        specific={n["id"] for n in nodes if n["id"] not in GENERIC and n["role"] not in {"device","person"}}
+        abstract=bool(specific and (roles-{"device","person"} or len(nodes)>=3))
+        # Preserve physical/native interactions, verified source assets and
+        # already-specific architecture topologies; replace generic story cards
+        # and repeated phone prop when a technical mechanism is present.
+        generic=event.get("shot")=="architecture" and event.get("topology")=="story" or (
+            event.get("shot")=="real_world" and event.get("prop") in {"phone","handset","media:server","media:phone","media:smartphone"})
+        if generic and abstract and len(nodes)>=2 and not (roles and roles<=PHYSICAL):
+            apply(event,visual)
+
+def apply(event,visual):
+    event.update(shot="architecture",topology="mechanism",mechanism=visual)
+    for k in ("device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
+        event.pop(k,None)
+
+def evidence(event):
+    visual=event.get("mechanism")
+    if not visual:return []
+    return [n["id"] for n in visual["nodes"]]
+
+def render(event,t,size=(540,960)):
+    """Actual time-dependent perspective/isometric objects and labeled relationships."""
+    from PIL import Image,ImageDraw,ImageFont
+    from visual_theme import PALETTES,accent
+    theme=event.get("theme") or "midnight teal"
+    bg,base,metal,glass=PALETTES[theme]
+    def rgb(c,scale=1):return tuple(max(0,min(255,round(v*255*scale))) for v in c)
+    ac=rgb(accent(theme)); body=rgb(base); rim=rgb(metal)
+    im=Image.new("RGB",(540,960),rgb(bg,.65));d=ImageDraw.Draw(im)
+    def font(n):return ImageFont.truetype("DejaVuSans-Bold.ttf",n)
+    def text(x,y,s,n=20,col=(241,247,252)):
+        d.text((x,y),s,font=font(n),fill=col,anchor="mm")
+    # Dark matte stage with fine perspective lines; no unrelated scenery.
+    for j in range(12):
+        y=150+j*58
+        d.line((28,y,512,y),fill=rgb(base,.34),width=1)
+    for j in range(-7,8):
+        d.line((270+j*16,150,270+j*92,840),fill=rgb(base,.30),width=1)
+    vis=event["mechanism"]; nodes=vis["nodes"]; num=len(nodes)
+    elapsed=t-event["start"]; u=max(0,min(1,elapsed/max(.001,event["end"]-event["start"])))
+    shift=round(6*math.sin(t*.8))
+    # Distinct visual compositions on successive attempts; consistent stable identity within each scene.
+    slots=[(270,410)] if num==1 else [(270,282),(270,555)] if num==2 else (
+        [(145,285),(395,285),(270,560)] if num==3 else [(145,285),(395,285),(145,540),(395,540)])
+    if vis["variant"]==1 and num>=3:slots=[(540-x,y) for x,y in slots]
+    if vis["variant"]==2 and num==2:slots=[(145,420),(395,420)]
+    if vis["variant"]==3 and num>=2:slots=[(x, y-25 if i%2==0 else y+12) for i,(x,y) in enumerate(reversed(slots))]
+    pos={n["id"]:(x+shift,y) for n,(x,y) in zip(nodes,slots)}
+    latest=next((x for x in reversed(vis["focus"]) if x["at"]<=t),None)
+    act=next((a for a in reversed(vis["actions"]) if a["at"]<=t<=a["at"]+1.3),None)
+    def block(x,y,w,h,depth,c):
+        x0,x1=x-w//2,x+w//2;y0=y-h//2;y1=y+h//2
+        d.polygon([(x0,y0),(x0+depth,y0-depth),(x1+depth,y0-depth),(x1,y0)],fill=rgb(metal,.85))
+        d.polygon([(x1,y0),(x1+depth,y0-depth),(x1+depth,y1-depth),(x1,y1)],fill=rgb(base,.58))
+        d.rounded_rectangle((x0,y0,x1,y1),radius=6,fill=c,outline=rim,width=2)
+    # Connect associations without inventing a directional path. Animated packets
+    # are only triggered by the exact spoken directional action.
+    for a,b in zip(nodes,nodes[1:]):
+        x,y=pos[a["id"]];xx,yy=pos[b["id"]]
+        d.line((x,y,xx,yy),fill=rim,width=4)
+    if act and act["source"] in pos and act["target"] in pos and act["source"]!=act["target"]:
+        x,y=pos[act["source"]];xx,yy=pos[act["target"]]
+        d.line((x,y,xx,yy),fill=ac,width=6)
+        if act["directed"]:
+            q=min(1,(t-act["at"])/.85)
+            px=x+(xx-x)*q;py=y+(yy-y)*q
+            d.ellipse((px-8,py-8,px+8,py+8),fill=(255,255,255),outline=ac,width=3)
+    for n in nodes:
+        x,y=pos[n["id"]];role=n["role"]
+        active=bool(latest and latest["id"]==n["id"] or act and act["target"]==n["id"])
+        c=ac if active else body
+        d.ellipse((x-92,y+61,x+92,y+88),fill=rgb(bg,.35))
+        if role=="device":
+            block(x,y,74,138,10,c);d.rounded_rectangle((x-28,y-57,x+28,y+57),8,fill=(14,28,39),outline=rim)
+            for j in range(3):d.rounded_rectangle((x-21,y-33+j*27,x+21,y-20+j*27),3,fill=ac if active and j==0 else rim)
+        elif role in {"server","storage"}:
+            for j in range(3):
+                yy=y-40+j*40
+                if role=="storage":
+                    d.ellipse((x-56,yy-20,x+56,yy+24),fill=c,outline=rim,width=3)
+                else:
+                    block(x,yy,112,32,12,c);d.line((x-40,yy,x+20,yy),fill=(25,35,45),width=5)
+                    d.ellipse((x+37,yy-5,x+47,yy+5),fill=ac)
+        elif role in {"processor","energy","mechanical","health"}:
+            block(x,y,116,94,14,c)
+            if role=="processor":
+                d.rectangle((x-28,y-28,x+28,y+28),fill=rgb(glass),outline=rim,width=4)
+                for k in range(-2,3):
+                    d.line((x+k*18,y-44,x+k*18,y-30),fill=ac,width=4)
+                    d.line((x+k*18,y+30,x+k*18,y+44),fill=ac,width=4)
+            elif role=="mechanical":
+                r=32;ang=t*2.1 if act else 0
+                d.ellipse((x-r,y-r,x+r,y+r),fill=rgb(glass),outline=ac,width=5)
+                for j in range(8):
+                    a=ang+j*math.tau/8
+                    d.line((x+r*.54*math.cos(a),y+r*.54*math.sin(a),x+r*math.cos(a),y+r*math.sin(a)),fill=rim,width=5)
+            elif role=="energy":
+                for j in range(4):d.rectangle((x-40+j*22,y-21,x-24+j*22,y+21),fill=ac if j<=round(3*u) and act else rim)
+            else:
+                d.line([(x-49,y),(x-23,y),(x-12,y-24),(x+4,y+26),(x+15,y),(x+49,y)],fill=ac,width=5,joint="curve")
+        elif role=="person":
+            d.ellipse((x-25,y-68,x+25,y-18),fill=rim,outline=ac,width=2)
+            block(x,y+23,81,78,10,c)
+        elif role=="security":
+            d.arc((x-35,y-64,x+35,y+7),180,360,fill=rim,width=10)
+            block(x,y+18,100,78,12,c);d.ellipse((x-7,y+6,x+7,y+20),fill=(25,35,45))
+        else:
+            block(x,y,125,92,12,c)
+            for j in range(3):d.rounded_rectangle((x-48,y-27+j*24,x+44-j*8,y-15+j*24),4,fill=rim if j else ac)
+        label=n["id"].upper()
+        width=min(226,max(100,round(d.textlength(label,font=font(16)))+20))
+        d.rounded_rectangle((x-width/2,y+90,x+width/2,y+119),7,fill=(8,16,25),outline=ac if active else rim,width=2)
+        # Split unusually long catalog terms rather than clipping them.
+        fs=16
+        while fs>9 and d.textlength(label,font=font(fs))>width-12:fs-=1
+        text(x,y+104,label,fs)
+    label=act["label"].upper() if act else "RELATED CONCEPTS"
+    text(270,126,label,22,(242,247,252))
+    d.line((38,744,502,744),fill=rim,width=2)
+    d.line((38,744,38+464*u,744),fill=ac,width=4)
+    # All captions/branding are applied by the master, not baked into geometry.
+    return im if size==im.size else im.resize(size,Image.Resampling.LANCZOS)

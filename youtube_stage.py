@@ -14,7 +14,7 @@ from render import verify
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
 WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
-EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json'}
+EXTRA_FILES=WORLD_FILES | {'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json'}
 
 
 def extract_review(z, folder, scheduled):
@@ -34,6 +34,21 @@ def extract_review(z, folder, scheduled):
             raise ValueError('Invalid artifact size')
     if scheduled:
         events=json.loads(z.read('direction.json'))
+        # New production releases require independently auditable recovery evidence
+        # bound to the final master. Old fixtures retain their prior contract.
+        try: reviewed=json.loads(z.read("review.json"))
+        except json.JSONDecodeError: reviewed={}
+        if reviewed.get("semantic_policy")=="phase13-v1":
+            from visual_recovery import rejected,MAX_ATTEMPTS
+            if not {"semantic-preview.json","semantic-master.json","visual-recovery.json"}<=names:
+                raise ValueError("Missing semantic recovery evidence")
+            log=json.loads(z.read("visual-recovery.json"))
+            if (log.get("result")!="passed" or log.get("preflight")!="passed" or
+                    log.get("final_sha256")!=reviewed.get("sha256") or
+                    len(log.get("attempts",[]))>MAX_ATTEMPTS or
+                    rejected(json.loads(z.read("semantic-preview.json"))) or
+                    rejected(json.loads(z.read("semantic-master.json")))):
+                raise ValueError("Failed or inconsistent semantic recovery evidence")
         real_world=any(event.get('shot')=='real_world' for event in events)
         cuts=any(cut.get('words') for event in events for cut in event.get('cuts',[]))
         if real_world and not WORLD_FILES<=names:
@@ -52,7 +67,7 @@ def extract_review(z, folder, scheduled):
         path.write_bytes(z.read(name))
     # Recompute sample evidence before the assembled-frame CLIP audit, even
     # if no word cuts were retained. Missing world graphs/samples fail closed.
-    if scheduled and real_world:
+    if scheduled and (real_world or 'world-plates/renderer.json' in names):
         from hosted_render import verify_evidence
         verify_evidence(folder/'world-plates')
 

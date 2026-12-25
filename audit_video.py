@@ -47,30 +47,35 @@ def audit(out):
             raise ValueError('Narration has an extended quiet section')
     # Recheck the actual assembled master at absolute scene timestamps.
     # Never infer semantic correctness from source geometry or captions alone.
-    cuts=[cut for event in events for cut in event.get("cuts",[]) if cut.get("words")]
+    from semantic_plan import cuts_for
+    from visual_recovery import rejected,SemanticFailure,POLICY
+    cuts=cuts_for(events)
+    if review.get("semantic_policy")==POLICY:
+        if not cuts or {c["event_id"] for c in cuts}!={e["scene_id"] for e in events}:
+            raise ValueError("Missing narration-semantic coverage for an episode scene")
+        preview=json.loads((out/"semantic-preview.json").read_text())
+        if rejected(preview):raise ValueError("Missing successful pre-render semantic validation")
     if review["topic"].get("visual_backend")=="hybrid":
         from video_ai import verify_manifest
         verify_manifest(out/"world-plates"/"generated",cuts)
-    if cuts and (out/"world-plates"/"renderer.json").exists():
+    if (out/"world-plates"/"renderer.json").exists():
         from hosted_render import verify_evidence
         verify_evidence(out/"world-plates")
     semantic_note="No real-world scene cuts."
     if cuts:
         from rendered_semantics import audit as compare_frames
         report=compare_frames(video,cuts,24,out/"semantic-master.json",absolute_frames=True)
-        if any(row.get("visual_backend")=="wan" and row["review_required"] for row in report):
-            raise ValueError("Generated B-roll failed assembled-master semantic review")
         for row in report:
             if row["review_required"]:
                 print("Semantic mismatch:", json.dumps({k:row.get(k) for k in
-                    ("time_seconds","subject","narration","phase","subject_margin",
+                    ("event_id","time_seconds","subject","narration","phase","reason","subject_margin",
                      "narration_margin","pixel_change_from_before","prompts","scores")}),
                     flush=True)
-        flagged=sum(row["review_required"] for row in report)
-        semantic_note=f"{len(report)} rendered-frame comparisons; {flagged} require review."
-        # A high rate of mismatches is a production failure, not a valid video.
-        if flagged>max(2,len(report)//4):
-            raise ValueError("Rendered master failed narration-semantic review: "+semantic_note)
+        checked=[row for row in report if not row.get("diagnostic_only")]
+        flagged=sum(row["review_required"] for row in checked)
+        semantic_note=f"{len(checked)} independent rendered-frame comparisons; {flagged} require review."
+        if rejected(report):
+            raise SemanticFailure(report)
     if review['topic'].get('slot'):
         from production_quality import gate
         gate(out,events)

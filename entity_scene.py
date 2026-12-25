@@ -102,7 +102,7 @@ def build(world, box, cylinder, paint):
             b("touchpad",(0,-.38,.178),(.42,.12,.014),titanium,.015)
             for j in range(4):
                 b("interface line",(-.25,.349,.37+j*.13),(.64,.013,.044),teal,.004)
-        elif kind in {"server","cache","queue"}:
+        elif kind in {"server","cache","queue","resolver"}:
             b("equipment enclosure",(0,0,.74),(1.15,.90,1.48),graphite,.045)
             for j in range(5):
                 z=.19+j*.26
@@ -120,6 +120,13 @@ def build(world, box, cylinder, paint):
                 c("data platter",(0,0,z),.54,.21,body)
                 c("separator",(0,0,z+.12),.54,.035,graphite)
                 b("activity light",(0,-.543,z),(.25,.022,.045),teal,.008)
+        elif kind=="address":
+            b("address record board",(0,0,.74),(1.40,.12,1.22),graphite,.05)
+            for j,(name,value) in enumerate((("TYPE","ADDRESS"),("NAME","HOST"),("KEY","IP"))):
+                z=1.12-j*.34
+                b("record field",(0,-.08,z),(1.23,.032,.27),glass,.014)
+                label("record "+name,(-.34,-.102,z),name,.095,paper)
+                label("value "+name,(.32,-.102,z),value,.105,teal)
         elif kind=="router":
             b("network appliance",(0,0,.19),(1.30,.73,.34),body,.075)
             for j in range(2):
@@ -151,12 +158,16 @@ def build(world, box, cylinder, paint):
             b("nose bridge",(0,0,.44),(.18,.10,.10),body,.025)
             c("micro camera",(.59,-.063,.52),.055,.04,titanium,(math.pi/2,0,0))
         elif kind=="person":
-            c("stylized head",(0,0,1.12),.19,.30,body)
-            b("jacket torso",(0,0,.65),(.58,.32,.64),body,.12)
-            for x in (-.21,.21):
-                b("leg",(x,0,.22),(.22,.26,.43),graphite,.05)
+            skin=paint("Warm skin matte",(.46,.30,.21),.70)
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=16,radius=.19,location=origin+Vector((0,0,1.15)))
+            head=bpy.context.object;head.name=eid+" head";head.scale=(.91,.85,1.15)
+            head.data.materials.append(skin);head["entity_id"]=eid;head["entity_role"]="body"
+            for poly in head.data.polygons:poly.use_smooth=True
+            c("neck",(0,0,.98),.09,.13,skin)
+            b("jacket torso",(0,0,.69),(.58,.32,.52),body,.12)
+            b("hip",(0,0,.45),(.48,.28,.18),graphite,.055)
             from cinematic_assets import character_parts
-            character_parts(b,c,body,graphite)
+            character_parts(b,c,body,graphite,skin)
         elif kind=="lock":
             b("lock housing",(0,0,.39),(.76,.35,.65),body,.08)
             for x in (-.22,.22):
@@ -209,24 +220,33 @@ def animate(world, shot, frame, base):
                         o.location.z+=.10*math.sin(math.pi*q)
                         if a["kind"]=="remove": o.location.z-=q*.7
         elif role.startswith(("arm_","leg_")):
-            if not state["visible"]: o.location.z-=15
-            elif role.startswith("arm_"):
-                from cinematic_assets import arm_offset
-                a=next((a for a in reversed(active) if eid in (a["actor"],a["target"]) and a["kind"] in {"send","confirm","scan","open","verify"}),None)
-                if a:
-                    # Rotate the entire rigid arm about its shoulder, rather
-                    # than translating disconnected pieces away from the body.
-                    from mathutils import Matrix
-                    origin=Vector(entities[eid]["position"])
-                    pivot=origin+Vector((-.36 if role=="arm_left" else .36,0,.87))
-                    offset=arm_offset(frame,a,role[4:])
-                    angle=offset[1]*3.2
-                    rotation=Matrix.Rotation(angle,3,"X")
-                    o.location=pivot+rotation@(p-pivot)
-                    o.rotation_euler.x=angle
-                else:
-                    o.rotation_euler.x=0
-            if state["visible"]: o.location.z+=body_lift
+            # Hierarchical FK: lower segments inherit the upstream joint's
+            # transform, then bend at their own joint. Native meshes remain
+            # attached; absolute cue timing also works across frame shards.
+            from cinematic_assets import joint_angles
+            from mathutils import Matrix
+            limb,side,segment=role.split("_")
+            a=next((a for a in reversed(active) if eid in (a["actor"],a["target"]) and
+                    a["kind"] in {"send","confirm","scan","open","verify","move","install"}),None)
+            upstream,downstream=joint_angles(frame,a,side,limb) if a else (0.,0.)
+            origin=Vector(entities[eid]["position"])
+            x=(-1 if side=="left" else 1)*(.36 if limb=="arm" else .21)
+            pivot=origin+Vector((x,0,.87 if limb=="arm" else .48))
+            joint=origin+Vector((x,0,.60 if limb=="arm" else .24))
+            first=Matrix.Rotation(upstream,3,"X")
+            if segment=="lower":
+                second=Matrix.Rotation(downstream,3,"X")
+                o.location=pivot+first@(joint-pivot+second@(p-joint))
+                angle=upstream+downstream
+            else:
+                o.location=pivot+first@(p-pivot)
+                angle=upstream
+            # Retain each component's construction orientation.
+            if "joint_rest_rotation" not in o:
+                o["joint_rest_rotation"]=list(o.rotation_euler)
+            rest=o["joint_rest_rotation"]
+            o.rotation_euler=(rest[0]+angle,rest[1],rest[2])
+            o.location.z+=body_lift if state["visible"] else -15
         elif role=="shackle":
             if not state["visible"]: o.location.z-=15
             elif status in {"open","unlocked","restored"}: o.location.z+=.22

@@ -1,0 +1,62 @@
+"""Small, nonpublishing integration rehearsal with genuine CLIP and Blender."""
+import json
+from pathlib import Path
+import subprocess
+import time
+from PIL import Image
+from test_visual_recovery import event
+from mechanism_visual import build,apply
+from rendered_semantics import audit,evaluate_image
+from semantic_plan import cuts_for
+from visual_recovery import assign_cuts,preflight,rejected,SemanticFailure
+from architecture import event_frame
+
+def main():
+    out=Path("phase13-evidence");out.mkdir(exist_ok=True)
+    now=time.monotonic()
+    # First verify actual native outputs and persist all evidence independently
+    # of whether the installed semantic model accepts the sample.
+    native=event("the user sends a request to the server",prop="handset")
+    state=dict(events=[native],records={})
+    assign_cuts(state["events"])
+    from visual_recovery import preview_frames
+    native_rows=preview_frames(out,state,time.monotonic()+180)
+    (out/"native-semantic.json").write_text(json.dumps(native_rows,indent=2))
+    # Deliberately wrong preview, then production correction from the same words.
+    wrong=event("the dns resolver maps ip address to host name")
+    candidate=dict(events=[wrong],records={})
+    assign_cuts(candidate["events"])
+    initial=True
+    def injected(out,state,deadline):
+        nonlocal initial
+        if initial:
+            initial=False
+            shot=cuts_for(state["events"])[0]
+            image=Image.new("RGB",(224,398),"gray")
+            image.save(out/"intentionally-blank.png")
+            verdict=evaluate_image(image,shot)
+            return [dict(event_id=wrong["scene_id"],frame=0,**verdict)]
+        return preview_frames(out,state,deadline)
+    start=time.monotonic()
+    preflight(out,candidate,preview=injected,seconds=180)
+    # Encode and revalidate actual frames (not a mocked scorer).
+    e=candidate["events"][0];fps=24
+    path=out/"corrected-demo.mp4"
+    size=(360,640)
+    with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+        "-s","360x640","-r","24","-i","pipe:0","-an","-c:v","libx264","-pix_fmt","yuv420p",str(path)],
+        stdin=subprocess.PIPE) as proc:
+        for i in range(__import__("math").ceil(e["end"]*fps)):
+            proc.stdin.write(event_frame(e,i/fps,size).tobytes())
+        proc.stdin.close()
+        if proc.wait(timeout=60):raise RuntimeError("Demo media encode failed")
+    rows=audit(path,cuts_for(candidate["events"]),fps,out/"semantic-master.json",absolute_frames=True)
+    result=dict(native_comparisons=len(native_rows),native_gate=not rejected(native_rows),
+        corrected_comparisons=len(rows),corrected_gate=not rejected(rows),
+        recovery_seconds=round(time.monotonic()-start,2),total_seconds=round(time.monotonic()-now,2),
+        publication=False,scope="nonpublishing preview/encode/semantic rehearsal, not complete narrated production workflow")
+    (out/"result.json").write_text(json.dumps(result,indent=2))
+    print(json.dumps(result,indent=2),flush=True)
+    if rejected(rows) or rejected(native_rows):raise SemanticFailure(rows if rejected(rows) else native_rows)
+
+if __name__=="__main__":main()

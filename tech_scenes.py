@@ -13,7 +13,7 @@ GROUPS = {
     "tablet": ("tablet","tablets","ipad","ipads"),
     "silicon": ("chip","chips","microchip","microprocessor","microprocessors","processor","processors","gpu","gpus","cpu","cpus","ai chip","ai chips","semiconductor","semiconductors"),
     "storage": ("database","databases","data storage","storage drive","cloud storage","database replica","read replica"),
-    "network": ("router","routers","wifi","wi fi","wireless network","wireless router","wifi router"),
+    "network": ("router","routers","wifi","wi fi","wireless network","wireless router","wifi router","dns resolver","dns server","local dns","dns","ip address","ip addresses","host name","hostname","domain name","address resolution","network packet","network packets"),
     "workspace": ("digital tools","digital tool","software tools","software tool","developer tools","web dashboard","dashboard","dashboards"),
     "optics": ("internal camera feed","camera feed","video feed","camera","cameras","webcam","webcams","security camera","camera lens"),
     "wearable": ("smart glasses cameras","smart glasses camera","smart glasses","glasses","smartglasses","ar glasses","ai glasses"),

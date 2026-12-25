@@ -18,6 +18,8 @@ ALIASES = {
     "database": ("database", "data storage", "storage drive", "cloud storage", "primary database"),
     "replica": ("replica", "read replica", "database replica", "replicas"),
     "cache": ("cache", "edge cache"),
+    "resolver": ("dns resolver","dns server","local dns","dns","name server"),
+    "address": ("ip address","ip addresses","host name","hostname","domain name","domain names","address mapping"),
     "router": ("router", "wifi", "wi fi", "wireless network", "balancer", "rate limiter"),
     "camera": ("camera", "webcam", "camera lens", "camera feed", "security camera", "sensor"),
     "glasses": ("smart glasses", "glasses", "smartglasses", "ar glasses"),
@@ -87,7 +89,9 @@ def compile_world(plan, fps):
             return kind
         for shot in shots:
             text=" ".join(w for w,_ in shot["words"])
-            primary=ensure(FALLBACK[shot["subject"]])
+            spoken_kinds=[kind for _,kind in mentions(text)]
+            primary=ensure(next((kind for kind in spoken_kinds if kind in {"resolver","address"}),FALLBACK[shot["subject"]])
+                           if shot["subject"]=="network" else FALLBACK[shot["subject"]])
             local=[primary]
             for _,kind in mentions(text+" "+" ".join(shot.get("objects",[]))):
                 ensure(kind)

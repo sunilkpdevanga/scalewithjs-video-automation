@@ -118,6 +118,8 @@ def motion_plan(events, fps=24):
         for cut in _motion_plan(events,fps):
             event=next((e for e in events if math.ceil(e["start"]*fps)<=cut["first"]<
                         math.ceil(e["end"]*fps)),{})
+            if event.get("scene_id"):
+                cut["event_id"]=event["scene_id"]
             cut["continuity_id"]=event.get("continuity_id","episode")
             if event.get("theme"):
                 cut["theme"]=event["theme"]
@@ -153,7 +155,7 @@ def verify_motion(bake, shots, *, entity_world=False):
 
 
 def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None, ai_session=None,
-                   *, partition=None, pre_rendered=False):
+                   *, partition=None, pre_rendered=False, deadline=None):
     if partition is not None and (not native_config or encoder or ai_session or native_preview or pre_rendered):
         raise ValueError("Frame partitions require native CPU rendering only")
     if pre_rendered and (not native_config or not encoder or ai_session or native_preview):
@@ -200,7 +202,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 source=folder/record["file"]
                 if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
                     raise ValueError("Blender track changed after verification")
-                if native_config and (encoder or partition is not None):
+                if native_preview or native_config and (encoder or partition is not None):
                     from assembly import validate
                     recipe=validate(record["recipe"])
                     render_prop="assembly"
@@ -272,7 +274,8 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
             else:
                 threads=min(threads,2)
             subprocess.run(["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
-                            src/"real_world_scene.py","--",render_prop,track,bake],check=True)
+                            src/"real_world_scene.py","--",render_prop,track,bake],check=True,
+                           timeout=max(1,deadline-__import__("time").monotonic()) if deadline else None)
             verify_motion(bake, shots,entity_world=prop=="entity_world")
         if partition is not None or pre_rendered:
             wanted=set(sample_indices if partition is not None else expected)

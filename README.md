@@ -62,3 +62,24 @@ The explicit `--full` mode routes and renders every sentence of every script
 with synthetic word timing, then audits the encoded frames. It is substantially
 more expensive and is not a narration-audio test. The original publishing and
 release conditions remain unchanged; the regression does not publish videos.
+
+### Phase 13: semantic preview and recovery
+
+Scheduled CPU episodes now validate actual small Blender/diagram frames before
+launching the four full-render workers. Both diagram and native cuts are
+represented in the final semantic report. The shared three-attempt correction
+budget covers preparation and assembly. Rejected native or diagram scene ranges
+can be replaced by compositional, narration-grounded diagrams; verified external
+asset inventories are never silently discarded. Corrections reuse narration,
+caption timing and unaffected rendered footage; the assembled stream is
+re-encoded, then all publication checks run again. A failed or exhausted gate
+retains diagnostics and blocks public upload.
+
+The separate **Phase 13 semantic recovery validation (no publish)** workflow
+runs a small native/diagram rehearsal under the existing zero-spend switches,
+with real CLIP scoring and a deliberately rejected preview. It cannot access
+YouTube credentials or publish. CLIP evidence is a sampled visual relevance
+heuristic, not proof of factual correctness, photorealism or audience appeal.
+The spatial diagram fallback is not a generative 3D video model. Human geometry
+uses procedural rigid-joint articulation, not a deformable skin rig; mechanical
+motion uses the existing bounded analytical animation and assembly clock.
