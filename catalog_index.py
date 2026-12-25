@@ -121,24 +121,19 @@ def shortlist(previous,signals=(),limit=24,pool=240,rng=None,excluded=()):
     seen_keys={p.get("catalog_key") for p in previous}
     seen_family={p.get("catalog_family") for p in previous}
     old_titles=[set(norm(p.get("title","")).split()) for p in previous if p.get("title")]
-    trend=[(set(norm(x.get("title","")).split()),min(10,max(0,float(x.get("views_per_hour",0)))**.25)) for x in signals[:100]]
-    ranked=[]
+    # Uniform random order across the entire catalog; demand signals do not
+    # influence selection. Keep only unused, eligible topics.
+    selected=[]
     families=set()
     for i in rng.sample(range(TOTAL),pool):
         r=lookup(i)
         if r["id"] in seen_ids or r["key"] in seen_keys or r["family"] in seen_family or r["family"] in families:continue
         terms=set(norm(r["product"]+" "+r["feature"]).split())
         if any(len(terms&old)/max(1,len(terms|old))>=.75 for old in old_titles):continue
-        demand=max((len(terms&t)/max(1,len(terms))*v for t,v in trend),default=0)
-        # Audience reach and demonstrated demand influence ranking, but no
-        # signal can create an out-of-catalog candidate.
-        education=1.0 if r["objective"] in {"data journey","recovery sequence","observable symptom","design comparison","failure boundary"} else .6
-        relevance=1.0 if r["context"] in {"intermittent connectivity","a successful ordinary operation","a timed-out request","a software version transition"} else .6
-        viral=1.0 if r["objective"] in {"observable symptom","failure boundary","privacy exposure","diagnostic measurement","duplicate prevention"} else .4
-        score=round(demand+education+relevance+viral+rng.random()*1.5,4)
-        r["rank"]=dict(score=score,demand=round(demand,3),education=education,practical_relevance=relevance,viral_hook_proxy=viral)
-        ranked.append(r);families.add(r["family"])
-    return sorted(ranked,key=lambda x:x["rank"]["score"],reverse=True)[:limit]
+        r["rank"]=dict(score=0,method="uniform_random",catalog_size=TOTAL,position=len(selected)+1)
+        selected.append(r);families.add(r["family"])
+        if len(selected)==limit:break
+    return selected
 
 if __name__=="__main__":
     import argparse
