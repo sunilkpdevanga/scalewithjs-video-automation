@@ -85,7 +85,8 @@ def compile_world(plan, fps):
             if kind not in entities:
                 n=len(entities)
                 entities[kind]=dict(id=kind,kind=kind,material=MATERIAL.get(kind,"metal"),
-                    position=[round((n%3-1)*2.0,3),round((n//3)*2.25,3),.85],
+                    position=[round((n%3-1)*2.0,3),round((n//3)*2.25,3),
+                              .06 if kind in {"person","server","resolver","cache","queue"} else .85],
                     first_frame=10**9)
             return kind
         for shot in shots:

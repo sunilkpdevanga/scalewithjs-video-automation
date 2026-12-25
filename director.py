@@ -174,7 +174,10 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
     if topic.get("slot") and visual_backend=="native":
         from editorial_sync import align
-        events=align(events,cues,edges[-1])
+        from content_optimization import choose_edit_arm
+        from episode_generator import history
+        topic["edit_arm"]=topic.get("edit_arm") or choose_edit_arm(history())
+        events=align(events,cues,edges[-1],topic["edit_arm"])
     from architecture import select
     select(events,cues,topic)
     # Every visual (including architecture) must have an independent speech clock.

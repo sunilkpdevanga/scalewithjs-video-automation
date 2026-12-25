@@ -116,6 +116,9 @@ def build(event,neighbors=(),*,attempt=0):
 
 def select(events,topic):
     """Prefer mechanisms to generic product shots for abstract, relational beats."""
+    # Keep a bounded native hero-shot allowance in addition to existing
+    # interaction shots. Never substitute a generic phone for an abstract topic.
+    hero_budget=3
     for i,event in enumerate(events):
         if not event.get("spoken"):continue
         neighbors=events[max(0,i-2):i]+events[i+1:i+3]
@@ -149,6 +152,23 @@ def select(events,topic):
                 for k in ("device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
                     event.pop(k,None)
                 continue
+        if hero_budget and event.get("editorial") and generic:
+            concrete={"phone":"handset","smartphone":"handset","mobile phone":"handset",
+                      "laptop":"notebook","tablet":"tablet","processor":"silicon","cpu":"silicon",
+                      "gpu":"silicon","chip":"silicon","microprocessor":"silicon",
+                      "camera":"optics","lens":"optics","smart glasses":"wearable"}
+            actual=[m for m in mentions(event["spoken"]) if m["id"] in concrete]
+            motion=any(a["label"] in {"Motion","Scan","Measurement","Compute","Rotation"} for a in visual["actions"])
+            # Show a literal subject when the clause is genuinely physical.
+            # The preflight still evaluates the selected scene against speech.
+            if len(actual)==1 and roles<={"device","processor","mechanical","person"} and (motion or event["start"]<3):
+                m=actual[0]
+                event.update(shot="real_world",prop=concrete[m["id"]],editorial_native=True,topology=None,
+                             cinematic_hero=True)
+                for k in ("device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
+                    event.pop(k,None)
+                hero_budget-=1
+                continue
         if event.get("editorial") and event["shot"]=="architecture" and event.get("topology")=="story":
             # Generic chapter blocks never communicate real mechanisms. A
             # grounded hero object is preferable even for a one-entity beat.
@@ -178,6 +198,22 @@ def _font(n):
     from PIL import ImageFont
     return ImageFont.truetype("DejaVuSans-Bold.ttf",n)
 
+@lru_cache(maxsize=16)
+def _stage(theme):
+    """Soft directional studio gradient, subtle textured floor and light falloff."""
+    from PIL import Image
+    import numpy as np
+    from visual_theme import PALETTES,accent
+    bg,base,metal,glass=PALETTES[theme]
+    y,x=np.ogrid[:960,:540]
+    glow=np.exp(-((x-170)/400)**2-((y-265)/440)**2)
+    low=np.exp(-((x-430)/300)**2-((y-770)/280)**2)
+    vignette=np.clip(1-((x-270)/490)**2-((y-450)/800)**2,.25,1)
+    # Neutral base avoids washed-out pastel palettes while preserving hue.
+    pixels=np.stack([np.clip((8+bg[i]*60+glow*(23+base[i]*48)+low*accent(theme)[i]*11)*vignette,0,255)
+                     for i in range(3)],axis=-1)
+    return Image.fromarray(pixels.astype("uint8"),"RGB")
+
 def render(event,t,size=(540,960)):
     """Actual time-dependent perspective/isometric objects and labeled relationships."""
     from PIL import Image,ImageDraw,ImageFont
@@ -186,16 +222,16 @@ def render(event,t,size=(540,960)):
     bg,base,metal,glass=PALETTES[theme]
     def rgb(c,scale=1):return tuple(max(0,min(255,round(v*255*scale))) for v in c)
     ac=rgb(accent(theme)); body=rgb(base); rim=rgb(metal)
-    im=Image.new("RGB",(540,960),rgb(bg,.65));d=ImageDraw.Draw(im)
+    im=_stage(theme).copy();d=ImageDraw.Draw(im)
     def font(n):return _font(n)
     def text(x,y,s,n=20,col=(241,247,252)):
         d.text((x,y),s,font=font(n),fill=col,anchor="mm")
-    # Dark matte stage with fine perspective lines; no unrelated scenery.
-    for j in range(12):
-        y=150+j*58
-        d.line((28,y,512,y),fill=rgb(base,.34),width=1)
-    for j in range(-7,8):
-        d.line((270+j*16,150,270+j*92,840),fill=rgb(base,.30),width=1)
+    # Restrained floor lines below the mechanism rather than a full-screen grid.
+    for j in range(6):
+        y=565+int(j*j*6)
+        d.line((32,y,508,y),fill=rgb(base,.37),width=1)
+    for j in range(-4,5):
+        d.line((270+j*22,565,270+j*68,810),fill=rgb(base,.32),width=1)
     vis=event["mechanism"]; nodes=vis["nodes"]; num=len(nodes)
     elapsed=t-event["start"]; u=max(0,min(1,elapsed/max(.001,event["end"]-event["start"])))
     shift=round(6*math.sin(t*.8))
@@ -214,16 +250,29 @@ def render(event,t,size=(540,960)):
         trigger=act["at"] if act else latest["at"] if latest else event["start"]
         pulse=math.sin(math.pi*min(1,max(0,(t-trigger)/.66)))
         if num==1:slots=[(270,410)]
-        elif num==2:slots=[(145,395),(395,395)] if act and act["source"] and act["source"]!=act["target"] else [(270,270),(270,510)]
+        elif num==2:
+            # Layout is stable throughout the shot; never teleport a pair on a verb.
+            linked=any(a["source"] and a["source"]!=a["target"] for a in vis["actions"])
+            slots=[(145,395),(395,395)] if linked else [(270,270),(270,510)]
         elif num>=3 and int(event["start"]*10)%2:slots=[(540-x,y) for x,y in slots]
-        slots=[(round(x+(270-x)*.08*pulse),round(y-9*pulse)) if n["id"]==current else (x,y)
+        slots=[(round(x+(270-x)*.035*pulse),round(y-5*pulse)) if n["id"]==current else (x,y)
                for n,(x,y) in zip(nodes,slots)]
     pos={n["id"]:(x+shift,y) for n,(x,y) in zip(nodes,slots)}
     def block(x,y,w,h,depth,c):
-        x0,x1=x-w//2,x+w//2;y0=y-h//2;y1=y+h//2
-        d.polygon([(x0,y0),(x0+depth,y0-depth),(x1+depth,y0-depth),(x1,y0)],fill=rgb(metal,.85))
-        d.polygon([(x1,y0),(x1+depth,y0-depth),(x1+depth,y1-depth),(x1,y1)],fill=rgb(base,.58))
-        d.rounded_rectangle((x0,y0,x1,y1),radius=6,fill=c,outline=rim,width=2)
+        x0,x1=x-w//2,x+w//2;y0,y1=y-h//2,y+h//2
+        # Three independently shaded surfaces, bevel and specular edge.
+        top=tuple(min(255,int(v*.62+m*.62+24)) for v,m in zip(c,rim))
+        right=tuple(int(v*.44+m*.20) for v,m in zip(c,rim))
+        d.polygon([(x0,y0),(x0+depth,y0-depth),(x1+depth,y0-depth),(x1,y0)],fill=top)
+        d.polygon([(x1,y0),(x1+depth,y0-depth),(x1+depth,y1-depth),(x1,y1)],fill=right)
+        d.rounded_rectangle((x0,y0,x1,y1),radius=7,fill=c,outline=rim,width=2)
+        # Gradient on face follows a notional large key light; avoid clipping corners.
+        for yy in range(y0+7,y1-6):
+            f=.96+.19*(1-(yy-y0)/max(1,h))
+            col=tuple(max(0,min(255,round(v*f+9*(1-(yy-y0)/max(1,h))))) for v in c)
+            d.line((x0+3,yy,x1-3,yy),fill=col,width=1)
+        d.line((x0+8,y0+2,x1-7,y0+2),fill=top,width=2)
+        d.line((x1+depth-1,y0-depth+4,x1+depth-1,y1-depth-3),fill=tuple(min(255,v+25) for v in right),width=1)
     # Connect associations without inventing a directional path. Animated packets
     # are only triggered by the exact spoken directional action.
     if not event.get("editorial"):
@@ -232,11 +281,21 @@ def render(event,t,size=(540,960)):
             d.line((x,y,xx,yy),fill=rim,width=4)
     if act and act["source"] in pos and act["target"] in pos and act["source"]!=act["target"]:
         x,y=pos[act["source"]];xx,yy=pos[act["target"]]
-        d.line((x,y,xx,yy),fill=ac,width=6)
+        # Solid link with an illuminated core, and moving pulse only for a spoken action.
+        for width,scale in ((15,.20),(9,.40),(5,.88)):
+            d.line((x,y,xx,yy),fill=rgb(accent(theme),scale),width=width)
         if act["directed"]:
-            q=min(1,(t-act["at"])/.85)
+            q=min(1,max(0,(t-act["at"])/.85));q=q*q*(3-2*q)
             px=x+(xx-x)*q;py=y+(yy-y)*q
-            d.ellipse((px-8,py-8,px+8,py+8),fill=(255,255,255),outline=ac,width=3)
+            for rr,scale in ((15,.30),(11,.60)):
+                d.ellipse((px-rr,py-rr,px+rr,py+rr),fill=rgb(accent(theme),scale))
+            d.ellipse((px-7,py-7,px+7,py+7),fill=(255,255,255),outline=ac,width=2)
+            # Arrowhead communicates the destination even on a small screen.
+            angle=math.atan2(yy-y,xx-x)
+            ax=x+(xx-x)*.56;ay=y+(yy-y)*.56
+            d.polygon([(ax+10*math.cos(angle),ay+10*math.sin(angle)),
+                       (ax+10*math.cos(angle+2.5),ay+10*math.sin(angle+2.5)),
+                       (ax+10*math.cos(angle-2.5),ay+10*math.sin(angle-2.5))],fill=ac)
         elif event.get("editorial"):
             # A pulsed association is not a fabricated directional transfer.
             q=min(1,max(0,(t-act["at"])/.65))
@@ -246,7 +305,7 @@ def render(event,t,size=(540,960)):
     for n in nodes:
         x,y=pos[n["id"]];role=n["role"]
         active=bool(latest and latest["id"]==n["id"] or act and act["target"]==n["id"])
-        c=ac if active else body
+        c=tuple(round(a*.34+b*.66) for a,b in zip(ac,body)) if active else body
         if active and event.get("editorial"):
             # Lit stage and a growing ring, not a caption-only change.
             age=max(0,t-(act["at"] if act else latest["at"] if latest else t))
@@ -254,7 +313,8 @@ def render(event,t,size=(540,960)):
             for rr in range(radius+18,radius,-4):
                 d.ellipse((x-rr,y-rr//2,x+rr,y+rr//2),outline=rgb(accent(theme),.15+.27*(radius+18-rr)/18),width=3)
             d.ellipse((x-radius,y-radius//2,x+radius,y+radius//2),outline=ac,width=3)
-        d.ellipse((x-92,y+61,x+92,y+88),fill=rgb(bg,.35))
+        for rr in range(94,43,-10):
+            d.ellipse((x-rr,y+70-rr*.10,x+rr,y+70+rr*.10),fill=tuple(int(v*(.36+.004*rr)) for v in im.getpixel((max(0,min(539,x)),min(959,y+70)))))
         if role=="device":
             block(x,y,74,138,10,c);d.rounded_rectangle((x-28,y-57,x+28,y+57),8,fill=(14,28,39),outline=rim)
             for j in range(3):d.rounded_rectangle((x-21,y-33+j*27,x+21,y-20+j*27),3,fill=ac if active and j==0 else rim)
@@ -310,8 +370,13 @@ def render(event,t,size=(540,960)):
         while fs>9 and d.textlength(label,font=font(fs))>width-12:fs-=1
         text(x,y+104,label,fs)
     label=act["label"].upper() if act else latest["id"].upper() if event.get("editorial") and latest else nodes[0]["id"].upper() if event.get("editorial") else "RELATED CONCEPTS"
-    text(270,126,label,min(22,max(11,int(440/max(1,len(label))))),(242,247,252))
-    d.line((38,744,502,744),fill=rim,width=2)
-    d.line((38,744,38+464*u,744),fill=ac,width=4)
+    # Single legible headline; action/subject changes on its own speech timestamp.
+    fs=26
+    while fs>12 and d.textlength(label,font=font(fs))>440:fs-=1
+    d.rounded_rectangle((38,100,502,151),12,fill=(16,22,31),outline=rgb(base,.9),width=1)
+    d.rounded_rectangle((46,111,51,140),2,fill=ac)
+    text(274,126,label,fs,(242,247,252))
+    d.rounded_rectangle((38,742,502,747),2,fill=rgb(base,.75))
+    if u>0:d.rounded_rectangle((38,742,38+464*u,747),2,fill=ac)
     # All captions/branding are applied by the master, not baked into geometry.
     return im if size==im.size else im.resize(size,Image.Resampling.LANCZOS)

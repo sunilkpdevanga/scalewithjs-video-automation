@@ -56,7 +56,8 @@ def _motion_plan(events, fps=24):
             first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
             if stop>first:
                 yield dict(subject=e["prop"],model=True,first=first,stop=stop,at=e["at"],
-                           words=e["spoken"],actions=action_cues,camera="tracking",
+                           words=e["spoken"],actions=action_cues,
+                           camera="detail" if e.get("cinematic_hero") else "tracking",
                            illustrates=" and ".join(sorted(kinds)))
             previous=None
             continue

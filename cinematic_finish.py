@@ -1,0 +1,305 @@
+"""CPU-bounded native cinematography, physically based surfaces and lighting.
+
+No network assets. Camera decisions are a deterministic function of the shot,
+palette, entity bounds and absolute frame, so distributed workers agree.
+"""
+import math
+from cinematic_profiles import pick
+
+
+def smooth(x):
+    x=max(0.,min(1.,x))
+    return x*x*(3-2*x)
+
+
+# Conservative local dimensions around each asset's persistent origin (metres).
+BOUNDS={"phone":(.43,.23,1.30),"tablet":(.65,.25,1.44),"laptop":(.77,.58,1.22),
+        "person":(.40,.35,1.77),"server":(.65,.62,1.54),"resolver":(.65,.62,1.54),
+        "cache":(.65,.62,1.54),"queue":(.65,.62,1.54),"router":(.73,.43,1.15),
+        "hostname":(.77,.27,1.40),"address":(.77,.27,1.40),"chip":(.76,.76,.36),
+        "model":(.76,.76,.36),"database":(.62,.62,1.10),"replica":(.62,.62,1.10)}
+
+
+def shot_style(shot,theme,multiple):
+    """Editorial camera vocabulary: reveal, inspection, tracking and overview."""
+    composition=shot.get("composition") or shot.get("camera")
+    if multiple:
+        return "relationship"
+    if composition in {"detail","macro","close"} or shot["subject"] in {"silicon","optics"}:
+        return "macro"
+    if composition=="tracking" or any(a.get("kind") in {"send","move","install","scan"} for a in shot.get("actions",[])):
+        return "tracking"
+    if composition=="establish":
+        return "establish"
+    return pick(("portrait","reveal","macro"),theme,shot["subject"],shot["first"])
+
+
+def world_camera(world,shot,frame,theme):
+    """Fit the complete narrated subject and interaction in a portrait safe area.
+
+    The lens, orbital path and focus plane are jointly selected. Bounding corners
+    are projected analytically (including depth), not approximated by grid span.
+    """
+    ids=set(shot.get("entity_ids",[]))
+    for a in world["actions"]:
+        if a["frame"]<shot["stop"] and a["end"]>=shot["first"]:
+            if a["actor"] in ids or a["target"] in ids:
+                ids.update((a["actor"],a["target"]))
+    es=[e for e in world["entities"] if e["id"] in ids]
+    if not es:
+        es=world["entities"][:1]
+    if not es:
+        raise ValueError("Cinematic shot has no entity")
+    style=shot_style(shot,theme,len(es)>1)
+    q=smooth((frame-shot["first"])/max(1,shot["stop"]-shot["first"]-1))
+    direction=pick((-1,1),theme,shot["subject"],shot["first"])
+    # Long-lens compression for a detail, wider lens and stronger parallax for reveals.
+    optics={"relationship":(35,.64,.14,.38),"macro":(57,.40,.18,.36),
+            "tracking":(44,.40,.23,.34),"establish":(32,.32,.20,.46),
+            "portrait":(50,.22,.13,.22),"reveal":(38,.44,.26,.38)}
+    lens,yaw,travel,elevation=optics[style]
+    angle=direction*(yaw-travel*2*q)
+    if style=="relationship":
+        # A deep relationship is easier to read when viewed diagonally.
+        dx=max(e["position"][0] for e in es)-min(e["position"][0] for e in es)
+        dy=max(e["position"][1] for e in es)-min(e["position"][1] for e in es)
+        if dy>dx:angle=direction*(.35-.12*q)
+    corners=[]
+    for e in es:
+        x,y,z=e["position"]
+        w,d,h=BOUNDS.get(e["kind"],(.70,.62,1.18))
+        for sx in (-1,1):
+            for sy in (-1,1):
+                for zz in (z-.15,z+h):
+                    corners.append((x+sx*w,y+sy*d,zz))
+    target=tuple((min(p[i] for p in corners)+max(p[i] for p in corners))*.5 for i in range(3))
+    # A little extra focus headroom for flying packets between entities.
+    if len(es)>1:target=(target[0],target[1],target[2]+.06)
+    # Small rack-focus/pan follows a named entity, with framing recomputed below.
+    mention=next((a for a in reversed(shot.get("entity_focus",[])) if a["frame"]<=frame and a["entity"] in ids),None)
+    if mention:
+        e=next((e for e in es if e["id"]==mention["entity"]),None)
+        if e:
+            weight=.12*smooth((frame-mention["frame"])/9)
+            target=tuple(t+(v-t)*weight if i<2 else t for i,(t,v) in enumerate(zip(target,e["position"])))
+    # Camera basis: right, up, direction towards the camera.
+    s,c=math.sin(angle),math.cos(angle)
+    ce,se=math.cos(elevation),math.sin(elevation)
+    right=(c,s,0);up=(-s*se,c*se,ce);back=(s*ce,-c*ce,se)
+    dot=lambda a,b:sum(x*y for x,y in zip(a,b))
+    tan_y=18/lens;tan_x=tan_y*9/16
+    # Visual safe region leaves room for watermark and word highlights.
+    required=0.
+    for p in corners:
+        off=tuple(x-y for x,y in zip(p,target))
+        required=max(required,dot(off,back)+abs(dot(off,right))/(tan_x*.85),
+                     dot(off,back)+abs(dot(off,up))/(tan_y*.69))
+    distance=max(2.55,required+.17)*(1.12-.065*q)
+    location=tuple(t+distance*b for t,b in zip(target,back))
+    return dict(style=style,lens=lens,target=target,location=location,distance=distance,
+                aperture=9.5 if len(es)>1 else 5.6 if style=="macro" else 7.1,
+                entities=sorted(e["id"] for e in es))
+
+
+def surface(material,name,roughness,metal):
+    """Native PBR microfinish (no downloaded textures and no displacement cost)."""
+    s=material.node_tree.nodes.get("Principled BSDF");n=name.lower()
+    if "skin" in n:
+        s.inputs["Subsurface Weight"].default_value=.075
+        s.inputs["Subsurface Radius"].default_value=(1.,.46,.24)
+        s.inputs["Subsurface Scale"].default_value=.012
+        s.inputs["IOR"].default_value=1.42
+        s.inputs["Roughness"].default_value=.51
+    elif any(v in n for v in ("glass","glaze","enamel","painted")):
+        # Coated opaque device glass; do not make screens transparent.
+        s.inputs["Coat Weight"].default_value=.35
+        s.inputs["Coat Roughness"].default_value=.15
+        s.inputs["IOR"].default_value=1.47
+    elif metal>.4:
+        s.inputs["Anisotropic"].default_value=.30
+    fabric=any(v in n for v in ("fabric","jacket","denim","cloth"))
+    if fabric:s.inputs["Sheen Weight"].default_value=.32
+    if not (fabric or "skin" in n or metal>.4 or any(v in n for v in ("wood","concrete","asphalt","rubber","polymer","plaster"))):
+        return
+    nodes,links=material.node_tree.nodes,material.node_tree.links
+    tex=nodes.new("ShaderNodeTexCoord")
+    noise=nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value=140 if fabric else 105 if metal>.4 else 75 if "skin" in n else 42
+    noise.inputs["Detail"].default_value=2
+    if metal>.4:
+        scale=nodes.new("ShaderNodeVectorMath");scale.operation="MULTIPLY"
+        scale.inputs[1].default_value=(.30,9.,1.8)
+        links.new(tex.outputs["Object"],scale.inputs[0]);links.new(scale.outputs[0],noise.inputs["Vector"])
+    else:links.new(tex.outputs["Object"],noise.inputs["Vector"])
+    bump=nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value=.15 if fabric else .09 if metal>.4 or "skin" in n else .24
+    bump.inputs["Distance"].default_value=.004 if fabric or metal>.4 or "skin" in n else .012
+    links.new(noise.outputs["Fac"],bump.inputs["Height"]);links.new(bump.outputs["Normal"],s.inputs["Normal"])
+    ramp=nodes.new("ShaderNodeMapRange")
+    ramp.inputs["To Min"].default_value=max(.06,roughness-.085)
+    ramp.inputs["To Max"].default_value=min(.95,roughness+.10)
+    links.new(noise.outputs["Fac"],ramp.inputs["Value"]);links.new(ramp.outputs["Result"],s.inputs["Roughness"])
+
+
+def lighting(scene,theme,prop,world,aim):
+    """Layered neutral soft boxes + palette-controlled rim and motivated bounce."""
+    import bpy
+    from visual_theme import PALETTES
+    from cinematic_profiles import lighting_variant
+    bg,base,metal,glass=PALETTES[theme]
+    variant=lighting_variant(theme,prop)
+    side=variant["side"]
+    outdoor=prop in {"road","vehicle","water","bridge","building","nature"}
+    scene.world=bpy.data.worlds.new("Physical ambient fill")
+    scene.world.use_nodes=True
+    b=scene.world.node_tree.nodes["Background"]
+    b.inputs["Color"].default_value=(*tuple(.20+.50*v for v in bg),1)
+    b.inputs["Strength"].default_value=.42 if outdoor else .26
+    tint=lambda c,amount:tuple(1-amount+amount*v/max(.01,max(c)) for v in c)
+    def area(name,location,target,power,size,color,shape="DISK",width=None):
+        l=bpy.data.lights.new(name,"AREA");l.energy=power;l.color=color;l.shape=shape;l.size=size
+        if width is not None:l.size_y=width
+        o=bpy.data.objects.new(name,l);scene.collection.objects.link(o);o.location=location;aim(o,target)
+    rows=max(1,math.ceil(len(world["entities"])/3)) if world else 1
+    for j in range(rows):
+        y=j*2.25;target=(0,y,1.45)
+        area("Large soft key",(side*2.8,y-3.5,5.3),target,1350 if j==0 else 1000,
+             variant["softness"],(1,.95,.87),"RECTANGLE",3.)
+        area("Neutral front bounce",(-side*3.5,y-2.9,3.5),target,390 if j==0 else 235,4.,(.88,.95,1))
+        area("Motivated edge strip",(-side*2.4,y+2.,3.8),target,950 if j==0 else 700,2.7,tint(base,.48),"RECTANGLE",.9)
+    if outdoor:
+        l=bpy.data.lights.new("Daylight direction","SUN");l.energy=1.7;l.angle=.14;l.color=(1,.94,.82)
+        o=bpy.data.objects.new("Daylight direction",l);scene.collection.objects.link(o);o.location=(4,-6,9);aim(o,(0,0,0))
+    scene.view_settings.view_transform="AgX"
+    # Medium contrast, not a crushed-black grading preset.
+    try:scene.view_settings.look="AgX - Medium High Contrast"
+    except TypeError:pass
+
+
+def architecture_details(world,box,cylinder,paint):
+    """Distinct functional surroundings, confined to the edge/back of the stage."""
+    layout=world["layout"]
+    rows=max(1,math.ceil(len(world["entities"])/3))
+    rear=(rows-1)*2.25+2.0
+    steel=paint("Environment brushed alloy",(.32,.37,.40),.36,.7)
+    dark=paint("Environment powder-coated metal",(.056,.066,.077),.48,.3)
+    pale=paint("Environment plaster",(.40,.39,.35),.72)
+    wood=paint("Environment walnut wood",(.22,.115,.058),.47)
+    glass=paint("Environment display glass",(.035,.063,.075),.25,.2)
+    lamp=paint("Environment practical light",(.78,.83,.88),.3)
+    shader=lamp.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Emission Color"].default_value=(.82,.89,1,1)
+    shader.inputs["Emission Strength"].default_value=1.5
+    for j in range(rows):
+        y=j*2.25
+        for x in (-3.25,3.25):
+            # Overhead industrial cable trays and suspended luminaires create real parallax.
+            box("Environment suspended light",(x,y,3.65),(.26,1.55,.10),dark,.025)
+            box("Environment luminous diffuser",(x,y,3.58),(.20,1.46,.025),lamp,.012)
+            if layout in {"network lab","operations center"}:
+                box("Environment cable tray",(x,y,3.25),(.34,1.85,.08),steel,.012)
+                for k in range(4):
+                    box("Environment cable run",(x-.105+k*.07,y,3.31),(.026,1.85,.032),dark,.005)
+            elif layout=="workbench" and x<0:
+                box("Environment work surface",(x,y,1.0),(.82,1.6,.10),wood,.025)
+                for k in (-.66,.66):
+                    box("Environment bench support",(x,y+k,.49),(.064,.064,.98),steel,.008)
+                for k in range(3):
+                    cylinder("Environment hand tool",(x-.22+k*.14,y,.115+1.0),.034,.31,dark,(math.pi/2,0,.25))
+            elif layout=="studio":
+                for k in range(6):
+                    box("Environment acoustic slat",(x,y-.90+k*.31,1.8),(.17,.18,2.55),wood,.014)
+    # Back wall doubles as a specific environmental cue; no invented numbers or labels.
+    if layout=="operations center":
+        for x in (-1.7,0,1.7):
+            box("Environment control wall monitor",(x,rear-.17,2.75),(1.54,.075,.84),steel,.04)
+            box("Environment control wall display",(x,rear-.225,2.75),(1.42,.025,.72),glass,.025)
+            for k in range(3):
+                box("Environment display trace",(x,rear-.247,2.53+k*.19),(1.16-k*.22,.014,.018),lamp,.003)
+    elif layout=="workbench":
+        box("Environment perforated tool wall",(0,rear-.15,2.75),(4.3,.075,1.20),pale,.035)
+        for k in range(14):
+            for r in range(3):
+                box("Environment wall perforation",(-1.95+k*.30,rear-.199,2.42+r*.30),(.06,.012,.06),dark,.01)
+    elif layout=="network lab":
+        for x in (-1.58,0,1.58):
+            box("Environment rear distribution panel",(x,rear-.19,2.70),(1.35,.13,.72),steel,.025)
+            for k in range(6):
+                box("Environment patch port",(x-.50+k*.20,rear-.268,2.70),(.10,.022,.13),dark,.008)
+
+
+def character_detail(eid,origin,paint):
+    """Original anatomical proxy with facial landmarks, fitted fabric and hair.
+
+    Deliberately a procedural reconstruction, not a scanned/photoreal human.
+    All attached pieces carry the persistent body role and move together.
+    """
+    import bpy
+    from mathutils import Vector
+    skin=paint("Skin warm neutral",(.52,.29,.19),.54)
+    hair=paint("Hair dark brown",(.028,.017,.014),.6)
+    white=paint("Eye sclera",(.82,.80,.74),.27)
+    iris=paint("Eye iris",(.074,.045,.025),.25)
+    pupil=paint("Eye pupil",(.004,.004,.005),.23)
+    lip=paint("Lip natural",(.37,.13,.095),.56)
+    cloth=paint("Jacket fabric",(.15,.19,.24),.69)
+    seam=paint("Cloth seam",(.065,.078,.087),.72)
+    def ell(name,loc,size,mat,role="body"):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=16,location=origin+Vector(loc))
+        o=bpy.context.object;o.name=eid+" "+name;o.scale=size
+        bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
+        o.data.materials.append(mat)
+        for f in o.data.polygons:f.use_smooth=True
+        o["entity_id"]=eid;o["entity_role"]=role
+        return o
+    # Human proportions: small head, shoulder-width torso, full-length limbs.
+    # The face's coordinates use a local sculpting space, then scale to body size.
+    def face(name,loc,size,mat):
+        return ell(name,(loc[0]*.79,loc[1]*.79,1.57+(loc[2]-1.19)*.79),
+                   tuple(v*.79 for v in size),mat)
+    face("cranial volume",(0,.008,1.19),(.154,.136,.193),skin)
+    face("jaw",(0,-.018,1.065),(.113,.117,.087),skin)
+    face("chin",(0,-.062,1.024),(.075,.069,.04),skin)
+    for side in (-1,1):
+        face("cheek",(side*.078,-.083,1.127),(.071,.069,.062),skin)
+        face("ear",(side*.153,-.002,1.158),(.029,.042,.062),skin)
+        face("outer brow",(side*.060,-.116,1.224),(.036,.012,.009),hair)
+        face("eye socket",(side*.061,-.124,1.191),(.037,.017,.022),skin)
+        face("eye sclera",(side*.061,-.143,1.191),(.025,.006,.009),white)
+        face("iris",(side*.061,-.149,1.191),(.009,.004,.009),iris)
+        face("pupil",(side*.061,-.153,1.191),(.004,.002,.004),pupil)
+    face("nose bridge",(0,-.128,1.163),(.023,.028,.044),skin)
+    face("nose tip",(0,-.154,1.132),(.026,.020,.019),skin)
+    face("mouth",(0,-.124,1.079),(.035,.007,.007),lip)
+    face("hair sculpt",(0,.027,1.29),(.156,.135,.093),hair)
+    for k in range(6):
+        tuft=face("hair contour",(-.09+k*.036,-.042,1.318),(.033,.07,.035),hair)
+        tuft.rotation_euler.y=-.35
+    ell("neck",(0,0,1.421),(.061,.066,.095),skin)
+    ell("fitted jacket",(0,0,1.10),(.237,.145,.285),cloth)
+    ell("shirt front",(0,-.126,1.17),(.073,.037,.192),seam)
+    pants=paint("Denim fabric",(.065,.080,.095),.74)
+    shoe=paint("Shoe leather",(.026,.023,.021),.46)
+    ell("fitted trousers hip",(0,0,.82),(.185,.123,.135),pants)
+    for side,sign in (("left",-1),("right",1)):
+        lapel=ell("jacket lapel",(sign*.072,-.128,1.218),(.034,.018,.12),cloth)
+        lapel.rotation_euler.y=sign*.25
+        x=sign*.265
+        # Rounded sleeves and trousers overlap naturally at their hinge.
+        upper="arm_"+side+"_upper";lower="arm_"+side+"_lower"
+        ell("shoulder",(sign*.216,0,1.305),(.088,.085,.092),cloth,upper)
+        ell("upper sleeve",(x,0,1.18),(.072,.073,.17),cloth,upper)
+        ell("elbow",(x,0,1.045),(.064,.065,.072),cloth,upper)
+        ell("lower sleeve",(x,0,.925),(.058,.061,.139),cloth,lower)
+        ell("cuff",(x,0,.815),(.054,.057,.025),seam,lower)
+        ell("hand",(x,0,.755),(.044,.032,.071),skin,lower)
+        ell("thumb",(x-sign*.035,-.020,.773),(.018,.020,.035),skin,lower)
+        x=sign*.105
+        upper="leg_"+side+"_upper";lower="leg_"+side+"_lower"
+        ell("trouser thigh",(x,0,.645),(.093,.101,.245),pants,upper)
+        ell("knee",(x,0,.43),(.071,.079,.077),pants,upper)
+        ell("trouser shin",(x,0,.263),(.068,.077,.21),pants,lower)
+        ell("shoe",(x,-.053,.055),(.074,.151,.056),shoe,lower)
+    for z in (.96,1.06):
+        ell("jacket button",(0,-.148,z),(.010,.005,.010),seam)
+    return cloth,skin

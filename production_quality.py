@@ -37,6 +37,16 @@ def measure(video,events):
 
 def gate(out,events):
     report=measure(out/"short.mp4",events)
+    durations=[e["end"]-e["start"] for e in events]
+    report["editorial_pacing"]={
+        "arm":events[0].get("edit_arm"),
+        "first_shot_seconds":round(durations[0],3),
+        "median_shot_seconds":round(__import__("statistics").median(durations),3),
+        "shots_over_four_seconds":sum(t>4 for t in durations),
+        "native_scenes":sum(e["shot"]=="real_world" for e in events),
+        "mechanism_scenes":sum(e.get("topology")=="mechanism" for e in events),
+        "scope":"Measured editing characteristics, not audience retention or a cinematic quality rating."
+    }
     (out/"production-quality.json").write_text(json.dumps(report,indent=2))
     if not report["passed"]:raise ValueError("Master contains blank or nearly uniform scene samples")
     print(f"Production quality: sampled visual defect checks passed; {len(report['warnings'])} advisory visual warnings",flush=True)

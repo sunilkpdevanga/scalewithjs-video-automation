@@ -82,7 +82,7 @@ def uploads(token):
                 def marker(prefix):
                     return next((t[len(prefix):] for t in tags if t.startswith(prefix)), None)
                 urls = re.findall(r"https://[^\s]+", snippet.get("description", ""))
-                history.append(dict(video_id=row["id"], statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet.get("publishedAt","1970-01-01T00:00:00Z").replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), story_arm=marker("story-arm-"), title=snippet["title"], scenes=[], id=marker("episode-"),
+                history.append(dict(video_id=row["id"], statistics=row.get("statistics",{}), age_hours=max(0,(time.time()-datetime.fromisoformat(snippet.get("publishedAt","1970-01-01T00:00:00Z").replace("Z","+00:00")).timestamp())/3600), hook_style=marker("hook-style-"), story_arm=marker("story-arm-"), edit_arm=marker("edit-arm-"), title=snippet["title"], scenes=[], id=marker("episode-"),
                                     slot=marker("slot-"), news_sources=urls,
                                     catalog_id=next((t[8:] for t in tags if re.fullmatch(r"catalog-cat-[0-9]{7}",t)),None),
                                     catalog_key=marker("catalog-key-"),catalog_family=marker("catalog-family-"),theme=marker("theme-")))
@@ -151,8 +151,9 @@ if __name__ == "__main__":
         enrich_analytics(existing,token)
         # Isolated mode excludes the script directory; trust only this checkout.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from content_optimization import experiment_report
+        from content_optimization import experiment_report,editing_report
         experiment=experiment_report(existing)
+        experiment["editing"]=editing_report(existing)
         Path("engagement-experiment.json").write_text(json.dumps(experiment,indent=2))
         print("Story experiment:",json.dumps(experiment),flush=True)
         revenue_analytics(token)

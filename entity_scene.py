@@ -19,9 +19,9 @@ def build(world, box, cylinder, paint):
         shader=material.node_tree.nodes.get("Principled BSDF")
         shader.inputs["Emission Color"].default_value=color
         shader.inputs["Emission Strength"].default_value=.6
-    floor=paint("Dark concrete floor",(.018,.032,.051),.38,.25)
+    floor=paint("Dark concrete floor",(.018,.032,.051),.62,.05)
     table=paint("Brushed workstation",(.045,.10,.145),.29,.57)
-    wall=paint("Midnight architectural panels",(.018,.038,.075),.5,.25)
+    wall=paint("Midnight architectural panels",(.018,.038,.075),.71,.05)
     # Open technical exhibition studio; each bay is a fixed spatial anchor.
     rows=max(1,math.ceil(len(world["entities"])/3))
     box("Continuous studio floor",(0,(rows-1)*1.125,-.11),(18,rows*2.25+10,.22),floor,.02)
@@ -29,15 +29,15 @@ def build(world, box, cylinder, paint):
     box("Continuous architectural back wall",(0,rear,2.5),(9,.16,5),wall,.035)
     for i in range(9):
         x=i-4
-        box("Recessed vertical wall panel",(x,rear-.105,2.5),(.89,.12,4.75),graphite,.025)
+        box("Recessed vertical wall panel",(x,rear-.105,2.5),(.89,.12,4.75),wall,.025)
         if i%2==0:
             box("Wall light inlay",(x+.42,rear-.18,2.5),(.045,.03,4.48),teal,.008)
     for j in range(rows+2):
         box("Floor light rail",(0,j*2.25-1.25,.022),(7.6,.035,.018),teal,.004)
-    for x in (-4.25,4.25):
-        box("Studio side wall",(x,(rows-1)*1.125,1.8),(.12,rows*2.25+6,3.6),graphite)
+    for x in (-7.5,7.5):
+        box("Studio side wall",(x,(rows-1)*1.125+1.7,1.8),(.12,rows*2.25+2,3.6),wall)
         for j in range(rows+2):
-            box("Recessed architectural strip",(x*.985,j*2.25-1.8,1.8),(.04,.055,3.2),titanium)
+            box("Recessed architectural strip",(x*.985,j*2.25+.35,1.8),(.04,.055,3.2),titanium)
     layout=world.get("layout","workbench")
     # Architectural context uses a distinct fixed set, not a blank background.
     if layout in {"network lab","operations center"}:
@@ -55,6 +55,8 @@ def build(world, box, cylinder, paint):
             box("Workbench utility shelf",(3.4,j*2.25,1.0),(.7,1.7,.12),titanium)
             for k in range(3):
                 box("Workbench storage case",(3.4,j*2.25-.55+k*.55,1.24),(.56,.47,.38),rubber)
+    from cinematic_finish import architecture_details
+    architecture_details(world,box,cylinder,paint)
     materials={"metal":titanium,"glass":glass,"polymer":rubber,"paper":paper,"fabric":rubber}
     for e in world["entities"]:
         eid=e["id"]; kind=e["kind"]; origin=Vector(e["position"])
@@ -80,15 +82,28 @@ def build(world, box, cylinder, paint):
             o["entity_id"]=eid; o["entity_role"]=role
             return o
         # Fixed supports are separate from removable equipment.
-        box(eid+" bay plinth",(origin.x,origin.y,.40),(1.65,1.65,.8),table,.07)
-        box(eid+" bay inlay",(origin.x,origin.y-.83,.67),(1.45,.025,.035),titanium,.006)
-        label("equipment identification",(0,-.842,-.22),kind.upper().replace("_"," "),.125,paper)
+        if kind in {"server","resolver","cache","queue"}:
+            box(eid+" floor equipment base",(origin.x,origin.y,.03),(1.25,1.02,.06),graphite,.025)
+            label("equipment identification",(0,-.535,.13),kind.upper().replace("_"," "),.085,paper)
+        elif kind!="person":
+            # Real work surface and legs rather than an identical solid exhibition pedestal.
+            box(eid+" work surface",(origin.x,origin.y,.79),(1.60,1.42,.12),table,.05)
+            for sx in (-1,1):
+                for sy in (-1,1):
+                    box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
+            box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
+            label("equipment identification",(0,-.734,-.055),kind.upper().replace("_"," "),.095,paper)
         if kind in {"phone","tablet"}:
             w,h=(.72,1.22) if kind=="phone" else (1.18,1.37)
             b("machined chassis",(0,0,h/2),(w,.15,h),body,.075)
             b("bezel",(0,-.081,h/2),(w*.94,.025,h*.95),graphite,.04)
             b("display",(0,-.10,h/2),(w*.84,.018,h*.85),glass,.03)
             c("front camera",(0,-.117,h*.94),.035,.015,graphite,(math.pi/2,0,0))
+            c("front lens reflection",(0,-.127,h*.94),.014,.008,titanium,(math.pi/2,0,0))
+            for j in range(4):
+                b("speaker perforation",(-.073+j*.05,-.115,h*.975),(.020,.010,.011),graphite,.003)
+            b("side volume rocker",(-w/2-.007,0,h*.68),(.026,.075,.21),titanium,.01)
+            b("side power button",(w/2+.007,0,h*.67),(.026,.075,.12),titanium,.01)
             for j in range(4):
                 b("interface row",(0,-.114,h*(.22+j*.15)),(w*.65,.013,.09),teal if j==0 else titanium,.01)
         elif kind=="laptop":
@@ -158,16 +173,8 @@ def build(world, box, cylinder, paint):
             b("nose bridge",(0,0,.44),(.18,.10,.10),body,.025)
             c("micro camera",(.59,-.063,.52),.055,.04,titanium,(math.pi/2,0,0))
         elif kind=="person":
-            skin=paint("Warm skin matte",(.46,.30,.21),.70)
-            bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=16,radius=.19,location=origin+Vector((0,0,1.15)))
-            head=bpy.context.object;head.name=eid+" head";head.scale=(.91,.85,1.15)
-            head.data.materials.append(skin);head["entity_id"]=eid;head["entity_role"]="body"
-            for poly in head.data.polygons:poly.use_smooth=True
-            c("neck",(0,0,.98),.09,.13,skin)
-            b("jacket torso",(0,0,.69),(.58,.32,.52),body,.12)
-            b("hip",(0,0,.45),(.48,.28,.18),graphite,.055)
-            from cinematic_assets import character_parts
-            character_parts(b,c,body,graphite,skin)
+            from cinematic_finish import character_detail
+            character_detail(eid,origin,paint)
         elif kind=="lock":
             b("lock housing",(0,0,.39),(.76,.35,.65),body,.08)
             for x in (-.22,.22):
@@ -180,7 +187,7 @@ def build(world, box, cylinder, paint):
                 b("surface detail",(0,-.23+j*.22,.46),(.78,.045,.012),graphite,.004)
         # Real mesh indicators for persistent states. Position off-screen before activation.
         for role,mat in (("active",teal),("blocked",red),("record",amber)):
-            b(role+" state indicator",(0,-.84,.27),(1.03,.065,.11),mat,.02,role)
+            b(role+" state indicator",(0,-.72,.27),(1.03,.065,.11),mat,.02,role)
         for j in range(3):
             b("stored data layer "+str(j),(0,-.50,.15+j*.12),(.43,.15,.065),teal,.014,"data_"+str(j))
         b("relationship light",(0,0,.80),(1,.055,.055),teal,.008,"association")
@@ -206,7 +213,7 @@ def animate(world, shot, frame, base):
         # Keep articulated segments attached to the same body displacement.
         body_lift=0.0
         for action in active:
-            if action["target"]==eid:
+            if action["target"]==eid and action["kind"] in {"move","install","remove","restore"}:
                 q=(frame-action["frame"])/max(1,action["end"]-action["frame"])
                 body_lift+=.10*math.sin(math.pi*q)
                 if action["kind"]=="remove": body_lift-=q*.7
@@ -215,7 +222,7 @@ def animate(world, shot, frame, base):
             if not state["visible"]: o.location.z-=15
             else:
                 for a in active:
-                    if a["target"]==eid:
+                    if a["target"]==eid and a["kind"] in {"move","install","remove","restore"}:
                         q=(frame-a["frame"])/max(1,a["end"]-a["frame"])
                         # Settle onto the same persistent position; no fake camera-only action.
                         o.location.z+=.10*math.sin(math.pi*q)
@@ -229,11 +236,11 @@ def animate(world, shot, frame, base):
             limb,side,segment=role.split("_")
             a=next((a for a in reversed(active) if eid in (a["actor"],a["target"]) and
                     a["kind"] in {"send","confirm","scan","open","verify","move","install"}),None)
-            upstream,downstream=joint_angles(frame,a,side,limb) if a else (0.,0.)
+            upstream,downstream=joint_angles(frame,a,side,limb) if a and (limb=="arm" or a["kind"]=="move") else (0.,0.)
             origin=Vector(entities[eid]["position"])
-            x=(-1 if side=="left" else 1)*(.36 if limb=="arm" else .21)
-            pivot=origin+Vector((x,0,.87 if limb=="arm" else .48))
-            joint=origin+Vector((x,0,.60 if limb=="arm" else .24))
+            x=(-1 if side=="left" else 1)*(.265 if limb=="arm" else .105)
+            pivot=origin+Vector((x,0,1.305 if limb=="arm" else .82))
+            joint=origin+Vector((x,0,1.045 if limb=="arm" else .43))
             first=Matrix.Rotation(upstream,3,"X")
             if segment=="lower":
                 second=Matrix.Rotation(downstream,3,"X")

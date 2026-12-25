@@ -15,9 +15,11 @@ def spoken(cues):
     from director import tokens
     return [(w,float(a)) for _,_,group in cues for a,_,word in group for w in tokens(word)]
 
-def align(events,cues,duration):
+def align(events,cues,duration,edit_arm="balanced"):
     """Use actual trigger onsets and bound long, unchanging compositions."""
     from mechanism_visual import mentions,RELATIONS,norm
+    from content_optimization import EDIT_ARMS
+    if edit_arm not in EDIT_ARMS:raise ValueError("Unknown editorial pacing treatment")
     words=spoken(cues)
     aligned=copy.deepcopy(events)
     # A rule boundary can accidentally fall inside a technical name. Repair
@@ -42,16 +44,20 @@ def align(events,cues,duration):
         blocked={j for m in entities for j in range(m["index"]+1,m["index"]+len(m["evidence"].split()))}
         anchors={m["index"] for m in entities}|{i for i,(w,_) in enumerate(local) if norm(w) in RELATIONS}
         starts=[e["start"]]
-        while e["end"]-starts[-1]>4.0:
+        while True:
+            opening=starts[-1]<.001
+            limit=(3.0 if edit_arm=="brisk" else 3.5) if opening else (3.4 if edit_arm=="brisk" else 4.0)
+            if e["end"]-starts[-1]<=limit:break
+            preferred=1.90 if opening else 2.15 if edit_arm=="brisk" else 2.5
             options=[(j,t) for j,(_,t) in enumerate(local) if j not in blocked and
-                     starts[-1]+1.35<=t<=min(starts[-1]+3.5,e["end"]-1.15)]
+                     starts[-1]+1.35<=t<=min(starts[-1]+limit-.25,e["end"]-1.15)]
             if not options:break
-            j,t=min(options,key=lambda v:(v[0] not in anchors,abs(v[1]-starts[-1]-2.5)))
+            j,t=min(options,key=lambda v:(v[0] not in anchors,abs(v[1]-starts[-1]-preferred)))
             starts.append(t)
         for a,b in zip(starts,starts[1:]+[e["end"]]):
             row=copy.deepcopy(e)
             row.update(start=a,end=b,at=a,spoken=[[w,t] for w,t in local if a<=t<b],
-                       editorial=True)
+                       editorial=True,edit_arm=edit_arm)
             if not row["spoken"]:raise ValueError("Empty editorial scene")
             result.append(row)
     if sum(len(e["spoken"]) for e in result)!=len(words):

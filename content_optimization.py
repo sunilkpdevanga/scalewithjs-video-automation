@@ -100,3 +100,47 @@ def experiment_report(history):
         status="exploratory_difference" if interval[0]>0 or interval[1]<0 else "inconclusive"
     return dict(arms=result,status=status,difference_percentage_points=difference,approximate_interval=interval,
                 limitation="Age and view eligibility can bias results; not proof of causal uplift.")
+
+# Editing treatments are tracked separately from script-hook experiments.
+EDIT_ARMS=("balanced","brisk")
+
+
+def editing_report(history):
+    """Use observed, matured Analytics only. No predicted retention scores."""
+    groups={k:[] for k in EDIT_ARMS}
+    seen=set()
+    for row in history:
+        try:
+            arm=row.get("edit_arm")
+            vid=row.get("video_id")
+            age=float(row["age_hours"])
+            views=int(row["analytics"]["views"])
+            retention=float(row["analytics"]["averageViewPercentage"])
+            if arm not in groups or not vid or vid in seen or not 72<=age<=168 or views<100 or not math.isfinite(retention) or not 0<=retention<=300:continue
+            seen.add(vid)
+            groups[arm].append(retention)
+        except (KeyError,TypeError,ValueError,OverflowError):continue
+    import statistics
+    metrics={k:dict(n=len(v),mean_retention=round(statistics.mean(v),3) if v else None) for k,v in groups.items()}
+    a,b=(groups[k] for k in EDIT_ARMS)
+    winner=None;interval=None;difference=None
+    if min(len(a),len(b))>=20:
+        difference=statistics.mean(b)-statistics.mean(a)
+        margin=2.1*math.sqrt(statistics.variance(a)/len(a)+statistics.variance(b)/len(b))
+        interval=[round(difference-margin,3),round(difference+margin,3)]
+        if interval[0]>3:winner="brisk"
+        elif interval[1]<-3:winner="balanced"
+    return dict(arms=metrics,preferred=winner,difference_percentage_points=None if difference is None else round(difference,3),
+                approximate_interval=interval,status="insufficient_data" if interval is None else "exploratory_preference" if winner else "inconclusive",
+                limitation="Observational feedback from different videos and topics; not causal evidence of retention uplift.")
+
+
+def choose_edit_arm(history,*,randbelow=None):
+    """Explore both treatments; only bias after sufficient, nontrivial feedback."""
+    import secrets
+    randbelow=randbelow or secrets.randbelow
+    report=editing_report(history)
+    # Preserve 25% exploration, even if one treatment currently leads.
+    if report["preferred"] and randbelow(4)!=0:
+        return report["preferred"]
+    return EDIT_ARMS[randbelow(2)]

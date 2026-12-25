@@ -23,18 +23,8 @@ def paint(name, rgb, roughness=.45, metal=0):
     shader.inputs["Base Color"].default_value = (*rgb, 1)
     shader.inputs["Roughness"].default_value = roughness
     shader.inputs["Metallic"].default_value = metal
-    # Native procedural microtexture, preserving the selected palette.
-    if any(token in name.lower() for token in ("concrete","asphalt","metal","titanium","rubber","polymer")):
-        nodes=material.node_tree.nodes
-        links=material.node_tree.links
-        noise=nodes.new("ShaderNodeTexNoise")
-        noise.inputs["Scale"].default_value=85 if metal>.4 else 38
-        noise.inputs["Detail"].default_value=2
-        bump=nodes.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value=.12 if metal>.4 else .24
-        bump.inputs["Distance"].default_value=.012
-        links.new(noise.outputs["Fac"],bump.inputs["Height"])
-        links.new(bump.outputs["Normal"],shader.inputs["Normal"])
+    from cinematic_finish import surface
+    surface(material,name,roughness,metal)
     return material
 
 
@@ -340,7 +330,7 @@ def bake(scene, camera, prop, track, output):
     trace=[]
     shots, fps = track["shots"], track["fps"]
     choreography=track.get("actions",[])
-    from cinematic_profiles import camera_variant, action_envelope
+    from cinematic_profiles import action_envelope
     from cinematic_assets import assembly_separation, separation_offset, suspension_displacement
     theme=track.get("theme") or "midnight teal"
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
@@ -573,26 +563,18 @@ def bake(scene, camera, prop, track, output):
                             focus_target.z=max(.65,min(1.95,anchor.z))
                             break
                 if world:
-                    focus_target,distance=entity_scene.focus(world,shot,frame)
-                    # Preserve all action endpoints while varying editorial composition.
-                    from hosted_render import camera_direction
-                    ids=set(shot.get("entity_ids",[]))
-                    for a in world["actions"]:
-                        if a["frame"]<=frame<=a["end"]: ids.update((a["actor"],a["target"]))
-                    design=camera_direction(shot.get("composition"),shot["subject"],index,u,len(ids)>1)
-                    design=camera_variant(design,theme,shot["subject"],index,u,len(ids)>1)
-                    angle=design["angle"]
-                    distance*=design["distance"]
-                    camera.location=focus_target+Vector((distance*math.sin(angle),
-                        -distance*math.cos(angle),distance*design["height"]))
+                    from cinematic_finish import world_camera
+                    design=world_camera(world,shot,frame,theme)
+                    focus_target=Vector(design["target"])
+                    camera.location=design["location"]
+                    if track.get("native_render") or track.get("native_preview"):
+                        camera.data.lens=design["lens"]
+                        camera.data.dof.aperture_fstop=design["aperture"]
                 aim(camera,focus_target)
                 if track.get("native_render") or track.get("native_preview"):
                     camera.data.dof.focus_distance=(camera.location-focus_target).length
-                    # Keep framing stable; vary depth of field by editorial composition.
-                    aperture={"detail":4.5,"tracking":5.6,"establish":8.0}.get(shot.get("composition"),5.6)
-                    if world and len(ids)>1:
-                        aperture=max(8.0,aperture)
-                    camera.data.dof.aperture_fstop=aperture
+                    if not world:
+                        camera.data.dof.aperture_fstop={"detail":5.6,"tracking":7.1,"establish":9.5}.get(shot.get("composition"),7.1)
                 bpy.context.view_layer.update()
                 if world and track.get("entity_trace"):
                     # Record actual evaluated mesh transforms at meaningful boundaries.
@@ -788,35 +770,8 @@ def render(prop, track, output):
         scene.render.image_settings.file_format="PNG"
         scene.render.image_settings.color_mode="RGB"
         scene.render.image_settings.compression=15
-        scene.view_settings.view_transform="AgX"
-        scene.world=bpy.data.worlds.new("Studio ambience")
-        scene.world.use_nodes=True
-        scene.world.node_tree.nodes["Background"].inputs[0].default_value=(*PALETTES[theme][0],1)
-        # Stable lighting per scene/theme: every distributed worker sees the same rig.
-        from cinematic_profiles import lighting_variant
-        lighting=lighting_variant(theme,prop)
-        key_side,softness,fill_power=lighting["side"],lighting["softness"],lighting["fill"]
-        for name,loc,power,size in (("Key",(key_side*3,-4,6),1100,softness),("Fill",(-key_side*4,-2,4),fill_power,3),("Rim",(-key_side,3,5),1650,2.6)):
-            light=bpy.data.lights.new(name,"AREA")
-            light.energy=power
-            light.color=tuple(.65+.35*v/max(.01,max(PALETTES[theme][1 if name=="Rim" else 2])) for v in PALETTES[theme][1 if name=="Rim" else 2])
-            light.shape="DISK"
-            light.size=size
-            obj=bpy.data.objects.new(name,light)
-            scene.collection.objects.link(obj)
-            obj.location=loc
-            aim(obj,(0,0,1.4))
-        if prop=="entity_world":
-            rows=max(1,math.ceil(len(data["entity_world"]["entities"])/3))
-            for j in range(1,rows):
-                light=bpy.data.lights.new("Bay softbox","AREA")
-                light.energy=1000
-                light.shape="DISK"
-                light.size=3.4
-                obj=bpy.data.objects.new("Bay softbox",light)
-                scene.collection.objects.link(obj)
-                obj.location=(-2,j*2.25-1.2,5.5)
-                aim(obj,(0,j*2.25,1.3))
+        from cinematic_finish import lighting
+        lighting(scene,theme,prop,data.get("entity_world"),aim)
     bake(scene,camera,prop,data,output)
 
 
