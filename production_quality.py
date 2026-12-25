@@ -6,8 +6,12 @@ from io import BytesIO
 
 def measure(video,events):
     samples=[]
+    times=[]
     for event in events:
-        at=(event["start"]+event["end"])/2
+        start,end=event["start"],event["end"]
+        if end<=start:raise ValueError("Invalid production quality scene duration")
+        times.extend(start+(end-start)*fraction for fraction in (.2,.5,.8))
+    for at in times:
         data=subprocess.check_output(["ffmpeg","-v","error","-ss",str(at),"-i",str(video),"-frames:v","1","-vf","scale=180:320","-f","image2pipe","-vcodec","png","-"])
         with Image.open(BytesIO(data)) as image:
             gray=image.convert("L")
