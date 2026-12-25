@@ -418,6 +418,8 @@ def subject_choices(reports,seed):
             term=media_phrase(value)
         except (ValueError,AttributeError):
             continue
+        if term in {"flaw","flaws","bug","bugs","issue","issues","risk","risks","problem","problems","technology","software","data","information","privacy","security","performance","feature","features"}:
+            continue
         if (" "+term+" " in " "+normalize(source)+" " and term not in terms
                 and (term in EXACT_MEDIA or term not in set().union(*PROPS.values()))):
             terms.append(term)
