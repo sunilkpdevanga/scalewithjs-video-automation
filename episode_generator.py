@@ -551,6 +551,7 @@ def finish_story(episode,trend,previous):
 
 def reserve_candidate(trends,slot,previous,attempts):
     from story_reserve import matching_stories
+    from tech_scenes import GROUPS
     from news_discovery import verify_evidence
     from world_plates import motion_plan
     from director import timeline
@@ -567,7 +568,7 @@ def reserve_candidate(trends,slot,previous,attempts):
                 end=len(tokens)*.4
                 cues=[(0,end,[(i*.4,(i+1)*.4,w) for i,w in enumerate(tokens)])]
                 cuts=list(motion_plan(timeline(cues,end,episode["rules"])))
-                if not cuts or any(c["subject"].startswith(PREFIX) for c in cuts):
+                if not cuts or any(c["subject"] not in GROUPS for c in cuts):
                     raise ValueError("Missing local scene")
             except ValueError as exc:
                 print("Reserve ineligible:",title,str(exc),flush=True)
