@@ -31,7 +31,6 @@ class Attempts:
             keys = sources(story)
             if keys.isdisjoint(blocked):
                 result.append(story)
-                blocked.update(keys)
         return result
 
     def record(self, story):
