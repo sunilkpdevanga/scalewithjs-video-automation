@@ -67,3 +67,23 @@ def recolor(theme,name,rgb):
 def choose_cinematic(plan):
     """Select a stable episode palette from all 10,000 existing art directions."""
     return choose(plan)
+
+
+def select_episode_theme(previous=(), existing=None):
+    """Choose once at preparation; never independently in a render worker."""
+    import secrets
+    if existing is not None:
+        if existing not in PALETTES:
+            raise ValueError("Unknown episode theme")
+        return existing
+    excluded={p.get("theme") for p in previous}
+    available=[name for name in PALETTES if name not in excluded]
+    return secrets.choice(available or list(PALETTES))
+
+def accent(theme):
+    import colorsys
+    h,s,_=colorsys.rgb_to_hsv(*PALETTES[theme][1])
+    return colorsys.hsv_to_rgb(h,min(.55,s),1)
+
+def ass_accent(theme):
+    return "".join(f"{round(v*255):02X}" for v in reversed(accent(theme)))
