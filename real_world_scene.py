@@ -683,10 +683,9 @@ def render(prop, track, output):
     if prop!="entity_world":
         _action_geometry(data.get("actions",[]))
 
+    from visual_theme import choose, recolor, PALETTES
+    theme=data.get("theme") or choose(data.get("plan") or data.get("shots") or [])
     if prop!="assembly":
-        from visual_theme import choose, recolor
-        from visual_theme import choose_cinematic
-        theme=choose_cinematic(data.get("plan") or data.get("shots") or []) if data.get("native_render") or data.get("native_preview") else choose(data.get("plan") or data.get("shots") or [])
         for material in bpy.data.materials:
             if material.use_nodes:
                 shader=material.node_tree.nodes.get("Principled BSDF")
@@ -735,11 +734,11 @@ def render(prop, track, output):
         scene.view_settings.view_transform="AgX"
         scene.world=bpy.data.worlds.new("Studio ambience")
         scene.world.use_nodes=True
-        scene.world.node_tree.nodes["Background"].inputs[0].default_value=(.055,.075,.115,1)
+        scene.world.node_tree.nodes["Background"].inputs[0].default_value=(*PALETTES[theme][0],1)
         for name,loc,power,size in (("Key",(-3,-4,6),1100,3),("Fill",(4,-2,4),240,3),("Rim",(1,3,5),1650,2.6)):
             light=bpy.data.lights.new(name,"AREA")
             light.energy=power
-            light.color=(1,.89,.75) if name=="Key" else (.61,.78,1) if name=="Rim" else (.8,.88,1)
+            light.color=tuple(.65+.35*v/max(.01,max(PALETTES[theme][1 if name=="Rim" else 2])) for v in PALETTES[theme][1 if name=="Rim" else 2])
             light.shape="DISK"
             light.size=size
             obj=bpy.data.objects.new(name,light)
