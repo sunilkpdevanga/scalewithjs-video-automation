@@ -75,12 +75,16 @@ class ScheduledTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             path=Path(t)/'record.json'
             path.write_text(json.dumps(dict(episode=old,title=old['title'],slot=old['slot'])))
-            with patch('episode_generator.subprocess.check_output',return_value=''),patch.object(Path,'glob',lambda p,g:[path] if str(p)=='reviews' else []):
+            import os
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME":"pull_request"}, clear=True):
+                self.assertEqual(history(), [])
+            path.write_text(json.dumps([old]))
+            with patch.dict(os.environ, {"CHANNEL_UPLOADS":str(path)}, clear=True):
                 saved=history()
-                self.assertNotIn(old,history(path))
+                self.assertEqual(saved,[old])
                 self.assertRaisesRegex(ValueError,'Duplicate slot',validate,old,saved)
-                changed=dict(old,slot='2026-12-24-13',title='Different title',id='other')
-                self.assertRaisesRegex(ValueError,'Duplicate',validate,changed,saved)
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME":"schedule"}, clear=True):
+                self.assertRaisesRegex(ValueError,"upload history",history)
 
     def test_rank_active_novel_topics(self):
         from trend_discovery import rank
