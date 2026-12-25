@@ -81,7 +81,9 @@ jobs:
         run: python slot_guard.py
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
-        run: python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media -v
+        run: |
+          python -m pip install --retries 5 pillow 'numpy<2'
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_subject_media -v
       - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
