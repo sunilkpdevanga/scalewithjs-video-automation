@@ -1,5 +1,5 @@
 import unittest
-from context_storyboard import validate
+from context_storyboard import validate, validate_actions, plan
 
 class ContextStoryboardTests(unittest.TestCase):
     def test_context_pairs(self):
@@ -29,3 +29,29 @@ class ContextStoryboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate([dict(index=1,scene="legal",evidence="court")],
                      [("the",0),("court",.3)],0,1)
+
+    def test_action_storyboard_is_word_timed_and_grounded(self):
+        words=[(w,i*.2) for i,w in enumerate("You open the smartphone and tap the heart".split())]
+        actions=validate_actions([dict(index=5,kind="tap",target="heart")],words)
+        self.assertEqual(actions[0]["at"],words[5][1])
+        self.assertEqual(actions[0]["object_id"],"heart")
+        with self.assertRaises(ValueError):
+            validate_actions([dict(index=5,kind="tap",target="database")],words)
+        with self.assertRaises(ValueError):
+            validate_actions([dict(index=5,kind="scan",target="heart")],words)
+
+    def test_local_ai_action_target_flows_into_storyboard_plan(self):
+        words=[(w,i*.2) for i,w in enumerate("You open the smartphone and tap the heart".split())]
+        event=dict(spoken=words,start=0,end=2)
+
+        def infer(prompt,limit,schema):
+            self.assertIn("actions",schema["properties"])
+            return {
+                "shots":[dict(index=0,scene="handset",evidence="smartphone")],
+                "actions":[dict(index=5,kind="tap",target="heart")],
+            }
+
+        scenes,actions=plan(event,infer)
+        self.assertEqual(scenes[0]["scene"],"handset")
+        self.assertEqual(actions[0]["at"],words[5][1])
+        self.assertEqual(actions[0]["target"],"heart")

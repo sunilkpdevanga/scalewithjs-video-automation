@@ -9,6 +9,27 @@ from subject_media import matches, PREFIX, render_insert
 from documentary import SOURCES, cut_plan, film, LOOKUP, subject as specific_subject
 
 
+def _action_cues(words, storyboard=()):
+    from narration_actions import build
+    actions = build(words)
+    planned = {(cue["index"], cue["kind"]): cue for cue in storyboard}
+    for cue in actions:
+        generated = planned.get((cue["index"], cue["kind"]))
+        if generated:
+            cue["target"] = generated["target"]
+            cue["object_id"] = generated["object_id"]
+            cue["context"] = generated["context"]
+    return actions
+
+
+def _attach_actions(cut, actions, fps):
+    cues = [cue for cue in actions
+            if cut["first"] <= math.ceil(cue["at"] * fps) < cut["stop"]]
+    if cues:
+        cut["actions"] = cues
+    return cut
+
+
 def motion_plan(events, fps=24):
     from episode_generator import PROPS
     from tech_scenes import SETS
@@ -19,15 +40,16 @@ def motion_plan(events, fps=24):
     bridge = any(w in ("bridge", "bridges") for e in shots for w, _ in e["spoken"])
     previous = None
     from reaction import storyboard
-    actions = storyboard(events)
+    reaction_plan = storyboard(events)
     for i,e in enumerate(events):
         if e["shot"] != "real_world":
             continue
-        if i in actions:
+        action_cues = _action_cues(e.get("spoken", []), e.get("storyboard_actions", []))
+        if i in reaction_plan:
             first, stop = (math.ceil(e[k]*fps) for k in ("start","end"))
             if stop>first:
                 yield dict(subject="reaction", model=True, first=first, stop=stop,
-                           words=e["spoken"], **actions[i])
+                           words=e["spoken"], actions=action_cues, **reaction_plan[i])
             previous = None
             continue
         words = e["spoken"]
@@ -38,7 +60,10 @@ def motion_plan(events, fps=24):
                 a=first if j==0 else math.ceil(row["at"]*fps)
                 b=stop if j+1==len(rows) else math.ceil(rows[j+1]["at"]*fps)
                 if b>a:
-                    yield dict(subject=row["scene"],model=True,first=a,stop=b,at=row["at"],illustrates=row["evidence"],words=[[w,t] for w,t in words if a<=math.ceil(t*fps)<b])
+                    cut=dict(subject=row["scene"],model=True,first=a,stop=b,at=row["at"],
+                             illustrates=row["evidence"],
+                             words=[[w,t] for w,t in words if a<=math.ceil(t*fps)<b])
+                    yield _attach_actions(cut,action_cues,fps)
             previous=None
             continue
         # Recognize local technology phrases even if the script model missed them.
@@ -72,7 +97,7 @@ def motion_plan(events, fps=24):
                     previous["subject"]==cut["subject"] and cut.get("model")):
                 cut["camera_start"]=previous.get("camera_start",previous["first"])
             previous=cut
-            yield cut
+            yield _attach_actions(cut,action_cues,fps)
 
 
 def verify_motion(bake, shots):
@@ -130,7 +155,10 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
             if encoder:
                 film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
             continue
-        track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan,
+        actions = list({(cue["at"],cue["kind"],cue["object_id"]):cue
+                        for shot in shots for cue in shot.get("actions",[])}.values())
+        actions.sort(key=lambda cue:(cue["at"],cue["index"]))
+        track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
                                          native_preview=native_preview)))
         bake = folder/"world.bin"
         subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",

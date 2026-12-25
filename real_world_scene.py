@@ -11,6 +11,11 @@ import reaction
 from mathutils import Vector
 
 
+def _ease(value):
+    value=max(0,min(1,value))
+    return value*value*(3-2*value)
+
+
 def paint(name, rgb, roughness=.45, metal=0):
     material = bpy.data.materials.new(name)
     material.use_nodes = True
@@ -46,6 +51,112 @@ def cylinder(name, loc, radius, depth, material, rotation=(0, 0, 0)):
 
 def aim(obj, target):
     obj.rotation_euler = (Vector(target) - obj.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def _action_geometry(actions):
+    palette = {
+        "cyan": paint("Action cyan",(.035,.78,.96),.19,.25),
+        "amber": paint("Action amber",(.98,.48,.055),.22,.15),
+        "green": paint("Action green",(.035,.91,.31),.2,.1),
+        "red": paint("Action red",(.98,.045,.025),.2,.1),
+        "white": paint("Action white",(.88,.96,1),.22,.05),
+    }
+
+    def tag(obj, index, cue, role):
+        obj["action_visual"] = True
+        obj["action_id"] = index
+        obj["action_role"] = role
+        obj["action_time"] = cue["at"]
+        obj["action_kind"] = cue["kind"]
+        obj["target_id"] = cue["object_id"]
+        obj["action_state"] = cue.get("state") or ""
+        return obj
+
+    for index,cue in enumerate(actions):
+        kind=cue["kind"]
+        tint=palette["red"] if cue.get("state") in {"red","failed"} or kind=="fail" else (
+            palette["green"] if cue.get("state") in {"green","confirmed","verified","saved"} or
+            kind in {"confirm","restore"} else
+            palette["amber"] if kind=="tap" else palette["cyan"])
+        if kind=="tap":
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=16,ring_count=8,radius=.09,
+                                                   location=(-.95,-.55,2.24))
+            tag(bpy.context.object,index,cue,"finger")
+            cylinder("Action finger shaft",(-.95,-.55,2.49),.07,.42,palette["white"])
+            tag(bpy.context.object,index,cue,"finger_shaft")
+        elif kind in {"scan","verify","compare"}:
+            obj=box("Action scan beam",(0,-.55,2.6),(1.85,.035,.045),tint,.018)
+            tag(obj,index,cue,"scan")
+        elif kind in {"send","confirm"}:
+            for packet in range(3):
+                bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2,radius=.075,
+                    location=(-1.5,-.62,1.35+packet*.16))
+                tag(bpy.context.object,index,cue,"packet")
+                bpy.context.object["packet_index"]=packet
+        elif kind=="record":
+            obj=box("Action record card",(1.05,-.54,.6),(.62,.045,.72),palette["green"],.035)
+            tag(obj,index,cue,"record")
+            for row in range(3):
+                obj=box("Action record line",(.99,-.58,.44+row*.16),(.38,.018,.025),palette["white"],.008)
+                tag(obj,index,cue,"record_line")
+                obj["line_index"]=row
+        elif kind=="open":
+            obj=box("Action open panel",(0,-.54,.72),(.72,.04,.52),palette["white"],.045)
+            tag(obj,index,cue,"open")
+        else:
+            bpy.ops.mesh.primitive_torus_add(major_radius=.38,minor_radius=.035,
+                major_segments=32,minor_segments=8,location=(0,-.6,1.45),
+                rotation=(math.pi/2,0,0))
+            tag(bpy.context.object,index,cue,"state")
+            bpy.context.object.data.materials.append(tint)
+
+
+def _animate_action(obj,base,t):
+    kind=obj["action_kind"]
+    role=obj["action_role"]
+    dt=t-obj["action_time"]
+    obj.location=base
+    obj.scale=(1,1,1)
+    if dt<0:
+        obj.location.y=5
+        return
+    if role in {"finger","finger_shaft"}:
+        if dt>.66:
+            obj.location.y=5
+            return
+        travel=_ease(dt/.24)
+        obj.location.x=-.95+.58*travel
+        obj.location.z=(2.24 if role=="finger" else 2.49)-.65*travel
+        obj.scale=(1-.12*_ease((dt-.24)/.16),)*3
+    elif role=="scan":
+        if dt>.9:
+            obj.location.y=5
+            return
+        obj.location.z=2.6-1.8*_ease(dt/.9)
+        obj.scale.x=.35+1.15*math.sin(math.pi*min(1,dt/.9))
+    elif role=="packet":
+        if dt>.95:
+            obj.location.y=5
+            return
+        packet=obj["packet_index"]
+        progress=_ease(max(0,min(1,(dt-packet*.07)/.78)))
+        direction=-1 if kind=="confirm" else 1
+        obj.location.x=direction*(-1.5+3*progress)
+        obj.location.y=-.62
+        obj.location.z=1.5+.55*math.sin(math.pi*progress)+packet*.045
+        obj.scale=(max(.025,math.sin(math.pi*progress)),)*3
+    elif role in {"record","record_line"}:
+        rise=_ease(dt/.32)
+        obj.location.z=base.z+.72*rise
+        obj.scale=(rise,)*3
+    elif role=="open":
+        lift=_ease(dt/.42)
+        obj.location.z=base.z+.58*lift
+        obj.rotation_euler.y=-.6*lift
+    elif role=="state":
+        pulse=math.sin(math.pi*min(1,dt/.42))
+        obj.scale=(.12+.88*min(1,dt/.18)+.18*pulse,)*3
+        obj.rotation_euler.z=.4*math.sin(dt*1.7)
 
 
 def bridge_set(asphalt, concrete, warm, white, blue, glass, black, green):
@@ -174,6 +285,7 @@ def assemble(recipe):
 def bake(scene, camera, prop, track, output):
     rig=track.get("recipe")
     shots, fps = track["shots"], track["fps"]
+    choreography=track.get("actions",[])
     actions = [(w,t) for shot in track["plan"] if shot["subject"]==prop for w,t in shot["words"]]
     def cue(*keys):
         return next((t for w,t in actions if w in keys),1e6)
@@ -239,6 +351,9 @@ def bake(scene, camera, prop, track, output):
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p
+                    if o.get("action_visual"):
+                        _animate_action(o,p,t)
+                        continue
                     if rig:
                         if o.get("mobile"):
                             o.location=rig["pivot"]+spin@(p-rig["pivot"])+shift
@@ -339,6 +454,14 @@ def bake(scene, camera, prop, track, output):
                         distance,height,target=6.74-.65*u,3.57-1.2*u,1.36
                 if prop=="reaction":
                     angle,distance,height,target=reaction.camera(shot,t,pose)
+                cue=next((event for event in reversed(choreography) if event["at"]<=t),None)
+                if cue:
+                    elapsed=t-cue["at"]
+                    focus=(1-math.exp(-12*elapsed))*math.exp(-2.2*elapsed)
+                    distance*=1-.095*focus
+                    angle+=.08*focus
+                    if cue["kind"] in {"scan","verify","compare"}:
+                        height+=.12*focus
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
@@ -457,6 +580,8 @@ def render(prop, track, output):
             box("Charge",(-.25+i*.1,-.5,.70),(.074,.02,.22),warm,.005)
     elif prop not in tech_scenes.GROUPS and prop not in {"bridge","helix","assembly"}:
         raise ValueError("Unsupported real-world scene")
+
+    _action_geometry(data.get("actions",[]))
 
     camera_data = bpy.data.cameras.new("Portrait lens")
     camera_data.lens = 43
