@@ -691,6 +691,9 @@ def render(prop, track, output):
     elif prop not in tech_scenes.GROUPS and prop not in {"bridge","helix","assembly","entity_world"}:
         raise ValueError("Unsupported real-world scene")
 
+    if prop in {"vehicle","road"}:
+        from cinematic_assets import vehicle_details
+        vehicle_details(box,cylinder,silver,black,glass,white,road=prop=="road")
     if prop!="entity_world":
         _action_geometry(data.get("actions",[]))
 
