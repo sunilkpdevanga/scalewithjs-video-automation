@@ -49,7 +49,7 @@ def atomic_json(path, data):
     temp.replace(path)
 
 
-def run_case(index, root, *, ai=False):
+def run_case(index, root, *, ai=False, visual_backend="native"):
     from render import narrate
     case=build_case(index)
     folder=root/f"case-{index:03}"
@@ -59,7 +59,7 @@ def run_case(index, root, *, ai=False):
     commit=os.environ.get("GITHUB_SHA") or subprocess.check_output(
         ["git","rev-parse","HEAD"],text=True).strip()
     key=dict(index=index,script_sha256=hashlib.sha256(case["script"].encode()).hexdigest(),
-             commit=commit,profile=profile,ai_requested=ai)
+             commit=commit,profile=profile,ai_requested=ai,visual_backend=visual_backend)
     if result.exists():
         old=json.loads(result.read_text())
         if old.get("key")==key and old.get("status")=="pass" and all(
@@ -70,7 +70,14 @@ def run_case(index, root, *, ai=False):
     render_dir=folder/"world-plates"
     if render_dir.exists():
         import shutil
-        shutil.rmtree(render_dir)
+        if visual_backend=="hybrid" and (render_dir/"generated").is_dir():
+            # Retain content-addressed GPU results across failed reviews/restarts.
+            for item in render_dir.iterdir():
+                if item.name=="generated": continue
+                if item.is_dir(): shutil.rmtree(item)
+                else: item.unlink()
+        else:
+            shutil.rmtree(render_dir)
     try:
         edges,cues=narrate(folder,case["episode"]["scenes"],short=False,whole_sentences=True)
         events=timed_events(case,cues,edges[-1])
@@ -87,8 +94,11 @@ def run_case(index, root, *, ai=False):
             if any(not event.get("context_plan") for event in grounded):
                 raise ValueError("AI storyboard fallback on grounded narration")
         plan=list(motion_plan(events,FPS))
+        if visual_backend=="hybrid":
+            from video_ai import decorate, Budget
+            Budget.configured().check(decorate(plan,FPS))
         atomic_json(folder/"script.json",dict(script=case["script"],events=events,cues=cues))
-        render_world_clip(folder,events,FPS,records={})
+        render_world_clip(folder,events,FPS,records={},visual_backend=visual_backend)
         video=folder/"real-world.mp4"
         # Real, synchronized voice accompanies the full rendered clip; no external music.
         subprocess.run(["ffmpeg","-v","error","-y","-i",video,"-i",folder/"voice.wav",
@@ -112,7 +122,17 @@ def run_case(index, root, *, ai=False):
         for trace in traces:
             files[str(trace.relative_to(folder))]=digest(trace)
         files["world-plates/entity-worlds.json"]=digest(folder/"world-plates"/"entity-worlds.json")
+        generated_clips=0
+        if visual_backend=="hybrid":
+            from video_ai import verify_manifest
+            generated=folder/"world-plates"/"generated"
+            doc=verify_manifest(generated,plan)
+            generated_clips=len(doc["clips"])
+            for name in ["manifest.json"]+[row["file"] for row in doc["clips"]]:
+                artifact=generated/name
+                files[str(artifact.relative_to(folder))]=digest(artifact)
         output=dict(key=key,status=status,script=case["episode"]["title"],seconds=edges[-1],
+                    generated_clips=generated_clips,
                     sentences=len(events),word_count=sum(len(e["spoken"]) for e in events),
                     frames=sum(s["stop"]-s["first"] for s in plan),
                     evaluated=len(checked),review_required=flagged,files=files)
@@ -137,19 +157,25 @@ def aggregate(root, *, require_ai=True):
                 traces=[name for name in row.get("files",{}) if name.startswith("world-plates/entity-trace-")]
                 if not traces:
                     row=dict(row,status="invalid-evidence",error="Missing entity transform trace")
+                if row["key"].get("visual_backend")=="hybrid":
+                    generated=[name for name in row.get("files",{}) if name.startswith("world-plates/generated/")]
+                    if not row.get("generated_clips") or not generated:
+                        row=dict(row,status="invalid-evidence",error="Missing generated-video evidence")
+                    names+=generated
                 for name in names+traces:
                     artifact=path.parent/name
                     if not artifact.is_file() or digest(artifact)!=row.get("files",{}).get(name):
                         row=dict(row,status="invalid-evidence",error="Missing or modified "+name)
                         break
             results.append(row)
-    signatures={(r["key"]["commit"],json.dumps(r["key"]["profile"],sort_keys=True)) for r in results}
+    signatures={(r["key"]["commit"],json.dumps(r["key"]["profile"],sort_keys=True),r["key"].get("visual_backend","native")) for r in results}
     passes=[r for r in results if r["status"]=="pass"]
     premium=(len(results)==len(passes)==SCRIPT_COUNT and len(signatures)==1 and
              len({r["key"]["script_sha256"] for r in results})==SCRIPT_COUNT and
              all(r["key"]["profile"]["width"]==1080 and r["key"]["profile"]["samples"]>=32
                  and (r["key"]["ai_requested"] or not require_ai) for r in results))
     return dict(cases_found=len(results),passed=len(passes),premium_regression_pass=premium,
+                hybrid_regression_pass=premium and all(r["key"].get("visual_backend")=="hybrid" and r.get("generated_clips",0)>0 for r in results),
                 # Neither a model score nor a regression suite alone proves production readiness.
                 production_ready=False,results=results)
 
@@ -160,6 +186,7 @@ def main():
     p.add_argument("--start",type=int,default=0)
     p.add_argument("--count",type=int,default=10)
     p.add_argument("--ai",action="store_true")
+    p.add_argument("--visual-backend",choices=["native","hybrid"],default="native")
     p.add_argument("--aggregate",action="store_true")
     a=p.parse_args()
     a.out.mkdir(parents=True,exist_ok=True)
@@ -167,10 +194,11 @@ def main():
         report=aggregate(a.out)
         atomic_json(a.out/"regression-summary.json",report)
         print(json.dumps({k:v for k,v in report.items() if k!="results"}))
-        sys.exit(0 if report["premium_regression_pass"] else 1)
+        gate="hybrid_regression_pass" if a.visual_backend=="hybrid" else "premium_regression_pass"
+        sys.exit(0 if report[gate] else 1)
     if not 0<=a.start<a.start+a.count<=SCRIPT_COUNT:
         p.error("Case range must be inside 0..99")
-    results=[run_case(i,a.out,ai=a.ai) for i in range(a.start,a.start+a.count)]
+    results=[run_case(i,a.out,ai=a.ai,visual_backend=a.visual_backend) for i in range(a.start,a.start+a.count)]
     print(json.dumps([dict(index=r["key"]["index"],status=r["status"]) for r in results]))
     sys.exit(0 if all(r["status"]=="pass" for r in results) else 1)
 

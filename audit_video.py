@@ -48,10 +48,15 @@ def audit(out):
     # Recheck the actual assembled master at absolute scene timestamps.
     # Never infer semantic correctness from source geometry or captions alone.
     cuts=[cut for event in events for cut in event.get("cuts",[]) if cut.get("words")]
+    if review["topic"].get("visual_backend")=="hybrid":
+        from video_ai import verify_manifest
+        verify_manifest(out/"world-plates"/"generated",cuts)
     semantic_note="No real-world scene cuts."
     if cuts:
         from rendered_semantics import audit as compare_frames
         report=compare_frames(video,cuts,24,out/"semantic-master.json",absolute_frames=True)
+        if any(row.get("visual_backend")=="wan" and row["review_required"] for row in report):
+            raise ValueError("Generated B-roll failed assembled-master semantic review")
         flagged=sum(row["review_required"] for row in report)
         semantic_note=f"{len(report)} rendered-frame comparisons; {flagged} require review."
         # A high rate of mismatches is a production failure, not a valid video.

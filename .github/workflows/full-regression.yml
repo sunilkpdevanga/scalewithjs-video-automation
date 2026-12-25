@@ -12,6 +12,11 @@ on:
         type: choice
         options: [GPU, CPU]
         default: GPU
+      visual_backend:
+        description: "Hybrid uses local Wan2.2 on a configured GPU render runner"
+        type: choice
+        options: [native, hybrid]
+        default: native
       ai:
         description: "Require local language-model storyboard for grounded narration"
         type: boolean
@@ -31,6 +36,11 @@ jobs:
       SCALEWORLD_RENDER_PROFILE: premium
       SCALEWORLD_CYCLES_DEVICE: ${{ inputs.cycles_device }}
       SCALEWORLD_CYCLES_DENOISE: "1"
+      SCALEWORLD_WAN_REPO: ${{ vars.SCALEWORLD_WAN_REPO }}
+      SCALEWORLD_WAN_CHECKPOINT: ${{ vars.SCALEWORLD_WAN_CHECKPOINT }}
+      SCALEWORLD_WAN_PYTHON: ${{ vars.SCALEWORLD_WAN_PYTHON }}
+      SCALEWORLD_AI_MAX_SECONDS: "60"
+      SCALEWORLD_AI_MAX_JOBS: "15"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +58,9 @@ jobs:
           python -m pip install 'numpy<2' pillow torch==2.6.0 'transformers<5' kokoro==0.9.4 'spacy>=3.8,<3.9'
           python -m pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
           python -m unittest test_entity_world test_context_storyboard test_regression_100
+      - name: Verify self-hosted Wan model
+        if: inputs.visual_backend == 'hybrid'
+        run: python -c 'from video_ai import Wan; print(Wan().provenance)'
       - name: Require local AI runtime
         if: inputs.ai
         run: |
@@ -60,7 +73,7 @@ jobs:
         run: |
           flags=()
           if [[ "$REQUIRE_AI" == "true" ]]; then flags+=(--ai); fi
-          python regression_full.py --out regression --start ${{ matrix.start }} --count 10 "${flags[@]}"
+          python regression_full.py --out regression --start ${{ matrix.start }} --count 10 --visual-backend "${{ inputs.visual_backend }}" "${flags[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -74,6 +87,8 @@ jobs:
             regression/case-*/world-plates/motion.json
             regression/case-*/world-plates/entity-worlds.json
             regression/case-*/world-plates/entity-trace-*.json
+            regression/case-*/world-plates/generated/manifest.json
+            regression/case-*/world-plates/generated/*.mp4
           retention-days: 14
           if-no-files-found: error
   aggregate:
@@ -88,7 +103,7 @@ jobs:
           path: regression
           merge-multiple: true
       - name: Require 100 passing premium full-script reports
-        run: python regression_full.py --out regression --aggregate
+        run: python regression_full.py --out regression --aggregate --visual-backend "${{ inputs.visual_backend }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

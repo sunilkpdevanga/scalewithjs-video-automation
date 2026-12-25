@@ -1,0 +1,64 @@
+name: Private Wan2.2 cinematic preview
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: "Label of your configured Linux NVIDIA GPU self-hosted runner"
+        default: "scale-gpu"
+        required: true
+        type: string
+      max_generation_seconds:
+        description: "Maximum local Wan generation seconds for this preview"
+        default: "20"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: private-wan-gpu-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: [self-hosted, linux, "${{ inputs.runner_label }}"]
+    timeout-minutes: 180
+    env:
+      SCALEWORLD_WAN_REPO: ${{ vars.SCALEWORLD_WAN_REPO }}
+      SCALEWORLD_WAN_CHECKPOINT: ${{ vars.SCALEWORLD_WAN_CHECKPOINT }}
+      SCALEWORLD_WAN_PYTHON: ${{ vars.SCALEWORLD_WAN_PYTHON }}
+      SCALEWORLD_AI_MAX_SECONDS: ${{ inputs.max_generation_seconds }}
+      SCALEWORLD_AI_MAX_JOBS: "8"
+      SCALEWORLD_RENDER_PROFILE: premium
+      SCALEWORLD_CYCLES_DEVICE: GPU
+      SCALEWORLD_CYCLES_BACKEND: CUDA
+      SCALEWORLD_CYCLES_DENOISE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify local dependencies and GPU
+        run: |
+          nvidia-smi
+          blender --version
+          ffmpeg -version
+          python -c 'import kokoro, torch, transformers, PIL'
+          python -c 'from video_ai import Wan; print(Wan().provenance)'
+      - name: Check offline routing and encode contracts
+        run: python -m unittest test_video_ai test_entity_world test_narration_actions -v
+      - name: Render actual private preview with aligned speech
+        run: python premium_preview.py --out private-preview
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-wan-preview
+          path: |
+            private-preview/premium-preview.mp4
+            private-preview/preview-plan.json
+            private-preview/captions.srt
+            private-preview/semantic-preview-master.json
+            private-preview/world-plates/motion.json
+            private-preview/world-plates/renderer.json
+            private-preview/world-plates/semantic-audit.json
+            private-preview/world-plates/generated/manifest.json
+            private-preview/world-plates/generated/*.mp4
+          if-no-files-found: warn
+          retention-days: 7

@@ -97,7 +97,7 @@ def sequence(plans):
     for key,group in groupby(plans):
         yield key,len(list(group))
 
-def materialize(out,events,edges,assets,records=None):
+def materialize(out,events,edges,assets,records=None,visual_backend="native"):
     """Render each scene family in chronological order, then interleave streams."""
     import subprocess,sys
     from master import plates
@@ -111,7 +111,7 @@ def materialize(out,events,edges,assets,records=None):
         render_clip(out,events)
     if 'real_world' in plans:
         from world_plates import render_world_clip
-        render_world_clip(out,events,records=records)
+        render_world_clip(out,events,records=records,visual_backend=visual_backend)
     if 'commerce' in plans:
         run(sys.executable,'shop_assets.py',out)
         run('g++','-std=c++17','-O3','-ffast-math','-march=native','-fopenmp','commerce.cpp','-o',out/'store')
@@ -165,7 +165,7 @@ def edit(out,plans,assets):
             if process.wait():
                 raise RuntimeError('Scene decode failed')
 
-def direct(out,topic,rules,edges,cues,assets,short=True):
+def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native"):
     from master import graphics
     from soundtrack import mix
     from render import verify
@@ -183,6 +183,12 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
         from documentary import credits
         from world_plates import motion_plan
         plan=list(motion_plan(events))
+        if visual_backend=="hybrid":
+            from video_ai import decorate, Budget
+            routes=decorate(plan,24)
+            Budget.configured().check(routes)
+            topic["visual_backend"]="hybrid"
+            topic["description"]=topic.get("description","")+"\nAI-generated visuals are illustrative; technical action scenes are simulated."
         for e in events:
             if e["shot"]=="real_world":
                 e["cuts"]=[s for s in plan if math.ceil(e["start"]*24)<=s["first"]<math.ceil(e["end"]*24)]
@@ -195,7 +201,9 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
                     if "recipe" in records.get(cut["subject"],{}):
                         cut["model"]=True
         topic["description"]=topic.get("description","")+credits(plan)+attribution(records)
-    plans=materialize(out,events,edges,assets,records)
+    if visual_backend=="hybrid" and not any(e["shot"]=="real_world" for e in events):
+        raise ValueError("Hybrid profile has no eligible real-world scenes")
+    plans=materialize(out,events,edges,assets,records,visual_backend=visual_backend)
     graphics(out,edges,cues,events)
     if topic.get('slot'):
         # Keep scheduled narration clean without adding a synthetic music bed.
@@ -228,6 +236,7 @@ if __name__=='__main__':
     parser.add_argument('--natural-duration',action='store_true')
     parser.add_argument('--out',type=Path,default=Path('output'))
     parser.add_argument('--reference',action='store_true')
+    parser.add_argument('--visual-backend',choices=['native','hybrid'],default='native',help='Hybrid requires local Wan2.2 checkpoint and CUDA GPU')
     args=parser.parse_args()
     if not .85<=args.speed<=1.25:
         parser.error('Speed must be between 0.85 and 1.25')
@@ -252,8 +261,10 @@ if __name__=='__main__':
         topic['narration_speed']=args.speed
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     try:
-        direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short)
+        direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short,visual_backend=args.visual_backend)
     except ValueError as exc:
+        if args.visual_backend=="hybrid":
+            raise
         if not (topic.get("slot") and topic.get("source_url") and str(exc).startswith("No eligible verified visual for ")):
             raise
         import os,sys,subprocess,shutil

@@ -28,6 +28,11 @@ LOOKUP = {w:key for key,line in WORDS.items() for w in line.split()}
 
 def subject(words, index):
     word = words[index][0]
+    context={w for w,_ in words}
+    if word=="home" and index+1<len(words) and words[index+1][0] in {"network","networking","wifi","router"}:
+        return "network"
+    if word=="traffic" and context & {"service","network","networking","request","requests","router","server","cache","internet","application","balancer"} and not context & {"car","cars","road","roads","vehicle","vehicles","bridge","driving"}:
+        return "network"
     if word in ("plant","plants") and index and words[index-1][0] in (
             "power","nuclear","treatment","chemical","manufacturing","industrial","mistletoe"):
         return None

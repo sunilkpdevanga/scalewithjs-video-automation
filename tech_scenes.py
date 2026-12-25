@@ -11,7 +11,7 @@ GROUPS = {
     "handset": ("iphone","iphones","smartphone","smartphones","mobile phone","mobile phones","android phone","mobile app","mobile apps"),
     "notebook": ("laptop","laptops","macbook","macbooks","notebook computer"),
     "tablet": ("tablet","tablets","ipad","ipads"),
-    "silicon": ("chip","chips","microchip","processor","processors","gpu","gpus","cpu","cpus","ai chip","ai chips","semiconductor","semiconductors"),
+    "silicon": ("chip","chips","microchip","microprocessor","microprocessors","processor","processors","gpu","gpus","cpu","cpus","ai chip","ai chips","semiconductor","semiconductors"),
     "storage": ("database","databases","data storage","storage drive","cloud storage","database replica","read replica"),
     "network": ("router","routers","wifi","wi fi","wireless network","wireless router","wifi router"),
     "workspace": ("digital tools","digital tool","software tools","software tool","developer tools","web dashboard","dashboard","dashboards"),

@@ -14,7 +14,7 @@ ALIASES = {
     "phone": ("phone", "smartphone", "iphone", "mobile phone", "handset", "app", "mobile app", "screen"),
     "laptop": ("laptop", "macbook", "notebook", "notebook computer", "dashboard", "web dashboard"),
     "tablet": ("tablet", "ipad"),
-    "chip": ("chip", "processor", "cpu", "gpu", "microchip", "semiconductor"),
+    "chip": ("chip", "processor", "cpu", "gpu", "microchip", "microprocessor", "semiconductor"),
     "database": ("database", "data storage", "storage drive", "cloud storage", "primary database"),
     "replica": ("replica", "read replica", "database replica", "replicas"),
     "cache": ("cache", "edge cache"),

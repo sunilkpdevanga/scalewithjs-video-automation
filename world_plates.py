@@ -81,7 +81,7 @@ def _motion_plan(events, fps=24):
         # Longer exact phrases take precedence over single-word components.
         terms = set(e.get("subjects", ())) | (SETS.keys() - {"glasses"})
         e = dict(e, subjects=sorted(terms))
-        candidates=[specific_subject(words,i) if w in LOOKUP else subjects.get(w.rstrip("s"))
+        candidates=[(specific_subject(words,i) or (subjects.get(w.rstrip("s")) if w not in LOOKUP else None))
                     for i,(w,_) in enumerate(words)]
         for i,key in matches(words,e.get("subjects",[])).items():
             candidates[i]=key
@@ -150,14 +150,19 @@ def verify_motion(bake, shots, *, entity_world=False):
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
-def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None):
+def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None, ai_session=None):
     offsets={}
     from entity_world import compile_world, FAMILIES
     use_graph=bool(native_config or native_preview)
     worlds=compile_world(plan,fps) if use_graph else {}
     if worlds:
         (folder/"entity-worlds.json").write_text(json.dumps(worlds,indent=2))
+    routes={(r["first"],r["stop"],r["scope"]):r for r in ai_session.routes
+            if r["backend"]=="wan"} if ai_session else {}
     def group_key(shot):
+        scope=shot.get("continuity_id","episode")
+        key=(shot["first"],shot["stop"],scope)
+        if key in routes: return ("generated:"+str(shot["first"]),scope)
         prop=shot["subject"]
         return ("entity_world" if use_graph and prop in FAMILIES else prop,
                 shot.get("continuity_id","episode"))
@@ -166,6 +171,15 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         shots = list(group)
         render_prop=prop
         recipe=None
+        if prop.startswith("generated:"):
+            if len(shots)!=1 or encoder is None:
+                raise ValueError("Generated shot must have its own output stream")
+            row=routes[(shots[0]["first"],shots[0]["stop"],scope)]
+            clip=ai_session.render(row)
+            subprocess.run(["ffmpeg","-nostdin","-v","error","-i",clip,
+                "-map","0:v:0","-frames:v",str(row["stop"]-row["first"]),
+                "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],stdout=encoder.stdin,check=True)
+            continue
         if prop.startswith(PREFIX):
             if not records or prop not in records:
                 raise ValueError("Unverified visual insert")
@@ -258,7 +272,7 @@ def native_settings():
 
 
 def render_world_clip(out, events, fps=24, records=None, native_preview=False,
-                      native_preview_only=False, renderer="native"):
+                      native_preview_only=False, renderer="native", visual_backend="native"):
     folder = (out / "world-plates").resolve()
     folder.mkdir(exist_ok=True)
     src = Path(__file__).resolve().parent
@@ -268,12 +282,22 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
         raise ValueError("No world frames")
     if renderer not in ("native","legacy"):
         raise ValueError("Unsupported world renderer")
+    if visual_backend not in {"native","hybrid"}:
+        raise ValueError("Unsupported visual backend")
+    ai_session=None
+    if visual_backend=="hybrid":
+        if renderer!="native" or native_preview or native_preview_only:
+            raise ValueError("Hybrid video requires a full native master")
+        from video_ai import decorate, Session
+        routes=decorate(plan,fps)
+        # Preflight the entire local GPU workload before generation.
+        ai_session=Session(folder/"generated",routes,fps)
     native_config=native_settings() if renderer=="native" and not native_preview_only else None
     if renderer=="legacy" and not native_preview_only:
         subprocess.run(["g++","-std=c++17","-O3",src/"world.cpp","-o",exe],check=True)
     (folder/"motion.json").write_text(json.dumps(plan,indent=2))
     (folder/"renderer.json").write_text(json.dumps(dict(renderer=renderer,
-        native=native_config, preview_only=native_preview_only),indent=2))
+        native=native_config, preview_only=native_preview_only,visual_backend=visual_backend),indent=2))
     total = sum(s["stop"]-s["first"] for s in plan)
     if native_preview_only:
         _render_groups(plan,folder,src,exe,fps,records,None,native_preview)
@@ -282,7 +306,7 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
             "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
             out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
-            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config)
+            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config,ai_session)
             encoder.stdin.close()
             if encoder.wait():
                 raise RuntimeError("World encode failed")
@@ -290,6 +314,10 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
             "-show_entries","stream=nb_frames","-of","csv=p=0",out/"real-world.mp4"])
         if int(count) != total:
             raise ValueError("Incomplete animated world stream")
+        if ai_session:
+            ai_session.finish()
+            from video_ai import verify_manifest
+            verify_manifest(folder/"generated",plan)
     audit_video=out/"real-world.mp4"
     audit_plan=plan
     audit_fps=fps
@@ -311,4 +339,6 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
         audit_fps=1
     # Audit the actual encoded stream, not merely the storyboard or source mesh.
     from rendered_semantics import audit
-    audit(audit_video,audit_plan,audit_fps,folder/"semantic-audit.json")
+    review=audit(audit_video,audit_plan,audit_fps,folder/"semantic-audit.json")
+    if ai_session and any(row.get("visual_backend")=="wan" and row["review_required"] for row in review):
+        raise ValueError("Generated B-roll failed rendered-frame semantic review")

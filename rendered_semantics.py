@@ -12,6 +12,9 @@ def action_samples(shot, offset, fps, include_after=False, include_before=False)
     """Map each spoken action cue to its exact encoded frame and settled state."""
     length=shot["stop"]-shot["first"]
     samples=[dict(frame=offset+length//2,action=None)]
+    if shot.get("visual_backend")=="wan" and length>=4:
+        samples.extend([dict(frame=offset+length//4,action=None,phase="early"),
+                        dict(frame=offset+(3*length)//4,action=None,phase="late")])
     seen={(samples[0]["frame"],None)}
     for action in shot.get("actions",[]):
         frame=offset+max(0,min(length-1,math.ceil(action["at"]*fps)-shot["first"]))
@@ -57,7 +60,7 @@ def audit(video, plan, fps, report, *, absolute_frames=False, include_after=True
         if not words:
             offset+=length
             continue
-        subject=shot.get("illustrates",shot["subject"]).replace("_"," ")
+        subject=shot.get("ai_subject",shot.get("illustrates",shot["subject"])).replace("_"," ")
         prior={}
         for sample in action_samples(shot,shot["first"] if absolute_frames else offset,fps,include_after,include_after):
             action=sample["action"]
@@ -95,7 +98,7 @@ def audit(video, plan, fps, report, *, absolute_frames=False, include_after=True
                 if change<.35:
                     verdict["review_required"]=True
             results.append(dict(frame=sample["frame"],time_seconds=pos,subject=subject,narration=narration,
-                                phase=phase,pixel_change_from_before=change,
+                                phase=phase,pixel_change_from_before=change,visual_backend=shot.get("visual_backend","native"),
                                 action=action,scores=scores,prompts=prompts,**verdict))
         offset+=length
     if not results:
