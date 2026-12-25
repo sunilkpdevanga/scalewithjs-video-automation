@@ -222,7 +222,7 @@ def apply(events, infer):
         batch=[{"event":i,"words":[w for w,_ in selected[i][0]["spoken"]],"choices":[dict(c,choice=j) for j,c in enumerate(selected[i][1]) if c["index"]<12]} for i in sorted(pending)]
         print(f"Storyboard: compact AI batch {attempt+1}/2, {len(batch)} scenes",flush=True)
         try:
-            response=infer("Choose one grounded opening cue and camera per event. Return only event, choice and camera. "+json.dumps(batch),42+attempt,schema)
+            response=infer("Choose one grounded opening cue and camera per event. Across events, establish the subject, reveal the mechanism through detail or tracking, and finish on the spoken outcome. Prefer meaningful changes over repeated objects. Return only event, choice and camera. "+json.dumps(batch),42+attempt,schema)
             for item in response["scenes"]:
                 try:
                     i,j=item["event"],item["choice"]
