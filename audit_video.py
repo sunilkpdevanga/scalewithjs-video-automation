@@ -60,6 +60,12 @@ def audit(out):
         report=compare_frames(video,cuts,24,out/"semantic-master.json",absolute_frames=True)
         if any(row.get("visual_backend")=="wan" and row["review_required"] for row in report):
             raise ValueError("Generated B-roll failed assembled-master semantic review")
+        for row in report:
+            if row["review_required"]:
+                print("Semantic mismatch:", json.dumps({k:row.get(k) for k in
+                    ("time_seconds","subject","narration","phase","subject_margin",
+                     "narration_margin","pixel_change_from_before","prompts","scores")}),
+                    flush=True)
         flagged=sum(row["review_required"] for row in report)
         semantic_note=f"{len(report)} rendered-frame comparisons; {flagged} require review."
         # A high rate of mismatches is a production failure, not a valid video.
