@@ -31,10 +31,11 @@ jobs:
       - name: Verify all ten thousand theme palettes
         run: |
           python - <<'PY'
-          from visual_theme import PALETTES
+          from visual_theme import PALETTES, contrast_ratio, readable_foreground
           assert len(PALETTES)==len(set(PALETTES.values()))==10000
           assert all(len(p)==4 and all(len(c)==3 and all(0<=v<=1 for v in c) for c in p) for p in PALETTES.values())
-          print("10,000 unique valid RGB palettes")
+          assert all(contrast_ratio(c,readable_foreground(c))>=4.5 for p in PALETTES.values() for c in p)
+          print("10,000 unique valid RGB palettes; 40,000 solid-color foreground contrast checks passed")
           PY
       - uses: actions/upload-artifact@v4
         with:
