@@ -1,6 +1,6 @@
 """Find recent, independently corroborated stories for visual explainers."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import re
 import time
@@ -10,38 +10,56 @@ from xml.etree import ElementTree
 
 from trend_discovery import CONCEPTS
 
-BBC = "https://feeds.bbci.co.uk/news/"
-GUARDIAN = "https://www.theguardian.com/"
 FEEDS = (
-    *(("BBC", BBC + path + "/rss.xml") for path in (
-        "world", "world/asia", "world/africa", "world/europe", "world/middle_east",
-        "world/us_and_canada", "world/latin_america", "business", "technology",
-        "health", "science_and_environment", "entertainment_and_arts")),
-    *(("The Guardian", GUARDIAN + path + "/rss") for path in (
-        "world", "world/india", "australia-news", "us-news", "business", "technology",
-        "environment", "science", "culture", "sport")),
-    ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
-    ("The Hindu", "https://www.thehindu.com/news/national/feeder/default.rss"),
+    ("BBC","https://feeds.bbci.co.uk/news/technology/rss.xml"),
+    ("The Guardian","https://www.theguardian.com/technology/rss"),
+    ("TechCrunch","https://techcrunch.com/feed/"),
+    ("The Verge","https://www.theverge.com/rss/index.xml"),
+    ("Ars Technica","https://feeds.arstechnica.com/arstechnica/index"),
+    ("BleepingComputer","https://www.bleepingcomputer.com/feed/"),
+    ("The Hacker News","https://feeds.feedburner.com/TheHackersNews"),
+    ("9to5Google","https://9to5google.com/feed/"),
+    ("MacRumors","https://feeds.macrumors.com/MacRumors-All"),
+    ("Engadget","https://www.engadget.com/rss.xml"),
+    ("TechRadar","https://www.techradar.com/rss"),
+    ("Android Authority","https://www.androidauthority.com/feed/"),
+    ("Wired","https://www.wired.com/feed/rss"),
+    ("The Register","https://www.theregister.com/headlines.atom"),
 )
-HOSTS = {
-    "BBC": {"www.bbc.com", "www.bbc.co.uk", "bbc.com", "bbc.co.uk"},
-    "The Guardian": {"www.theguardian.com", "theguardian.com"},
-    "Al Jazeera": {"www.aljazeera.com", "aljazeera.com"},
-    "The Hindu": {"www.thehindu.com", "thehindu.com"},
-}
+HOSTS={name:{urlsplit(url).hostname} for name,url in FEEDS}
+HOSTS.update({
+    "BBC":{"www.bbc.com","www.bbc.co.uk","bbc.com","bbc.co.uk"},
+    "Ars Technica":{"arstechnica.com"},
+    "MacRumors":{"www.macrumors.com"},
+    "The Hacker News":{"thehackernews.com"},
+})
 HOURS = 72
 STOP = set("""about after amid and are as at before being but by could for from has have how in into is its
 more new news now of on one over reports says said than that the their this to under up was were what
 when where who why will with would latest live updates update explainer explained a an""".split())
-CATEGORIES = {
-    "Climate and environment": ("flood", "flooding", "heatwave", "heat wave", "wildfire", "drought", "storm", "climate", "pollution"),
-    "Money and work": ("prices", "inflation", "rent", "mortgage", "jobs", "wages", "bank", "interest rates", "subscription"),
-    "Health and science": ("health", "hospital", "medicine", "research", "scientists", "space", "vaccine", "study"),
-    "Transport and infrastructure": ("rail", "train", "airport", "flights", "traffic", "bridge", "power grid", "blackout", "outage"),
-    "Technology and privacy": ("ai", "artificial intelligence", "data breach", "scam", "smartphone", "robot", "electric vehicle", "deepfake"),
-    "Food and energy": ("food", "farmers", "water", "energy", "fuel", "electricity", "solar", "battery"),
-    "Sports and culture": ("football", "cricket", "sports", "olympics", "film", "concert", "festival", "tickets"),
+# A specialist feed can still contain deals, sport, financial or space news.
+AREAS = {
+    "Software engineering": r"javascript|typescript|node\.?js|react(?:js)?|next\.?js|python|rust|npm|github|gitlab|developer tools?|programming|open.source|software|web development|apis?|coding|compiler|framework|webassembly|sdk",
+    "Cloud and system design": r"cloud(?:flare)?|aws|azure|kubernetes|docker|databases?|redis|postgres(?:ql)?|mysql|mongodb|servers?|cdn|dns|internet outage|service outage|data cent(?:er|re)s?|caching|load balanc\w*|rate limit\w*|microservices?|latency|system design|distributed systems?",
+    "Cybersecurity": r"cyber\w*|ransomware|malware|data breach\w*|phishing|zero.day|vulnerabilit\w*|passwords?|passkeys?|encryption|spyware|security (?:patch|update|flaw|bug)|authentication|privacy settings|hackers?|botnets?",
+    "Artificial intelligence": r"ai|artificial intelligence|machine learning|chatgpt|openai|anthropic|claude|gemini|copilot|llms?|language models?|chatbots?|neural networks?|deepseek|deepfakes?|generative models?",
+    "Digital products": r"android|ios|iphone\w*|ipados|macos|windows (?:ten|eleven|1[01])|linux|chrome(?:ium)?|firefox|safari browser|browsers?|smartphones?|smart glasses|whatsapp|instagram|youtube|gmail|google (?:maps|search|drive|photos|play)|messaging apps?|mobile apps?|digital payments?|payment gateway|upi|wi.fi|bluetooth|operating systems?|websites?",
+    "Computing hardware": r"semiconductors?|microchips?|processors?|gpus?|cpus?|graphics cards?|memory chips?|chipsets?|quantum computing|robotics",
 }
+OFF_TOPIC = re.compile(r"\b(?:spacex|rockets?|starship|nasa|genomes?|mistletoe|astronomy|wildfires?|floods?|earthquake|cricket|football|elections?|politics|box office|celebrity|stock price|shares (?:rise|fall|jump)|earnings|quarterly results|fundraising|raises? \$|black friday|discounts?|coupon|deals?|gift guide|horoscope)\b",re.I)
+
+
+def category(title):
+    if not OFF_TOPIC.search(title):
+        for name,pattern in AREAS.items():
+            if re.search(r"\b(?:"+pattern+r")\b",title,re.I):
+                return name
+    return None
+
+
+def check_technology(scenes):
+    if len(scenes)!=3 or any(not category(scene[2]) for scene in scenes):
+        raise ValueError("Keep the problem, solution and explanation focused on technology")
 
 
 def clean(text):
@@ -57,17 +75,25 @@ def article_url(value, publisher):
 
 def parse_feed(raw, publisher, now):
     items = []
-    for position, item in enumerate(ElementTree.fromstring(raw).findall("./channel/item")[:25]):
+    root=ElementTree.fromstring(raw)
+    atom="{http://www.w3.org/2005/Atom}"
+    entries=root.findall(atom+"entry")
+    for position,item in enumerate((entries or root.findall("./channel/item"))[:40]):
         try:
-            date = parsedate_to_datetime(item.findtext("pubDate") or "")
+            if entries:
+                date=datetime.fromisoformat((item.findtext(atom+"published") or item.findtext(atom+"updated") or "").replace("Z","+00:00"))
+                link=next((v.get("href") for v in item.findall(atom+"link") if v.get("rel","alternate")=="alternate"),"")
+            else:
+                date=parsedate_to_datetime(item.findtext("pubDate") or "")
+                link=item.findtext("link")
             timestamp = int(date.replace(tzinfo=date.tzinfo or timezone.utc).timestamp())
-            source = article_url(item.findtext("link") or "", publisher)
+            source = article_url(link or "", publisher)
         except (TypeError, ValueError, OverflowError):
             continue
-        title = clean(item.findtext("title"))[:220]
+        title = clean(item.findtext(atom+"title" if entries else "title"))[:220]
         if title and -300 <= now - timestamp <= HOURS * 3600:
             items.append(dict(title=title, source=source, publisher=publisher, timestamp=timestamp,
-                              summary=clean(item.findtext("description"))[:320], position=position))
+                              summary=clean(item.findtext(atom+"summary" if entries else "description"))[:320], position=position))
     return items
 
 
@@ -75,8 +101,8 @@ def read_feed(feed, now):
     publisher, url = feed
     try:
         with urlopen(Request(url, headers={"User-Agent": "ScaleWithJS/1.0 (news discovery)"}), timeout=6) as response:
-            raw = response.read(1_000_001)
-        if len(raw) > 1_000_000:
+            raw = response.read(3_000_001)
+        if len(raw) > 3_000_000:
             raise ValueError("Feed exceeds size limit")
         return parse_feed(raw, publisher, now)
     except (OSError, ValueError, ElementTree.ParseError) as error:
@@ -102,18 +128,13 @@ def similarity(first, second):
     return len(shared) / len(left | right)
 
 
-def category(title):
-    for name, terms in CATEGORIES.items():
-        if any(re.search(r"\b" + re.escape(term) + r"\b", title, re.I) for term in terms):
-            return name
-    return "World and society"
-
-
 def verified_stories(items, previous, now):
     seen = {episode.get("source_url") for episode in previous}
     seen.update(url for episode in previous for url in episode.get("news_sources", []))
     unique = {}
     for item in sorted(items, key=lambda row: (row["position"], row["source"])):
+        if item["publisher"] not in HOSTS or not category(item["title"]):
+            continue
         unique.setdefault(item["source"], item)
     remaining = sorted(unique.values(), key=lambda row: (-row["timestamp"], row["source"]))
     candidates = []
@@ -160,7 +181,12 @@ def discover_verified(previous):
 
 def verify_evidence(selected, topic, now):
     reports = selected["corroboration"]
+    if not reports or any(r["publisher"] not in HOSTS or not category(r["title"]) for r in reports):
+        raise ValueError("Technology reports required")
     first = reports[0]
+    if selected["category"]!=category(first["title"]):
+        raise ValueError("Technology category mismatch")
+    check_technology(topic["scenes"])
     if (selected["source"] != first["source"] or topic["source_url"] != first["source"]
             or topic["category"] != selected["category"]
             or topic["news_sources"] != [row["source"] for row in reports]):

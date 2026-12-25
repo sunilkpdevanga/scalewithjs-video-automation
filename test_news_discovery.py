@@ -30,13 +30,13 @@ class NewsTests(unittest.TestCase):
 
     def test_corroboration_and_category_rotation(self):
         stories = [
-            article("BBC", "www.bbc.com", "rain", "Heavy rain floods Mumbai streets during morning commute"),
-            article("BBC", "www.bbc.co.uk", "asia-rain", "Heavy rain floods Mumbai streets during morning commute"),
-            article("The Hindu", "www.thehindu.com", "rain", "Heavy rain floods Mumbai streets during rush hour"),
-            article("BBC", "www.bbc.com", "rail", "Airport rail shutdown delays passengers in London", hours=6),
-            article("The Guardian", "www.theguardian.com", "rail", "London airport rail shutdown delays passengers", hours=6),
-            article("BBC", "www.bbc.com", "heat", "Extreme heatwave closes schools across northern India", hours=2),
-            article("The Hindu", "www.thehindu.com", "heat", "Northern India closes schools during extreme heatwave", hours=3),
+            article("BBC", "www.bbc.com", "rain", "Cloud database outage delays Mumbai app payments"),
+            article("BBC", "www.bbc.co.uk", "asia-rain", "Cloud database outage delays Mumbai app payments"),
+            article("TechCrunch", "techcrunch.com", "rain", "Cloud database outage delays Mumbai app payments"),
+            article("BBC", "www.bbc.com", "rail", "Chrome browser security patch fixes password bug", hours=6),
+            article("The Guardian", "www.theguardian.com", "rail", "Chrome browser security patch fixes password bug", hours=6),
+            article("BBC", "www.bbc.com", "heat", "OpenAI launches ChatGPT offline voice controls", hours=2),
+            article("TechCrunch", "techcrunch.com", "heat", "OpenAI launches ChatGPT offline voice controls", hours=3),
         ]
         self.assertEqual(verified_stories(stories[:2], [], NOW), [])
         selected = verified_stories(stories, [], NOW)
@@ -45,7 +45,7 @@ class NewsTests(unittest.TestCase):
         first = selected[0]
         urls = [report["source"] for report in first["corroboration"]]
         self.assertEqual(len(urls), 2)
-        episode = dict(source_url=first["source"], category=first["category"], news_sources=urls)
+        episode = dict(source_url=first["source"], category=first["category"], news_sources=urls, scenes=[["beat","label",first["title"]]]*3)
         verify_evidence(first, episode, NOW)
         with self.assertRaises(ValueError):
             verify_evidence(first, dict(episode, news_sources=urls[:1]), NOW)
@@ -86,22 +86,22 @@ class NewsTests(unittest.TestCase):
         self.assertEqual([rule["topology"] for rule in hybrid["rules"] if rule["shot"] == "architecture"], ["retry"])
 
     def test_inference_retry_keeps_the_verified_story_and_derives_labels(self):
-        report_a = article("BBC", "www.bbc.com", "rain", "Heavy rain floods Mumbai streets during morning commute")
-        report_b = article("The Hindu", "www.thehindu.com", "rain", "Heavy rain floods Mumbai streets during rush hour")
+        report_a = article("BBC", "www.bbc.com", "rain", "Cloud database outage delays Mumbai app payments")
+        report_b = article("TechCrunch", "techcrunch.com", "rain", "Cloud database outage delays Mumbai app payments")
         ranked = verified_stories([report_a,report_b], [], NOW)
         lines = [
-            "Heavy rain covered the street before people could leave home",
-            "People had to turn back when the pavement disappeared underwater",
-            "Fast runoff reached a low spot where water collects naturally",
-            "A wider drain can carry water away from the crossing",
-            "Engineers also need somewhere for the extra flow to go",
-            "A planted area can hold some runoff for a while",
-            "That storage slows the flow before it reaches a bottleneck",
-            "Drivers should turn their car around when the road floods",
-            "The water can hide missing pavement and make steering unreliable",
-            "A dry route is safer than guessing what lies underneath",
+            "A cloud database outage delays app payments on your phone",
+            "You tap the screen again because the confirmation never arrived",
+            "The request waited while the main server was unavailable",
+            "A backup server can route phone payments around the outage",
+            "A unique payment code protects the customer from duplicate charges",
+            "The database receives the payment request sent by your phone",
+            "The server checks the code against the stored payment record",
+            "A matching code lets the store return the original receipt",
+            "Your screen displays one charge instead of two separate payments",
+            "One confirmed transaction now appears in your bank account history",
         ]
-        draft = dict(zip(KEYS, lines), title="Why does a street flood so quickly?")
+        draft = dict(zip(KEYS, lines), title="Why are app payments delayed?")
         self.assertEqual(len({label_spoken_props(draft)[key] for key in
                              ("visual_problem", "visual_mechanism", "visual_response")}),3)
         with (patch("episode_generator.history", return_value=[]),
@@ -267,3 +267,30 @@ class DraftRecovery(unittest.TestCase):
         from episode_generator import repair_narration
         with patch("episode_generator.model_json",return_value=dict.fromkeys(KEYS,"too short")):
             self.assertRaises(ValueError,repair_narration,dict.fromkeys(KEYS,"too short"),[],1)
+
+
+class TechOnly(unittest.TestCase):
+    def test_non_technology_and_disguised_topics_are_excluded(self):
+        for title in ("SpaceX rocket reaches launch pad","Mistletoe genome record",
+                      "Heavy rain floods Mumbai streets","Football results from AI predictions",
+                      "Gemini horoscope for today","Apple shares rise after quarterly results"):
+            rows=[article("BBC","www.bbc.com","one",title),
+                  article("TechCrunch","techcrunch.com","two",title)]
+            self.assertEqual(verified_stories(rows,[],NOW),[])
+            with self.assertRaises(ValueError):
+                verify_evidence(dict(corroboration=rows, category="Software engineering"),{},NOW)
+
+    def test_beat_drift(self):
+        from news_discovery import check_technology
+        scenes=[["x","x","The database handles a payment"] for _ in range(3)]
+        check_technology(scenes)
+        for i in range(3):
+            with self.assertRaises(ValueError):
+                check_technology(scenes[:i]+[["x","x","A rocket lands at the launch pad"]]+scenes[i+1:])
+
+    def test_atom_feed(self):
+        raw="""<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <title>JavaScript runtime adds debugging tools</title>
+        <link href="https://www.theverge.com/tech/one"/>
+        <published>2026-12-23T23:00:00Z</published></entry></feed>"""
+        self.assertEqual(parse_feed(raw,"The Verge",NOW)[0]["title"],"JavaScript runtime adds debugging tools")
