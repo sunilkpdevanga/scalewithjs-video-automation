@@ -55,8 +55,8 @@ def card(out):
             raise RuntimeError('End card render failed')
 
 SPOKEN_CTA="Subscribe to ScaleWithJS YouTubeChannel for more."
-# Explicit pronunciation, without inserting pauses between brand components.
-PRONUNCIATION_CTA="Subscribe to Scale with Jay Ess YouTube channel for more."
+# Keep the brand as one lexical token for TTS.
+PRONUNCIATION_CTA="Subscribe to ScaleWithJS YouTube channel for more."
 
 def spoken_cta(g2p):
     """Phonemize the entire sentence with natural linguistic context."""
