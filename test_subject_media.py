@@ -114,7 +114,7 @@ class LocalTechnologyTests(unittest.TestCase):
         self.assertEqual(list(motion_plan([dict(e,subjects=[]) for e in events])),plan)
         if shutil.which("blender") and shutil.which("ffmpeg"):
             with TemporaryDirectory() as folder:
-                render_world_clip(Path(folder),events)
+                render_world_clip(Path(folder),events,renderer="legacy")
 
     def test_replacement_reads_channel_only(self):
         from pathlib import Path

@@ -6,7 +6,7 @@ _ACTION_WORDS = {
     "open": {"open", "opens", "opened", "opening", "unlock", "unlocks", "unlocked", "unlocking"},
     "tap": {"tap", "taps", "tapped", "tapping", "click", "clicks", "clicked", "clicking",
             "press", "presses", "pressed", "pressing", "select", "selects", "selected"},
-    "scan": {"scan", "scans", "scanned", "scanning"},
+    "scan": {"scan", "scans", "scanned", "scanning", "capture", "captures", "captured", "capturing"},
     "verify": {"verify", "verifies", "verified", "verifying", "authenticate", "authenticates",
                "authenticated", "authenticating"},
     "compare": {"compare", "compares", "compared", "comparing", "checks", "check", "checked"},
@@ -20,6 +20,10 @@ _ACTION_WORDS = {
     "change": {"turn", "turns", "turned", "become", "becomes", "became", "change", "changes",
                "changed", "glow", "glows", "glowed"},
     "fail": {"fail", "fails", "failed", "reject", "rejects", "rejected", "deny", "denies", "denied"},
+    "block": {"block", "blocks", "blocked", "blocking", "halt", "halts", "halted",
+              "protect", "protects", "protected", "prevent", "prevents", "prevented"},
+    "remove": {"delete", "deletes", "deleted", "deleting", "remove", "removes", "removed"},
+    "process": {"process", "processes", "processed", "processing", "compute", "computes"},
     "restore": {"restore", "restores", "restored", "recover", "recovers", "recovered", "undo", "undoes",
                 "undid", "revert", "reverts", "reverted", "repair", "repairs", "repaired"},
 }
@@ -37,6 +41,10 @@ _TARGETS = {
     "database": {"database", "databases", "storage"},
     "record": {"record", "records", "row", "entry"},
     "screen": {"screen", "display"},
+    "privacy": {"privacy", "personal", "private"},
+    "glasses": {"glasses", "smartglasses"},
+    "document": {"document", "documents", "ruling", "order"},
+    "product": {"product", "products", "inventory", "sales"},
     "lock": {"lock", "locked", "unlock"},
     "home": {"homescreen", "homepage"},
 }
@@ -110,6 +118,7 @@ def build(words):
                 "open": "open", "tap": "active", "scan": "scanning", "verify": "verified",
                 "compare": "compared", "send": "in_flight", "record": "recorded",
                 "confirm": "confirmed", "fail": "failed", "restore": "restored",
+                "block": "blocked", "remove": "removed", "process": "processing",
             }.get(action)
         result.append({
             "index": index,

@@ -41,7 +41,7 @@ jobs:
           python -m pip install 'numpy<2' pillow
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_news_discovery test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 -v
           python regression_100.py --report output/regression-100.json
           python - <<'PYTHON'
           import time
@@ -169,6 +169,10 @@ jobs:
             output/direction.json
             output/review.json
             output/summary.md
+            output/semantic-master.json
+            output/world-plates/renderer.json
+            output/world-plates/motion.json
+            output/world-plates/semantic-audit.json
           if-no-files-found: error
           retention-days: 1
 

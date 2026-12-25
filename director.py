@@ -173,7 +173,7 @@ def direct(out,topic,rules,edges,cues,assets,short=True):
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
     from architecture import select
     select(events,cues,topic)
-    if topic.get('slot'):
+    if any(event['shot']=='real_world' for event in events):
         from context_storyboard import apply
         from episode_generator import model_json
         apply(events,model_json)

@@ -45,12 +45,26 @@ def audit(out):
             capture_output=True,text=True,check=True).stderr
         if 'silence_start:' in silence:
             raise ValueError('Narration has an extended quiet section')
+    # Recheck the actual assembled master at absolute scene timestamps.
+    # Never infer semantic correctness from source geometry or captions alone.
+    cuts=[cut for event in events for cut in event.get("cuts",[]) if cut.get("words")]
+    semantic_note="No real-world scene cuts."
+    if cuts:
+        from rendered_semantics import audit as compare_frames
+        report=compare_frames(video,cuts,24,out/"semantic-master.json",absolute_frames=True)
+        flagged=sum(row["review_required"] for row in report)
+        semantic_note=f"{len(report)} rendered-frame comparisons; {flagged} require review."
+        # A high rate of mismatches is a production failure, not a valid video.
+        if flagged>max(2,len(report)//4):
+            raise ValueError("Rendered master failed narration-semantic review: "+semantic_note)
     designs=[e['topology'] for e in events if e.get('topology')]
     (out/'summary.md').write_text(f"""## ScaleWithJS private review
 
 {duration:.2f} seconds • 1080 × 1920 • 24 fps • {len(events)} shots
 
 Kokoro speed requested {review['topic'].get('narration_speed','default')}×. Architecture shots {len(designs)} ({', '.join(designs)}).
+
+Visual review: {semantic_note}
 
 SHA-256 `{review['sha256']}`
 

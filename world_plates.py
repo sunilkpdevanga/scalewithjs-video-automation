@@ -1,6 +1,8 @@
 """Compile timed speech into Blender action tracks, then rasterize every frame."""
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -30,7 +32,7 @@ def _attach_actions(cut, actions, fps):
     return cut
 
 
-def motion_plan(events, fps=24):
+def _motion_plan(events, fps=24):
     from episode_generator import PROPS
     from tech_scenes import SETS
     subjects = {word.rstrip("s"): key for key, nouns in PROPS.items() for word in nouns}
@@ -56,14 +58,18 @@ def motion_plan(events, fps=24):
         if e.get("context_plan"):
             rows=e["context_plan"]
             first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
+            model_cuts=[]
             for j,row in enumerate(rows):
                 a=first if j==0 else math.ceil(row["at"]*fps)
                 b=stop if j+1==len(rows) else math.ceil(rows[j+1]["at"]*fps)
                 if b>a:
                     cut=dict(subject=row["scene"],model=True,first=a,stop=b,at=row["at"],
-                             illustrates=row["evidence"],
+                             illustrates=row["evidence"],camera=row.get("camera"),
+                             objects=row.get("objects",[]),environment=row.get("environment",row["scene"]),
                              words=[[w,t] for w,t in words if a<=math.ceil(t*fps)<b])
-                    yield _attach_actions(cut,action_cues,fps)
+                    model_cuts.append(_attach_actions(cut,action_cues,fps))
+            from cinematic_storyboard import contextual_cuts
+            yield from contextual_cuts(model_cuts,words,action_cues,fps,all_families=True)
             previous=None
             continue
         # Recognize local technology phrases even if the script model missed them.
@@ -79,13 +85,8 @@ def motion_plan(events, fps=24):
             subject = "bridge"
         # Prefer the meaning of the spoken clause over a repeated product noun.
         # Context sets are illustrative, and do not assert a particular legal outcome.
-        contextual = {"privacy","legal","retail"}
+        local_cuts=[]
         for cut in cut_plan(e, subject, fps, subjects):
-            spoken = " " + " ".join(w for w,_ in cut["words"]) + " "
-            context = next((term for term in sorted(SETS,key=len,reverse=True)
-                            if SETS[term] in contextual and " "+term+" " in spoken),None)
-            if context:
-                cut["subject"] = PREFIX + context
             key = cut["subject"]
             if key.startswith(PREFIX) and key[len(PREFIX):] in SETS:
                 cut["illustrates"] = key[len(PREFIX):]
@@ -97,7 +98,24 @@ def motion_plan(events, fps=24):
                     previous["subject"]==cut["subject"] and cut.get("model")):
                 cut["camera_start"]=previous.get("camera_start",previous["first"])
             previous=cut
-            yield _attach_actions(cut,action_cues,fps)
+            local_cuts.append(_attach_actions(cut,action_cues,fps))
+        from cinematic_storyboard import contextual_cuts
+        # Extra context anchors also apply when the local AI is unavailable.
+        yield from contextual_cuts(local_cuts,words,action_cues,fps)
+
+
+def motion_plan(events, fps=24):
+    from cinematic_storyboard import continuity
+    # A production episode retains state even across an architecture/footage
+    # insert. Independent regression episodes can explicitly namespace it.
+    events=list(events)
+    def scoped():
+        for cut in _motion_plan(events,fps):
+            event=next((e for e in events if math.ceil(e["start"]*fps)<=cut["first"]<
+                        math.ceil(e["end"]*fps)),{})
+            cut["continuity_id"]=event.get("continuity_id","episode")
+            yield cut
+    yield from continuity(scoped())
 
 
 def verify_motion(bake, shots):
@@ -126,11 +144,13 @@ def verify_motion(bake, shots):
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
-def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview):
+def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None):
     offsets={}
-    for prop, group in groupby(plan, key=lambda s:s["subject"]):
+    for group_index, ((prop, scope), group) in enumerate(groupby(plan, key=lambda s:(s["subject"],s.get("continuity_id","episode")))):
         track = folder/"track.json"
         shots = list(group)
+        render_prop=prop
+        recipe=None
         if prop.startswith(PREFIX):
             if not records or prop not in records:
                 raise ValueError("Unverified visual insert")
@@ -142,15 +162,22 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 source=folder/record["file"]
                 if hashlib.sha256(source.read_bytes()).hexdigest()!=record["sha256"]:
                     raise ValueError("Blender track changed after verification")
-                part=folder/"active.bin"
-                first=offsets.get(prop,0)
-                segment(source,first,length,part)
-                offsets[prop]=first+length
+                if native_config and encoder:
+                    from assembly import validate
+                    recipe=validate(record["recipe"])
+                    render_prop="assembly"
+                else:
+                    part=folder/"active.bin"
+                    first=offsets.get(prop,0)
+                    segment(source,first,length,part)
+                    offsets[prop]=first+length
+                    if encoder:
+                        subprocess.run(studio_command(part),stdout=encoder.stdin,check=True)
+                    continue
+            else:
                 if encoder:
-                    subprocess.run(studio_command(part),stdout=encoder.stdin,check=True)
-            elif encoder:
-                render_insert(folder,record,length,fps,encoder.stdin)
-            continue
+                    render_insert(folder,record,length,fps,encoder.stdin)
+                continue
         if prop in SOURCES:
             if encoder:
                 film(folder,prop,sum(s["stop"]-s["first"] for s in shots),fps,encoder.stdin)
@@ -158,18 +185,53 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         actions = list({(cue["at"],cue["kind"],cue["object_id"]):cue
                         for shot in shots for cue in shot.get("actions",[])}.values())
         actions.sort(key=lambda cue:(cue["at"],cue["index"]))
+        # Preserve prior cues when the same environment returns after a cut.
+        # Relative object transforms derive from the original absolute speech clock.
+        first=shots[0]["first"]
+        origin=shots[0].get("scene_origin",first)
+        previous_actions=[cue for old in plan if origin<=old["first"]<first and old["subject"]==prop and old.get("continuity_id","episode")==scope
+                          for cue in old.get("actions",[])]
+        actions=sorted({(c["at"],c["kind"],c["object_id"]):c
+                        for c in previous_actions+actions}.values(),key=lambda c:(c["at"],c["index"]))
+        native_dir=None
+        if native_config and encoder:
+            native_dir=folder/("native-group-%04d"%group_index)
+            native_dir.mkdir()
         track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
-                                         native_preview=native_preview)))
+                                         native_preview=native_preview,recipe=recipe,
+                                         native_render=dict(native_config, directory=str(native_dir))
+                                         if native_dir else None)))
         bake = folder/"world.bin"
         subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
-                        src/"real_world_scene.py","--",prop,track,bake],check=True)
+                        src/"real_world_scene.py","--",render_prop,track,bake],check=True)
         verify_motion(bake, shots)
         if encoder:
-            subprocess.run([exe,bake],stdout=encoder.stdin,check=True)
+            if native_dir:
+                length=sum(s["stop"]-s["first"] for s in shots)
+                if len(list(native_dir.glob("frame-*.png")))!=length:
+                    raise ValueError("Incomplete native Blender frame sequence")
+                subprocess.run(["ffmpeg","-nostdin","-v","error","-framerate",str(fps),
+                    "-start_number","0","-i",native_dir/"frame-%06d.png",
+                    "-frames:v",str(length),"-vf","scale=1080:1920:flags=lanczos",
+                    "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],stdout=encoder.stdin,check=True)
+                shutil.rmtree(native_dir)
+            else:
+                subprocess.run([exe,bake],stdout=encoder.stdin,check=True)
+
+
+def native_settings():
+    """Bound native rendering costs, keep final aspect ratio and allow full HD."""
+    width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","540"))
+    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","4"))
+    engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","EEVEE").upper()
+    if width not in (180,360,540,720,1080) or not 1<=samples<=128 or engine not in ("CYCLES","EEVEE"):
+        raise ValueError("Invalid native world renderer settings")
+    return dict(width=width,height=width*16//9,samples=samples,engine=engine,
+                denoise=os.environ.get("SCALEWORLD_CYCLES_DENOISE","0")=="1")
 
 
 def render_world_clip(out, events, fps=24, records=None, native_preview=False,
-                      native_preview_only=False):
+                      native_preview_only=False, renderer="native"):
     folder = (out / "world-plates").resolve()
     folder.mkdir(exist_ok=True)
     src = Path(__file__).resolve().parent
@@ -177,9 +239,14 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
     plan = list(motion_plan(events, fps))
     if not plan:
         raise ValueError("No world frames")
-    if not native_preview_only:
+    if renderer not in ("native","legacy"):
+        raise ValueError("Unsupported world renderer")
+    native_config=native_settings() if renderer=="native" and not native_preview_only else None
+    if renderer=="legacy" and not native_preview_only:
         subprocess.run(["g++","-std=c++17","-O3",src/"world.cpp","-o",exe],check=True)
     (folder/"motion.json").write_text(json.dumps(plan,indent=2))
+    (folder/"renderer.json").write_text(json.dumps(dict(renderer=renderer,
+        native=native_config, preview_only=native_preview_only),indent=2))
     total = sum(s["stop"]-s["first"] for s in plan)
     if native_preview_only:
         _render_groups(plan,folder,src,exe,fps,records,None,native_preview)
@@ -188,7 +255,7 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
             "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
             out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
-            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview)
+            _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config)
             encoder.stdin.close()
             if encoder.wait():
                 raise RuntimeError("World encode failed")
@@ -213,7 +280,7 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
         subprocess.run(["ffmpeg","-y","-v","error","-framerate","1","-i",
             preview_dir/"%05d.png","-vf","scale=224:398:flags=lanczos","-c:v","libx264",
             "-pix_fmt","yuv420p",audit_video],check=True)
-        audit_plan=[dict(shot,first=i,stop=i+1) for i,shot in enumerate(plan)]
+        audit_plan=[dict(shot,first=i,stop=i+1,actions=[]) for i,shot in enumerate(plan)]
         audit_fps=1
     # Audit the actual encoded stream, not merely the storyboard or source mesh.
     from rendered_semantics import audit

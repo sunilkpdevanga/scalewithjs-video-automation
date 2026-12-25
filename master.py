@@ -73,11 +73,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         size=min(85,round(1480/max(1,len(title))))
         bar(a,b,76,169,42,8,col)
         add(a,b,rf'\an4\pos(141,173)\fs32\fsp3\1c&H{col}&','BEYOND THE STACK')
-        add(a,b,r'\an6\pos(937,173)\fs30\fnDejaVu Sans Mono\c&HF5EAE3&',f'{i+1:02} / {len(events):02}')
-        add(a,b,rf'\an4\move(76,291,76,258,0,210)\fad(80,65)\fs{size}\shad2',title)
-        add(a,b,r'\an4\pos(79,340)\fad(105,60)\fs40\b0\shad2\c&HFAEDE0&',detail)
-        bar(a,b,77,405,863,5,'756452','47')
-        bar(a,b,77,405,int(863*(i+1)/len(events)),5,col)
+        if event.get('shot')!="real_world":
+            add(a,b,r'\an6\pos(937,173)\fs30\fnDejaVu Sans Mono\c&HF5EAE3&',f'{i+1:02} / {len(events):02}')
+            add(a,b,rf'\an4\move(76,291,76,258,0,210)\fad(80,65)\fs{size}\shad2',title)
+            add(a,b,r'\an4\pos(79,340)\fad(105,60)\fs40\b0\shad2\c&HFAEDE0&',detail)
+            bar(a,b,77,405,863,5,'756452','47')
+            bar(a,b,77,405,int(863*(i+1)/len(events)),5,col)
+        elif first_cut.get("subject")=="reaction":
+            # A specific interface action label is useful; repetitive editorial
+            # chapter headings obscure the animated environment.
+            add(a,b,rf'\an4\move(76,291,76,258,0,210)\fad(80,65)\fs{size}\shad2',title)
     def groups(words):
         if len(' '.join(w for _,_,w in words))<=25:
             yield words

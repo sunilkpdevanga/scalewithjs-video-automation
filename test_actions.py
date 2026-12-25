@@ -88,7 +88,7 @@ class ActionTests(unittest.TestCase):
                 for i,line in enumerate(lines)]
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            render_world_clip(root,events)
+            render_world_clip(root,events,renderer="legacy")
             pixels=subprocess.check_output(["ffmpeg","-v","error","-i",str(root/"real-world.mp4"),
                 "-vf","crop=460:180:70:1050,scale=115:45","-pix_fmt","rgb24","-f","rawvideo","-"])
             size=115*45*3

@@ -1,11 +1,15 @@
-"""Sample actual encoded frames against their own spoken context."""
+"""Compare encoded visual frames against their own timed narration.
+
+CLIP is a review heuristic, not proof that a causal claim is true. Record
+independent subject/narration scores, distractors and the frames examined.
+"""
 import json
 import math
 import subprocess
 
 
-def action_samples(shot, offset, fps):
-    """Map each spoken action cue to its exact encoded frame."""
+def action_samples(shot, offset, fps, include_after=False):
+    """Map each spoken action cue to its exact encoded frame and settled state."""
     length=shot["stop"]-shot["first"]
     samples=[dict(frame=offset+length//2,action=None)]
     seen={(samples[0]["frame"],None)}
@@ -16,10 +20,28 @@ def action_samples(shot, offset, fps):
             continue
         seen.add(key)
         samples.append(dict(frame=frame,action=action))
+        if include_after:
+            after=min(offset+length-1,frame+max(1,math.ceil(.28*fps)))
+            if after!=frame:
+                samples.append(dict(frame=after,action=action,phase="after"))
     return samples
 
 
-def audit(video, plan, fps, report):
+def flags(scores):
+    """Require BOTH the intended scene and narration to beat distractors.
+
+    No absolute magic threshold for procedural illustrations: borderline
+    matches are flagged for review, not treated as verified semantic truth.
+    """
+    if len(scores)<4 or not all(math.isfinite(score) for score in scores):
+        raise ValueError("Invalid visual semantic scores")
+    distractor=max(scores[2:])
+    return dict(subject_margin=scores[0]-distractor,
+                narration_margin=scores[1]-distractor,
+                review_required=min(scores[:2])<=distractor)
+
+
+def audit(video, plan, fps, report, *, absolute_frames=False, include_after=True):
     from PIL import Image
     import torch
     from subject_media import classifier
@@ -33,22 +55,27 @@ def audit(video, plan, fps, report):
             offset+=length
             continue
         subject=shot.get("illustrates",shot["subject"]).replace("_"," ")
-        for sample in action_samples(shot,offset,fps):
+        for sample in action_samples(shot,shot["first"] if absolute_frames else offset,fps,include_after):
             action=sample["action"]
             narration=action["context"] if action else words
-            action_prompt=(f"a 3D animation of {action['kind']} involving {action['target']}"
+            action_prompt=(f"an illustration of {action['target']} undergoing {action['kind']}; {narration}"
                            if action else "an illustration of "+narration[:180])
-            prompts=["a 3D illustration of "+subject, action_prompt,
-                     "a blank screen","unrelated scenery"]
+            prompts=["an illustration of "+subject, action_prompt,
+                     "a blank or empty screen","unrelated outdoor landscape or scenery"]
             pos=sample["frame"]/fps
             raw=subprocess.check_output(["ffmpeg","-v","error","-ss",str(pos),"-i",str(video),
                 "-frames:v","1","-vf","scale=224:398","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=20)
+            if len(raw)!=224*398*3:
+                raise ValueError(f"Missing encoded visual frame at {pos:.3f}s")
             image=Image.frombytes("RGB",(224,398),raw)
             with torch.inference_mode():
-                scores=model(**processor(images=image,text=prompts,padding=True,return_tensors="pt")).logits_per_image[0].tolist()
-            results.append(dict(frame=sample["frame"],subject=subject,narration=narration,
-                                action=action,scores=scores,
-                                review_required=max(scores[:2])<=max(scores[2:])))
+                scores=model(**processor(images=image,text=prompts,padding=True,truncation=True,
+                                         return_tensors="pt")).logits_per_image[0].tolist()
+            results.append(dict(frame=sample["frame"],time_seconds=pos,subject=subject,narration=narration,
+                                phase=sample.get("phase","onset" if action else "midpoint"),
+                                action=action,scores=scores,prompts=prompts,**flags(scores)))
         offset+=length
+    if not results:
+        raise ValueError("No narrated rendered frames to evaluate")
     report.write_text(json.dumps(results,indent=2))
     return results

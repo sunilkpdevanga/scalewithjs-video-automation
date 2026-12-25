@@ -7,3 +7,46 @@ Rendered world footage is checked against its narration by `rendered_semantics.p
 
 Run the unit suite with `python -m unittest -v`. Run the 100-script generation, rendering,
 and semantic-routing regression with `python regression_100.py`.
+
+## Native cinematic world pipeline
+
+Technology and validated generated-model scenes are rendered by Blender itself
+(default: Eevee, 540 × 960 at four samples, scaled to a 1080 × 1920 master).
+Existing licensed footage and architecture/commerce renderers retain their
+separate paths. For a higher-resolution render on a GPU-equipped Blender host:
+
+```bash
+SCALEWORLD_NATIVE_WIDTH=1080 SCALEWORLD_NATIVE_SAMPLES=32 \
+SCALEWORLD_NATIVE_ENGINE=EEVEE python director.py --topic candidate.json
+```
+
+Cycles is an alternative via `SCALEWORLD_NATIVE_ENGINE=CYCLES`. Enable
+`SCALEWORLD_CYCLES_DENOISE=1` only on a build with OpenImageDenoise support.
+CPU-only high-resolution rendering can exceed a scheduled job's time budget.
+Use low-resolution renders for development, not as a claim of native Full HD.
+
+The storyboard re-anchors model evidence to the actual spoken word and
+preserves directly narrated privacy, legal, product and security context
+changes even when the model repeats an earlier product. The world motion JSON
+contains scene identities, state-before and state-after snapshots and exact
+action timestamps. Returning to an earlier environment replays its prior
+actions on the same episode clock. The AI chooses constrained visual sets,
+camera composition and grounded objects; it does not execute generated code.
+
+The pipeline produces `world-plates/renderer.json`, `motion.json`,
+`semantic-audit.json` and a final `semantic-master.json` report. CLIP compares
+both subject and spoken context; low margins are review flags, not factual
+verification. The final audit rejects an excessive proportion of flagged frames.
+
+```bash
+python -m unittest test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 -v
+python regression_100.py --report output/regression-100.json
+python regression_100.py --full --report output/regression-full-100.json
+```
+
+The default regression compiles 100 workload/mechanism scripts and renders a
+representative native Blender midpoint per cut for semantic evaluation.
+The explicit `--full` mode routes and renders every sentence of every script
+with synthetic word timing, then audits the encoded frames. It is substantially
+more expensive and is not a narration-audio test. The original publishing and
+release conditions remain unchanged; the regression does not publish videos.

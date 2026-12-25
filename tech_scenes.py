@@ -49,15 +49,25 @@ def build(kind, box, cylinder, paint):
     box("Cyclorama",(0,3,3),(20,.2,10),dark)
     for i in range(-5,6):
         strip("Backdrop",i*.85,2.85,2,.025,6,blue)
-    cylinder("Plinth",(0,0,.12),1.48,.22,steel)
-    cylinder("Inset",(0,0,.24),1.46,.04,charcoal)
+    if kind not in {"privacy","legal","retail","rack","storage","network"}:
+        cylinder("Plinth",(0,0,.12),1.48,.22,steel)
+        cylinder("Inset",(0,0,.24),1.46,.04,charcoal)
     if kind in ("privacy","legal","retail"):
         # Distinct illustrative environments, not another product turntable.
         if kind=="privacy":
             for j in range(3):
                 x=(j-1)*.85
-                disc("Person head",x,-.15,2.05,.23,.22,ivory)
-                box("Person body",(x,0,1.48),(.43,.32,.65),steel,.09)
+                bpy.ops.mesh.primitive_uv_sphere_add(segments=32,ring_count=16,radius=.223,location=(x,-.10,2.05))
+                head=bpy.context.object
+                head.name="Person head"
+                head.scale=(.94,.88,1.14)
+                head.data.materials.append(ivory)
+                for face in head.data.polygons: face.use_smooth=True
+                cylinder("Person neck",(x,0,1.83),.09,.22,ivory)
+                box("Person body",(x,0,1.48),(.48,.37,.66),steel,.13)
+                for side in (-1,1):
+                    sleeve=box("Person arm",(x+side*.26,0,1.48),(.15,.24,.58),steel,.065)
+                    sleeve.rotation_euler.y=side*.12
                 block=box("Context packet",(x,-.48,2.35),(.16,.12,.12),cyan,.025)
                 block["offset"]=j*.18
             box("Privacy barrier",(0,-.7,1.35),(2.65,.08,.22),blue,.04)
@@ -76,6 +86,8 @@ def build(kind, box, cylinder, paint):
                 for k in range(3):
                     item=box("Context item",((k-1)*.75,-.1,z+.25),(.49,.35,.4),blue,.04)
                     item["offset"]=(j*3+k)*.06
+                    strip("Product display label", (k-1)*.75,-.29,z+.23,.36,.12,ivory)
+                    strip("Product detail",(k-1)*.75,-.31,z+.23,.21,.03,charcoal)
     elif kind=="inference":
         from mathutils import Vector
         levels=[]
@@ -271,6 +283,9 @@ def build(kind, box, cylinder, paint):
             for k in range(10):
                 box("Key",(-.81+.18*k,-.91+j*.2,.44),(.154,.156,.059),charcoal,.012)
 
+    from scene_environment import build as build_environment
+    build_environment(kind,box,cylinder,paint)
+
 
 def action_clock(shot,t,fps):
     """The first transfer verb determines when progress begins and where data travels."""
@@ -288,6 +303,29 @@ def action_clock(shot,t,fps):
     at=max(start,min(end-1/fps,at))
     x=max(0,min(1,(t-at)/max(1/fps,stop-at-1/fps)))
     return x*x*(3-2*x), -1 if verb in inbound else 1
+
+
+def persistent_clock(plan,shot,t,fps):
+    """Replay the latest narrated transfer on the episode clock, not per-cut u."""
+    scope=shot.get("continuity_id","episode")
+    origin=shot.get("scene_origin",shot["first"])
+    history=[(w,at) for past in plan if past["subject"]==shot["subject"]
+             and past.get("continuity_id","episode")==scope and past["first"]>=origin
+             for w,at in past["words"]]
+    transfers={"download","downloads","receive","receives","write","writes","store","stores",
+               "save","saves","saved","upload","uploads","send","sends","read","reads",
+               "retrieve","retrieves","fetch","fetches","open","opens","capture","captures",
+               "scan","scans","process","processes"}
+    cues=[(w,at) for w,at in history if w in transfers]
+    if not cues:
+        return action_clock(shot,t,fps)
+    latest=next(((w,at) for w,at in reversed(cues) if at<=t),None)
+    if latest is None:
+        return 0,1
+    verb,at=latest
+    incoming={"download","downloads","receive","receives","write","writes","store","stores","save","saves","saved"}
+    x=max(0,min(1,(t-at)/.8))
+    return x*x*(3-2*x),-1 if verb in incoming else 1
 
 
 def animate(o,p,i,u,t,words,action,direction):

@@ -53,7 +53,7 @@ class ModelTests(unittest.TestCase):
             records={key:record}
             topic=dict(visual_sources=records,description=sm.attribution(records))
             sm.audit_sources(topic,events)
-            render_world_clip(out,events,records=records)
+            render_world_clip(out,events,records=records,renderer="legacy")
             # Check actual decoded images as well as the Blender transforms.
             decoded=subprocess.check_output(["ffmpeg","-v","error","-i",out/"real-world.mp4",
                 "-vf","crop=1080:1080:0:420,scale=90:90","-pix_fmt","gray","-f","rawvideo","-"])

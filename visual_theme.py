@@ -55,3 +55,10 @@ def choose(plan):
 def recolor(theme,name,rgb):
     role=ROLES.get(name)
     return rgb if role is None else PALETTES[theme][role]
+
+
+def choose_cinematic(plan):
+    """Use restrained contrast and material colors for native 3D footage."""
+    looks=("midnight teal","violet studio","warm copper","arctic silver","forest jade","solar gold")
+    value=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).digest()
+    return looks[int.from_bytes(value[:8],"big")%len(looks)]

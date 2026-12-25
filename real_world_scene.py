@@ -46,6 +46,8 @@ def cylinder(name, loc, radius, depth, material, rotation=(0, 0, 0)):
     obj = bpy.context.object
     obj.name = name
     obj.data.materials.append(material)
+    for face in obj.data.polygons:
+        face.use_smooth = len(face.vertices)==4
     return obj
 
 
@@ -54,6 +56,8 @@ def aim(obj, target):
 
 
 def _action_geometry(actions):
+    from scene_environment import action_anchor
+    scene_objects=[o for o in bpy.context.scene.objects if o.type=="MESH"]
     palette = {
         "cyan": paint("Action cyan",(.035,.78,.96),.19,.25),
         "amber": paint("Action amber",(.98,.48,.055),.22,.15),
@@ -70,17 +74,23 @@ def _action_geometry(actions):
         obj["action_kind"] = cue["kind"]
         obj["target_id"] = cue["object_id"]
         obj["action_state"] = cue.get("state") or ""
+        anchor=action_anchor(cue["target"],scene_objects)
+        if anchor is not None:
+            obj["target_offset"]=(max(-.7,min(.7,anchor.x)),
+                                  min(0,anchor.y+.25),
+                                  max(-.5,min(.5,anchor.z-1.45)))
         return obj
 
     for index,cue in enumerate(actions):
         kind=cue["kind"]
-        tint=palette["red"] if cue.get("state") in {"red","failed"} or kind=="fail" else (
+        tint=palette["red"] if cue.get("state") in {"red","failed"} or kind in {"fail","block","remove"} else (
             palette["green"] if cue.get("state") in {"green","confirmed","verified","saved"} or
             kind in {"confirm","restore"} else
             palette["amber"] if kind=="tap" else palette["cyan"])
         if kind=="tap":
             bpy.ops.mesh.primitive_uv_sphere_add(segments=16,ring_count=8,radius=.09,
                                                    location=(-.95,-.55,2.24))
+            bpy.context.object.data.materials.append(palette["white"])
             tag(bpy.context.object,index,cue,"finger")
             cylinder("Action finger shaft",(-.95,-.55,2.49),.07,.42,palette["white"])
             tag(bpy.context.object,index,cue,"finger_shaft")
@@ -91,6 +101,7 @@ def _action_geometry(actions):
             for packet in range(3):
                 bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2,radius=.075,
                     location=(-1.5,-.62,1.35+packet*.16))
+                bpy.context.object.data.materials.append(tint)
                 tag(bpy.context.object,index,cue,"packet")
                 bpy.context.object["packet_index"]=packet
         elif kind=="record":
@@ -100,6 +111,17 @@ def _action_geometry(actions):
                 obj=box("Action record line",(.99,-.58,.44+row*.16),(.38,.018,.025),palette["white"],.008)
                 tag(obj,index,cue,"record_line")
                 obj["line_index"]=row
+        elif kind=="block":
+            obj=box("Action barrier",(0,-.72,1.48),(1.46,.06,.16),palette["red"],.035)
+            tag(obj,index,cue,"barrier")
+        elif kind=="remove":
+            obj=box("Action deleted card",(0,-.68,1.45),(.54,.055,.68),palette["red"],.04)
+            tag(obj,index,cue,"removed")
+        elif kind=="process":
+            for j in range(3):
+                obj=box("Action process step",(-.55+j*.55,-.67,1.47),(.35,.06,.18),tint,.025)
+                tag(obj,index,cue,"process")
+                obj["step"]=j
         elif kind=="open":
             obj=box("Action open panel",(0,-.54,.72),(.72,.04,.52),palette["white"],.045)
             tag(obj,index,cue,"open")
@@ -149,6 +171,12 @@ def _animate_action(obj,base,t):
         rise=_ease(dt/.32)
         obj.location.z=base.z+.72*rise
         obj.scale=(rise,)*3
+    elif role=="barrier":
+        obj.scale.x=.02+.98*_ease(dt/.25)
+    elif role=="removed":
+        obj.scale=(max(.0001,1-_ease(dt/.45)),)*3
+    elif role=="process":
+        obj.scale=(max(.0001,_ease((dt-obj["step"]*.1)/.25)),)*3
     elif role=="open":
         lift=_ease(dt/.42)
         obj.location.z=base.z+.58*lift
@@ -320,6 +348,7 @@ def bake(scene, camera, prop, track, output):
         camera_ends={}
         for segment in reversed(shots):
             camera_ends.setdefault(segment.get("camera_start",segment["first"]),segment["stop"])
+        native_index=0
         for index,shot in enumerate(shots):
             text={w for w,t in shot["words"]}
             reverse=bool(text & {"drop","drops","lost","down","empty","drain","fall","decrease","spent","paid"})
@@ -347,12 +376,22 @@ def bake(scene, camera, prop, track, output):
                 if prop=="reaction":
                     pose=reaction.state(shot,t,fps)
                 elif prop in tech_scenes.GROUPS:
-                    action,direction=tech_scenes.action_clock(shot,t,fps)
+                    action,direction=tech_scenes.persistent_clock(track["plan"],shot,t,fps)
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p
                     if o.get("action_visual"):
                         _animate_action(o,p,t)
+                        role=o.get("action_role")
+                        if role in {"state","barrier","removed","open","record","record_line","process"}:
+                            current=choreography[o["action_id"]]
+                            later=any(c["object_id"]==current["object_id"] and c["at"]<=t
+                                      and c["at"]>current["at"] and c["kind"] in
+                                      {"change","restore","fail","remove","block","open","record","confirm"}
+                                      for c in choreography)
+                            if later: o.location.y=5
+                        if o.get("target_offset") and o.location.y<4:
+                            o.location+=Vector(o["target_offset"])
                         continue
                     if rig:
                         if o.get("mobile"):
@@ -452,6 +491,14 @@ def bake(scene, camera, prop, track, output):
                     elif prop in {"storage","network"}:
                         angle=-.64+1.18*ease(u)
                         distance,height,target=6.74-.65*u,3.57-1.2*u,1.36
+                if prop in tech_scenes.GROUPS:
+                    composition=shot.get("composition")
+                    if composition=="detail":
+                        distance*=.85
+                        height-=.15
+                    elif composition=="tracking":
+                        angle+=.25*math.sin(math.pi*u)
+                        distance*=.96
                 if prop=="reaction":
                     angle,distance,height,target=reaction.camera(shot,t,pose)
                 cue=next((event for event in reversed(choreography) if event["at"]<=t),None)
@@ -463,9 +510,25 @@ def bake(scene, camera, prop, track, output):
                     if cue["kind"] in {"scan","verify","compare"}:
                         height+=.12*focus
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
-                aim(camera,(0,0,target))
+                focus_target=Vector((0,0,target))
+                if prop in tech_scenes.GROUPS and shot.get("composition")=="detail":
+                    from scene_environment import action_anchor
+                    for named in shot.get("objects",[]):
+                        anchor=action_anchor(named,objects)
+                        if anchor is not None:
+                            focus_target.x=max(-.45,min(.45,anchor.x*.5))
+                            focus_target.z=max(.65,min(1.95,anchor.z))
+                            break
+                aim(camera,focus_target)
+                if track.get("native_render") or track.get("native_preview"):
+                    camera.data.dof.focus_distance=(camera.location-focus_target).length
                 bpy.context.view_layer.update()
                 # Optional bounded native preview of the actual animated scene.
+                native=track.get("native_render")
+                if native:
+                    scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
+                    bpy.ops.render.render(write_still=True)
+                    native_index+=1
                 preview=track.get("native_preview")
                 midpoint=(shot["first"]+shot["stop"]-1)//2
                 preview_frames={midpoint} if preview=="midpoint" else {
@@ -585,7 +648,8 @@ def render(prop, track, output):
 
     if prop != "assembly":
         from visual_theme import choose, recolor
-        theme=choose(data.get("plan") or data.get("shots") or [])
+        from visual_theme import choose_cinematic
+        theme=choose_cinematic(data.get("plan") or data.get("shots") or []) if data.get("native_render") or data.get("native_preview") else choose(data.get("plan") or data.get("shots") or [])
         for material in bpy.data.materials:
             if material.use_nodes:
                 shader=material.node_tree.nodes.get("Principled BSDF")
@@ -597,22 +661,38 @@ def render(prop, track, output):
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)
     scene.collection.objects.link(camera)
-    if data.get("native_preview"):
+    native=data.get("native_render")
+    if data.get("native_preview") or native:
         scene.camera=camera
-        scene.render.engine="CYCLES"
-        scene.cycles.device="CPU"
-        scene.cycles.samples=8
-        scene.cycles.use_denoising=getattr(bpy.app.build_options,"openimagedenoise",False)
-        scene.render.resolution_x=180
-        scene.render.resolution_y=320
+        camera_data.sensor_fit="VERTICAL"
+        camera_data.sensor_height=36
+        camera_data.dof.use_dof=True
+        camera_data.dof.aperture_fstop=5.6
+        settings=native or dict(width=180,height=320,samples=8,engine="CYCLES")
+        if settings["engine"]=="EEVEE":
+            scene.render.engine="BLENDER_EEVEE_NEXT" if bpy.app.version>=(4,2,0) else "BLENDER_EEVEE"
+            if hasattr(scene,"eevee") and hasattr(scene.eevee,"taa_render_samples"):
+                scene.eevee.taa_render_samples=settings["samples"]
+        else:
+            scene.render.engine="CYCLES"
+            scene.cycles.device="CPU"
+            scene.cycles.samples=settings["samples"]
+            scene.cycles.use_denoising=settings.get("denoise",False)
+            scene.cycles.max_bounces=6
+        scene.render.resolution_x=settings["width"]
+        scene.render.resolution_y=settings["height"]
         scene.render.resolution_percentage=100
         scene.render.image_settings.file_format="PNG"
+        scene.render.image_settings.color_mode="RGB"
+        scene.render.image_settings.compression=15
+        scene.view_settings.view_transform="AgX"
         scene.world=bpy.data.worlds.new("Studio ambience")
         scene.world.use_nodes=True
-        scene.world.node_tree.nodes["Background"].inputs[0].default_value=(.18,.22,.3,1)
-        for name,loc,power,size in (("Key",(-3,-4,6),900,4),("Fill",(4,-2,4),500,3),("Rim",(1,3,5),1100,3)):
+        scene.world.node_tree.nodes["Background"].inputs[0].default_value=(.055,.075,.115,1)
+        for name,loc,power,size in (("Key",(-3,-4,6),1100,3),("Fill",(4,-2,4),240,3),("Rim",(1,3,5),1650,2.6)):
             light=bpy.data.lights.new(name,"AREA")
             light.energy=power
+            light.color=(1,.89,.75) if name=="Key" else (.61,.78,1) if name=="Rim" else (.8,.88,1)
             light.shape="DISK"
             light.size=size
             obj=bpy.data.objects.new(name,light)

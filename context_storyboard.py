@@ -18,10 +18,32 @@ def validate(rows, words, start, end):
             raise ValueError("Unordered storyboard")
         if not evidence or evidence not in GROUPS[scene]:
             raise ValueError("Unsupported scene evidence")
-        phrase=" ".join(w for w,_ in words[i:i+12])
-        if " "+evidence+" " not in " "+phrase+" ":
+        parts=evidence.split()
+        actual=next((j for j in range(i,min(len(words),i+12)) if
+                     [w for w,_ in words[j:j+len(parts)]]==parts),None)
+        if actual is None:
             raise ValueError("Scene not grounded in narration")
-        result.append(dict(index=i,scene=scene,evidence=evidence,at=words[i][1]))
+        # Opening can establish the subject before the first noun; all later
+        # changes align to the actual evidence word rather than the AI's guess.
+        index=0 if not result and i==0 else actual
+        if result and index<=result[-1]["index"]:
+            raise ValueError("Overlapping grounded storyboard")
+        camera=row.get("camera","establish")
+        if camera not in {"establish","detail","tracking"}:
+            raise ValueError("Invalid camera direction")
+        grounded=[]
+        for item in row.get("objects",[]):
+            name=item["name"].casefold().strip()
+            if not name or len(name.split())>4 or not any(
+                    [w for w,_ in words[j:j+len(name.split())]]==name.split()
+                    for j in range(max(0,index-4),min(len(words),index+16))):
+                raise ValueError("Ungrounded storyboard object")
+            if name not in grounded:
+                grounded.append(name)
+        if len(grounded)>6:
+            raise ValueError("Too many storyboard objects")
+        result.append(dict(index=index,scene=scene,evidence=evidence,at=words[index][1],
+                           camera=camera,objects=grounded,environment=scene))
     if result[0]["index"]!=0:
         raise ValueError("Opening not covered")
     return result
@@ -73,6 +95,10 @@ def plan(event, infer):
                         "index": {"type": "integer"},
                         "scene": {"type": "string", "enum": [k for k in GROUPS if k != "reaction"]},
                         "evidence": {"type": "string"},
+                        "camera": {"type": "string", "enum": ["establish","detail","tracking"]},
+                        "objects": {"type": "array", "maxItems": 6, "items": {
+                            "type": "object", "required": ["name"], "properties": {
+                                "name": {"type": "string"}}}},
                     },
                 },
             },
@@ -92,7 +118,7 @@ def plan(event, infer):
     }
     prompt=("Direct a short 3D technology explainer. Choose a new scene for each meaningful change in context, "
             "not each noun. Start at index zero. Use only the listed scene families and verbatim evidence "
-            "from the next twelve words. Also return ordered actions for each meaningful supported action "
+            "from the next twelve words. For each scene, choose a camera composition (establish, detail or tracking), and list up to six concrete objects named in nearby narration. Treat the scene family as the environment. Also return ordered actions for each meaningful supported action "
             "verb: use its exact word index, supported action kind, and an object phrase present within four "
             "words of that verb. Do not invent events or targets. "
             +json.dumps({"words":list(enumerate(w for w,_ in words)),"families":GROUPS}))
