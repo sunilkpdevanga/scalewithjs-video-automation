@@ -172,6 +172,14 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     events=timeline(cues,edges[-1],rules) if rules else automatic(out,cues,edges[-1],topic.get('library'),topic.get('architecture',True))
     from architecture import select
     select(events,cues,topic)
+    from visual_theme import select_episode_theme,ass_accent
+    from episode_generator import history
+    theme=select_episode_theme(history() if topic.get('slot') else (),topic.get('theme'))
+    topic['theme']=theme
+    for event in events:
+        event['theme']=theme
+        event['color']=ass_accent(theme)
+    print('Episode visual theme:',theme,flush=True)
     print(f'Initial scene planning: {time.monotonic()-started:.1f}s',flush=True)
     started=time.monotonic()
     if any(event['shot']=='real_world' for event in events):
