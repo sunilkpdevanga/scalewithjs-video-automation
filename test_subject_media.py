@@ -103,13 +103,13 @@ class LocalTechnologyTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from pathlib import Path
         from world_plates import render_world_clip
-        terms=["attackers","internal camera feed","advisors","smart glasses","server rack","digital tools"]
+        terms=["attackers","internal camera feed","advisors","smart glasses","server rack","digital tools","ai models","ios beta update","smartphone","tablet","laptop","processor","database","router"]
         events=[dict(shot="real_world",start=i/2,end=(i+1)/2,at=i/2,
                      spoken=[(w,i/2+j*.1) for j,w in enumerate(term.split())],
                      subjects=[term],prop="media:"+term) for i,term in enumerate(terms)]
         plan=list(motion_plan(events))
         self.assertEqual([s["illustrates"] for s in plan],terms)
-        self.assertEqual([s["subject"] for s in plan],["intrusion","optics","advisor","wearable","rack","workspace"])
+        self.assertEqual([s["subject"] for s in plan],["intrusion","optics","advisor","wearable","rack","workspace","inference","update","handset","tablet","notebook","silicon","storage","network"])
         self.assertEqual(sm.prepare(plan,None),{})
         self.assertEqual(list(motion_plan([dict(e,subjects=[]) for e in events])),plan)
         if shutil.which("blender") and shutil.which("ffmpeg"):
@@ -126,3 +126,19 @@ class LocalTechnologyTests(unittest.TestCase):
         self.assertLess(save,upload)
         self.assertIn("steps.render.outputs.sha256 != ''",workflow[upload:upload+180])
         self.assertIn("if: steps.artifact.outputs.artifact-id != ''",workflow)
+
+
+    def test_transfer_cues_and_camera_continuity(self):
+        from tech_scenes import action_clock
+        event=dict(first=0,stop=48,words=[("database",0),("writes",1)])
+        self.assertEqual(action_clock(event,.9,24),(0,-1))
+        self.assertEqual(action_clock(dict(event,words=[("reads",1)]),47/24,24),(1,1))
+        events=[dict(shot="real_world",prop="phone",spoken=[("processor",i)],start=i,end=i+1,at=i) for i in range(2)]
+        a,b=motion_plan(events)
+        self.assertEqual(b["camera_start"],a["first"])
+
+    def test_local_story_without_model_extraction(self):
+        from episode_generator import KEYS,label_spoken_props,story_props
+        data={k:"The "+("smartphone" if i<3 else "router" if i<7 else "database")+" processes the request." for i,k in enumerate(KEYS)}
+        self.assertEqual([p for _,p in story_props(label_spoken_props(data))],
+                         ["media:smartphone","media:router","media:database"])

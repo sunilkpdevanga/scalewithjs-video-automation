@@ -17,6 +17,7 @@ def motion_plan(events, fps=24):
                     flooding="water", charging="power", paid="money")
     shots = [e for e in events if e["shot"] == "real_world"]
     bridge = any(w in ("bridge", "bridges") for e in shots for w, _ in e["spoken"])
+    previous = None
     for e in shots:
         words = e["spoken"]
         # Recognize local technology phrases even if the script model missed them.
@@ -36,6 +37,12 @@ def motion_plan(events, fps=24):
                 cut["illustrates"] = key[len(PREFIX):]
                 cut["subject"] = SETS[cut["illustrates"]]
                 cut["model"] = True
+            # Keep the camera moving across neighboring shots of the same object.
+            # Preserve each cut and its own verb timing for the audit.
+            if (previous and previous["stop"]==cut["first"] and
+                    previous["subject"]==cut["subject"] and cut.get("model")):
+                cut["camera_start"]=previous.get("camera_start",previous["first"])
+            previous=cut
             yield cut
 
 

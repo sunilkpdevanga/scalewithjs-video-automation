@@ -204,6 +204,9 @@ def bake(scene, camera, prop, track, output):
             mesh.calc_loop_triangles()
             stream.write(struct.pack("i",len(mesh.loop_triangles)))
             floats(c for tri in mesh.loop_triangles for v in tri.vertices for c in mesh.vertices[v].co)
+        camera_ends={}
+        for segment in reversed(shots):
+            camera_ends.setdefault(segment.get("camera_start",segment["first"]),segment["stop"])
         for index,shot in enumerate(shots):
             text={w for w,t in shot["words"]}
             reverse=bool(text & {"drop","drops","lost","down","empty","drain","fall","decrease","spent","paid"})
@@ -228,6 +231,8 @@ def bake(scene, camera, prop, track, output):
                         shift.z=.45*(1-ease(u))
                     elif rig["action"]=="slide":
                         shift["XYZ".index(axis)]=.28*math.sin(phase*3)
+                if prop in tech_scenes.GROUPS:
+                    action,direction=tech_scenes.action_clock(shot,t,fps)
                 for i,(o,p) in enumerate(base):
                     n=o.name
                     o.location=p
@@ -236,7 +241,7 @@ def bake(scene, camera, prop, track, output):
                             o.location=rig["pivot"]+spin@(p-rig["pivot"])+shift
                             o.rotation_euler=(spin@rotations[i]).to_euler()
                     elif prop in tech_scenes.GROUPS:
-                        tech_scenes.animate(o,p,i,u,t,text)
+                        tech_scenes.animate(o,p,i,u,t,text,action,direction)
                     elif prop=="helix" and not n.startswith("Background"):
                         from mathutils import Matrix
                         spin=Matrix.Rotation(t*1.45,3,"Z")
@@ -312,9 +317,21 @@ def bake(scene, camera, prop, track, output):
                     height=target+1.6-.65*u
                     distance=8.25-.86*ease(u)
                 if prop in tech_scenes.GROUPS:
+                    first=shot.get("camera_start",shot["first"])
+                    u=(frame-first)/max(1,camera_ends[first]-first-1)
                     angle=.42-.72*ease(u)
                     distance=(6.75 if prop=="wearable" else 5.85)-.61*ease(u)
                     height,target=2.62-.68*u,1.34
+                    if prop=="silicon":
+                        angle=-.55+.93*ease(u)
+                        distance,height,target=5.7-1.45*ease(u),4.35+1.54*u,1.2
+                    elif prop in {"handset","tablet","notebook","update"}:
+                        distance=(7.3 if prop=="notebook" else 5.98)-.84*ease(u)
+                        target=1.19 if prop=="notebook" else 1.68
+                        height=target+1.41-.98*ease(u)
+                    elif prop in {"storage","network"}:
+                        angle=-.64+1.18*ease(u)
+                        distance,height,target=6.74-.65*u,3.57-1.2*u,1.36
                 camera.location=(distance*math.sin(angle),-distance*math.cos(angle),height)
                 aim(camera,(0,0,target))
                 bpy.context.view_layer.update()
