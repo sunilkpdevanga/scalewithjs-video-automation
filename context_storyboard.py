@@ -149,6 +149,29 @@ def parse_response(event,response):
         actions=[]
     return scenes,actions
 
+def enrich_grounded_rows(rows, words):
+    """Attach supported physical assets and environments without extra inference."""
+    from entity_world import TERMS, TOKENS, MATERIAL
+    tokens=[w for w,_ in words]
+    for row in rows:
+        index=row["index"]
+        nearby=tokens[max(0,index-4):index+16]
+        objects=[]
+        seen=set()
+        for j in range(len(nearby)):
+            term=next((t for t in TERMS if nearby[j:j+len(t.split())]==t.split()),None)
+            if term is None or TOKENS[term] in seen:continue
+            kind=TOKENS[term]
+            seen.add(kind)
+            objects.append(dict(name=term,material=MATERIAL.get(kind,"metal")))
+            if len(objects)>=6:break
+        row["objects"]=objects
+        row["environment"]=("network lab" if row["scene"] in {"network","rack","storage","inference"}
+                            else "operations center" if row["scene"] in {"retail","legal","advisor"}
+                            else "workbench")
+    return rows
+
+
 def apply(events, infer):
     """AI chooses among pre-grounded scene cues; no inference for unsupported words."""
     import json
@@ -194,7 +217,7 @@ def apply(events, infer):
                         rows.append(dict(cue,camera="detail" if len(rows)%2 else "tracking"))
                         last_index=cue["index"]
                         if len(rows)>=3:break
-                    event["context_plan"]=validate(rows,event["spoken"],event["start"],event["end"])
+                    event["context_plan"]=validate(enrich_grounded_rows(rows,event["spoken"]),event["spoken"],event["start"],event["end"])
                     event["storyboard_actions"]=[]
                     pending.remove(i)
                     print(f"Storyboard scene {i+1}/{len(selected)}: validated",flush=True)
@@ -216,7 +239,7 @@ def apply(events, infer):
             last=cue["index"]
             if len(rows)>=3:break
         try:
-            event["context_plan"]=validate(rows,event["spoken"],event["start"],event["end"])
+            event["context_plan"]=validate(enrich_grounded_rows(rows,event["spoken"]),event["spoken"],event["start"],event["end"])
             event["storyboard_actions"]=[]
             recovered+=1
         except (ValueError,KeyError,TypeError):
