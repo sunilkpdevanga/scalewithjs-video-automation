@@ -78,8 +78,11 @@ def publish(folder,record,client):
                         "catalog-family-"+topic["catalog_family"]])
     if any(client.already_uploaded(marker) for marker in markers):
         raise ValueError('Existing upload found')
+    tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else []),*(['hook-style-'+topic['hook_style']] if topic.get('hook_style') else [])]
+    for keyword in topic.get('seo_keywords',[]):
+        if sum(len(t)+3 for t in tags)+len(keyword)+3<=490 and keyword not in tags:tags.append(keyword)
     result=client.upload(folder/'short.mp4',dict(
-        snippet=dict(title=topic['title'],description=topic['description'],categoryId='28',tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else [])]),
+        snippet=dict(title=topic['title'],description=topic['description'],categoryId='28',tags=tags),
         status=dict(privacyStatus='public',selfDeclaredMadeForKids=False,containsSyntheticMedia=True)))
     if result['snippet']['channelId']!=CHANNEL or result['status']['privacyStatus']!='public':
         raise RuntimeError('Publication not confirmed. Check Studio before any retry.')
