@@ -69,3 +69,14 @@ class ContextStoryboardTests(unittest.TestCase):
         apply([event],infer)
         self.assertEqual(event["context_plan"][0]["scene"],"handset")
         self.assertTrue(any(c["scene"]=="storage" for c in event["context_plan"][1:]))
+
+
+    def test_compact_batch_recovers_after_inference_timeout(self):
+        from context_storyboard import apply
+        words=[(w,i*.2) for i,w in enumerate("smartphone is the subject of this example and then database stores information".split())]
+        event=dict(shot="real_world",spoken=words,start=0,end=3)
+        def infer(*args):
+            raise TimeoutError("local model unavailable")
+        apply([event],infer)
+        self.assertEqual(event["context_plan"][0]["scene"],"handset")
+        self.assertTrue(any(c["scene"]=="storage" for c in event["context_plan"][1:]))
