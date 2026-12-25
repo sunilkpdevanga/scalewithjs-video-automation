@@ -303,3 +303,42 @@ class TechOnly(unittest.TestCase):
         <link href="https://www.theverge.com/tech/one"/>
         <published>2026-12-23T23:00:00Z</published></entry></feed>"""
         self.assertEqual(parse_feed(raw,"The Verge",NOW)[0]["title"],"JavaScript runtime adds debugging tools")
+
+
+class RotationTests(unittest.TestCase):
+    def test_failed_draft_not_retried_or_selected_on_next_run(self):
+        from tempfile import TemporaryDirectory
+        import os
+        title = "Chrome browser security patch fixes password bug"
+        items = [article("BBC","www.bbc.co.uk","abc",title),
+                 article("TechCrunch","techcrunch.com","xyz",title)]
+        ranked = verified_stories(items, [], NOW)
+        with (TemporaryDirectory() as tmp,
+              patch.dict(os.environ, STORY_ATTEMPTS=tmp+"/attempts.json"),
+              patch("episode_generator.history",return_value=[]),
+              patch("episode_generator.discover_verified",return_value=ranked),
+              patch("episode_generator.subject_choices",return_value=[]),
+              patch("episode_generator.generation_summary"),
+              patch("episode_generator.infer",side_effect=ValueError("bad subject")) as infer):
+            with self.assertRaisesRegex(ValueError,"No publishable"):
+                generate("a")
+            with self.assertRaisesRegex(ValueError,"No fresh"):
+                generate("b")
+            self.assertEqual(infer.call_count,1)
+
+    def test_rotated_primary_aliases_expiry_and_published_history(self):
+        from tempfile import TemporaryDirectory
+        from story_rotation import Attempts, TTL
+        def story(url, support):
+            return dict(source=url,corroboration=[dict(source=support)])
+        a = story("https://www.bbc.co.uk/news/abc?src=feed","https://example.com/b")
+        b = story("https://example.com/new","https://bbc.com/news/abc/")
+        c = story("https://example.com/b","https://example.com/c")
+        d = story("https://example.com/fresh","https://example.com/d")
+        with TemporaryDirectory() as tmp:
+            path = tmp+"/attempts.json"
+            Attempts(path,NOW).record(a)
+            self.assertEqual(Attempts(path,NOW+1).fresh([b,c,d],[],[]),[d])
+            expired = Attempts(path,NOW+TTL)
+            self.assertEqual(expired.fresh([b,c,d],[],[]),[b,c,d])
+            self.assertEqual(expired.fresh([b,c,d],[dict(source_url=a["source"])],[]),[c,d])
