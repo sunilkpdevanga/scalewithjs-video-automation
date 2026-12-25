@@ -11,12 +11,18 @@ CARD=4.0
 def body(script):
     return re.sub(r'(?i)(?:\s*(?:follow\s+scalewithjs|'+re.escape(CTA).replace('YouTubeChannel',r'YouTube\s*Channel')+r')[.! ]*)+$','',script).strip()
 
-def card(out):
+def card(out,theme=None):
     from PIL import Image,ImageDraw,ImageFont
     import numpy as np
     y,x=np.ogrid[:1920,:1080]
     light=np.exp(-((x-515)/680)**2-((y-749)/615)**2)
     bg=Image.fromarray(np.stack([4+9*light,10+32*light,22+48*light],axis=-1).astype('uint8'))
+    accent_color='#61e6ff'
+    if theme:
+        from architecture import backdrop
+        from visual_theme import accent
+        bg=backdrop(theme)
+        accent_color=tuple(round(v*255) for v in accent(theme))
     def font(size):
         return ImageFont.truetype('DejaVuSans-Bold.ttf',size)
     def smooth(x):
@@ -42,13 +48,13 @@ def card(out):
             if w>4:
                 d.rounded_rectangle((540-w,608-w*.71,540+w,608+w*.71),radius=w*.31,fill='#ff253d')
                 d.polygon([(540-w*.2,608-w*.33),(540+w*.35,608),(540-w*.2,608+w*.33)],fill='white')
-            lines=[('Subscribe to',890,67,'#f8fafc'),('ScaleWithJS',1032,124,'#61e6ff'),('YouTubeChannel for more',1176,60,'#f8fafc')]
+            lines=[('Subscribe to',890,67,'#f8fafc'),('ScaleWithJS',1032,124,accent_color),('YouTubeChannel for more',1176,60,'#f8fafc')]
             assert ' '.join(x[0] for x in lines)==CTA
             for j,(s,h,size,c) in enumerate(lines):
                 u=smooth((t-.06*j)/.31)
                 if u:
                     d.text((540,h+42*(1-u)),s,font=font(size),fill=c,anchor='mm')
-            d.rounded_rectangle((390,1320,390+300*smooth(t/CARD),1327),3,fill='#59e7f7')
+            d.rounded_rectangle((390,1320,390+300*smooth(t/CARD),1327),3,fill=accent_color)
             p.stdin.write(im.tobytes())
         p.stdin.close()
         if p.wait():
@@ -83,7 +89,7 @@ def voice(out):
         w.setparams((1,2,24000,0,'NONE','NONE'))
         w.writeframes((samples*(.84*32767/max(abs(samples)))).astype('<i2').tobytes())
 
-def close(out,*,end=None,recording=None):
+def close(out,*,end=None,recording=None,theme=None):
     from render import EXPORT_RATE, VOICE_BITRATE, VOICE_FILTER, clock
     out=Path(out)
     path=out/'short.mp4'
@@ -95,7 +101,10 @@ def close(out,*,end=None,recording=None):
         recording=out/'closing.wav'
     with wave.open(str(recording)) as w:
         pace=max(1,w.getnframes()/w.getframerate()/(CARD-.25))
-    card(out)
+    if theme:
+        card(out,theme=theme)
+    else:
+        card(out)
     mix=out/'mix.wav'
     original=['-i',mix] if mix.is_file() else []
     body_audio='[3:a]' if original else '[0:a]'
@@ -130,5 +139,8 @@ def cutoff(cues):
         raise ValueError('The episode needs content before the subscription prompt')
     return (words[keep-1][1]+words[keep][0])/2
 
-def finalize(out,cues):
-    close(out,end=cutoff(cues))
+def finalize(out,cues,theme=None):
+    if theme:
+        close(out,end=cutoff(cues),theme=theme)
+    else:
+        close(out,end=cutoff(cues))
