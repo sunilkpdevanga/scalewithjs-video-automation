@@ -187,7 +187,14 @@ def apply(events, infer):
                     event,choices=selected[i]
                     if not 0<=j<len(choices) or choices[j]["index"]>=12:continue
                     row=dict(choices[j],index=0,camera=item["camera"])
-                    event["context_plan"]=validate([row],event["spoken"],event["start"],event["end"])
+                    rows=[row]
+                    last_index=choices[j]["index"]
+                    for cue in choices:
+                        if cue["index"]-last_index<8 or cue["scene"]==rows[-1]["scene"]:continue
+                        rows.append(dict(cue,camera="detail" if len(rows)%2 else "tracking"))
+                        last_index=cue["index"]
+                        if len(rows)>=3:break
+                    event["context_plan"]=validate(rows,event["spoken"],event["start"],event["end"])
                     event["storyboard_actions"]=[]
                     pending.remove(i)
                     print(f"Storyboard scene {i+1}/{len(selected)}: validated",flush=True)
