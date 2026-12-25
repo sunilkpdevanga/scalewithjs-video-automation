@@ -108,3 +108,21 @@ jobs:
           assert report['passed'] and report['technical_sample_pass_percent']==100
           print('Production quality synthetic frame checks passed')
           PY
+
+
+      - name: Verify cinematic mechanical primitives
+        run: |
+          python - <<'PY'
+          from cinematic_assets import assembly_separation,separation_offset,ballistic_height,arm_offset
+          words=[('disassemble',1),('reassemble',4)]
+          assert assembly_separation(words,0)==0
+          assert assembly_separation(words,2)==1
+          assert assembly_separation(words,3)==1
+          assert assembly_separation(words,5)==0
+          assert separation_offset((2,0,0),(0,0,0),1)==(1.3,0,0)
+          assert ballistic_height(0,2)==2
+          assert ballistic_height(10,2)==0
+          assert arm_offset(0,{'frame':0,'end':24},'right')==(0,0,0)
+          assert arm_offset(12,{'frame':0,'end':24},'right')[1]<0
+          print('Cinematic mechanical primitives passed')
+          PY
