@@ -194,6 +194,25 @@ def verify_motion(bake, shots, *, entity_world=False):
                 raise ValueError(f"Camera-only motion at frame {shot['first']}")
 
 
+def preview_schedule(shots,world,fps):
+    """Evaluate absolute pose times, including every trace and semantic sample."""
+    from rendered_semantics import preview_samples
+    checkpoints=set()
+    for action in world["actions"]:
+        start,end=action["frame"],action["end"]
+        checkpoints.update((start-1,start,(start+end)//2,end))
+        if action.get("walk_vector") or action.get("grasp"):
+            checkpoints.update(start+round((end-start)*q) for q in (.125,.25,.375,.625,.75,.875))
+    result=[]
+    for shot in shots:
+        first,stop=shot["first"],shot["stop"]
+        frames={first,stop-1,first+(stop-first)//2}
+        frames.update(f for f,_,_ in preview_samples(shot,fps))
+        frames.update(f for f in checkpoints if first<=f<stop)
+        result.append(sorted(frames))
+    return result
+
+
 def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None, ai_session=None,
                    *, partition=None, pre_rendered=False, deadline=None):
     if partition is not None and (not native_config or encoder or ai_session or native_preview or pre_rendered):
@@ -298,7 +317,11 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 native_dir.rmdir()
                 continue
         if not pre_rendered:
-            track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
+            schedule=None
+            if prop=="entity_world" and native_preview is True and not encoder and not native_config and worlds[scope].get("adaptive"):
+                schedule=preview_schedule(shots,worlds[scope],fps)
+                print(f"Blender preview: evaluating {sum(map(len,schedule))} absolute poses including action checkpoints",flush=True)
+            track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,preview_schedule=schedule,
                                          theme=shots[0].get("theme"),
                                          native_preview=native_preview,recipe=recipe,
                                          preview_render=preview_settings() if native_preview else None,
@@ -318,7 +341,8 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
             subprocess.run(["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
                             src/"real_world_scene.py","--",render_prop,track,bake],check=True,
                            timeout=max(1,deadline-__import__("time").monotonic()) if deadline else None)
-            verify_motion(bake, shots,entity_world=prop=="entity_world")
+            manifest=shots if schedule is None else [dict(first=0,stop=len(frames)) for frames in schedule]
+            verify_motion(bake,manifest,entity_world=prop=="entity_world")
         if partition is not None or pre_rendered:
             wanted=set(sample_indices if partition is not None else expected)
             actual={int(p.stem.split("-")[-1]) for p in native_dir.glob("frame-*.png")}
