@@ -120,6 +120,19 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(log["preflight"],"passed")
             self.assertEqual(len(log["attempts"]),1)
 
+    def test_preview_schedule_preserves_absolute_motion_evidence(self):
+        from world_plates import preview_schedule
+        from rendered_semantics import preview_samples
+        shots=[dict(first=0,stop=100,actions=[dict(at=1.2)]),dict(first=100,stop=200)]
+        world=dict(actions=[dict(frame=100,end=180,grasp=True)])
+        rows=preview_schedule(shots,world,24)
+        for shot,frames in zip(shots,rows):
+            self.assertEqual(frames,sorted(set(frames)))
+            self.assertEqual((frames[0],frames[-1]),(shot["first"],shot["stop"]-1))
+            self.assertTrue({f for f,_,_ in preview_samples(shot)}.issubset(frames))
+        self.assertTrue({100,110,120,130,140,150,160,170,180}.issubset(rows[1]))
+        self.assertLess(sum(map(len,rows)),40)
+
     def test_full_preview_retry_budget_and_hard_stop(self):
         with tempfile.TemporaryDirectory() as path, patch("visual_recovery.time.monotonic") as clock:
             clock.return_value=0
