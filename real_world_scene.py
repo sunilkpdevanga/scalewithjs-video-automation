@@ -819,6 +819,11 @@ def render(prop, track, output):
                     raise RuntimeError("Requested Cycles GPU unavailable: "+backend)
                 for d in prefs.devices:
                     d.use=d.type==backend
+            if not native and data.get("native_preview") and settings.get("denoise"):
+                import _cycles
+                if getattr(_cycles,"with_openimagedenoise",None) is False:
+                    print("Preview: OpenImageDenoise unavailable, using 12+ samples",flush=True)
+                    settings=dict(settings,denoise=False,samples=max(12,settings["samples"]))
             scene.cycles.samples=settings["samples"]
             scene.cycles.use_adaptive_sampling=True
             scene.cycles.adaptive_threshold=.035 if settings["samples"]>=12 else .06
