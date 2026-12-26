@@ -167,6 +167,10 @@ class TrendingTests(unittest.TestCase):
     def test_fallback_workflow_single_publication_and_artifact_isolation(self):
         parent=Path(".github/workflows/autonomous.yml").read_text()
         attempt=Path(".github/workflows/cinematic-attempt.yml").read_text()
+        for step in ("plan","render"):
+            body=attempt.split("id: "+step+"\n",1)[1].split("\n      - ",1)[0]
+            self.assertNotIn("continue-on-error:",body)
+        self.assertIn("exit 78",attempt)
         self.assertEqual(parent.count("uses: ./.github/workflows/cinematic-attempt.yml"),2)
         self.assertIn("needs.primary.outputs.topic_source == 'trending'",parent)
         self.assertIn("needs.primary.outputs.artifact == ''",parent)
