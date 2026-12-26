@@ -31,6 +31,17 @@ def sample(lines):
     return events
 
 class AdaptiveTests(unittest.TestCase):
+    def test_speaker_uses_native_animated_cones_without_model_design(self):
+        for name in ("smart speakers","bluetooth speaker","wireless speakers"):
+            def infer(prompt,*args):
+                if prompt.startswith("Design"): self.fail("Unexpected model geometry")
+                return {"entities":[{"name":name,"role":"custom"}]}
+            for model in (None,infer):
+                events=compile_episode(sample([name+" play audio"]),{"title":name},model,seconds=0)
+                validate_events(events)
+                entities=compile_world(assign_cuts(events),24)["episode"]["entities"]
+                self.assertTrue(any(e["id"]==name and e["kind"]=="semantic_media" for e in entities))
+
     def test_native_alerts_without_design_budget(self):
         for name,material in (("error message","red"),("warning notifications","amber")):
             def infer(prompt,*args):
