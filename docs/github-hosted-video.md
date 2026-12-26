@@ -156,3 +156,23 @@ failed attempts expire after one day. The initial installation of Blender
 and FFmpeg on preparation, and Blender on native frame workers, still needs
 Ubuntu packages. Runtime transfer uses GitHub artifact storage and remains
 subject to the repository's zero-additional-spend billing controls.
+
+### Bounded setup retries
+
+`retry_setup.py` protects setup-only commands: Ubuntu package index refresh
+and package downloads, Python dependency installation on all production
+runners, the Ollama installer, Qwen model downloads, and the narration
+language model. It makes at most three attempts (including the initial one)
+with 4- and 8-second backoff, a per-attempt timeout, a shared operation
+deadline, and 30-second progress messages. A missing executable or an explicit
+interrupt is not retried. Ubuntu downloads are kept in the existing apt
+cache; only after successful downloads does the runner install cached packages
+offline once, avoiding interruption or repeated execution of dpkg.
+
+The preparation and native worker package-download budget is at most 12
+minutes per runner (offline package configuration is still subject to the
+job deadline). Merge and publication Python setup each remain within their
+existing 12-minute step timeout. No full-job re-dispatch, audit bypass,
+publication retry or extension of the existing Actions job time limits is
+introduced. Exhausted retries fail closed; the existing topic fallback may
+run only when its normal eligibility, time and spending controls allow.
