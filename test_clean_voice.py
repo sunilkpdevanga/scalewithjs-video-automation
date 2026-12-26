@@ -33,6 +33,21 @@ class CleanVoice(unittest.TestCase):
                 str(p/"muffled.m4a")],check=True)
             with self.assertRaisesRegex(ValueError,"degraded"):fidelity(p/"voice.wav",p/"muffled.m4a")
 
+    def test_sparse_peaks_do_not_force_quiet_narration(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);x=self.signal()*.12
+            # Sparse, non-clipped transients cause an extreme crest factor.
+            for i in range(5000,len(x),20000):
+                x[i:i+12]+=.8*np.hanning(12)
+            write_raw(p/"raw.wav",x)
+            r=master(p/"raw.wav",p/"voice.wav",expected_samples=len(x)*2)
+            self.assertTrue(r["peak_limiter"])
+            self.assertLess(r["input"]["integrated_lufs"]-2.5-r["input"]["true_peak_dbtp"],-21)
+            require_clean(r["output"])
+            self.assertLessEqual(r["output"]["true_peak_dbtp"],-2.5)
+            with wave.open(str(p/"voice.wav")) as w:self.assertEqual(w.getnframes(),len(x)*2)
+            self.assertTrue((p/"voice-master-attempt.json").exists())
+
     def test_source_clipping_and_master_peak_fail(self):
         with self.assertRaises(ValueError):validate_source(np.ones(SOURCE_RATE))
         with self.assertRaises(ValueError):validate_source(np.zeros(SOURCE_RATE))

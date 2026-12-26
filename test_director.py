@@ -156,11 +156,11 @@ class ChannelPronunciationTests(unittest.TestCase):
                 self.g2p=lambda text:(phonemes[text],[])
             def generate_from_tokens(self,tokens,**kwargs):
                 calls.append((tokens,kwargs))
-                yield None,None,np.full(24000,.1)
+                yield None,None,(.1*np.sin(2*np.pi*220*np.arange(24000)/24000)).astype(np.float32)
         calls=[]
         with TemporaryDirectory() as tmp, patch.dict(sys.modules,{"kokoro":SimpleNamespace(KPipeline=FakePipeline)}):
             voice(Path(tmp))
             with wave.open(str(Path(tmp)/"closing.wav")) as audio:
-                self.assertEqual(audio.getframerate(),24000)
-                self.assertEqual(audio.getnframes(),24000)
+                self.assertEqual(audio.getframerate(),48000)
+                self.assertEqual(audio.getnframes(),48000)
         self.assertEqual(calls,[("enjoyed this? hit like and subscribe to scalewithjs for more tech insights. thanks for showing some love!",{"voice":"af_heart","speed":1.0})])

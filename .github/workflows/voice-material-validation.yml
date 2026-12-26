@@ -30,7 +30,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg blender espeak-ng libsndfile1 fonts-dejavu-core libgl1-mesa-dri libegl1 libgl1
           python -m pip install --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --retries 2 kokoro==0.9.4 'numpy<2' pillow 'spacy>=3.8,<3.9'
+          python -m pip install --retries 2 kokoro==0.9.4 'numpy<2' 'transformers<5' pillow 'spacy>=3.8,<3.9'
           python -m pip install --retries 2 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
       - name: Test clean mastering, encoded voice degradation detection and texture integrity
         run: python -m unittest test_clean_voice test_narration_audio test_narration_clock test_photographic_materials -v
@@ -50,6 +50,10 @@ jobs:
           path: |
             quality-evidence/ScaleWithJS-production-voice.m4a
             quality-evidence/voice-validation.json
+            quality-evidence/voice-master.json
+            quality-evidence/voice-master-attempt.json
+            quality-evidence/closing-master-attempt.json
+            quality-evidence/speech-clock.json
             quality-evidence/native-hd-character.png
             quality-evidence/asset-validation.json
             quality-evidence/blender-preview.log

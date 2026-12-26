@@ -1,5 +1,6 @@
 """Loss-minimizing speech mastering. No pitch change, dynamic loudness
 normalization, noise suppression or speech-band EQ on the production voice.
+A latency-compensated look-ahead limiter protects only exceptional peaks.
 
 Kokoro synthesizes at 24 kHz; the delivery master uses exact-duration 48 kHz
 PCM and a single high-quality AAC encode. Upsampling adds no source detail.
@@ -53,28 +54,49 @@ def stats(path, af="anull"):
     return parse(result.stderr)
 
 def master(source, dest, *, expected_samples=None, rate=SOURCE_RATE):
-    """Measure first, apply one constant gain. Never stretch speech to fit.
+    """Measure first; use static gain and protect exceptional peaks only.
 
-    The filter and high-quality resampler preserve timing; force the exact
-    intended sample count after the conversion, with at most rounding padding.
+    Preserve the speech sample clock and remeasure the actual PCM. A bounded
+    second pass can recover small loudness differences introduced by limiting.
     """
     source,dest=Path(source),Path(dest)
     measured=stats(source,FILTER)
-    gain=min(TARGET_LUFS-measured["integrated_lufs"],PEAK_CEILING-measured["true_peak_dbtp"])
+    gain=TARGET_LUFS-measured["integrated_lufs"]
     if not math.isfinite(gain) or abs(gain)>35:
         raise ValueError("Unsafe narration mastering gain")
     if expected_samples is None:
         with wave.open(str(source)) as w:
             expected_samples=round(w.getnframes()*EXPORT_RATE/w.getframerate())
-    chain=f"{FILTER},volume={gain:.8f}dB,apad=whole_len={expected_samples},atrim=end_sample={expected_samples}"
-    _run(["-v","error","-y","-i",source,"-af",chain,"-ar",EXPORT_RATE,"-ac",1,
-          "-c:a","pcm_s16le",dest])
-    with wave.open(str(dest)) as w:
-        if (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getnframes())!=(EXPORT_RATE,1,2,expected_samples):
-            raise ValueError("Mastered voice clock changed")
-    result=stats(dest)
     from audio_quality import require_clean
-    require_clean(result)
-    return dict(policy=POLICY,source_rate=rate,delivery_rate=EXPORT_RATE,
-                source_samples=expected_samples//2 if rate==SOURCE_RATE else expected_samples,
-                output_samples=expected_samples,gain_db=round(gain,3),input=measured,output=result)
+    attempts=[]
+    diagnostic=dest.with_name(dest.stem+"-master-attempt.json")
+    for attempt in range(2):
+        limited=gain+measured["true_peak_dbtp"]>PEAK_CEILING
+        if limited:
+            # Two-times delivery-band oversampling protects intersample peaks.
+            # Disable auto gain, compensate look-ahead delay, retain headroom.
+            chain=(f"highpass=f=45,aresample=96000:resampler=soxr:precision=28,"
+                   f"volume={gain:.8f}dB,alimiter=limit=0.68:attack=5:release=80:level=false:latency=true,{RESAMPLE}")
+        else:
+            chain=f"{FILTER},volume={gain:.8f}dB"
+        chain+=f",apad=whole_len={expected_samples},atrim=end_sample={expected_samples}"
+        _run(["-v","error","-y","-i",source,"-af",chain,"-ar",EXPORT_RATE,"-ac",1,
+              "-c:a","pcm_s16le",dest])
+        with wave.open(str(dest)) as w:
+            if (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getnframes())!=(EXPORT_RATE,1,2,expected_samples):
+                raise ValueError("Mastered voice clock changed")
+        result=stats(dest)
+        attempts.append(dict(gain_db=round(gain,3),peak_limiter=limited,output=result))
+        report=dict(policy=POLICY,source_rate=rate,delivery_rate=EXPORT_RATE,
+                    source_samples=round(expected_samples*rate/EXPORT_RATE),
+                    output_samples=expected_samples,gain_db=round(gain,3),
+                    peak_limiter=limited,input=measured,output=result,attempts=attempts)
+        diagnostic.write_text(json.dumps(report,indent=2))
+        print("Voice mastering:",json.dumps(report),flush=True)
+        try:
+            require_clean(result)
+            return report
+        except ValueError:
+            if attempt or result["integrated_lufs"]>=-21:raise
+            gain=min(35,gain+min(9,TARGET_LUFS-result["integrated_lufs"]))
+    raise RuntimeError("Unreachable voice mastering state")
