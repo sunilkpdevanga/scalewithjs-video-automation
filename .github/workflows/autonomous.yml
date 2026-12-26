@@ -86,7 +86,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
-          python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release -v
+          python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release test_upload_cooldown -v
       - uses: actions/download-artifact@v4
         if: github.event_name != 'pull_request'
         with:
@@ -118,6 +118,15 @@ jobs:
           python -I youtube_interest.py --uploads-only
           CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py scheduled_release.py publish
 
+      - name: Record YouTube channel upload cooldown
+        if: steps.release.outputs.upload_deferred == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-channel-upload-limit
+          path: youtube-upload-limit.json
+          if-no-files-found: error
+          retention-days: 2
+
       - name: Record verified production receipt
         if: steps.release.outputs.video_id != ''
         env:
@@ -145,8 +154,8 @@ jobs:
           VIDEO_FORMAT: ${{ steps.release.outputs.video_format }}
         run: python notify_stage.py public
 
-      - name: Delete verified runtime artifact after publication
-        if: steps.release.outputs.video_id != ''
+      - name: Delete verified runtime artifact after publication or deferral
+        if: steps.release.outputs.video_id != '' || steps.release.outputs.upload_deferred == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

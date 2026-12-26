@@ -49,6 +49,22 @@ def stage(folder,ledger,approval,client):
         db.execute('UPDATE uploads SET video=? WHERE digest=?',(result['id'],digest))
         return result['id']
 
+class UploadLimitExceeded(RuntimeError):
+    """Explicit rejection of a video insert by the channel upload limit."""
+
+
+def is_channel_upload_limit(error):
+    # Distinguish the channel limit from API quota, auth and unknown outcomes.
+    if getattr(getattr(error, "resp", None), "status", None) != 400:
+        return False
+    try:
+        payload = json.loads(error.content)
+        return any(item.get("reason") == "uploadLimitExceeded"
+                   for item in payload["error"]["errors"] if isinstance(item, dict))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 class YouTube:
     def __init__(self):
         from google.oauth2.credentials import Credentials
@@ -83,8 +99,14 @@ class YouTube:
 
     def upload(self,path,body):
         from googleapiclient.http import MediaFileUpload
-        result=self.api.videos().insert(part='snippet,status',body=body,notifySubscribers=False,
-            media_body=MediaFileUpload(str(path),mimetype='video/mp4',resumable=True)).execute(num_retries=0)
+        from googleapiclient.errors import HttpError
+        try:
+            result=self.api.videos().insert(part='snippet,status',body=body,notifySubscribers=False,
+                media_body=MediaFileUpload(str(path),mimetype='video/mp4',resumable=True)).execute(num_retries=0)
+        except HttpError as error:
+            if is_channel_upload_limit(error):
+                raise UploadLimitExceeded("YouTube channel upload limit reached") from error
+            raise
         rows=self.api.videos().list(part='snippet,status',id=result['id']).execute()['items']
         if len(rows)!=1 or rows[0]['id']!=result['id'] or rows[0]['status'].get('uploadStatus') in {'failed','rejected','deleted'}:
             raise RuntimeError('Check YouTube Studio before retrying')

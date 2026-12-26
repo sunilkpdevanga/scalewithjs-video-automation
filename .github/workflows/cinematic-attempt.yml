@@ -57,7 +57,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -74,9 +74,15 @@ jobs:
             output/regression-100.json
             output/catalog-integrity.json
           retention-days: 1
+      - name: Check YouTube upload cooldown before generating
+        id: upload_cooldown
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python upload_cooldown.py
       - name: Enforce optional daily publishing ceiling
         id: capacity
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.upload_cooldown.outputs.allowed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DAILY_LIMIT: ${{ vars.SCALE_DAILY_RUN_LIMIT || '12' }}
@@ -109,7 +115,7 @@ jobs:
         if: steps.slot.outputs.slot != ''
         run: |
           python -u retry_setup.py run --label 'Candidate Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 pillow 'numpy<2'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media -v
       - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

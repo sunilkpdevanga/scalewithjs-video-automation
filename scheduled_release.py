@@ -7,6 +7,8 @@ import sys
 from daily_publish import CHANNEL, IST, datetime, validate_release, verify_source, publish, YouTube
 from catalog_engine import verify_catalog_episode as verify_evidence
 from youtube_stage import REPO, download
+from release import UploadLimitExceeded
+from upload_cooldown import defer
 
 FOLDER = Path("approved")
 RECORD = Path("verified-record.json")
@@ -47,25 +49,36 @@ def prepare(env):
     RECORD.write_text(json.dumps(record))
 
 
+def publish_verified(env):
+    source, artifact, _ = context(env)
+    record = validate_release(json.loads(RECORD.read_text()), datetime.now(IST))
+    if (record["source"] != source or record["artifact_id"] != artifact
+            or record["sha256"] != env["RENDER_SHA256"]
+            or record["slot"] != env["VIDEO_SLOT"]):
+        raise ValueError("Artifact changed")
+    evidence=json.loads((FOLDER/"trend-evidence.json").read_text())
+    require_topic_source(record["episode"],evidence)
+    verify_evidence(record["episode"],evidence,datetime.now(IST).timestamp())
+    try:
+        video = publish(FOLDER, record, YouTube())
+    except UploadLimitExceeded:
+        defer(env, record)
+        return None
+    from episode_policy import watch_url
+    kind=record["episode"].get("format","short")
+    url=watch_url(video,kind)
+    print("Public visibility confirmed", url)
+    with open(env["GITHUB_OUTPUT"], "a") as output:
+        output.write(f"video_id={video}\nvideo_format={kind}\n")
+    with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
+        summary.write(f"[Public {kind}]({url})\n")
+    return video
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "check":
         prepare(os.environ)
     elif sys.argv[1] == "publish":
-        source, artifact, _ = context(os.environ)
-        record = validate_release(json.loads(RECORD.read_text()), datetime.now(IST))
-        if (record["source"] != source or record["artifact_id"] != artifact
-                or record["sha256"] != os.environ["RENDER_SHA256"]
-                or record["slot"] != os.environ["VIDEO_SLOT"]):
-            raise ValueError("Artifact changed")
-        evidence=json.loads((FOLDER/"trend-evidence.json").read_text())
-        require_topic_source(record["episode"],evidence)
-        verify_evidence(record["episode"],evidence,datetime.now(IST).timestamp())
-        video = publish(FOLDER, record, YouTube())
-        from episode_policy import watch_url
-        kind=record["episode"].get("format","short")
-        url=watch_url(video,kind)
-        print("Public visibility confirmed", url)
-        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            output.write(f"video_id={video}\nvideo_format={kind}\n")
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write(f"[Public {kind}]({url})\n")
+        publish_verified(os.environ)
+    else:
+        raise ValueError("Unknown command")
