@@ -164,6 +164,30 @@ def ordered_prefetch(items, produce, process, workers=2):
             yield pending.popleft().result()
 
 
+def tempo_aligned(parts,cues,edges,tempo):
+    """Preserve local measured utterance boundaries under pitch-preserving tempo.
+    Avoid assuming ffmpeg atempo changes every sentence by the same ratio."""
+    import numpy as np
+    if abs(tempo-1)<1e-6:return parts,cues,edges
+    revised=[];new_cues=[];mapping={0:0};count=0
+    for audio,(a,b,words) in zip(parts,cues):
+        if b-a!=len(audio):raise ValueError("Narration phrase length mismatch")
+        raw=np.clip(audio,-1,1).astype("<f4").tobytes()
+        changed=subprocess.check_output(["ffmpeg","-nostdin","-v","error","-f","f32le",
+            "-ar",str(SOURCE_RATE),"-ac","1","-i","pipe:0","-af",f"atempo={tempo}",
+            "-f","f32le","pipe:1"],input=raw,timeout=45)
+        new=np.frombuffer(changed,dtype="<f4").copy()
+        if len(new)<.5*len(audio) or len(new)>1.5*len(audio):raise ValueError("Invalid phrase tempo result")
+        # The interval is measured from the resulting samples, not global length.
+        scale=len(new)/len(audio)
+        mapping[a]=count;mapping[b]=count+len(new)
+        timed=[(count+round((x-a)*scale),count+round((y-a)*scale),w) for x,y,w in words]
+        if any(not count<=x<y<=count+len(new) for x,y,_ in timed):raise ValueError("Invalid tempo-remapped word")
+        new_cues.append((count,count+len(new),timed));revised.append(new);count+=len(new)
+    if any(edge not in mapping for edge in edges):raise ValueError("Scene boundary absent from narration phrases")
+    return revised,new_cues,[mapping[t] for t in edges]
+
+
 def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
@@ -199,16 +223,19 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
         scene+=1
     print(f"Narration synthesis and alignment: {time.monotonic()-start:.1f}s; {len(jobs)} phrases; {workers} workers",flush=True)
     encode_start=time.monotonic()
-    # Adjust tempo once across the episode, including every cue boundary.
+    # Keep natural speech unchanged; when a tempo adjustment is required,
+    # measure each phrase independently to prevent accumulated drift.
     seconds = count/SOURCE_RATE
     tempo = episode_tempo(seconds) if short and whole_sentences else tempo_for(seconds,short)
     if not .8 <= tempo <= 1.35:
         raise ValueError('Revise the script for natural speed')
+    parts,cues,edges=tempo_aligned(parts,cues,edges,tempo)
+    count=sum(len(p) for p in parts)
     with wave.open(str(out/'raw.wav'),'wb') as w:
         w.setparams((1,2,SOURCE_RATE,0,'NONE','NONE'))
         w.writeframes((np.clip(np.concatenate(parts),-1,1)*32767).astype('<i2').tobytes())
     run('ffmpeg','-v','error','-y','-i',out/'raw.wav','-af',
-        f'atempo={tempo},{VOICE_FILTER}','-ar',EXPORT_RATE,out/'voice.wav')
+        VOICE_FILTER,'-ar',EXPORT_RATE,out/'voice.wav')
     with wave.open(str(out/'voice.wav')) as w:
         scale = w.getnframes()/w.getframerate()/count
     print(f'Narration audio encoding: {time.monotonic()-encode_start:.1f}s',flush=True)

@@ -53,8 +53,9 @@ required. New objects and role choices require exact spoken evidence.
   original and final video hashes and audio packet digest. The release gate
   independently checks this contract. A repair may change presentation, not
   the narration or persistent asset identities; remaining mismatches fail
-  closed. The hosted CPU master typically renders at 540x960, upscaled to
-  1080x1920. Neither photorealism nor premium commercial video parity is
+  closed. The earlier hosted CPU master rendered at 540x960, upscaled to
+  1080x1920; the current HD quality contract supersedes that profile.
+  Neither photorealism nor premium commercial video parity is
   established by the procedural renderer.
 
 ### Reproducible selective native repair regression
@@ -185,3 +186,64 @@ topic selection, narration and publication gates remain unchanged. No
 workflow run or public upload was triggered for these local demonstrations.
 The procedural renderer has not been established as equivalent to the
 uploaded professionally directed reference or any commercial video tool.
+
+## Native HD and decoded narration verification
+
+The uploaded 180×320 motion diagnostic was intentionally low resolution; it
+is not a valid reference for production image quality. The old hosted
+540×960 upscaling and quiet-frame averaging, however, also compromised the
+production master. Hosted publishing now requires 1080×1920 native EEVEE,
+16 samples by default, 24 actual frames per second and no averaging or
+resolution enlargement. Every source PNG is verified at assembly. The
+release gate refuses lower-resolution or incomplete production evidence.
+Only explicit nonpublishing local diagnostics may use the old profile.
+
+The existing licensed human anatomical mesh now has subdivided head, hands,
+garment and hair, cloth ease and smoothly shaded rest-space clothing
+boundaries, micro-surface material variation, hair strands, brows, wrist
+weight blending and bounded finger-curl shapes. Walking uses continuous
+planted-foot IK across step boundaries, a narrower stance, pelvis sway, torso
+counterrotation and swing-foot pitch. The original assets remain stylized;
+these are not photogrammetric characters, motion-captured performances or a
+universal collision-free grasp solver. Set dressing adds layered original
+furniture, foliage, books and directional lighting in applicable interiors;
+material and camera design preserve subject focus.
+
+Narration tempo changes now measure each phrase separately, so local cue
+boundaries do not drift by applying one global time ratio. The final
+`narration-clock.json` records short reference windows of the actual source
+narration at every scene and adaptive spoken action. At assembly and release,
+the decoded AAC is independently compared against those windows; drift over
+65 ms, low waveform correlation, missing action coverage or mismatched
+caption text/timestamps fails closed. This tests the recording alignment,
+not ASR accuracy or the visual semantic correctness of every word. Existing
+CLIP evaluation, correction and publication gates remain required.
+
+A full-production, nonpublishing validation is now available by manually
+dispatching the existing autonomous workflow with `validate_only=true`.
+No production workflow was launched by this change. Scheduled two-hour
+generation and automatic publication of accepted candidates are unchanged.
+The 47-minute CPU worker deadline and conservative projected-runtime check
+protect against clearly unfinishable HD tasks. Exact throughput and
+commercial parity require hosted validation; the HD profile can miss slots
+rather than reducing quality. No paid services were added.
+
+### Local measured evidence
+
+- Native EEVEE rendered actual 1080×1920 representative images with 16
+  samples; the all-frame HD production duration has not been measured.
+- `python narrated_render_regression.py --out /tmp/narrated-proof` (choose
+  a new directory) supports a real, locally spoken body
+  sequence with exact Flite segment timing and native frames. The measured
+  diagnostic used `--width 540 --samples 4 --engine CYCLES --threads 8`:
+  129 consecutive frames, 24 fps, 5.374 seconds of actual test narration,
+  3 scenes, 16 words, 12 independently decoded audio anchors, maximum
+  detected shift 0.0 ms and minimum normalized correlation 1.0 (rounded),
+  372.52 seconds total. The actual SRT text and phrase timestamps were
+  independently verified afterwards. It is a low-cost diagnostic body
+  sequence, not a production Kokoro/CLIP end-to-end validation, and predates
+  the final wrist deformation refinement. No publishing occurred.
+- Unit tests cover a real AAC encode/decode, timing and caption rejection,
+  exact HD source dimensions, bounded render budgets and existing semantic
+  and repair behavior. Production narration and audience retention remain
+  unverified.

@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths: ['queue/slots/*.txt']
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Render and audit the complete video without uploading to YouTube
+        type: boolean
+        default: false
   schedule:
     - cron: '30 0 * * *'
     - cron: '30 2 * * *'
@@ -28,7 +33,7 @@ concurrency:
 env:
   SCALEWORLD_RENDER_PROFILE: hosted
   SCALEWORLD_CYCLES_DEVICE: CPU
-  SCALEWORLD_CYCLES_DENOISE: ${{ vars.SCALEWORLD_CYCLES_DENOISE || '0' }}
+  SCALEWORLD_CYCLES_DENOISE: '1'
   OMP_NUM_THREADS: '2'
 jobs:
   primary:
@@ -60,7 +65,7 @@ jobs:
       contents: read
       actions: write
     needs: [primary, fallback]
-    if: always() && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.primary.result == 'success') || (github.event_name != 'pull_request' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && ((needs.primary.result == 'success' && needs.primary.outputs.artifact != '') || (needs.fallback.result == 'success' && needs.fallback.outputs.artifact != ''))))
+    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.validate_only) && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.primary.result == 'success') || (github.event_name != 'pull_request' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && ((needs.primary.result == 'success' && needs.primary.outputs.artifact != '') || (needs.fallback.result == 'success' && needs.fallback.outputs.artifact != ''))))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:

@@ -47,8 +47,10 @@ class HostedRenderTests(unittest.TestCase):
         with patch.dict("os.environ",{"SCALEWORLD_RENDER_PROFILE":"hosted"},clear=True):
             settings=native_settings()
             self.assertEqual(settings["device"],"CPU")
-            self.assertEqual(settings["quiet_stride"],2)
-            self.assertEqual(settings["width"],540)
+            self.assertEqual(settings["quiet_stride"],1)
+            self.assertEqual(settings["width"],1080)
+            self.assertTrue(settings["denoise"])
+            self.assertEqual(settings["quality_contract"],"native-hd-v1")
         with patch.dict("os.environ",{"SCALEWORLD_RENDER_PROFILE":"hosted","SCALEWORLD_CYCLES_DEVICE":"GPU"},clear=True):
             with self.assertRaisesRegex(ValueError,"CPU"): native_settings()
         self.assertNotEqual(camera_direction("detail","silicon",0,.5,False),

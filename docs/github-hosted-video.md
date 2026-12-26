@@ -20,24 +20,21 @@ to YouTube and uses no channel credentials.
 
 ## CPU cinematic profile
 
-`SCALEWORLD_RENDER_PROFILE=hosted` uses Blender native 540×960 rendering by
-default (EEVEE; 4 samples), with an encoded 1080×1920 master. Original scene
-assets have richer equipment details, an animated packet trajectory,
-persistent entity state and camera composition (wide, close, tracking).
-The graph is posed at every output frame. To bound CPU cost, actual image
-rendering is performed at every frame during scripted action intervals,
-before/after state changes, and on shot boundaries. In quiet motion only,
-every other frame is rendered and the single intermediate image is blended
-from its two native neighbors. No interpolation crosses a camera cut, spoken
-action onset/settling interval, or the object's first visible frame. Other
-scene types remain fully rendered. Native sample/expansion reports distinguish
-actual Blender frames from derived delivery frames.
+`SCALEWORLD_RENDER_PROFILE=hosted` uses native 1080×1920 EEVEE at 16 samples
+and 24 FPS for every frame. Previously the hosted profile upscaled 540×960
+and blended quiet frames; those practices are no longer permitted in a
+production master. Each actual image is dimension-checked before assembly.
+Cycles is optional only with a Blender build providing OpenImageDenoise.
+The local diagnostic override cannot be used in GitHub Actions and cannot
+pass the publication quality contract.
 
-This is deliberately not native 1080×1920 at 24 FPS for every frame, nor
-commercial neural text-to-video. Standard GitHub-hosted Linux runners have
-limited CPU/RAM, so the Wan2.2 GPU model cannot realistically run there at
-production quality. GitHub offers separately configured larger GPU runners
-for eligible organization plans, but this setup does not use them.
+The four CPU workers enforce a 47-minute worker deadline. After initial
+shader compilation, a conservative frame-time projection rejects a clearly
+unfinishable workload early instead of falling back to blurred previews.
+This is a quality-first choice: some or many topics may exceed the CPU
+budget, and standard runners cannot guarantee a 10-minute or two-hour
+end-to-end production SLA. Neither photorealism nor commercial neural
+text-to-video parity follows from native resolution.
 
 Existing scheduled publication uses the hosted profile with the existing
 source, semantic and release gates. A failure blocks publication rather than
@@ -68,7 +65,10 @@ setup documented in the script. Never commit these credentials. A configured
 
 For an immediate public run, open Actions → **ScaleWithJS daily Short** →
 Run workflow → `main`. This produces and uploads a new eligible video, not
-a private preview. The separate preview and regression workflows never upload.
+a private preview. Select **validate_only** when dispatching the same production workflow to
+run the complete generation and audit without uploading. Scheduled runs
+and ordinary manual runs retain automatic public upload after validation.
+The separate preview and regression workflows never upload.
 Repository variable `PAUSE_PUBLIC_SHORTS=true` suspends public generation.
 All workflows require `ZERO_SPEND_BUDGET_CONFIRMED=true` after the repository owner
 has set an account-level zero-dollar GitHub Actions budget with **Stop usage
@@ -87,8 +87,10 @@ CPU jobs render disjoint native frame offsets from that same timeline.
 Each worker replays the same persistent object state and uses the same
 camera and lighting settings. The assembler checks worker identity, shared
 plan/settings, file digests and exact non-overlapping native frame coverage,
-then fills only the original quiet-motion interpolation gaps. The master and
-publication audits remain unchanged. Non-world videos skip the matrix.
+then validates the native dimensions and exact complete frame inventory.
+The master and publication audits additionally decode the speech track and
+compare local waveform windows against actual pre-mix narration at scene
+and action anchors, and verify delivered caption text/timestamps. Non-world videos skip the matrix.
 
 The four workers keep the same native resolution, sample count and
 word-level action rendering policy. They do not create four independent

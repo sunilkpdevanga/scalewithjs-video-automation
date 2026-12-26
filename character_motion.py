@@ -90,13 +90,16 @@ def gait(world,e,frame):
     q=fraction(a,frame);travel=ease(q)
     vx,vy=a["walk_vector"];yaw=e.get("yaw",0.);c,s=math.cos(yaw),math.sin(yaw)
     dx,dy=c*vx+s*vy,-s*vx+c*vy
-    steps={}
+    steps={};pitch={}
     for side,phase in (("l",q*2),("r",q*2-1)):
         u=max(0.,min(1.,phase));foot=ease(u)
         lift=.105*math.sin(math.pi*u)**2
         steps[side]=((foot-travel)*dx,(foot-travel)*dy,lift)
-    return dict(action=a,phase=q,feet=steps,bob=.064*math.sin(math.pi*q)**2,
-                arm=.11*math.sin(2*math.pi*q)*math.sin(math.pi*q))
+        pitch[side]=.21*math.sin(2*math.pi*u)*math.sin(math.pi*u)
+    return dict(action=a,phase=q,feet=steps,pitch=pitch,bob=.037*math.sin(2*math.pi*q)**2,
+                sway=.025*math.sin(2*math.pi*q)*math.sin(math.pi*q),
+                twist=.11*math.sin(2*math.pi*q)*math.sin(math.pi*q),
+                arm=.13*math.sin(2*math.pi*q)*math.sin(math.pi*q))
 
 def grasp(world,e,frame):
     """Return stable held height, actor offset, and reach engagement.

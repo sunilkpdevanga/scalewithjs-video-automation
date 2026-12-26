@@ -62,8 +62,10 @@ def render_partition(out,index,count):
     folder.mkdir(exist_ok=True)
     plan=list(motion_plan(state["events"],24))
     start=time.monotonic()
+    import os
+    deadline=start+47*60 if os.environ.get("GITHUB_ACTIONS")=="true" else None
     rows=_render_groups(plan,folder,Path(__file__).resolve().parent,folder/"world",24,
-        state["records"],None,False,config["native"],partition=(index,count))
+        state["records"],None,False,config["native"],partition=(index,count),deadline=deadline)
     paths=frame_paths(rows)
     files={name:digest(folder/name) for name in paths}
     if set(files)!={str(p.relative_to(folder)) for p in folder.glob("native-group-*/frame-*.png")}:

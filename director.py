@@ -272,6 +272,11 @@ def finish_direct(out,state,*,pre_rendered=False):
     print('Assembly: rendering closing card',flush=True)
     finalize(out,cues,theme=topic.get('theme'),recording=out/"closing.wav" if (out/"closing.wav").is_file() else None)
     print('Assembly: verifying final video',flush=True)
+    sync_policy=None
+    if topic.get("slot") and visual_backend=="native":
+        from narration_clock import build as build_clock,verify as verify_clock,POLICY as sync_policy
+        build_clock(out,events,cues)
+        verify_clock(out,events)
     digest=verify(out,short=short)
     if short and topic.get('slot'):
         import subprocess
@@ -286,7 +291,7 @@ def finish_direct(out,state,*,pre_rendered=False):
         duration=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=duration","-of","csv=p=0",out/"short.mp4"]))
         apply_format(topic,duration)
-    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),cinematic_policy=state.get("cinematic_policy"),editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),cinematic_policy=state.get("cinematic_policy"),narration_clock_policy=sync_policy,editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
 
 def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",prepare_only=False):
     import time

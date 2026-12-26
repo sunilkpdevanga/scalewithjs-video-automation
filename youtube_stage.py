@@ -14,7 +14,7 @@ from render import verify
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
 WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
-EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','human-motion.json','engagement-experiment.json'}
+EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','narration-clock.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','human-motion.json','engagement-experiment.json'}
 
 
 def validate_archive_names(members, scheduled):
@@ -57,6 +57,8 @@ def extract_review(z, folder, scheduled):
                     rejected(json.loads(z.read("semantic-preview.json"))) or
                     rejected(json.loads(z.read("semantic-master.json")))):
                 raise ValueError("Failed or inconsistent semantic recovery evidence")
+        if reviewed.get("narration_clock_policy")=="decoded-narration-clock-v1" and "narration-clock.json" not in names:
+            raise ValueError("Missing decoded narration clock evidence")
         if reviewed.get("editorial_policy")=="editorial-sync-v1" and "editorial-sync.json" not in names:
             raise ValueError("Missing editorial sync evidence")
         real_world=any(event.get('shot')=='real_world' for event in events)

@@ -371,6 +371,7 @@ def bake(scene, camera, prop, track, output):
         for segment in reversed(shots):
             camera_ends.setdefault(segment.get("camera_start",segment["first"]),segment["stop"])
         native_index=0
+        sample_durations=[]
         sample_indices=(track.get("native_render") or {}).get("sample_indices")
         sample_indices=set(sample_indices) if sample_indices is not None else None
         for index,shot in enumerate(shots):
@@ -624,7 +625,19 @@ def bake(scene, camera, prop, track, output):
                 if native:
                     if sample_indices is None or native_index in sample_indices:
                         scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
+                        import time
+                        started=time.monotonic()
                         bpy.ops.render.render(write_still=True)
+                        sample_durations.append(time.monotonic()-started)
+                        if native.get("deadline") and native.get("quality_contract")=="native-hd-v1":
+                            from hosted_render import check_projection
+                            left=native["deadline"]-time.monotonic()
+                            if left<=0:raise RuntimeError("Native render worker deadline reached")
+                            total=len(sample_indices) if sample_indices is not None else sum(s["stop"]-s["first"] for s in shots)
+                            remaining=total-len(sample_durations)
+                            projected=check_projection(sample_durations,remaining,left)
+                            if projected is not None and len(sample_durations)%30==4:
+                                print(f"HD native progress {len(sample_durations)}/{total}; projected remaining {projected/60:.1f}min",flush=True)
                     native_index+=1
                 if frame in preview_frames:
                     scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
@@ -808,13 +821,26 @@ def render(prop, track, output):
             scene.cycles.use_adaptive_sampling=True
             scene.cycles.adaptive_threshold=.035 if settings["samples"]>=12 else .06
             scene.cycles.use_denoising=settings.get("denoise",False)
-            scene.cycles.max_bounces=6
+            scene.cycles.max_bounces=5
+            scene.cycles.diffuse_bounces=2
+            scene.cycles.glossy_bounces=3
+            scene.cycles.transmission_bounces=3
+            scene.cycles.filter_width=1.0
+            scene.render.use_persistent_data=True
+            if settings.get("denoise",False) and hasattr(scene.cycles,"denoiser"):
+                # Some Blender builds omit OIDN. The master must fail closed;
+                # previews can use the existing explicit fallback.
+                try:scene.cycles.denoiser="OPENIMAGEDENOISE"
+                except TypeError:
+                    if native:raise RuntimeError("Native Cycles profile requires OpenImageDenoise; use the EEVEE CPU profile")
+            if hasattr(scene.cycles,"denoising_input_passes"):
+                scene.cycles.denoising_input_passes="RGB_ALBEDO_NORMAL"
         scene.render.resolution_x=settings["width"]
         scene.render.resolution_y=settings["height"]
         scene.render.resolution_percentage=100
         scene.render.image_settings.file_format="PNG"
         scene.render.image_settings.color_mode="RGB"
-        scene.render.image_settings.compression=15
+        scene.render.image_settings.compression=55 if settings.get("quality_contract") else 15
         if adaptive:
             from cinematic_stage import lights
             lights(scene,theme,aim,data.get("entity_world"))

@@ -63,6 +63,11 @@ def audit(out):
         from editorial_sync import verify as verify_clock
         clock_report=verify_clock(out,events)
         print(f"Editorial sync: {clock_report['word_count']} words, {len(clock_report['sound_cues'])} timed accents; maximum quantization {clock_report['max_audio_to_frame_ms']} ms",flush=True)
+    if review["topic"].get("slot") and review.get("cinematic_policy"):
+        from narration_clock import verify as verify_decoded,POLICY as clock_policy
+        if review.get("narration_clock_policy")!=clock_policy:
+            raise ValueError("Missing decoded narration clock policy")
+        verify_decoded(out,events)
     if review["topic"].get("visual_backend")=="hybrid":
         from video_ai import verify_manifest
         verify_manifest(out/"world-plates"/"generated",cuts)

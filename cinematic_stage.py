@@ -33,7 +33,7 @@ def build_zone(e,box,cylinder,paint,world=None):
     from mathutils import Vector
     x,y,z=e["position"];eid=e["id"];kind=e["kind"];typ=zone(kind)
     rgb,rough,metal=SURFACES[typ]
-    surface=paint("Environment "+typ+" work surface",rgb,rough,metal)
+    surface=paint("Environment "+typ+(" oak wood work surface" if typ in {"office","domestic"} else " work surface"),rgb,rough,metal)
     steel=paint("Environment brushed alloy hardware",(.24,.29,.32),.33,.73)
     black=paint("Environment molded graphite polymer",(.025,.032,.038),.64)
     ivory=paint("Environment warm plaster",(.48,.44,.38),.84)
@@ -62,7 +62,8 @@ def build_zone(e,box,cylinder,paint,world=None):
         group="|".join(e["handled_group"])
         center=-.26
         desk=[B("contact worktop",(center,.14,z-.035),(1.24,.69,.07),surface,.018),
-              B("contact worktop front edge",(center,-.206,z-.035),(1.23,.025,.07),steel,.006)]
+              B("contact worktop front edge",(center,-.206,z-.035),(1.23,.025,.07),steel,.006),
+              B("desk apron",(center,.12,z-.10),(1.12,.44,.09),black,.012)]
         for xx in (-.53,.53):
             for yy in (-.12,.40):
                 desk.append(B("contact desk leg",(center+xx,yy,.43),(.055,.055,.86),black,.006))
@@ -142,6 +143,8 @@ def light_pose(scene,design,aim):
     target=Vector(design["target"]);location=Vector(design["location"])
     f=(location-target).normalized();h=Vector((f.x,f.y,0)).normalized();right=Vector((-h.y,h.x,0))
     outdoor=scene.get("narrative_location")=="road"
+    human=design.get("actor_portrait") or design.get("style") in {"walk_tracking","grasp_interaction","interaction"}
+    scene.view_settings.exposure=-.40 if human else -.08 if outdoor else 0.
     for name,p in {
         "Adaptive key":target+h*2.3-right*1.7+Vector((0,0,2.2)),
         "Adaptive fill":target+h*2.0+right*2.2+Vector((0,0,.9)),
@@ -152,8 +155,8 @@ def light_pose(scene,design,aim):
         if o:
             # Restore each lamp explicitly when crossing from portrait to product.
             o.data.energy=({"Adaptive key":120,"Adaptive fill":70,"Adaptive rim":80,"Adaptive top":30} if outdoor else
-                {"Adaptive key":230,"Adaptive fill":35,"Adaptive rim":265,"Adaptive top":32}
-                if design.get("actor_portrait") else
+                {"Adaptive key":225,"Adaptive fill":55,"Adaptive rim":110,"Adaptive top":30}
+                if human else
                 {"Adaptive key":520,"Adaptive fill":120,"Adaptive rim":650,"Adaptive top":105})[name]
             o.location=p
             aim(o,target)

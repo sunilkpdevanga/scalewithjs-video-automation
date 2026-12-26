@@ -107,6 +107,11 @@ def build(world,box,paint):
         for x in (-2.9,2.9):
             B("overhead practical housing",(x,j*2.05-.1,3.78),(1.75,.38,.12),dark,.022)
             B("overhead practical diffuser",(x,j*2.05-.1,3.704),(1.62,.30,.025),light,.006)
+    # Original, contextual dressing behind the interaction corridor: real
+    # layered silhouettes, textiles, sculpted foliage and hardware details.
+    if profile in {"office","home","clinic","retail"}:
+        from environment_detail import dress
+        dress(world,profile,B,paint,front,rear)
     # Floor joint geometry gives visible depth and a real scale cue.
     if profile in {"clinic","workshop","data_center"}:
         seam=paint("Story floor tile grout",(.065,.075,.08),.82)
@@ -223,4 +228,13 @@ def daylight(scene,profile,theme):
     else:
         tint=accent(theme)
         bg.inputs["Color"].default_value=(*tuple(.62+.22*v for v in tint),1)
-        bg.inputs["Strength"].default_value=.32
+        bg.inputs["Strength"].default_value=.18
+        # Motivated off-axis daylight produces directionality and depth.
+        for sign in (-1,1):
+            data=bpy.data.lights.new("Story window daylight "+str(sign),"AREA")
+            data.shape="RECTANGLE";data.size=3.3;data.size_y=2.1
+            data.energy=350 if sign==1 else 95;data.color=(.76,.86,1) if sign==1 else (1,.83,.65)
+            ob=bpy.data.objects.new(data.name,data);scene.collection.objects.link(ob)
+            from mathutils import Vector
+            ob.location=(sign*3.3,-1.8,3.15)
+            ob.rotation_euler=(Vector((0,.2,1.0))-ob.location).to_track_quat("-Z","Y").to_euler()

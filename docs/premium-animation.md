@@ -13,7 +13,7 @@ The native technology renderer compiles a bounded, declarative **episode world**
 
 ## Rendering profiles
 
-Existing scheduled CPU publishing retains the `balanced` setting (540×960 native and 4 samples, encoded as 1080×1920). This is **not** native full-HD or a premium-quality guarantee. Upgrade rendering with an appropriate device:
+Scheduled CPU publishing uses the hosted native 1080×1920 EEVEE / 16-sample profile, every frame rendered. This is **not** a photorealism or premium-quality guarantee; the worker budget may reject slow scenes. Upgrade rendering with an appropriate device:
 
 ```bash
 export SCALEWORLD_RENDER_PROFILE=premium

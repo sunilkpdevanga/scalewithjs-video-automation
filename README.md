@@ -17,13 +17,15 @@ CPU rendering settings, local AI storyboard and narration, and the complete
 uses four parallel native-frame CPU workers before automatically posting an audited
 new public video to @scalewithjs at completion of an eligible
 scheduled or manual run; previews and regressions never publish.
-The hosted profile prioritizes bounded CPU time and is not certified as
-commercial neural video generation or native Full HD at every output frame.
+The hosted publication profile requires native Full HD at every output
+frame. It is not certified as commercial neural video generation; the
+existing CPU and spending limits can therefore block a slow episode.
 
 ## Native cinematic world pipeline
 
 Technology and validated generated-model scenes are rendered by Blender itself
-(default: Eevee, 540 × 960 at four samples, scaled to a 1080 × 1920 master).
+(hosted default: EEVEE, native 1080 × 1920, 16 samples, every frame at 24 FPS).
+No production upscaling or blended intermediate native frames.
 Existing licensed footage and architecture/commerce renderers retain their
 separate paths. For a higher-resolution render on a GPU-equipped Blender host:
 

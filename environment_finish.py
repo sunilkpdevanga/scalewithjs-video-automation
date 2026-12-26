@@ -27,8 +27,8 @@ def refine_materials():
             links.new(tex.outputs["Object"],scale.inputs[0]);links.new(scale.outputs[0],noise.inputs["Vector"])
         else:links.new(tex.outputs["Object"],noise.inputs["Vector"])
         ramp=nodes.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].color=(*tuple(max(.005,v*.73) for v in rgb),1)
-        ramp.color_ramp.elements[1].color=(*tuple(min(1,v*1.20+.012) for v in rgb),1)
+        ramp.color_ramp.elements[0].color=(*tuple(max(.005,v*(.89 if "plaster" in name else .84)) for v in rgb),1)
+        ramp.color_ramp.elements[1].color=(*tuple(min(1,v*(1.08 if "plaster" in name else 1.13)+.007) for v in rgb),1)
         links.new(noise.outputs["Fac"],ramp.inputs[0])
         if "floor" in name:
             # A real floor grid in world coordinates, visible under grazing light.

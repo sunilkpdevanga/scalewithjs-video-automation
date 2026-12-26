@@ -304,14 +304,15 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                                          preview_render=preview_settings() if native_preview else None,
                                          entity_world=worlds.get(scope) if prop=="entity_world" else None,
                                          entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if prop=="entity_world" else None,
-                                         native_render=dict(native_config, directory=str(native_dir), sample_indices=sample_indices)
+                                         native_render=dict(native_config, directory=str(native_dir), sample_indices=sample_indices,
+                                                            deadline=deadline)
                                          if native_dir else None)))
             bake = folder/"world.bin"
             threads=max(1,min(4,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else os.cpu_count() or 2))
             # The hosted worker allocates the runner's actual CPU count rather
             # than starting excessive competing Blender processes.
             if os.environ.get("GITHUB_ACTIONS")=="true":
-                threads=min(threads,2 if native_config and native_config.get("profile")=="hosted" else 4)
+                threads=min(threads,4)
             else:
                 threads=min(threads,2)
             subprocess.run(["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
@@ -326,15 +327,19 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
         if encoder:
             if native_dir:
                 length=sum(s["stop"]-s["first"] for s in shots)
-                if stride>1:
+                if sample_world and native_config["profile"]=="hosted":
                     from hosted_render import expand_sequence
                     expand_sequence(native_dir,shots,sample_world,stride,
-                                    folder/("native-samples-%04d.json"%group_index))
+                                    folder/("native-samples-%04d.json"%group_index),
+                                    size=(native_config["width"],native_config["height"]))
+                elif native_config.get("quality_contract"):
+                    raise ValueError("HD master requires persistent native scene evidence")
                 if len(list(native_dir.glob("frame-*.png")))!=length:
                     raise ValueError("Incomplete native Blender frame sequence")
                 subprocess.run(["ffmpeg","-nostdin","-v","error","-framerate",str(fps),
                     "-start_number","0","-i",native_dir/"frame-%06d.png",
-                    "-frames:v",str(length),"-vf","scale=1080:1920:flags=lanczos",
+                    "-frames:v",str(length),*([] if native_config.get("quality_contract") else
+                    ["-vf","scale=1080:1920:flags=lanczos"]),
                     "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],stdout=encoder.stdin,check=True)
                 shutil.rmtree(native_dir)
             else:
@@ -349,8 +354,8 @@ def native_settings():
         raise ValueError("Unknown native render profile")
     premium=profile=="premium"
     hosted=profile=="hosted"
-    width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","1080" if premium else "540"))
-    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "12" if hosted else "8"))
+    width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","1080" if premium or hosted else "540"))
+    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "16" if hosted else "8"))
     engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","CYCLES" if premium else "EEVEE").upper()
     if premium and (width!=1080 or samples<32):
         raise ValueError("Premium render requires native 1080 width and at least 32 samples")
@@ -358,13 +363,17 @@ def native_settings():
         raise ValueError("Invalid native world renderer settings")
     device=os.environ.get("SCALEWORLD_CYCLES_DEVICE","CPU").upper()
     backend=os.environ.get("SCALEWORLD_CYCLES_BACKEND","CUDA").upper()
+    diagnostic=hosted and os.environ.get("SCALEWORLD_LOCAL_DIAGNOSTIC")=="1" and os.environ.get("GITHUB_ACTIONS")!="true"
+    denoise=os.environ.get("SCALEWORLD_CYCLES_DENOISE","1" if hosted or premium else "0")=="1"
+    if hosted and not diagnostic and (width!=1080 or samples<12 or (engine=="CYCLES" and not denoise)):
+        raise ValueError("Hosted production requires native 1080x1920, at least 12 samples and Cycles denoising")
     if hosted and device!="CPU":
         raise ValueError("Hosted profile uses standard CPU runner only")
     if device not in {"CPU","GPU"} or backend not in {"CUDA","OPTIX","HIP","METAL","ONEAPI"}:
         raise ValueError("Invalid Cycles device")
     return dict(profile=profile,width=width,height=width*16//9,samples=samples,engine=engine,device=device,gpu_backend=backend,
-                quiet_stride=2 if hosted else 1,
-                denoise=os.environ.get("SCALEWORLD_CYCLES_DENOISE","0")=="1")
+                quiet_stride=2 if diagnostic else 1,
+                denoise=denoise,quality_contract="native-hd-v1" if hosted and not diagnostic else None)
 
 
 def preview_settings():
@@ -412,7 +421,7 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
     else:
         with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
-            "-preset","ultrafast","-crf","14","-pix_fmt","yuv420p","-threads","2",
+            "-preset","veryfast","-crf","12","-pix_fmt","yuv420p","-threads","2",
             out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
             _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config,ai_session,
                            pre_rendered=pre_rendered)

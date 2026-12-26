@@ -113,6 +113,15 @@ def build(eid,origin,paint):
     if "Subsurface Weight" in s.inputs:
         s.inputs["Subsurface Weight"].default_value=.095
         s.inputs["Subsurface Scale"].default_value=.003
+    from character_detail import micro_surface
+    micro_surface(skin,"skin",look["skin"])
+    micro_surface(cloth,"fabric",tuple(cloth.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value[:3]))
+    micro_surface(pants,"fabric",(.044,.051,.063))
+    micro_surface(shoes,"leather",(.028,.024,.022))
+    micro_surface(hair,"hair",tuple(c*.45 for c in look["hair"]))
+    collar=paint("Shirt ribbed trim",tuple(c*.58 for c in look["shirt"]),.76)
+    micro_surface(collar,"fabric",tuple(c*.58 for c in look["shirt"]))
+    sole=paint("Shoe rubber sole",(.021,.022,.024),.78)
     arm=bpy.data.armatures.new(eid+" anatomy")
     rig=bpy.data.objects.new(eid+" anatomy",arm);bpy.context.collection.objects.link(rig)
     rig.location=origin;rig["human_entity"]=eid
@@ -136,7 +145,12 @@ def build(eid,origin,paint):
     def weights(p,part):
         if part not in {"garment","hands"}:return [("head",1.)]
         x,y,z=p;side="l-" if x>=0 else "r-"
-        if part=="hands":return [(side+"hand",1.)]
+        if part=="hands":
+            wrist=specs[side+"hand"][0]
+            direction=(specs[side+"hand"][1]-wrist).normalized()
+            q=max(0.,min(1.,((Vector(p)-wrist).dot(direction)+.035)/.080))
+            q=q*q*(3-2*q)
+            return [(side+"hand",q),(side+"fore",1-q)]
         if .94<z<1.24 and abs(x)<.215:return [("torso",1.)]
         if z<.12:
             names=[side+"foot",side+"shin"]
@@ -155,17 +169,30 @@ def build(eid,origin,paint):
         for f in m.polygons:
             f.use_smooth=True
             if part=="garment":
-                z=f.center.z
-                f.material_index=2 if z<.115 else 1 if z<.91 else 0
+                x=sum(verts[i][0] for i in f.vertices)/len(f.vertices)
+                z=sum(verts[i][2] for i in f.vertices)/len(f.vertices)
+                f.material_index=4 if z<.035 else 2 if z<.115 else 0
+        if part=="garment":
+            from character_detail import garment_color
+            garment_color(cloth,m,verts,look["shirt"],(.034,.044,.064))
         groups={k:o.vertex_groups.new(name=k) for k in specs}
         for i,v in enumerate(verts):
             for k,w in weights(v,part):groups[k].add([i],w,"REPLACE")
         mod=o.modifiers.new("Anatomical deformation","ARMATURE");mod.object=rig;mod.use_deform_preserve_volume=True
+        if part in {"head","hands","garment","hair","eye_l","eye_r"}:
+            sub=o.modifiers.new("Smooth anatomical surface","SUBSURF")
+            sub.subdivision_type="CATMULL_CLARK";sub.levels=1;sub.render_levels=2 if part=="head" else 1
         o["entity_id"]=eid;o["entity_role"]="rigged"
         return o
+    from character_detail import tailoring,groom,brows,curls
     for part,m in data["meshes"].items():
-        mats=[cloth,pants,shoes] if part=="garment" else [eye] if part.startswith("eye") else [hair] if part=="hair" or part.startswith("lashes") else [skin]
-        mesh(part,[face(p) if part not in {"garment","hands"} else xyz(p) for p in m["v"]],m["f"],mats)
+        mats=[cloth,pants,shoes,collar,sole] if part=="garment" else [eye] if part.startswith("eye") else [hair] if part=="hair" or part.startswith("lashes") else [skin]
+        verts=[face(p) if part not in {"garment","hands"} else xyz(p) for p in m["v"]]
+        if part=="garment":verts=tailoring(verts,m["f"])
+        o=mesh(part,verts,m["f"],mats)
+        if part=="hands":curls(o,rig,verts);o["grip_mesh"]=True
+        if part=="hair":groom(eid,verts,m["f"],mesh,hair)
+        elif part=="head":brows(eid,verts,m["f"],j,mesh,hair)
     # The actual eye spheres get iris/pupil geometry anchored to the head.
     for side in ("l","r"):
         center=j[side+"-eye"]
@@ -210,9 +237,10 @@ def pose(rig,origin,frame,action,target,*,walking=None,engagement=None):
     No locomotion is invented when the script describes a digital transfer.
     """
     from mathutils import Matrix,Vector,Quaternion
+    from character_detail import hand_axes
     bones=rig.data.bones;poses={}
     amp=envelope(frame,action) if engagement is None else engagement
-    shift=Vector((0,0,-walking["bob"])) if walking else Vector((0,0,.003*math.sin(frame/24*2.4)))
+    shift=Vector((walking["sway"],0,-.010-walking["bob"])) if walking else Vector((0,0,-.010+.002*math.sin(frame/24*2.4)))
     # Rig and skinned meshes share the same world yaw. Solve in local
     # anatomical space so the wrist aims at the actual screen surface.
     local_target=(Matrix.Rotation(-rig.rotation_euler.z,3,"Z")@(Vector(target)-Vector(origin))) if target is not None else None
@@ -229,9 +257,11 @@ def pose(rig,origin,frame,action,target,*,walking=None,engagement=None):
         else:basis=b.matrix_local.inverted()@desired
         rig.pose.bones[name].matrix_basis=basis
         poses[name]=desired
-    torso=bones["torso"];reset("torso",torso.head_local+shift,torso.tail_local+shift)
+    torso=bones["torso"];lean=Vector((walking["sway"]*.50,-.022*math.sin(math.pi*walking["phase"]),0)) if walking else Vector((0,0,0))
+    twist=walking["twist"] if walking else .008*math.sin(frame/24*1.2)
+    reset("torso",torso.head_local+shift,torso.tail_local+shift+lean,twist=twist)
     # Head follows the subject, with a restrained look toward the target.
-    b=bones["head"];head=b.head_local+shift;tail=b.tail_local+shift
+    b=bones["head"];head=b.head_local+shift+lean;tail=b.tail_local+shift+lean
     # Small neck adjustment between actions, evaluated from the absolute clock.
     phase=frame/24
     idle=Vector((.002*math.sin(phase*1.5),-.003*(1+math.sin(phase*2.1)),0))
@@ -242,14 +272,15 @@ def pose(rig,origin,frame,action,target,*,walking=None,engagement=None):
         tail=head+Matrix.Rotation(yaw,3,"Z")@(tail-head)+Vector((.018*amp*math.sin(yaw),-.018*amp,-.005*amp))
         reset("head",head,tail,twist=yaw*.55)
     else:reset("head",head,tail,twist=.028*math.sin(phase*1.16))
+    grip_values={"l":0.,"r":0.}
     for side in ("l","r"):
         k=side+"-";sign=1 if side=="l" else -1
-        shoulder=bones[k+"upper"].head_local+shift;elbow=bones[k+"fore"].head_local+shift;wrist=bones[k+"hand"].head_local+shift
+        shoulder=bones[k+"upper"].head_local+shift+lean+Vector((0,sign*twist*.15,0));elbow=bones[k+"fore"].head_local+shift+lean;wrist=bones[k+"hand"].head_local+shift+lean
         a=(elbow-shoulder).length;b=(wrist-elbow).length
         neutral=shoulder+Vector((sign*.055,-.07,-(a+b)*.96))
         neutral.y+=.009*math.sin(phase*1.7+sign)+(sign*walking["arm"] if walking else 0.)
         # Choose the nearer hand, never reach through the torso.
-        dest=neutral;aim_goal=None
+        dest=neutral;aim_goal=None;gripping=False
         if target is not None and amp:
             goal=local_target
             use=goal.x*sign>=-.025
@@ -257,8 +288,11 @@ def pose(rig,origin,frame,action,target,*,walking=None,engagement=None):
                 if (goal-shoulder).length<=a+b+bones[k+"hand"].length+.012 and action["kind"] in {"tap","scan","verify","open","compare","close","install","remove","rotate","move","record","process","press","lift","place","hold"}:
                     # Reserve the actual hand length so the hand approaches
                     # the control instead of the wrist intersecting the device.
-                    hand_goal=goal-(goal-shoulder).normalized()*bones[k+"hand"].length
+                    gripping=action["kind"]=="hold"
+                    approach=(goal-shoulder).normalized()
+                    hand_goal=goal-approach*bones[k+"hand"].length
                     dest=neutral.lerp(hand_goal,amp);aim_goal=goal
+                    if gripping:grip_values[side]=amp*.30
                 else:
                     # A distant server is addressed with a gesture, not a false touch.
                     v=goal-shoulder
@@ -271,20 +305,28 @@ def pose(rig,origin,frame,action,target,*,walking=None,engagement=None):
         direction=(wrist-elbow).normalized()
         if aim_goal is not None and (aim_goal-wrist).length>.001:
             direction=direction.lerp((aim_goal-wrist).normalized(),amp).normalized()
-        reset(k+"hand",wrist,wrist+direction*bones[k+"hand"].length)
-        if walking and 0<walking["phase"]<1:
-            # Solve the two legs against a fixed stance foot and a lifted
-            # swing foot. Lower the pelvis through the weight-transfer phase.
-            h=bones[k+"thigh"].head_local+shift;kn=bones[k+"shin"].head_local;ank=bones[k+"foot"].head_local
-            hip0=bones[k+"thigh"].head_local
-            dest=ank+Vector(walking["feet"][side])
-            knee,foot,_=solve_two_bone(tuple(h),tuple(dest),(kn-hip0).length,(ank-kn).length,(0,-1,0))
-            knee,foot=Vector(knee),Vector(foot)
-            reset(k+"thigh",h,knee);reset(k+"shin",knee,foot)
-            reset(k+"foot",foot,foot+(bones[k+"foot"].tail_local-ank))
-        else:
-            # Non-locomotion digital gestures leave feet planted.
-            for name in ("thigh","shin","foot"):reset(k+name)
+        twist_hand=0.
+        if gripping:
+            u,_,palm=hand_axes(bones[k+"hand"])
+            current=u.rotation_difference(direction)@palm
+            inward=Vector((-sign,0,0));inward-=direction*inward.dot(direction)
+            if inward.length>.001:
+                inward.normalize()
+                twist_hand=max(-.22,min(.22,math.atan2(direction.dot(current.cross(inward)),current.dot(inward))))*amp
+        reset(k+"hand",wrist,wrist+direction*bones[k+"hand"].length,twist_hand)
+        # Narrower natural standing stance and continuous hip/knee/ankle IK.
+        # Same foot rest targets at walk boundaries prevent a one-frame snap.
+        h=bones[k+"thigh"].head_local+shift;kn=bones[k+"shin"].head_local;ank=bones[k+"foot"].head_local
+        hip0=bones[k+"thigh"].head_local
+        dest=ank+Vector((-sign*.045,0,0))
+        if walking:dest+=Vector(walking["feet"][side])
+        knee,foot,_=solve_two_bone(tuple(h),tuple(dest),(kn-hip0).length,(ank-kn).length,(0,-1,0))
+        knee,foot=Vector(knee),Vector(foot)
+        reset(k+"thigh",h,knee);reset(k+"shin",knee,foot)
+        direction=bones[k+"foot"].tail_local-ank
+        if walking:direction=Matrix.Rotation(walking["pitch"][side],3,"X")@direction
+        reset(k+"foot",foot,foot+direction)
+    rig["grip_l"]=grip_values["l"];rig["grip_r"]=grip_values["r"]
     return amp
 
 
@@ -316,6 +358,12 @@ def animate(world,frame,states):
                 target=contact_point(world,obj,frame,"hold");a={"kind":"hold","frame":frame,"end":frame+1}
                 engagement=hold["engagement"]
         pose(rig,origin,frame,a,target,walking=gait(world,e,frame) if world.get("adaptive") else None,engagement=engagement)
+        # Independent left/right native finger deformation, following the
+        # persistent grip instead of freezing open hands through every action.
+        for o in bpy.context.scene.objects:
+            if o.get("entity_id")==eid and o.get("grip_mesh"):
+                keys=o.data.shape_keys.key_blocks
+                for side in ("l","r"):keys[side+"-grip"].value=rig.get("grip_"+side,0.)
         if not state["visible"]:rig.location.z-=15
 
 

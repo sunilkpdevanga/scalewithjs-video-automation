@@ -11,7 +11,7 @@ def main():
     from pathlib import Path
     from unittest.mock import patch
 
-    os.environ.update(SCALEWORLD_RENDER_PROFILE="hosted",SCALEWORLD_NATIVE_WIDTH="180",SCALEWORLD_NATIVE_SAMPLES="4",SCALEWORLD_NATIVE_ENGINE="CYCLES",SCALEWORLD_CYCLES_DENOISE="0")
+    os.environ.update(SCALEWORLD_LOCAL_DIAGNOSTIC="1",SCALEWORLD_RENDER_PROFILE="hosted",SCALEWORLD_NATIVE_WIDTH="180",SCALEWORLD_NATIVE_SAMPLES="4",SCALEWORLD_NATIVE_ENGINE="CYCLES",SCALEWORLD_CYCLES_DENOISE="0")
     from test_visual_recovery import event,row
     from adaptive_storyboard import compile_episode
     from visual_recovery import assign_cuts,repair_plan,patch_master,media_clock

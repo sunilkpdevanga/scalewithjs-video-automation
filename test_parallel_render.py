@@ -92,5 +92,7 @@ class DistributedRenderTests(unittest.TestCase):
         self.assertIn("needs.primary.result == 'success'",caller)
         self.assertIn("needs.fallback.result == 'success'",caller)
         self.assertIn("SCALEWORLD_RENDER_PROFILE: hosted",workflow)
+        self.assertIn("validate_only:",caller)
+        self.assertIn("!(github.event_name == 'workflow_dispatch' && inputs.validate_only)",caller)
 
 if __name__=="__main__":unittest.main()

@@ -212,7 +212,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual({f for f,_,_ in preview_samples(shot)},
                          {r["frame"] for r in action_samples(shot,shot["first"],24,multi=True)})
         with patch.dict("os.environ",{"SCALEWORLD_RENDER_PROFILE":"hosted",
-                                      "SCALEWORLD_NATIVE_ENGINE":"EEVEE","SCALEWORLD_NATIVE_SAMPLES":"4"}):
+                                      "SCALEWORLD_NATIVE_ENGINE":"EEVEE","SCALEWORLD_NATIVE_SAMPLES":"12"}):
             config=preview_settings()
             self.assertEqual(native_settings()["engine"],"EEVEE")
             self.assertEqual(config["engine"],"CYCLES")

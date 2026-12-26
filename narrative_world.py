@@ -120,8 +120,8 @@ def contact_point(world,e,frame,kind):
     dx,dy,dz=coords.get(e["kind"],(0,-.15,.70))
     if kind in {"lift","place","hold"} and e["kind"] in {"phone","tablet","watch"}:
         # Hand approaches the nearer edge of the actual native device.
-        dx={"phone":.34,"tablet":.54,"watch":.22}[e["kind"]]*(-1 if e.get("handled_slot",0) else 1)
-        dy=-.09;dz=.61
+        dx={"phone":.49,"tablet":.70,"watch":.34}[e["kind"]]*(-1 if e.get("handled_slot",0) else 1)
+        dy=-.13;dz=.61
     return x+s*dx,y+s*dy,z+s*dz
 
 def physical_bounds(e,base):

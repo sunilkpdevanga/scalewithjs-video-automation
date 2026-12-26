@@ -169,6 +169,10 @@ def verify_folder(folder):
     renderer=json.loads((plates/"renderer.json").read_text())
     if renderer.get("renderer")!="native" or renderer.get("visual_backend")!="native" or renderer.get("preview_only"):
         raise ValueError("Native coverage needs actual native master render evidence")
+    if review.get("topic",{}).get("slot"):
+        native=renderer.get("native") or {}
+        if native.get("quality_contract")!="native-hd-v1":
+            raise ValueError("Publication requires native HD frames, not enlarged previews")
     motion=json.loads((plates/"motion.json").read_text())
     def key(c):
         return (c["first"],c["stop"],c["subject"],c.get("native_primary"),c.get("words",[]),c.get("adaptive_entities",[]),c.get("actions",[]),c.get("camera"),c.get("native_variant"),c.get("repair_attempt"))
