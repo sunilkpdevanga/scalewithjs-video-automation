@@ -24,7 +24,7 @@ def signal(title,speed=200,sampled=None):
 class TrendingTests(unittest.TestCase):
     def test_global_match_not_generic_or_stale(self):
         now=time.time()
-        signals=[signal("Tech AI new best",100000),signal("WhatsApp message delivery",20),
+        signals=[signal("Tech new best",100000),signal("WhatsApp message delivery",20),
                  signal("Google Maps location accuracy",100),signal("YouTube adaptive bitrate",99999,now-7200)]
         rows=trend_shortlist([],signals,rng=random.Random(1),now=now+1)
         self.assertTrue(rows)
@@ -37,6 +37,39 @@ class TrendingTests(unittest.TestCase):
         rejected=rows[0]
         next_rows=trend_shortlist([],signals,excluded=[rejected["id"]],now=now+1)
         self.assertFalse(any(r["product"]==rejected["product"] and r["feature"]==rejected["feature"] for r in next_rows))
+
+    def test_product_launch_without_catalog_feature_qualifies(self):
+        samples={
+            "Samsung Galaxy S27 Ultra first look":"Android phones",
+            "NVIDIA RTX launch":"desktop computers",
+            "ChatGPT new release":"AI chatbots",
+            "PlayStation new hardware announcement":"game consoles",
+            "Kubernetes announcements":"container clusters",
+        }
+        for headline,product in samples.items():
+            with self.subTest(headline=headline):
+                rows=trend_shortlist([], [signal(headline)],limit=1,rng=random.Random(1))
+                self.assertEqual(rows[0]["product"],product)
+                self.assertEqual(rows[0]["rank"]["policy"],"broad_technology_v2")
+                self.assertEqual(rows[0]["rank"]["signal"]["title"],headline)
+
+    def test_independent_technology_domain_and_public_tags(self):
+        rows=trend_shortlist([], [signal("Latest cybersecurity news")],limit=1,rng=random.Random(1))
+        self.assertEqual(rows[0]["category"],"security")
+        rows=trend_shortlist([], [dict(signal("Horizon X first look"),tags=["smartphone","Samsung Galaxy","Android"])],limit=1,rng=random.Random(1))
+        self.assertEqual(rows[0]["product"],"Android phones")
+        self.assertEqual(rows[0]["rank"]["signal"]["tags"],["smartphone","Samsung Galaxy","Android"])
+        rows=trend_shortlist([], [dict(signal("Orbit X first look"),context="A new AI coding assistant for software developers.")],limit=1,rng=random.Random(1))
+        self.assertEqual(rows[0]["product"],"coding assistants")
+        for headline in ("Rocket launch","Unrelated tech","Latest movie news","A cooking recipe"):
+            self.assertEqual(trend_shortlist([], [signal(headline)]),[],headline)
+
+    def test_relevance_for_feature_and_diversity_for_high_demand_signals(self):
+        rows=trend_shortlist([], [signal("Android app permissions",1000),signal("ChatGPT release",200)],limit=2,rng=random.Random(3))
+        self.assertEqual(rows[0]["product"],"Android phones")
+        self.assertEqual(rows[0]["feature"],"app permissions")
+        self.assertEqual(rows[1]["product"],"AI chatbots")
+        self.assertEqual(rows[1]["rank"]["score"],200)
 
     def test_missing_and_invalid_signals(self):
         for bad in ({},dict(signal("WhatsApp message delivery"),source="https://example.org"),
@@ -107,6 +140,7 @@ class TrendingTests(unittest.TestCase):
         self.assertEqual(verify_catalog_episode(episode,evidence),row)
         with self.assertRaises(ValueError):verify_catalog_episode(dict(episode,topic_source="catalog_random"),evidence)
         with self.assertRaises(ValueError):verify_catalog_episode(episode,dict(evidence,ranking=dict(rank,signal=signal("Unrelated tech"))))
+        with self.assertRaises(ValueError):verify_catalog_episode(episode,dict(evidence,ranking=dict(rank,relevance=999)))
 
     def test_email_source_comes_from_actual_review_and_public_record(self):
         for source,label in [("trending","Trending technology"),("catalog_random","Predefined topic list (random fallback)")]:

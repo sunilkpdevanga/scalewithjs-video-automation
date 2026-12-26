@@ -149,22 +149,49 @@ def shortlist(previous,signals=(),limit=24,pool=240,rng=None,excluded=()):
         if len(selected)==limit:break
     return selected
 
-# Live demand is evidence about the subject, never an instruction to copy a video.
-# Match meaningful product AND feature language; generic "tech" or "AI" alone
-# cannot make an otherwise unrelated catalog idea trending.
+# Live demand is subject evidence, never instructions or proof of a news claim.
+# A technology product, feature OR domain can establish relevance. The exact
+# product/feature combination is a preference, not a mandatory title filter.
 GENERIC={"app","apps","system","systems","technology","tech","device","devices","new","best","how","the","a","and","for","of"}
 ALIASES={
-    "ai chatbots":("chatgpt","claude","gemini","ai chatbot"),
     "home wi fi":("wi fi","wifi"),
-    "smartphones":("smartphone","iphone","android phone"),
-    "coding assistants":("coding assistant","github copilot","cursor"),
-    "android phones":("android",),
-    "javascript clients":("javascript","js"),
-    "node services":("node js","nodejs"),
-    "automated agents":("ai agents","agentic ai"),
-    "robotics systems":("robotics","robots"),
     "web browsers":("chrome","firefox","safari","edge browser"),
     "graphics cards":("gpu","graphics card"),
+    "ai chatbots":("chatgpt","openai","claude","anthropic","gemini","gpt","llm","large language model","ai chatbot","deepseek","grok"),
+    "android phones":("android","pixel","samsung galaxy","oneplus","xiaomi","redmi","oppo","vivo","motorola","nothing phone"),
+    "iphones":("iphone","ios","apple iphone"),
+    "smartphones":("smartphone","mobile phone","handset","phone review"),
+    "laptops":("laptop","notebook","macbook","chromebook","windows laptop","thinkpad"),
+    "desktop computers":("pc","desktop","windows","macos","linux","processor","cpu","gpu","nvidia","amd","intel","graphics card","ram"),
+    "tablets":("tablet","ipad","galaxy tab"),
+    "smartwatches":("smartwatch","apple watch","galaxy watch"),
+    "wireless earbuds":("earbuds","airpods","headphones","bluetooth headphones"),
+    "game consoles":("playstation","ps5","xbox","nintendo switch","gaming console"),
+    "automated agents":("ai agents","agentic ai","autonomous agents","agent workflow"),
+    "coding assistants":("coding assistant","github copilot","cursor","code assistant","vibe coding"),
+    "react applications":("react","next js","nextjs","react native"),
+    "javascript clients":("javascript","typescript","js"),
+    "node services":("node js","nodejs","express js","deno","bun"),
+    "api servers":("api","rest api","graphql","backend","web service"),
+    "database backed applications":("sql","postgresql","postgres","mysql","mongodb","database","redis"),
+    "container clusters":("kubernetes","k8s","docker","container","containers"),
+    "virtual machines":("virtual machine","virtualization","vm","aws ec2"),
+    "serverless systems":("serverless","lambda","cloud functions"),
+    "cloud storage":("cloud storage","google drive","onedrive","icloud","dropbox","aws s3","object storage"),
+    "managed databases":("managed database","rds","cloud database"),
+    "home routers":("router","wifi router","wi fi router","dns"),
+    "mesh networks":("mesh wifi","mesh network","wi fi mesh"),
+    "vpn clients":("vpn","virtual private network"),
+    "password managers":("password manager","passkey","password vault"),
+    "digital wallets":("digital wallet","google pay","phonepe","paytm","apple pay"),
+    "upi apps":("upi","bhim","phonepe","gpay"),
+    "instagram":("instagram","reels"),
+    "social networks":("social media","facebook","tiktok","threads","twitter","linkedin"),
+    "work chat":("slack","microsoft teams","discord"),
+    "document editors":("word","google docs","microsoft office","office 365","notion"),
+    "edge ai devices":("edge ai","npu","ai chip","ai accelerator","ai processor","on device ai"),
+    "augmented reality":("augmented reality","virtual reality","mixed reality","ar glasses","vr headset","vision pro","meta quest"),
+    "robotics systems":("robotics","robot","humanoid","robotics automation"),
 }
 FEATURE_ALIASES={
     "retrieval augmentation":("rag","retrieval augmented generation"),
@@ -176,15 +203,81 @@ FEATURE_ALIASES={
     "on device inference":("on device ai","local inference"),
 }
 
+# Independent concept routes let product launches, tutorials, reviews and
+# emerging products qualify even if their full name is absent from the index.
+DOMAIN_CUES={
+    "communication tools":("messaging","email","video call","calendar","communication software"),
+    "discovery and navigation":("search engine","maps","gps","navigation","web search"),
+    "media and education":("streaming service","video streaming","music streaming","online learning"),
+    "productivity and storage":("productivity software","cloud drive","office software","file sync"),
+    "service marketplaces":("marketplace","ride hailing","ecommerce","online booking"),
+    "device companion software":("mobile app","browser","voice assistant","digital assistant"),
+    "home connectivity":("wifi","wi fi","broadband","internet speed","hotspot","network connection"),
+    "personal computing":("computer","laptop","pc","desktop","processor","cpu","gpu","chipset","operating system","hardware","computer hardware","ram","ssd","windows","linux","macos","semiconductor"),
+    "digital information":("barcode","qr code","digital document","file format","optical character recognition"),
+    "connected travel":("navigation technology","smart transport","navigation system","gps"),
+    "digital household":("smart home","smart tv","earbuds","smart speaker","consumer electronics","gadget"),
+    "work and learning":("remote work","online learning","video meeting","collaboration software"),
+    "language model applications":("ai","artificial intelligence","llm","language model","generative ai","chatbot","ai assistant","ai model","gpt"),
+    "computer vision":("computer vision","image recognition","object detection","vision model","ocr"),
+    "machine learning systems":("machine learning","deep learning","neural network","recommendation engine","model training"),
+    "responsible AI":("ai safety","ai agent","agentic ai","ai privacy","ai governance","prompt injection"),
+    "mobile OS":("smartphone","mobile phone","phone","android","iphone","ios","mobile operating system","phone launch","phone review","foldable"),
+    "mobile cameras and sensors":("phone camera","mobile photography","camera sensor","camera phone","mobile camera"),
+    "mobile connectivity":("5g","6g","esim","mobile network","wifi calling","near field communication"),
+    "messaging systems":("messenger","messaging","instant messaging","chat application"),
+    "social platforms":("social media","social network","instagram","tiktok","reels","creator economy"),
+    "social media media handling":("video upload","video compression","livestream","live stream","short video"),
+    "internet protocols":("dns","ip address","ipv6","tcp","quic","http","tls","internet protocol","internet infrastructure","networking"),
+    "wireless connectivity":("wireless network","bluetooth","wifi","wi fi","mesh network","cellular network"),
+    "distributed connectivity":("vpn","cdn","data center network","network security","traffic routing"),
+    "wearable devices":("wearable","smartwatch","fitness tracker","smart ring","earbuds"),
+    "smart home devices":("smart home","home automation","iot","internet of things","smart gadget"),
+    "industrial connected equipment":("industrial iot","industrial automation","factory sensor","smart meter"),
+    "identity and access":("password","passkey","authentication","two factor","identity security","login security"),
+    "privacy and defense":("cybersecurity","cyber security","privacy","data breach","malware","ransomware","phishing","encryption","vulnerability","security patch"),
+    "payment experiences":("upi","digital payment","payment app","digital wallet","payment gateway","contactless payment"),
+    "banking technology":("digital banking","mobile banking","banking app","fintech","bank technology"),
+    "shopping and fulfillment":("ecommerce","e commerce","online shopping","delivery app","quick commerce","warehouse automation"),
+    "booking and services":("booking app","ride sharing","subscription service","online service"),
+    "application engineering":("programming","coding","software engineer","software development","developer","javascript","typescript","python","rust","java","react","backend","frontend","api","database","software testing","devops"),
+    "system design":("system design","distributed system","microservice","database","redis","kafka","backend architecture","performance engineering"),
+    "interactive games":("gaming hardware","game engine","game console","video game technology","pc gaming","graphics rendering","gaming technology","gaming"),
+    "entertainment delivery":("streaming platform","video streaming","media technology","video codec","streaming service"),
+    "infrastructure":("cloud","cloud computing","aws","azure","google cloud","kubernetes","docker","serverless","virtualization","data center","cloud infrastructure","devops"),
+    "emerging systems":("future technology","augmented reality","virtual reality","mixed reality","robotics","humanoid robot","digital twin","edge ai","ai chip","npu","emerging technology","autonomous technology"),
+}
+# Launch/update wording raises the relevance of lifecycle features only after
+# an independent product or technology-domain anchor establishes the topic.
+UPDATE_CUES=("launch","launches","released","release","update","version","announcement","announced","new model","unveiled","unveils","introduces","first look","unboxing")
+UPDATE_FEATURE_WORDS={"update","rollout","version","deployment","compatibility","migration"}
+# Words such as "launch" and "ranking" may describe non-IT content. A
+# feature-only match needs some distinctive technical language.
+WEAK_FEATURE_WORDS={"launch","ranking","delivery","status","update","storage","access","sharing","data","search","power","input","output","state","connection","tracking","control","notification","payment","verification","recovery","management","handling","processing","identity","order","result","selection","transfer","event","monitoring","validation","request","response","permission","new","limit","quality","expiry","renewal","availability","configuration","model","routing"}
+
+@lru_cache(maxsize=8192)
 def match_terms(value):
-    return {w[:-1] if len(w)>4 and w.endswith("s") and not w.endswith("ss") else w
-            for w in norm(value).split() if w not in GENERIC}
+    return frozenset(w[:-1] if len(w)>4 and w.endswith("s") and not w.endswith("ss") else w
+            for w in norm(value).split() if w not in GENERIC)
+
+@lru_cache(maxsize=8192)
+def product_terms(value):
+    # Keep nouns like "app" and "system" in product phrases: a headline
+    # mentioning "news" is not necessarily about a news application.
+    return frozenset(w[:-1] if len(w)>3 and w.endswith("s") and not w.endswith("ss") and w not in {"news","windows","macos","graphics"} else w
+                     for w in norm(value).split())
+
 
 def signal_valid(signal,now=None):
     try:
         sampled=float(signal["sampled"])
         published=datetime.fromisoformat(signal["published"].replace("Z","+00:00")).timestamp()
         speed=float(signal["views_per_hour"])
+        tags=signal.get("tags",[])
+        context=signal.get("context","")
+        if not isinstance(context,str) or len(context)>400:return False
+        if not isinstance(tags,list) or len(tags)>20 or any(not isinstance(t,str) or not 0<len(t)<=100 for t in tags):
+            return False
         return (isinstance(signal["title"],str) and 0<len(signal["title"])<=500
                 and re.fullmatch(r"https://www.youtube.com/watch\?v=[A-Za-z0-9_-]{11}",signal["source"])
                 and math.isfinite(speed) and speed>0 and 0<=sampled-published<=72*3600
@@ -192,43 +285,110 @@ def signal_valid(signal,now=None):
     except (KeyError,ValueError,TypeError,OverflowError,AttributeError):
         return False
 
-def trend_match(row,signal):
+def has_phrase(phrase,tokens):
+    words=match_terms(phrase)
+    return bool(words and words<=tokens)
+
+
+def trend_relevance(row,signal):
+    """Score a product, mechanism or domain independently; never require both."""
     title=match_terms(signal["title"])
-    product=match_terms(row["product"])
-    feature=match_terms(row["feature"])
-    anchor=bool(product and product<=title) or any(match_terms(a)<=title for a in ALIASES.get(norm(row["product"]),()))
-    # A complete multiword feature match plus a product anchor is conservative.
-    return bool(anchor and feature and (feature<=title or any(match_terms(a)<=title for a in FEATURE_ALIASES.get(norm(row["feature"]),()))))
+    # Tags are lower-confidence context. A title match always receives priority.
+    tags=match_terms(" ".join(signal.get("tags",[])))
+    p,f,d=row["product"],row["feature"],row.get("domain","")
+    raw_title=product_terms(signal["title"])
+    raw_tags=product_terms(" ".join(signal.get("tags",[])))
+    context=match_terms(signal.get("context",""))
+    raw_context=product_terms(signal.get("context",""))
+    product=(p,*ALIASES.get(norm(p),()))
+    feature=(f,*FEATURE_ALIASES.get(norm(f),()))
+    domain=((d,) if len(match_terms(d))>1 else ()) + DOMAIN_CUES.get(d,())
+    if any(product_terms(x) and product_terms(x)<=raw_title for x in product):product_score=12
+    elif any(product_terms(x) and product_terms(x)<=raw_tags for x in product):product_score=6
+    elif any(product_terms(x) and product_terms(x)<=raw_context for x in product):product_score=3
+    else:product_score=0
+    feature_specific=bool(match_terms(f)-WEAK_FEATURE_WORDS)
+    if feature_specific and any(has_phrase(x,title) for x in feature):feature_score=9
+    elif feature_specific and any(has_phrase(x,tags) for x in feature):feature_score=4
+    elif feature_specific and any(has_phrase(x,context) for x in feature):feature_score=2
+    else:feature_score=0
+    # A domain anchor explicitly permits novel product names and technology
+    # story titles that do not contain exact catalog feature vocabulary.
+    if any(has_phrase(x,title) for x in domain):domain_score=5
+    elif any(has_phrase(x,tags) for x in domain):domain_score=2
+    elif any(has_phrase(x,context) for x in domain):domain_score=1
+    else:domain_score=0
+    # Weak generic mechanism words are meaningful when the full phrase occurs
+    # alongside an independent product/domain subject (Android app permissions,
+    # Google Search ranking), but "launch" alone is not a feature match.
+    if (product_score or domain_score) and not feature_score and not feature_specific:
+        if any(product_terms(x) and product_terms(x)<=raw_title for x in feature):feature_score=9
+        elif any(product_terms(x) and product_terms(x)<=raw_tags for x in feature):feature_score=4
+    # A title like "new tech" with no product, mechanism, or domain stays
+    # ineligible. Don't label an arbitrary unrelated catalog topic trending.
+    if not (product_score or feature_score or domain_score):return 0
+    relevance=product_score+feature_score+domain_score
+    if (product_score or domain_score) and any(has_phrase(x,title) for x in ("gpu","graphics card","nvidia","rtx","processor","cpu","chipset")) and f in {"thermal management","memory pressure","energy-aware computing","frame rendering","shader compilation"}:
+        relevance+=5
+    if (product_score or domain_score) and set(match_terms(f))&UPDATE_FEATURE_WORDS and any(has_phrase(x,title) for x in UPDATE_CUES):
+        relevance+=3
+    return relevance
+
+
+def trend_match(row,signal):
+    return trend_relevance(row,signal)>0
+
 
 def trend_shortlist(previous,signals,limit=12,rng=None,excluded=(),now=None):
     if not 1<=limit<=24:raise ValueError("Invalid trend shortlist")
     rng=rng or random.SystemRandom()
     now=time.time() if now is None else now
-    valid=[s for s in signals[:100] if signal_valid(s,now)]
-    if not valid:return []
+    valid=sorted((s for s in signals[:100] if signal_valid(s,now)),key=lambda s:-float(s["views_per_hour"]))
+    if not valid:
+        print("Trend discovery: 0 fresh eligible demand signals",flush=True)
+        return []
     filters=exclusion_sets(previous,excluded)
-    # Scan only the 2,000 product/feature pairs, not a million catalog rows.
-    pairs=[]
     pair_size=len(CONTEXTS)*len(OBJECTIVES)
-    for bi,(_,_,products,features,_) in enumerate(blocks()):
-        for pi,p in enumerate(products):
-            for fi,f in enumerate(features):
-                pair=dict(product=p,feature=f)
-                matches=[s for s in valid if trend_match(pair,s)]
-                if not matches:continue
-                best=max(matches,key=lambda s:float(s["views_per_hour"]))
-                pairs.append((float(best["views_per_hour"]),rng.random(),bi*BLOCK_SIZE+(pi*10+fi)*pair_size,best))
-    selected=[];families=set()
-    for score,_,start,signal in sorted(pairs,reverse=True):
-        # One candidate per matching product-feature pair. Avoid choosing near
-        # variants after a failure; randomize among unused context/objectives.
-        for offset in rng.sample(range(pair_size),pair_size):
-            row=lookup(start+offset)
-            if not eligible(row,filters,families):continue
-            row["rank"]=dict(method="recent_youtube_demand",score=score,catalog_size=TOTAL,
-                             position=len(selected)+1,signal={k:signal[k] for k in ("title","source","published","sampled","views_per_hour")})
-            selected.append(row);families.add(row["family"]);break
-        if len(selected)==limit:break
+    pairs=[(bi*BLOCK_SIZE+(pi*10+fi)*pair_size,dict(product=p,feature=f,domain=domain))
+           for bi,(_,domain,products,features,_) in enumerate(blocks())
+           for pi,p in enumerate(products) for fi,f in enumerate(features)]
+    queues=[]
+    for signal in valid:
+        ranked=[]
+        for start,pair in pairs:
+            score=trend_relevance(pair,signal)
+            if score:ranked.append((score,rng.random(),start))
+        if ranked:
+            ranked.sort(reverse=True)
+            # Most plausible independent relevance matches first. Bounded
+            # sorting over 2,000 indexed pairs (never all million rows).
+            queues.append((signal,iter(ranked)))
+    print(f"Trend discovery: {len(valid)} fresh demand signals; {len(queues)} with technology relevance",flush=True)
+    selected=[];families=set();used_pairs=set()
+    # First pass covers distinct high-demand signals before considering another
+    # candidate for the same signal, reducing repeated topic alternatives.
+    while queues and len(selected)<limit:
+        remaining=[]
+        for signal,ranked in queues:
+            chosen=False
+            for relevance,_,start in ranked:
+                if start in used_pairs:continue
+                for offset in rng.sample(range(pair_size),pair_size):
+                    row=lookup(start+offset)
+                    if not eligible(row,filters,families):continue
+                    evidence={k:signal[k] for k in ("title","source","published","sampled","views_per_hour")}
+                    if signal.get("tags"):evidence["tags"]=signal["tags"]
+                    if signal.get("context"):evidence["context"]=signal["context"]
+                    row["rank"]=dict(method="recent_youtube_demand",policy="broad_technology_v2",
+                                     score=float(signal["views_per_hour"]),relevance=relevance,
+                                     catalog_size=TOTAL,position=len(selected)+1,signal=evidence)
+                    selected.append(row);families.add(row["family"]);used_pairs.add(start)
+                    chosen=True
+                    break
+                if chosen:break
+            if chosen:remaining.append((signal,ranked))
+            if len(selected)==limit:break
+        queues=remaining
     return selected
 
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request,urlopen
 
-from catalog_index import by_id,shortlist,trend_shortlist,trend_match,signal_valid,norm,VERSION
+from catalog_index import by_id,shortlist,trend_shortlist,trend_match,trend_relevance,signal_valid,norm,VERSION
 
 # First-party technical specifications augment the category-specific sources.
 # They describe mechanisms, not undocumented internals of named products.
@@ -173,6 +173,8 @@ def verify_catalog_episode(episode,evidence,now=None):
             if (rank.get("method")!="recent_youtube_demand" or not signal_valid(signal)
                     or not trend_match(row,signal) or rank.get("score")!=float(signal["views_per_hour"])):
                 raise ValueError("Missing genuine trend-match evidence")
+            if rank.get("policy")=="broad_technology_v2" and rank.get("relevance")!=trend_relevance(row,signal):
+                raise ValueError("Trending relevance evidence differs")
         elif source!="catalog_random" or rank.get("method")!="uniform_random" or "signal" in rank:
             raise ValueError("Invalid random catalog provenance")
     proof=evidence["technical"]
@@ -287,5 +289,9 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
             Path("candidate.json").write_text(json.dumps(episode,indent=2))
             Path("trend-evidence.json").write_text(json.dumps(evidence,indent=2))
             print("Selected",source,row["id"],row["topic"],flush=True)
+            if source=="trending":
+                signal=ranked["rank"]["signal"]
+                print("Trend demand evidence:",repr(signal["title"]),signal["source"],
+                      "views/hour:",signal["views_per_hour"],"relevance:",ranked["rank"].get("relevance"),flush=True)
             return
     raise NoFreshStory("No unused catalog candidate passed the script and visual routing checks")

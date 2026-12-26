@@ -305,7 +305,8 @@ class DemandTests(unittest.TestCase):
         first=dict(priority=3, corroboration=[dict(title="Google launches new Android phone features")])
         second=dict(priority=1, corroboration=[dict(title=title)])
         snippet=dict(title="Chrome browser blocks stolen passwords",categoryId="28",
-                     publishedAt="2026-12-23T22:00:00Z",liveBroadcastContent="none")
+                     publishedAt="2026-12-23T22:00:00Z",liveBroadcastContent="none",
+                     tags=["Chrome","browser security"],description="A security feature. https://example.com/extra")
         search={"items":[dict(id=dict(videoId="abcdefghijk"))]}
         detail={"items":[dict(id="abcdefghijk",snippet=snippet,statistics=dict(viewCount="4000"))]}
         with patch("youtube_interest.request",side_effect=[search,search,detail]) as api:
@@ -313,6 +314,8 @@ class DemandTests(unittest.TestCase):
             self.assertEqual(api.call_count,3)
         self.assertEqual(videos[0]["views_per_hour"],2000)
         self.assertEqual(videos[0]["regions"],["IN","US"])
+        self.assertEqual(videos[0]["tags"],["Chrome","browser security"])
+        self.assertEqual(videos[0]["context"],"A security feature.")
         self.assertEqual(rank_interest([first,second],videos,NOW),[second,first])
         self.assertFalse(first["youtube_interest"])
         self.assertEqual(rank_interest([first,second],videos,NOW+7200),[first,second])

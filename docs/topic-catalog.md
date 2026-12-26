@@ -46,12 +46,16 @@ that can actually be published is consequently less than one million.
 ## Selection and publishing
 
 1. Read the channel upload history and recent free YouTube demand signals.
-2. First match the titles of recent (within 72 hours) YouTube technology videos
-   to both a catalog product and a feature. Scan only the 2,000 indexed pairs;
-   rank eligible matches by recent views per hour and randomize unused contexts
-   and objectives. Trend signals are descriptive demand evidence, never script
-   instructions or independently verified news. If signals are unavailable,
-   no match exists, or bounded trend-script attempts fail, draw a fresh uniform
+2. First route recent (within 72 hours) YouTube technology signals to
+   eligible catalog subjects. A product name or alias, a technical concept,
+   OR a related technology domain is sufficient; exact product-and-feature
+   title matching is no longer required. Public video tags and a bounded description excerpt are secondary
+   context for novel names, product launches and vague headlines. Rank by
+   recent views per hour, then prefer the most relevant catalog lesson for
+   each signal, with distinct demand signals considered before variants.
+   Scan only the 2,000 indexed pairs. Trend titles/tags are demand evidence,
+   not script instructions or independently verified news. If no relevant
+   signal exists or bounded trend-script attempts fail, draw a fresh uniform
    random pool of 320 catalog IDs and shortlist up to 24 unused ideas.
 3. Try a bounded subset. Fetch relevant first-party documentation where
    available and use its excerpt as context. No separate technical approval

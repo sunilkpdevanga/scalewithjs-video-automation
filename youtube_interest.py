@@ -44,7 +44,10 @@ def collect(now, token):
                     continue
                 result.append(dict(title=s["title"], source="https://www.youtube.com/watch?v="+row["id"],
                                    published=s["publishedAt"], sampled=now, views=views,
-                                   views_per_hour=round(views/max(1,age/3600),1), regions=sorted(ids[row["id"]])))
+                                   views_per_hour=round(views/max(1,age/3600),1), regions=sorted(ids[row["id"]]),
+                                   tags=[t.strip()[:100] for t in (s["tags"][:20] if isinstance(s.get("tags"),list) else [])
+                                         if isinstance(t,str) and t.strip()],
+                                   context=" ".join(re.sub(r"https?://\S+"," ",str(s.get("description",""))[:1000]).split())[:400]))
             except (KeyError, ValueError, TypeError):
                 continue
     return sorted(result,key=lambda row:-row["views_per_hour"])
