@@ -41,6 +41,29 @@ class CinematicFinishTests(unittest.TestCase):
                             self.assertLessEqual(abs(dot(v,right))/dist/(18/d["lens"]*9/16),.86)
                             self.assertLessEqual(abs(dot(v,up))/dist/(18/d["lens"]),.70)
 
+    def test_handled_device_insert_clears_actor_torso(self):
+        from adaptive_storyboard import compile_episode
+        from visual_recovery import assign_cuts
+        from test_adaptive_storyboard import sample
+        from narrative_world import position
+        for text in ("The engineer opens a laptop", "A developer carefully taps the phone",
+                     "A scientist carefully scans the chip"):
+            shots=assign_cuts(compile_episode(sample([text]),{}))
+            world=compile_world(shots,24)["episode"];shot=shots[0];cue=shot["gesture"]
+            actor=next(e for e in world["entities"] if e["id"]==cue["actor"])
+            target=next(e for e in world["entities"] if e["id"]==cue["target"])
+            self.assertEqual(target["handled_by"],actor["id"])
+            frame=cue["cut"]
+            d=world_camera(world,shot,frame,"midnight teal")
+            self.assertEqual(d["entities"],[target["id"]])
+            # Minimum horizontal distance between torso and sightline to
+            # device. The initial camera intersected the actor here.
+            ax,ay,_=position(world,actor,frame);x,y,_=d["target"];cx,cy,_=d["location"]
+            vx,vy=cx-x,cy-y
+            t=max(0,min(1,((ax-x)*vx+(ay-y)*vy)/(vx*vx+vy*vy)))
+            self.assertGreater(math.hypot(x+t*vx-ax,y+t*vy-ay),.35)
+            self.assertEqual(d,world_camera(world,shot,frame,"midnight teal"))
+
     def test_camera_varies_by_shot_and_time(self):
         e=event("the processor scans the chip",prop="silicon")
         e.update(editorial=True,editorial_native=True)

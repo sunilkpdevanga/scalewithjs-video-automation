@@ -41,6 +41,16 @@ def shot_style(shot,theme,multiple):
     return pick(("portrait","reveal","macro"),theme,shot["subject"],shot["first"])
 
 
+def actor_axes(actor, actor_position, object_position):
+    """Face-relative axes with the open side towards the manipulated object."""
+    yaw=actor.get("yaw",0.)
+    f=(math.sin(yaw),-math.cos(yaw))
+    side=(math.cos(yaw),math.sin(yaw))
+    delta=tuple(b-a for a,b in zip(actor_position,object_position))
+    sign=1 if sum(a*b for a,b in zip(delta,side))>=0 else -1
+    return f,tuple(sign*v for v in side)
+
+
 def world_camera(world,shot,frame,theme):
     """Fit the complete narrated subject and interaction in a portrait safe area.
 
@@ -74,16 +84,17 @@ def world_camera(world,shot,frame,theme):
                 # both actor and manipulated object stay visibly grounded.
                 x,y,z=position(world,actor,frame)
                 px,py,pz=position(world,partner,frame)
-                side=1 if px>=x else -1
-                if cue.get("grasp"):
-                    # Three-quarter medium framing exposes the face and hand
-                    # together, holding through the actual pickup/release.
-                    return dict(style="grasp_interaction",target=((x+px)*.5,(y+py)*.5,z+1.19),
-                        location=(x+side*1.62,y+1.57,z+1.63),distance=2.26,lens=42,
-                        aperture=7.1,entities=sorted([actor["id"],partner["id"]]))
-                return dict(style="interaction",target=((x+px)*.5,(y+py)*.5,z+1.00),
-                    location=(x+side*2.50,y-1.35,z+1.48),distance=3.,lens=40,
-                    aperture=8.,entities=sorted([actor["id"],partner["id"]]))
+                forward,side=actor_axes(actor,(x,y,z),(px,py,pz))
+                grasp=cue.get("grasp")
+                # Interpret camera placement in the actor's facing direction,
+                # not world -Y. Keep the hand, device and face in profile.
+                lateral,front=(2.05,.95) if grasp else (2.85,.75)
+                location=(x+side[0]*lateral+forward[0]*front,
+                          y+side[1]*lateral+forward[1]*front,z+1.65)
+                return dict(style="grasp_interaction" if grasp else "interaction",
+                    target=((x+px)*.5,(y+py)*.5,z+(1.19 if grasp else 1.02)),
+                    location=location,distance=math.hypot(lateral,front),
+                    lens=40 if grasp else 38,aperture=8.,entities=sorted([actor["id"],partner["id"]]))
             if cut-first>=14 and frame<cut:
                 u=smooth((frame-first)/max(1,cut-first-1))
                 x,y,z=position(world,actor,frame)
@@ -96,7 +107,16 @@ def world_camera(world,shot,frame,theme):
     if shot.get("display_id") and shot.get("native_variant","auto")=="auto":
         from native_screen import camera
         e=next(e for e in world["entities"] if e["id"]==shot["display_id"])
-        return camera(dict(e,position=position(world,e,frame)),frame,shot["display_cue"])
+        design=camera(dict(e,position=position(world,e,frame)),frame,shot["display_cue"])
+        owner=next((a for a in world["entities"] if a["id"]==e.get("handled_by")),None)
+        if owner:
+            f,side=actor_axes(owner,position(world,owner,frame),position(world,e,frame))
+            x,y,z=design["target"];d=design["distance"]
+            # An oblique front-screen insert clears the actor without moving
+            # the actual device. Preserve the original display timing.
+            design["location"]=(x+d*(.80*side[0]-.60*f[0]),
+                                y+d*(.80*side[1]-.60*f[1]),z+.27*d)
+        return design
     ids=set(shot.get("entity_ids",[]))
     for a in world["actions"]:
         if a["frame"]<shot["stop"] and a["end"]>=shot["first"]:
@@ -162,6 +182,16 @@ def world_camera(world,shot,frame,theme):
         dx=max(e["position"][0] for e in es)-min(e["position"][0] for e in es)
         dy=max(e["position"][1] for e in es)-min(e["position"][1] for e in es)
         if dy>dx:angle=direction*(.35-.12*q)
+    if world.get("adaptive") and len(es)==1 and es[0].get("handled_by"):
+        e=es[0]
+        owner=next((a for a in world["entities"] if a["id"]==e["handled_by"]),None)
+        if owner:
+            f,side=actor_axes(owner,position(world,owner,frame),e["position"])
+            # Look past the outer shoulder rather than straight through the
+            # body. Re-solve the same projected bounds at this angle.
+            vx,vy=(.88*s-.48*v for s,v in zip(side,f))
+            angle=math.atan2(vx,-vy)
+            elevation=.37
     corners=[]
     for e in es:
         x,y,z=e["position"]
