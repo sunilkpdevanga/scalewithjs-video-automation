@@ -5,29 +5,50 @@ import subprocess
 import wave
 from branding import SIGNATURE
 
-CTA="Subscribe to ScaleWithJS YouTubeChannel for more"
-CARD=4.0
+CTA="Enjoyed this? Hit like and subscribe to ScaleWithJS for more tech insights. Thanks for showing some love!"
+CARD=7.5
+LEGACY_CTA="Subscribe to ScaleWithJS YouTubeChannel for more"
+
+
+def _closing_pattern(phrase):
+    parts=[]
+    for word in phrase.split():
+        stem=word.rstrip(".!?")
+        token=re.escape(stem).replace("ScaleWithJS",r"Scale\s*With\s*JS").replace("YouTubeChannel",r"YouTube\s*Channel")
+        parts.append(token+(r"[.!?]*" if stem!=word else ""))
+    return r"\s+".join(parts)
+
 
 def body(script):
-    return re.sub(r'(?i)(?:\s*(?:follow\s+Scale\s*With\s*JS|'+re.escape(CTA).replace('ScaleWithJS',r'Scale\s*With\s*JS').replace('YouTubeChannel',r'YouTube\s*Channel')+r')[.! ]*)+$','',script).strip()
+    endings="|".join(_closing_pattern(line) for line in (CTA,LEGACY_CTA,"Follow ScaleWithJS"))
+    return re.sub(r"(?i)(?:\s*(?:"+endings+r")[.!? ]*)+$","",script).strip()
+
 
 def card(out,theme=None):
+    """Keep the spoken message visible, with a progressive like/subscribe/love animation."""
     from PIL import Image,ImageDraw,ImageFont
     import numpy as np
+    import math
     y,x=np.ogrid[:1920,:1080]
-    light=np.exp(-((x-515)/680)**2-((y-749)/615)**2)
+    light=np.exp(-((x-480)/680)**2-((y-760)/615)**2)
     bg=Image.fromarray(np.stack([4+9*light,10+32*light,22+48*light],axis=-1).astype('uint8'))
-    accent_color='#61e6ff'
+    accent_color=(97,230,255)
     if theme:
         from architecture import backdrop
         from visual_theme import accent
         bg=backdrop(theme)
         accent_color=tuple(round(v*255) for v in accent(theme))
-    def font(size):
-        return ImageFont.truetype('DejaVuSans-Bold.ttf',size)
+    fonts={size:ImageFont.truetype('DejaVuSans-Bold.ttf',size) for size in (38,46,54,63,104)}
     def smooth(x):
         t=max(0,min(1,x))
         return t*t*(3-2*t)
+    def blend(a,b,u):
+        return tuple(round(x+(y-x)*u) for x,y in zip(a,b))
+    def heart(d,cx,cy,r,color):
+        # Draw a real heart shape, not an emoji (font-independent in CI).
+        d.ellipse((cx-r,cy-r,cx,cy),fill=color)
+        d.ellipse((cx,cy-r,cx+r,cy),fill=color)
+        d.polygon([(cx-r,cy-r*.46),(cx+r,cy-r*.46),(cx,cy+r*.85)],fill=color)
     with subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24',
             '-s','1080x1920','-r','24','-i','-','-c:v','libx264','-crf','13','-preset','veryfast',
             '-pix_fmt','yuv420p',out/'card.mp4'],stdin=subprocess.PIPE) as p:
@@ -36,50 +57,58 @@ def card(out,theme=None):
             im=bg.copy()
             d=ImageDraw.Draw(im)
             for j in range(3):
-                r=166+113*((t*.34+j/3)%1)
-                d.ellipse((540-r,608-r,540+r,608+r),outline=(14,61,84),width=3)
-            for j in range(20):
+                r=180+138*((t*.30+j/3)%1)
+                d.ellipse((480-r,682-r,480+r,682+r),outline=blend((14,37,50),accent_color,.25),width=3)
+            for j in range(28):
                 px=45+(j*173)%988
-                py=170+(j*399-t*49)%1510
-                d.ellipse((px,py,px+4,py+4),fill='#338298')
-            d.text((540,250),'B E Y O N D   T H E   S T A C K',font=font(32),fill='#9bb8ca',anchor='mm')
-            a=smooth(t/.32)
-            w=round((118+14*t)*a)+1
-            if w>4:
-                d.rounded_rectangle((540-w,608-w*.71,540+w,608+w*.71),radius=w*.31,fill='#ff253d')
-                d.polygon([(540-w*.2,608-w*.33),(540+w*.35,608),(540-w*.2,608+w*.33)],fill='white')
-            lines=[('Subscribe to',890,67,'#f8fafc'),('ScaleWithJS',1032,124,accent_color),('YouTubeChannel for more',1176,60,'#f8fafc')]
-            assert ' '.join(x[0] for x in lines)==CTA
-            for j,(s,h,size,c) in enumerate(lines):
-                u=smooth((t-.06*j)/.31)
-                if u:
-                    if theme:
-                        from visual_theme import readable_foreground
-                        # Opaque backing guarantees contrast even on a gradient or moving decoration.
-                        ink=tuple(round(v*255) for v in readable_foreground((.025,.025,.025)))
-                        pos=(540,h+42*(1-u))
-                        bounds=d.textbbox(pos,s,font=font(size),anchor='mm')
-                        d.rounded_rectangle((bounds[0]-14,bounds[1]-8,bounds[2]+14,bounds[3]+8),radius=12,fill=(6,6,6))
-                        d.text(pos,s,font=font(size),fill=ink,anchor='mm')
-                    else:
-                        d.text((540,h+42*(1-u)),s,font=font(size),fill=c,anchor='mm')
-            d.rounded_rectangle((390,1320,390+300*smooth(t/CARD),1327),3,fill=accent_color)
+                py=170+(j*399-t*65)%1510
+                d.ellipse((px,py,px+5,py+5),fill=accent_color)
+            # A dark, neutral panel makes the exact CTA readable in all 10,000 themes.
+            panel=blend((10,17,28),accent_color,.025+.055*(.5+.5*math.sin(t*3.2)))
+            d.rounded_rectangle((65,277,934,1239),radius=52,fill=panel,outline=blend((10,17,28),accent_color,.45),width=3)
+            d.text((500,383),'Enjoyed this?',font=fonts[63],fill='white',anchor='mm')
+            d.text((500,503),'ScaleWithJS',font=fonts[104],fill='white',anchor='mm')
+            d.line((180,574,820,574),fill=blend((10,17,28),accent_color,.65),width=4)
+            # Highlight the two actions in narration order, then reveal the heart.
+            # These beats are editorial estimates, not forced-aligned word boundaries.
+            liked=smooth((t-.9)/.38)
+            subscribed=smooth((t-1.85)/.38)
+            loved=smooth((t-4.8)/.38)
+            for x1,x2,label,active in ((123,403,'Hit like',liked),(428,876,'Subscribe',subscribed)):
+                fill=blend((27,40,57),accent_color,active*.20)
+                edge=blend((77,100,120),accent_color,active)
+                d.rounded_rectangle((x1,635,x2,764),radius=30,fill=fill,outline=edge,width=4)
+                if label=='Hit like':
+                    # Stylized thumbs-up glyph.
+                    d.rounded_rectangle((144,684,159,721),radius=3,fill=edge)
+                    d.polygon([(165,684),(179,674),(185,664),(195,668),(195,683),(214,683),(220,690),(214,713),(205,721),(165,721)],fill=edge)
+                    d.text((300,700),label,font=fonts[38],fill='white',anchor='mm')
+                else:
+                    d.rounded_rectangle((452,674,518,724),radius=12,fill=(239,52,67))
+                    d.polygon([(477,685),(477,713),(500,699)],fill='white')
+                    d.text((692,700),label,font=fonts[46],fill='white',anchor='mm')
+            d.text((500,839),'for more tech insights.',font=fonts[54],fill='white',anchor='mm')
+            d.text((500,965),'Thanks for showing',font=fonts[54],fill='white',anchor='mm')
+            d.text((460,1050),'some love!',font=fonts[54],fill='white',anchor='mm')
+            pulse=1+.10*loved*math.sin(t*8)
+            heart(d,668,1052,34*pulse,blend((102,117,136),(255,91,120),loved))
+            d.rounded_rectangle((148,1157,852,1166),radius=4,fill=(42,56,70))
+            d.rounded_rectangle((148,1157,148+704*(i+1)/round(CARD*24),1166),radius=4,fill=accent_color)
             p.stdin.write(im.tobytes())
         p.stdin.close()
         if p.wait():
             raise RuntimeError('End card render failed')
 
-SPOKEN_CTA=CTA+"."
+
+SPOKEN_CTA=CTA
+
 
 def spoken_cta(g2p):
-    """Build one speech sequence with no internal brand/channel word breaks."""
-    # Ask the English lexicon for the known component sounds (including
-    # the two letter names in JS), then fuse their phonemes BEFORE synthesis.
-    # Feeding CamelCase directly to a G2P can split or misread its compounds.
-    # The literal CTA and its captions remain the two single written words.
-    segments=(("Subscribe to",False),("Scale with J S",True),
-              ("YouTube channel",True),("for more.",False))
-    if " ".join(("Subscribe to", "ScaleWithJS", "YouTubeChannel", "for more."))!=SPOKEN_CTA:
+    """Build one continuous speech sequence with no internal brand word breaks."""
+    segments=(("Enjoyed this? Hit like and subscribe to",False),
+              ("Scale with J S",True),
+              ("for more tech insights. Thanks for showing some love!",False))
+    if " ".join((segments[0][0],"ScaleWithJS",segments[-1][0]))!=SPOKEN_CTA:
         raise ValueError("Closing pronunciation does not match CTA")
     units=[]
     for text,compound in segments:
@@ -88,6 +117,7 @@ def spoken_cta(g2p):
             raise ValueError("Missing closing pronunciation")
         units.append("".join(phonemes) if compound else " ".join(phonemes))
     return " ".join(units)
+
 
 def voice(out):
     import numpy as np
@@ -118,7 +148,7 @@ def close(out,*,end=None,recording=None,theme=None):
         voice(out)
         recording=out/'closing.wav'
     with wave.open(str(recording)) as w:
-        pace=max(1,w.getnframes()/w.getframerate()/(CARD-.25))
+        pace=max(.85,w.getnframes()/w.getframerate()/(CARD-.30))
     if theme:
         card(out,theme=theme)
     else:

@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
-from outro import CTA
+from outro import CTA, CARD
 from render import EXPORT_RATE
 
 def audit(out):
@@ -35,7 +35,7 @@ def audit(out):
         if event['start']!=last or event['end']<=last:
             raise ValueError('Timeline gap or overlap')
         last=event['end']
-    if abs(last+4-duration)>.15:
+    if abs(last+CARD-duration)>.15:
         raise ValueError('Scene clock does not match video')
     if review['topic'].get('slot'):
         if int(a['sample_rate']) != EXPORT_RATE:

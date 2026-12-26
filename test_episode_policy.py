@@ -8,6 +8,7 @@ from episode_generator import KEYS, repair_narration, compile_episode, validate,
 from episode_policy import apply_format, video_format, watch_url
 from notify_stage import receipt
 from render import episode_tempo
+from outro import CARD
 from slot_guard import identify
 
 
@@ -27,9 +28,9 @@ class Delivery(unittest.TestCase):
             self.assertGreaterEqual(len(topic["rules"]),count//13)
 
     def test_duration_policy(self):
-        for duration in (36,57,92,180,234):
+        for duration in (36,57,92,180,232):
             self.assertEqual(episode_tempo(duration),1)
-        self.assertLessEqual(260/episode_tempo(260)+4,240)
+        self.assertLessEqual(260/episode_tempo(260)+CARD,240)
         self.assertRaises(ValueError,episode_tempo,300)
         self.assertEqual(video_format(180),"short")
         self.assertEqual(video_format(180.04),"video")

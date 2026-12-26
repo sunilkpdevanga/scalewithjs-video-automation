@@ -75,19 +75,21 @@ def highlights(cues):
 
 def episode_tempo(seconds):
     from episode_policy import MAX_SECONDS, video_format
-    # Reserve the four-second closing card and half a second of encoder headroom.
-    tempo=max(1.0,seconds/(MAX_SECONDS-4.5))
+    from outro import CARD
+    # Reserve the narrated closing card and half a second of encoder headroom.
+    tempo=max(1.0,seconds/(MAX_SECONDS-CARD-.5))
     if tempo>1.15:
         raise ValueError("Narration exceeds four minutes at natural speed")
-    video_format(seconds/tempo+4)
+    video_format(seconds/tempo+CARD)
     return tempo
 
 
 def tempo_for(seconds,short):
-    # Keep natural speech when it fits. Reserve four seconds for the outro.
+    from outro import CARD
+    # Keep natural speech when it fits in the original 45.5–59.5s delivery window.
     if not short:
         return 1.0
-    return seconds/min(55.5,max(41.5,seconds))
+    return seconds/min(59.5-CARD,max(45.5-CARD,seconds))
 
 def sentences(script):
     import re

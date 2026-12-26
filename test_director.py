@@ -82,29 +82,61 @@ class ArchitectureTests(unittest.TestCase):
 class OutroTests(unittest.TestCase):
     def test_closing_line(self):
         from outro import CTA,body,cutoff
-        self.assertEqual(CTA,'Subscribe to ScaleWithJS YouTubeChannel for more')
-        for ending in ['Follow ScaleWithJS.','Follow Scale with JS.','Subscribe to ScaleWithJS YouTube channel for more.','Subscribe to Scale with JS YouTube channel for more.',CTA,CTA+'. '+CTA]:
+        self.assertEqual(CTA,'Enjoyed this? Hit like and subscribe to ScaleWithJS for more tech insights. Thanks for showing some love!')
+        for ending in ['Follow ScaleWithJS.','Follow Scale with JS.','Subscribe to ScaleWithJS YouTube channel for more.','Subscribe to Scale with JS YouTube channel for more.',CTA,CTA+' '+CTA,CTA.replace('ScaleWithJS','Scale with JS').replace('?','').replace('.','').replace('!','')]:
             self.assertEqual(body('Keep this. '+ending),'Keep this.')
         self.assertEqual(body('Follow the request.'),'Follow the request.')
         self.assertIsNone(cutoff(cues(['Ordinary sentence'])))
         self.assertEqual(cutoff([(0,3,[(0,1,'End.'),(1.2,2,'Follow'),(2,3,'ScaleWithJS.')])]),1.1)
 
+    def test_encoded_outro_keeps_motion_captions_and_brand(self):
+        import shutil
+        import subprocess
+        import wave
+        import numpy as np
+        from outro import CARD, CTA, close
+        from render import clock, verify
+        from branding import verify_signature
+        if not all(shutil.which(cmd) for cmd in ('ffmpeg','ffprobe')):
+            self.skipTest('Requires FFmpeg')
+        with TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            # A synthetic audio fixture exercises the actual muxing and media
+            # gates without a model download or a scheduled publishing run.
+            tone=(np.sin(np.arange(156000)*2*np.pi*240/24000)*10000).astype('<i2')
+            with wave.open(str(out/'closing.wav'),'wb') as w:
+                w.setparams((1,2,24000,0,'NONE','NONE'))
+                w.writeframes(tone.tobytes())
+            subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i',
+                'testsrc2=size=1080x1920:rate=24:duration=2','-f','lavfi','-i',
+                'sine=frequency=440:sample_rate=48000:duration=2',
+                '-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',
+                '-c:a','aac','-shortest',out/'short.mp4'],check=True)
+            (out/'captions.srt').write_text('1\n00:00:00,000 --> 00:00:02,000\nExample content.\n')
+            close(out,end=2,recording=out/'closing.wav',theme='solar gold')
+            captions=(out/'captions.srt').read_text()
+            self.assertTrue(captions.endswith(CTA+'\n'))
+            self.assertEqual(captions.count(CTA),1)
+            self.assertIn(clock(2+CARD,True),captions)
+            self.assertEqual(verify_signature(out/'short.mp4'),round((2+CARD)*24))
+            self.assertEqual(len(verify(out,short=False)),64)
+
+
 class ChannelPronunciationTests(unittest.TestCase):
     def test_closing_fuses_internal_word_breaks(self):
         from outro import spoken_cta, CTA, SPOKEN_CTA
         calls=[]
-        phonemes={"Subscribe to":"səbskɹˈaɪb tə",
+        phonemes={"Enjoyed this? Hit like and subscribe to":"enjoyed this? hit like and subscribe to",
                   "Scale with J S":"skˈeɪl wɪð ʤˈeɪ ˈɛs",
-                  "YouTube channel":"jˈutub ʧˈænᵊl",
-                  "for more.":"fɔɹ mˈɔɹ."}
+                  "for more tech insights. Thanks for showing some love!":"for more tech insights. thanks for showing some love!"}
         def fake(text):
             calls.append(text)
             return phonemes[text],[]
         result=spoken_cta(fake)
-        self.assertEqual(result.split(),["səbskɹˈaɪb","tə","skˈeɪlwɪðʤˈeɪˈɛs","jˈutubʧˈænᵊl","fɔɹ","mˈɔɹ."])
+        self.assertEqual(result,"enjoyed this? hit like and subscribe to skˈeɪlwɪðʤˈeɪˈɛs for more tech insights. thanks for showing some love!")
         self.assertEqual(calls, list(phonemes))
-        self.assertEqual(SPOKEN_CTA, CTA+".")
-        self.assertEqual(CTA.split()[2:4],["ScaleWithJS","YouTubeChannel"])
+        self.assertEqual(SPOKEN_CTA, CTA)
+        self.assertEqual(CTA.split().count("ScaleWithJS"),1)
         for missing in phonemes:
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError,"Missing closing pronunciation"):
                 spoken_cta(lambda text: ("",[]) if text==missing else (phonemes[text],[]))
@@ -116,8 +148,9 @@ class ChannelPronunciationTests(unittest.TestCase):
         from unittest.mock import patch
         import numpy as np
         from outro import voice
-        phonemes={"Subscribe to":"subscribe to","Scale with J S":"scale with j s",
-                  "YouTube channel":"youtube channel","for more.":"for more."}
+        phonemes={"Enjoyed this? Hit like and subscribe to":"enjoyed this? hit like and subscribe to",
+                  "Scale with J S":"scale with j s",
+                  "for more tech insights. Thanks for showing some love!":"for more tech insights. thanks for showing some love!"}
         class FakePipeline:
             def __init__(self,**kwargs):
                 self.g2p=lambda text:(phonemes[text],[])
@@ -130,4 +163,4 @@ class ChannelPronunciationTests(unittest.TestCase):
             with wave.open(str(Path(tmp)/"closing.wav")) as audio:
                 self.assertEqual(audio.getframerate(),24000)
                 self.assertEqual(audio.getnframes(),24000)
-        self.assertEqual(calls,[("subscribe to scalewithjs youtubechannel for more.",{"voice":"af_heart","speed":1.0})])
+        self.assertEqual(calls,[("enjoyed this? hit like and subscribe to scalewithjs for more tech insights. thanks for showing some love!",{"voice":"af_heart","speed":1.0})])

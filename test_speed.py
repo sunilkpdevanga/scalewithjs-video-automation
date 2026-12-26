@@ -1,13 +1,14 @@
 import unittest
 from director import timeline
 from render import tempo_for
+from outro import CARD
 from architecture import select
 
 class SpeedTests(unittest.TestCase):
     def test_natural_speed_and_length(self):
         self.assertEqual(tempo_for(47,True),1)
-        self.assertEqual(tempo_for(54,True),1)
-        self.assertAlmostEqual(61/tempo_for(61,True),55.5)
+        self.assertEqual(tempo_for(51,True),1)
+        self.assertAlmostEqual(61/tempo_for(61,True),59.5-CARD)
         self.assertEqual(tempo_for(87,False),1)
 
     def test_diagram_follows_speech(self):
