@@ -66,6 +66,9 @@ def validate(episode, previous):
             raise ValueError("Duplicate episode")
     if episode.get("catalog_id"):
         from catalog_engine import history_duplicate
+        from content_optimization import upload_description
+        # Check the final upload metadata before spending any render time.
+        upload_description(episode)
         history_duplicate(episode,previous)
     return hashlib.sha256(script.encode()).hexdigest()
 

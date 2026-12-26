@@ -61,6 +61,79 @@ def keywords(row):
     return list(dict.fromkeys(v.strip() for v in (p,f,d,"technology explainer",f"{p} {f}",f"{f} explained",f"{p} tutorial",f"{d} explained",o,f"{f} technology",f"{p} explained",f"{d} education") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
 
 
+# YouTube metadata only: four distinct topic-derived hashtags, no paid model.
+_HASHTAG_RE=re.compile(r"(?<!\S)#[\w]+",re.UNICODE)
+_ACRONYMS={"ai":"AI","api":"API","apis":"APIs","dns":"DNS","ip":"IP","ipv6":"IPv6",
+           "http":"HTTP","https":"HTTPS","tcp":"TCP","udp":"UDP","vpn":"VPN",
+           "cpu":"CPU","gpu":"GPU","iot":"IoT","upi":"UPI","usb":"USB","sql":"SQL",
+           "nosql":"NoSQL","ssd":"SSD","ram":"RAM","wifi":"WiFi","oauth":"OAuth",
+           "html":"HTML","css":"CSS","javascript":"JavaScript","typescript":"TypeScript",
+           "aws":"AWS","gcp":"GCP","os":"OS","vr":"VR","ar":"AR","llm":"LLM",
+           "iphone":"iPhone","ios":"iOS","youtube":"YouTube","c++":"CPP","c#":"CSharp"}
+
+
+def _hashtag(phrase):
+    if not isinstance(phrase,str):return None
+    phrase=re.sub(r"(?i)\bc\+\+","CPP",phrase)
+    phrase=re.sub(r"(?i)\bc#","CSharp",phrase)
+    parts=re.findall(r"[A-Za-z0-9]+",phrase)
+    value="".join(_ACRONYMS.get(word.casefold(),word[0].upper()+word[1:]) for word in parts)
+    return "#"+value if 2<=len(value)<=46 and any(c.isalpha() for c in value) else None
+
+
+def catalog_hashtags(row):
+    """Approved product, mechanism, domain and lesson; deterministic on retry."""
+    phrases=[row[k] for k in ("product","feature","domain","objective","context")]
+    phrases += [f"{row['product']} {row['feature']}",f"{row['feature']} explained",
+                f"{row['domain']} technology",f"{row['objective']} explained"]
+    result=_unique_hashtags(phrases)
+    if len(result)!=4:raise ValueError("Catalog topic cannot supply four distinct hashtags")
+    return result
+
+
+def _unique_hashtags(phrases):
+    result=[];seen=set()
+    for phrase in phrases:
+        tag=_hashtag(phrase)
+        if tag and tag.casefold() not in seen:
+            result.append(tag);seen.add(tag.casefold())
+            if len(result)==4:break
+    return result
+
+
+def upload_hashtags(topic):
+    if topic.get("catalog_id"):
+        from catalog_index import by_id
+        return catalog_hashtags(by_id(topic["catalog_id"]))
+    # Non-catalog private preview/legacy fixtures: use their own reviewed metadata.
+    title=topic.get("title","")
+    old=_HASHTAG_RE.findall(topic.get("description",""))
+    # Preserve only topic-related legacy tags, not generic platform/brand tags.
+    old=[tag[1:] for tag in old if tag.casefold() not in {"#shorts","#scalewithjs","#viral","#trending"}]
+    words=re.findall(r"[A-Za-z0-9]+",title)
+    phrases=[*topic.get("seo_keywords",[]),*old,title,
+             *[" ".join(words[i:i+2]) for i in range(max(0,len(words)-1))],
+             "Technology Explained","Technology Education","ScaleWithJS","Technology"]
+    return _unique_hashtags(phrases)
+
+
+def upload_description(topic):
+    """Replace legacy inline hashtags with exactly four at the end.
+
+    Keep source URLs with fragments, credits and reviewed description text.
+    Validate the final UTF-8 size before creating an upload request.
+    """
+    tags=upload_hashtags(topic)
+    if len(tags)!=4 or len({s.casefold() for s in tags})!=4:
+        raise ValueError("Four unique upload hashtags required")
+    base=_HASHTAG_RE.sub("",topic["description"])
+    base=re.sub(r"[ \t]+(?=\n|$)","",base).strip()
+    result=base+"\n\n"+" ".join(tags) if base else " ".join(tags)
+    if len(result.encode("utf-8"))>5000 or any(c in result for c in "<>"):
+        raise ValueError("Hashtag description exceeds YouTube metadata limits")
+    return result
+
+
 def rank_descriptions(candidates,row):
     required=[set(words(row[k])) for k in ("product","feature","objective")]
     valid=[v for v in candidates if isinstance(v,str) and 0<len(v)<=4800 and not any(c in v for c in "<>")]

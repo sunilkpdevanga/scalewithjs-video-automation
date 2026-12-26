@@ -81,8 +81,10 @@ def publish(folder,record,client):
     tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else []),*(['hook-style-'+topic['hook_style']] if topic.get('hook_style') else []),*(['story-arm-'+topic['story_arm']] if topic.get('story_arm') else []),*(['edit-arm-'+topic['edit_arm']] if topic.get('edit_arm') else [])]
     for keyword in topic.get('seo_keywords',[]):
         if sum(len(t)+3 for t in tags)+len(keyword)+3<=490 and keyword not in tags:tags.append(keyword)
+    from content_optimization import upload_description
+    description=upload_description(topic)
     result=client.upload(folder/'short.mp4',dict(
-        snippet=dict(title=topic['title'],description=topic['description'],categoryId='28',tags=tags),
+        snippet=dict(title=topic['title'],description=description,categoryId='28',tags=tags),
         status=dict(privacyStatus='public',selfDeclaredMadeForKids=False,containsSyntheticMedia=True)))
     if result['snippet']['channelId']!=CHANNEL or result['status']['privacyStatus']!='public':
         raise RuntimeError('Publication not confirmed. Check Studio before any retry.')

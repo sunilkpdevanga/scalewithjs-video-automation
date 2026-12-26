@@ -30,6 +30,8 @@ def stage(folder,ledger,approval,client):
         raise ValueError('Unverified edit')
     topic = review['topic']
     copy = package(topic)
+    from content_optimization import upload_description
+    copy["description"]=upload_description(dict(topic,title=copy["title"],description=copy["description"]))
     if client.channel()!=CHANNEL:
         raise ValueError('Wrong channel')
     marker='scalewithjs-'+digest

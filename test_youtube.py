@@ -48,4 +48,9 @@ class UploadGuardTests(unittest.TestCase):
             client.upload.return_value=dict(id='ABCDEFGHIJK',status=dict(privacyStatus='private'),snippet=dict(channelId=CHANNEL))
             upload(out,'a'*64,env)
             self.assertEqual(client.upload.call_args.args[1]['status']['privacyStatus'],'private')
+            description=client.upload.call_args.args[1]["snippet"]["description"]
+            tags=description.splitlines()[-1].split()
+            self.assertEqual(len(tags),4)
+            self.assertEqual(len(set(t.casefold() for t in tags)),4)
+            self.assertTrue(all(t.startswith("#") for t in tags))
             self.assertIn('ABCDEFGHIJK',(out/'summary').read_text())

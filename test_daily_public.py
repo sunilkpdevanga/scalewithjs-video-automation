@@ -25,6 +25,51 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(publish(self.folder,validate(self.record,self.now),self.client),'ABCDEFGHIJK')
         self.assertEqual(self.client.upload.call_args.args[1]['status']['privacyStatus'],'public')
 
+    def test_dynamic_hashtags_in_actual_upload_payload(self):
+        from catalog_index import by_id
+        from content_optimization import upload_hashtags
+        row=by_id("cat-0751739")
+        description="How retries work. #SystemDesign #ScaleWithJS #Shorts\nTechnical reference: https://example.com/page#retry"
+        topic=dict(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
+                   slot=self.record["slot"],title=row["topic"][:100],description=description)
+        self.record.update(title=topic["title"],description=description)
+        path=self.folder/"review.json"
+        path.write_text(json.dumps(dict(proof=False,sha256=self.record["sha256"],topic=topic)))
+        before=path.read_bytes()
+        publish(self.folder,self.record,self.client)
+        snippet=self.client.upload.call_args.args[1]["snippet"]
+        expected=["#UPIApps","#PaymentRetries","#PaymentExperiences","#DuplicatePrevention"]
+        self.assertEqual(upload_hashtags(topic),expected)
+        self.assertEqual(snippet["description"].splitlines()[-1]," ".join(expected))
+        self.assertIn("https://example.com/page#retry",snippet["description"])
+        self.assertNotIn("#SystemDesign",snippet["description"])
+        self.assertNotIn("#Shorts",snippet["description"])
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(self.record["description"],description)
+        self.assertTrue(any(tag.startswith("catalog-") for tag in snippet["tags"]))
+
+    def test_hashtags_vary_with_topic_and_cover_all_catalog_domains(self):
+        from catalog_index import blocks,lookup,BLOCK_SIZE,OBJECTIVES,CONTEXTS
+        from content_optimization import catalog_hashtags,upload_description
+        distinct=set()
+        # Every product/feature/learning-objective combination (50,000);
+        # contexts are independent and only used to resolve a duplicate.
+        for block in range(len(blocks())):
+            for pair in range(50):
+                for objective in range(len(OBJECTIVES)):
+                    row=lookup(block*BLOCK_SIZE+pair*len(CONTEXTS)*len(OBJECTIVES)+objective)
+                    tags=catalog_hashtags(row)
+                    self.assertEqual(len({t.casefold() for t in tags}),4)
+                    self.assertTrue(all(t.startswith("#") and t[1:].isalnum() for t in tags))
+                    if objective==0:distinct.add(tuple(tags))
+        self.assertGreater(len(distinct),1800)
+        topic=dict(catalog_id="cat-0066538",description="Text. #OldTag\nSource: https://example.com/a#b")
+        final=upload_description(topic)
+        self.assertEqual(upload_description(dict(topic,description=final)),final)
+        self.assertTrue(final.endswith("#PodcastApps #DownloadExpiry #MediaAndEducation #OrderingGuarantee"))
+        with self.assertRaisesRegex(ValueError,"metadata limits"):
+            upload_description(dict(topic,description="é"*2500))
+
     def test_partial_review_and_stale_slots(self):
         for change in [dict(visuals_reviewed=False),dict(audio_reviewed=False),dict(slot='2026-12-23-20'),dict(channel='other')]:
             self.assertRaises(ValueError,validate,{**self.record,**change},self.now)
