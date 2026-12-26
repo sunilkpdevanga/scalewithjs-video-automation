@@ -120,6 +120,20 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(log["preflight"],"passed")
             self.assertEqual(len(log["attempts"]),1)
 
+    def test_full_preview_retry_budget_and_hard_stop(self):
+        with tempfile.TemporaryDirectory() as path, patch("visual_recovery.time.monotonic") as clock:
+            clock.return_value=0
+            a=event("the dns server maps ip address to host name")
+            deadlines=[]
+            def preview(out,state,deadline):
+                deadlines.append(deadline)
+                clock.return_value+=196
+                return [row(a,len(deadlines)==1)]*3
+            preflight(Path(path),dict(events=[a]),preview=preview)
+            self.assertEqual(deadlines,[1200,1200])
+            with self.assertRaises(TimeoutError):
+                preflight(Path(path),dict(events=[a]),preview=preview,seconds=100)
+
     def test_master_recovery_pass_and_exhaustion(self):
         for succeeds in (True,False):
             with self.subTest(succeeds=succeeds),tempfile.TemporaryDirectory() as path:
