@@ -45,6 +45,7 @@ jobs:
     uses: ./.github/workflows/cinematic-attempt.yml
     with:
       mode: auto
+      validate_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_only }}
     secrets: inherit
   fallback:
     name: Random catalog cinematic fallback
@@ -56,6 +57,7 @@ jobs:
     uses: ./.github/workflows/cinematic-attempt.yml
     with:
       mode: random
+      validate_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_only }}
       video_slot: ${{ needs.primary.outputs.slot }}
       excluded_id: ${{ needs.primary.outputs.catalog_id }}
     secrets: inherit

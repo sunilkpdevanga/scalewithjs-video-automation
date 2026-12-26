@@ -93,7 +93,7 @@ def audit(out):
         from production_quality import gate
         gate(out,events)
         from audio_quality import report as audio_report
-        audio_report(out)
+        audio_report(out,strict=review.get("audio_policy")=="clean-voice-v1",reference=(out/"voice.wav").is_file())
     designs=[e['topology'] for e in events if e.get('topology')]
     (out/'summary.md').write_text(f"""## ScaleWithJS private review
 

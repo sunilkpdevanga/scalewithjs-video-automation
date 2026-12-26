@@ -123,22 +123,33 @@ def voice(out):
     import numpy as np
     from kokoro import KPipeline
     pipeline=KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
-    chunks=[np.asarray(a) for _,_,a in
-        pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=1.0)]
-    if len(chunks)!=1:
-        raise ValueError('Closing narration must be synthesized as one continuous utterance')
-    samples=chunks[0]
-    if not np.isfinite(samples).all() or max(abs(samples))<.01:
-        raise ValueError('Missing CTA voice')
-    # Trim only verified low-energy gaps; preserve consonants and breaths.
+    from voice_master import validate_source,write_raw,master,EXPORT_RATE
     from render import compact_silence
-    samples=compact_silence(samples,24000)
-    with wave.open(str(out/'closing.wav'),'wb') as w:
-        w.setparams((1,2,24000,0,'NONE','NONE'))
-        w.writeframes((samples*(.84*32767/max(abs(samples)))).astype('<i2').tobytes())
+    # Synthesize at a natural speaking rate, never accelerate a recorded
+    # closing line with an audio time-stretch filter.
+    for speed in (1.0,1.035,1.07):
+        chunks=[np.asarray(a) for _,_,a in
+            pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=speed)]
+        if len(chunks)!=1:
+            raise ValueError('Closing narration must be one continuous utterance')
+        samples=compact_silence(validate_source(chunks[0]),24000)
+        if len(samples)/24000<=CARD-.30:break
+    else:
+        raise ValueError("Closing voice does not fit naturally; refusing time compression")
+    write_raw(out/'closing-raw.wav',samples)
+    master(out/'closing-raw.wav',out/'closing.wav',expected_samples=len(samples)*2)
+
+
+def audio_filters(body_audio,closing_audio,end):
+    """One audio chain shared by production and genuine speech regression."""
+    from render import EXPORT_RATE
+    return (f'[{body_audio}]atrim=end={end},asetpts=PTS-STARTPTS,aresample={EXPORT_RATE},'
+            f'afade=t=out:st={max(0,end-.02)}:d=0.02[a];'
+            f'[{closing_audio}]aresample={EXPORT_RATE},adelay=100,apad,atrim=end={CARD}[speech]')
+
 
 def close(out,*,end=None,recording=None,theme=None):
-    from render import EXPORT_RATE, VOICE_BITRATE, VOICE_FILTER, clock
+    from render import EXPORT_RATE, VOICE_BITRATE, clock
     out=Path(out)
     path=out/'short.mp4'
     if end is None:
@@ -148,17 +159,23 @@ def close(out,*,end=None,recording=None,theme=None):
         voice(out)
         recording=out/'closing.wav'
     with wave.open(str(recording)) as w:
-        pace=max(.85,w.getnframes()/w.getframerate()/(CARD-.30))
+        duration=w.getnframes()/w.getframerate()
+        rate=w.getframerate()
+    if duration>CARD-.15:raise ValueError("Closing recording exceeds natural delivery window")
+    if rate!=EXPORT_RATE:
+        from voice_master import master
+        prepared=out/"closing-master.wav"
+        master(recording,prepared,expected_samples=round(duration*EXPORT_RATE),rate=rate)
+        recording=prepared
     if theme:
         card(out,theme=theme)
     else:
         card(out)
     mix=out/'mix.wav'
     original=['-i',mix] if mix.is_file() else []
-    body_audio='[3:a]' if original else '[0:a]'
-    filters=(f'[0:v]trim=end={end},setpts=PTS-STARTPTS,fps=24,setsar=1[v];'
-             f'{body_audio}atrim=end={end},asetpts=PTS-STARTPTS,aresample={EXPORT_RATE},afade=t=out:st={end-.1}:d=0.1[a];'
-             f'[2:a]atempo={pace},{VOICE_FILTER},aresample={EXPORT_RATE},adelay=100,apad,atrim=end={CARD}[speech];'
+    body_audio='3:a' if original else '0:a'
+    filters=(f'[0:v]trim=end={end},setpts=PTS-STARTPTS,fps=24,setsar=1[v];'+
+             audio_filters(body_audio,'2:a',end)+';'
              '[v][a][1:v][speech]concat=n=2:v=1:a=1[base][audio];[base]'+SIGNATURE+'[video]')
     subprocess.run(['ffmpeg','-v','error','-y','-i',path,'-i',out/'card.mp4','-i',recording,*original,
         '-filter_complex',filters,'-map','[video]','-map','[audio]','-c:v','libx264',

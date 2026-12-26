@@ -74,8 +74,8 @@ def tailoring(verts,faces):
         neck=max(0.,min(1.,(1.50-z)/.055))
         wrist=max(0.,min(1.,(.475-abs(x))/.045))
         sole=max(0.,min(1.,z/.07))
-        allowance=.009 if z>.92 else .007 if z>.13 else .0015
-        wrinkles=.0026*math.sin(z*91+math.sin(x*15)*1.8)+.0012*math.sin(z*155+y*37)
+        allowance=(.018 if abs(x)<.24 else .012) if z>.925 else .014 if z>.13 else .0015
+        wrinkles=.0037*math.sin(z*91+math.sin(x*15)*1.8)+.0022*math.sin(z*155+y*37)
         if z>1.13 and abs(x)<.18:wrinkles*=.35
         out.append(tuple(v+n.normalized()*(allowance+wrinkles)*neck*wrist*sole))
     return out
@@ -192,3 +192,29 @@ def curls(obj,rig,verts):
             new=wrist+u*(pivot+radius*math.sin(theta))+across*spread+normal*(depth+radius*(1-math.cos(theta))*.84)
             key.data[i].co=new
 
+
+def shirt_hem(verts,faces,height=.94):
+    """A separate cloth seam band built from the actual rest mesh cross
+    section and weighted like the garment. Not a cylinder over the body."""
+    from mathutils import Vector
+    points={}
+    for f in faces:
+        for i,j in zip(f,f[1:]+f[:1]):
+            a,b=Vector(verts[i]),Vector(verts[j])
+            if (a.z-height)*(b.z-height)>=0:continue
+            t=(height-a.z)/(b.z-a.z)
+            p=a.lerp(b,t)
+            if abs(p.x)>.27:continue
+            points[tuple(round(c,5) for c in p)]=p
+    if len(points)<8:return [],[]
+    center=sum(points.values(),Vector((0,0,0)))/len(points)
+    # Ordered cross-section contour from the actual torso geometry.
+    ring=sorted(points.values(),key=lambda p:math.atan2(p.y-center.y,p.x-center.x))
+    out=[];polys=[]
+    for p in ring:
+        d=Vector((p.x-center.x,p.y-center.y,0)).normalized()
+        p=p+d*.004
+        out.extend((tuple(p+Vector((0,0,-.008))),tuple(p+d*.002+Vector((0,0,.008)))))
+    for i in range(len(ring)):
+        j=(i+1)%len(ring);polys.append((i*2,j*2,j*2+1,i*2+1))
+    return out,polys

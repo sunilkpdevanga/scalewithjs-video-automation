@@ -7,6 +7,15 @@ def mix(out,edges,events=(),theme=None):
         if (f.getframerate(),f.getnchannels(),f.getsampwidth())!=(48000,1,2):
             raise ValueError('Expected 48k mono PCM16')
         voice = np.frombuffer(f.readframes(f.getnframes()),'<i2')/32768.
+    # Voice is the sole audio source by default. Retain editorial timing
+    # evidence without audible synthetic drones, pings or side-chain pumping.
+    import os, shutil
+    if os.getenv("SCALEWORLD_ENABLE_SOUND_CUES","0")!="1":
+        if any(e.get("editorial") for e in events):
+            from editorial_sync import write_report
+            write_report(out,events,len(voice))
+        shutil.copyfile(out/'voice.wav',out/'mix.wav')
+        return
     import hashlib
     seed=int.from_bytes(hashlib.sha256(str(theme or 'default').encode()).digest()[:8],'big')
     rng = np.random.default_rng(seed)

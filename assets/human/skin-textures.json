@@ -1,0 +1,56 @@
+[
+  {
+    "file": "young_african_female.jpg",
+    "license": "CC0-1.0",
+    "source": "http://www.makehumancommunity.org",
+    "author": "makehuman_system",
+    "sha256": "7c76d899c0f10918c2aec07324b3dcf9278a8fe5e8a47e25196c58740a685036",
+    "bytes": 657802,
+    "url": "https://media.githubusercontent.com/media/nabrahma/CCPS2/7bef1c27585ccad777c4d11dfed0488b5362ba3e/assets/core/textures/skins/young_african_female.jpg"
+  },
+  {
+    "file": "young_african_male.jpg",
+    "license": "CC0-1.0",
+    "source": "http://www.makehumancommunity.org",
+    "author": "makehuman_system",
+    "sha256": "d811f2622185c8c502a295162bbbc554072dc4bcdbefbf11c21c747eeb05777f",
+    "bytes": 533372,
+    "url": "https://media.githubusercontent.com/media/nabrahma/CCPS2/7bef1c27585ccad777c4d11dfed0488b5362ba3e/assets/core/textures/skins/young_african_male.jpg"
+  },
+  {
+    "file": "young_asian_female.jpg",
+    "license": "CC0-1.0",
+    "source": "http://www.makehumancommunity.org",
+    "author": "makehuman_system",
+    "sha256": "30cae7f453d5fe0b8e7ae61e7cf2ae1734fedfe9e38fa5dbaa079efd65fec535",
+    "bytes": 606196,
+    "url": "https://media.githubusercontent.com/media/nabrahma/CCPS2/7bef1c27585ccad777c4d11dfed0488b5362ba3e/assets/core/textures/skins/young_asian_female.jpg"
+  },
+  {
+    "file": "young_asian_male.jpg",
+    "license": "CC0-1.0",
+    "source": "http://www.makehumancommunity.org",
+    "author": "makehuman_system",
+    "sha256": "1bacba56e09f6b8fd2626bf410e71a49659c05a83f4c553bdba49a325fabdd10",
+    "bytes": 653774,
+    "url": "https://media.githubusercontent.com/media/nabrahma/CCPS2/7bef1c27585ccad777c4d11dfed0488b5362ba3e/assets/core/textures/skins/young_asian_male.jpg"
+  },
+  {
+    "file": "young_caucasian_female.jpg",
+    "license": "CC0-1.0",
+    "source": "http://www.makehumancommunity.org",
+    "author": "makehuman_system",
+    "sha256": "1e148089e97966629a5ec6da0be8f752ff3aa0bf0c7e616eff2f8cdbdb33bd8c",
+    "bytes": 727620,
+    "url": "https://media.githubusercontent.com/media/nabrahma/CCPS2/7bef1c27585ccad777c4d11dfed0488b5362ba3e/assets/core/textures/skins/young_caucasian_female.jpg"
+  },
+  {
+    "file": "young_caucasian_male.jpg",
+    "license": "CC0-1.0",
+    "source": "http://www.makehumancommunity.org",
+    "author": "makehuman_system",
+    "sha256": "6015c505d7fff03891205d7473c02c80d00e745c58284749d09788b91c4ed10d",
+    "bytes": 710658,
+    "url": "https://media.githubusercontent.com/media/nabrahma/CCPS2/7bef1c27585ccad777c4d11dfed0488b5362ba3e/assets/core/textures/skins/young_caucasian_male.jpg"
+  }
+]

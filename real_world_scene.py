@@ -788,6 +788,8 @@ def render(prop, track, output):
     if data.get("native_preview") or data.get("native_render"):
         from environment_finish import refine_materials
         refine_materials()
+        from photographic_materials import refine as refine_photo_materials
+        refine_photo_materials()
     camera_data = bpy.data.cameras.new("Portrait lens")
     camera_data.lens = 43
     camera = bpy.data.objects.new("Camera", camera_data)

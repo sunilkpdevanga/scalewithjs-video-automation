@@ -11,10 +11,8 @@ import subprocess
 import textwrap
 import wave
 
-SOURCE_RATE = 24000
-EXPORT_RATE = 48000
-VOICE_BITRATE = '256k'
-VOICE_FILTER = 'highpass=f=70,acompressor=threshold=0.125:ratio=2:attack=15:release=150,loudnorm=I=-16:TP=-2:LRA=7'
+from voice_master import SOURCE_RATE, EXPORT_RATE, VOICE_BITRATE
+VOICE_FILTER = 'highpass=f=45'
 
 def run(*args):
     subprocess.run(list(map(str,args)),check=True)
@@ -146,6 +144,35 @@ def tighten_phrase(audio, words, *, first=False):
 
     return np.concatenate(parts),[(translate(a),translate(b),word) for a,b,word in words]
 
+def prepare_phrase(audio, words, *, first=False):
+    """Preserve natural pauses, avoid chopping consonants at sentence seams.
+    Only trim the exterior silence; carry exact word samples forward."""
+    import numpy as np
+    if not words or any(not 0<=a<b<=len(audio) for a,b,_ in words):
+        raise ValueError("Invalid phrase timing")
+    audible=np.flatnonzero(abs(audio)>.001)
+    if not audible.size:raise ValueError("Silent narration phrase")
+    left=max(0,min(words[0][0],int(audible[0]))-round(.065*SOURCE_RATE))
+    right=min(len(audio),max(words[-1][1],int(audible[-1])+1)+round(.12*SOURCE_RATE))
+    # Join only at low energy, never taper a voiced phoneme.
+    # The publication guard rejects sustained quiet. Remove only confirmed
+    # near-zero samples in very long inter-word gaps, not breaths or phonemes.
+    cuts=[]
+    pad=round(.24*SOURCE_RATE)
+    for (_,b,_),(a,_,_) in zip(words,words[1:]):
+        lo,hi=b+pad,a-pad
+        if a-b>round(.65*SOURCE_RATE) and hi>lo and np.max(abs(audio[lo:hi]))<=.001:
+            cuts.append((lo,hi))
+    section=np.concatenate([audio[b:a] for (_,b),(a,_) in zip([(0,left),*cuts],[*cuts,(right,len(audio))])]).copy()
+    n=min(round(.004*SOURCE_RATE),len(section)//2)
+    if n and np.max(abs(section[:n]))<.004:section[:n]*=np.linspace(0,1,n)
+    if n and np.max(abs(section[-n:]))<.004:section[-n:]*=np.linspace(1,0,n)
+    gap=0 if first else round(.10*SOURCE_RATE)
+    section=np.concatenate((np.zeros(gap,dtype=section.dtype),section))
+    def mapped(t):return t-left+gap-sum(b-a for a,b in cuts if b<=t)
+    return section,[(mapped(a),mapped(b),w) for a,b,w in words]
+
+
 def ordered_prefetch(items, produce, process, workers=2):
     """Single producer, bounded concurrent processing, original output order."""
     from concurrent.futures import ThreadPoolExecutor
@@ -188,7 +215,7 @@ def tempo_aligned(parts,cues,edges,tempo):
     return revised,new_cues,[mapping[t] for t in edges]
 
 
-def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
+def narrate(out,scenes,short=True,speed=1.0,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
     import os,time
@@ -201,19 +228,18 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
     jobs=[(i,phrase) for i,(_,_,script) in enumerate(scenes) for phrase in sentences(script)]
     def produce(job):
         phrase=job[1]
-        variation=.96 if phrase.rstrip().endswith('?') else 1.03 if job[0]==0 else 1.0
-        return list(pipeline(phrase,voice='af_heart',speed=max(.8,min(1.35,speed*variation))))
+        return list(pipeline(phrase,voice='af_heart',speed=speed))
     def process(job,results):
         audio=np.concatenate([np.asarray(r.audio) for r in results])
-        if not np.isfinite(audio).all() or np.max(abs(audio))<.005:
-            raise ValueError('Invalid Kokoro audio')
+        from voice_master import validate_source
+        audio=validate_source(audio)
         return job[0],audio,aligned_words(job[1],results,0)
     scene=0
     for i,audio,words in ordered_prefetch(jobs,produce,process,workers):
         while scene<i:
             edges.append(count)
             scene+=1
-        audio,words=tighten_phrase(audio,words,first=count==0)
+        audio,words=prepare_phrase(audio,words,first=count==0)
         words=[(a+count,b+count,word) for a,b,word in words]
         parts.append(audio)
         cues.append((count,count+len(audio),words))
@@ -223,21 +249,23 @@ def narrate(out,scenes,short=True,speed=1.08,whole_sentences=False):
         scene+=1
     print(f"Narration synthesis and alignment: {time.monotonic()-start:.1f}s; {len(jobs)} phrases; {workers} workers",flush=True)
     encode_start=time.monotonic()
-    # Keep natural speech unchanged; when a tempo adjustment is required,
-    # measure each phrase independently to prevent accumulated drift.
-    seconds = count/SOURCE_RATE
-    tempo = episode_tempo(seconds) if short and whole_sentences else tempo_for(seconds,short)
-    if not .8 <= tempo <= 1.35:
-        raise ValueError('Revise the script for natural speed')
-    parts,cues,edges=tempo_aligned(parts,cues,edges,tempo)
-    count=sum(len(p) for p in parts)
-    with wave.open(str(out/'raw.wav'),'wb') as w:
-        w.setparams((1,2,SOURCE_RATE,0,'NONE','NONE'))
-        w.writeframes((np.clip(np.concatenate(parts),-1,1)*32767).astype('<i2').tobytes())
-    run('ffmpeg','-v','error','-y','-i',out/'raw.wav','-af',
-        VOICE_FILTER,'-ar',EXPORT_RATE,out/'voice.wav')
-    with wave.open(str(out/'voice.wav')) as w:
-        scale = w.getnframes()/w.getframerate()/count
+    # The native scheduled episode supports the measured 25–240 second
+    # format. Never time-stretch the production take just to meet a window.
+    if short and whole_sentences:
+        from episode_policy import video_format
+        from outro import CARD
+        video_format(count/SOURCE_RATE+CARD)
+    elif short:
+        tempo=tempo_for(count/SOURCE_RATE,short)
+        if not .95<=tempo<=1.05:
+            raise ValueError("Revise script for natural narration speed")
+        parts,cues,edges=tempo_aligned(parts,cues,edges,tempo)
+        count=sum(len(p) for p in parts)
+    from voice_master import write_raw, master
+    write_raw(out/'raw.wav',np.concatenate(parts))
+    evidence=master(out/'raw.wav',out/'voice.wav',expected_samples=count*2)
+    (out/'voice-master.json').write_text(json.dumps(evidence,indent=2))
+    scale=1/SOURCE_RATE
     print(f'Narration audio encoding: {time.monotonic()-encode_start:.1f}s',flush=True)
     return [t*scale for t in edges],[(a*scale,b*scale,[(x*scale,y*scale,w) for x,y,w in p]) for a,b,p in cues]
 

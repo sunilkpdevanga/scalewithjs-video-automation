@@ -115,6 +115,8 @@ def build(eid,origin,paint):
         s.inputs["Subsurface Scale"].default_value=.003
     from character_detail import micro_surface
     micro_surface(skin,"skin",look["skin"])
+    from skin_texture import apply as apply_skin, assign_uv
+    textured=apply_skin(skin,eid)
     micro_surface(cloth,"fabric",tuple(cloth.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value[:3]))
     micro_surface(pants,"fabric",(.044,.051,.063))
     micro_surface(shoes,"leather",(.028,.024,.022))
@@ -143,7 +145,7 @@ def build(eid,origin,paint):
         bone(k+"foot",ank,ank+Vector((0,-.18,-.035)),k+"shin")
     bpy.ops.object.mode_set(mode="OBJECT")
     def weights(p,part):
-        if part not in {"garment","hands"}:return [("head",1.)]
+        if part not in {"garment","hands","garment_hem"}:return [("head",1.)]
         x,y,z=p;side="l-" if x>=0 else "r-"
         if part=="hands":
             wrist=specs[side+"hand"][0]
@@ -171,7 +173,7 @@ def build(eid,origin,paint):
             if part=="garment":
                 x=sum(verts[i][0] for i in f.vertices)/len(f.vertices)
                 z=sum(verts[i][2] for i in f.vertices)/len(f.vertices)
-                f.material_index=4 if z<.035 else 2 if z<.115 else 0
+                f.material_index=4 if z<.035 else 2 if z<.115 else 1 if z<.935 else 0
         if part=="garment":
             from character_detail import garment_color
             garment_color(cloth,m,verts,look["shirt"],(.034,.044,.064))
@@ -184,12 +186,16 @@ def build(eid,origin,paint):
             sub.subdivision_type="CATMULL_CLARK";sub.levels=1;sub.render_levels=2 if part=="head" else 1
         o["entity_id"]=eid;o["entity_role"]="rigged"
         return o
-    from character_detail import tailoring,groom,brows,curls
+    from character_detail import tailoring,groom,brows,curls,shirt_hem
     for part,m in data["meshes"].items():
         mats=[cloth,pants,shoes,collar,sole] if part=="garment" else [eye] if part.startswith("eye") else [hair] if part=="hair" or part.startswith("lashes") else [skin]
         verts=[face(p) if part not in {"garment","hands"} else xyz(p) for p in m["v"]]
         if part=="garment":verts=tailoring(verts,m["f"])
         o=mesh(part,verts,m["f"],mats)
+        if part in {"head","hands"}:assign_uv(o.data,part)
+        if part=="garment":
+            hv,hf=shirt_hem(verts,m["f"])
+            if hf:mesh("garment_hem",hv,hf,[collar])
         if part=="hands":curls(o,rig,verts);o["grip_mesh"]=True
         if part=="hair":groom(eid,verts,m["f"],mesh,hair)
         elif part=="head":brows(eid,verts,m["f"],j,mesh,hair)

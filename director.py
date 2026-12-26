@@ -278,6 +278,9 @@ def finish_direct(out,state,*,pre_rendered=False):
         build_clock(out,events,cues)
         verify_clock(out,events)
     digest=verify(out,short=short)
+    from audio_quality import report as check_audio
+    from voice_master import POLICY as audio_policy
+    if topic.get("slot"):check_audio(out,strict=True,reference=True)
     if short and topic.get('slot'):
         import subprocess
         from thumbnail_optimizer import select
@@ -291,7 +294,7 @@ def finish_direct(out,state,*,pre_rendered=False):
         duration=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=duration","-of","csv=p=0",out/"short.mp4"]))
         apply_format(topic,duration)
-    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),cinematic_policy=state.get("cinematic_policy"),narration_clock_policy=sync_policy,editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),cinematic_policy=state.get("cinematic_policy"),narration_clock_policy=sync_policy,audio_policy=audio_policy if topic.get("slot") else None,editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
 
 def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",prepare_only=False):
     import time
@@ -299,6 +302,13 @@ def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",
     state=prepare_direct(out,topic,rules,edges,cues,assets,short,visual_backend)
     print(f"Storyboard and asset preparation: {time.monotonic()-start:.1f}s",flush=True)
     if topic.get("slot") and visual_backend=="native":
+        import os
+        if os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted":
+            from skin_texture import setup
+            directory=out/"skin-textures"
+            setup(directory)
+            os.environ["SCALEWORLD_SKIN_DIR"]=str(directory.resolve())
+            os.environ["SCALEWORLD_REQUIRE_PHOTO_SKIN"]="1"
         from visual_recovery import preflight,POLICY
         preflight(out,state,seconds=300)
         state["semantic_policy"]=POLICY
@@ -323,7 +333,7 @@ if __name__=='__main__':
     from render import narrate
     parser=argparse.ArgumentParser()
     parser.add_argument('--topic',type=Path,default=Path('content/stampede.json'))
-    parser.add_argument('--speed',type=float,default=1.08)
+    parser.add_argument('--speed',type=float,default=1.0)
     parser.add_argument('--rules',type=Path)
     parser.add_argument('--audio',type=Path)
     parser.add_argument('--words',type=Path)
@@ -333,8 +343,8 @@ if __name__=='__main__':
     parser.add_argument('--prepare-only',action='store_true',help='Prepare narration and storyboard for distributed rendering')
     parser.add_argument('--visual-backend',choices=['native','hybrid'],default='native',help='Hybrid requires local Wan2.2 checkpoint and CUDA GPU')
     args=parser.parse_args()
-    if not .85<=args.speed<=1.25:
-        parser.error('Speed must be between 0.85 and 1.25')
+    if not .95<=args.speed<=1.05:
+        parser.error('Speed must be between 0.95 and 1.05')
     topic=json.loads(args.topic.read_text())
     import os
     if os.getenv("GITHUB_EVENT_NAME") in {"push","schedule","workflow_dispatch"} and os.getenv("CHANNEL_UPLOADS"):

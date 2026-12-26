@@ -1,0 +1,10 @@
+{
+  "source_blob": "d26635e9326e3cca30778fd7b9c00062b03cce09",
+  "mesh_sha256": "cff2a72b949a12cadd5aeb905eba97c99d6e5b0c6fc7f9f9e3178c3774f16007",
+  "sha256": "8a23a2a13438850bd473daebe9e625522f1083930b1f1899ba88e3e50cdf8955",
+  "license": "CC0-1.0",
+  "faces": {
+    "head": 4304,
+    "hands": 2838
+  }
+}
