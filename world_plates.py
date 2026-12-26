@@ -52,6 +52,16 @@ def _motion_plan(events, fps=24):
         from entity_world import mentions
         kinds={kind for _,kind in mentions(" ".join(w for w,_ in e.get("spoken",[])))}
         infrastructure={"server","resolver","database","replica","cache","router","queue","model"}
+        if e.get("adaptive"):
+            first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
+            if stop>first:
+                yield dict(subject="adaptive",model=True,adaptive=True,first=first,stop=stop,
+                    at=e["start"],words=e["spoken"],actions=e["adaptive_actions"],
+                    camera=e["native_camera"],native_primary=e["native_primary"],
+                    adaptive_entities=e["adaptive_entities"],adaptive_environment=e["adaptive_environment"],
+                    illustrates=" and ".join(r["name"] for r in e["adaptive_entities"]))
+            previous=None
+            continue
         if e.get("editorial_native"):
             first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
             if stop>first:

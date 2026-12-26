@@ -61,6 +61,15 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
             if camera==event.get("native_camera"):
                 camera=("detail" if camera!="detail" else "tracking")
             event["native_camera"]=camera
+            if event.get("adaptive"):
+                # Reframe the scene around a different *spoken* entity; keep
+                # the same persistent assets and every action endpoint.
+                entities=event["adaptive_entities"]
+                if len(entities)>1:
+                    focus=entities[attempt%len(entities)]
+                    event["native_primary"]=focus["id"]
+                    event["native_label"]=focus["name"]
+                    event["adaptive_entities"]=[focus]+[r for r in entities if r["id"]!=focus["id"]]
             event["correction_attempt"]=attempt
             changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
                 stop=math.ceil(event["end"]*24),reasons=["native_camera_reframe"],entities=[event["native_primary"]]))

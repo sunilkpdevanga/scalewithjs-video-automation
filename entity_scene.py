@@ -47,6 +47,25 @@ def build(world, box, cylinder, paint):
                 for k in range(5):
                     box("Cabinet rack face",(x,j*2.25-.604,.42+k*.43),(.63,.035,.34),titanium,.025)
                     box("Cabinet link light",(x+.20,j*2.25-.629,.42+k*.43),(.09,.012,.035),teal,.004)
+    elif layout in {"domestic interior","clinical lab","mechanical workshop","commerce studio"}:
+        neutral=paint("Environment neutral surface",(.32,.36,.38),.65)
+        timber=paint("Environment timber",(.24,.13,.075),.54)
+        for j in range(rows):
+            y=j*2.25
+            if layout=="domestic interior":
+                box("Interior window frame",(3.55,y,1.75),(.10,1.72,1.65),timber,.035)
+                for k in (-.42,.42):box("Window pane",(3.48,y+k,1.75),(.045,.78,1.45),glass,.01)
+                box("Interior console",(3.48,y,.48),(.60,1.68,.92),timber,.055)
+            elif layout=="mechanical workshop":
+                box("Workshop steel bench",(3.42,y,.85),(.90,1.64,.16),titanium)
+                for k in range(5):box("Workshop tool drawer",(3.55,y,.17+k*.135),(.58,1.45,.11),graphite,.01)
+            elif layout=="clinical lab":
+                box("Clinical examination counter",(3.42,y,.82),(.82,1.65,.16),neutral,.05)
+                box("Clinical cabinet",(3.50,y,.40),(.82,1.51,.66),paper,.055)
+            else:
+                for z in (.35,.85,1.35):
+                    box("Retail display shelf",(3.45,y,z),(.74,1.66,.09),titanium)
+                    for k in range(3):box("Retail carton",(3.45,y-.51+k*.51,z+.22),(.55,.40,.34),neutral,.025)
     elif layout=="studio":
         for x in (-3.8,3.8):
             box("Acoustic studio panel",(x,(rows-1)*1.125,1.75),(.15,rows*2.25+2,2.7),rubber,.04)
@@ -96,15 +115,18 @@ def build(world, box, cylinder, paint):
             if kind=="doorbell":
                 box(eid+" door jamb",(origin.x+.76,origin.y+.15,origin.z+.59),(.15,.17,2.35),walnut,.018)
                 box(eid+" door panel",(origin.x+1.03,origin.y+.19,origin.z+.59),(.45,.13,2.28),walnut,.035)
-        elif kind!="person":
+        elif kind not in {"person","semantic_vehicle"}:
             # Real work surface and legs rather than an identical solid exhibition pedestal.
             box(eid+" work surface",(origin.x,origin.y,.79),(1.60,1.42,.12),table,.05)
             for sx in (-1,1):
                 for sy in (-1,1):
                     box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
             box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
-            label("equipment identification",(0,-.734,-.055),kind.upper().replace("_"," "),.095,paper)
-        if kind=="doorbell":
+            label("equipment identification",(0,-.734,-.055),(e.get("name") or kind).upper().replace("_"," ")[:24],.095,paper)
+        if kind.startswith("semantic_") or kind=="custom":
+            from adaptive_geometry import build as build_adaptive
+            build_adaptive(e,b,c,label,paint)
+        elif kind=="doorbell":
             # Original smart video doorbell: machined bezel, recessed lens,
             # actual pushbutton and separate connected/offline emissive rings.
             b("mount plate",(0,.04,.61),(.52,.11,1.28),titanium,.10)
@@ -238,9 +260,9 @@ def build(world, box, cylinder, paint):
             for j in range(3):
                 b("surface detail",(0,-.23+j*.22,.46),(.78,.045,.012),graphite,.004)
         # Real mesh indicators for persistent states. Position off-screen before activation.
-        for role,mat in (() if kind=="doorbell" else (("active",teal),("blocked",red),("record",amber))):
+        for role,mat in (() if kind=="doorbell" or world.get("adaptive") else (("active",teal),("blocked",red),("record",amber))):
             b(role+" state indicator",(0,-.72,.27),(1.03,.065,.11),mat,.02,role)
-        for j in range(3):
+        for j in range(0 if world.get("adaptive") else 3):
             b("stored data layer "+str(j),(0,-.50,.15+j*.12),(.43,.15,.065),teal,.014,"data_"+str(j))
         b("relationship light",(0,0,.80),(1,.055,.055),teal,.008,"association")
         b("transfer packet",(0,0,.84),(.23,.21,.15),teal,.035,"packet")
@@ -249,7 +271,7 @@ def build(world, box, cylinder, paint):
         for j in range(4):
             c("packet trail "+str(j),(0,0,.84),.052*(1-.13*j),.045,teal,role="trail_"+str(j))
         b("scan beam",(0,-.63,.48),(1.12,.035,.045),teal,.006,"scan")
-        if kind!="doorbell":
+        if kind!="doorbell" and not world.get("adaptive"):
             b("access shutter",(0,-.67,.65),(1.10,.09,.85),red,.035,"barrier")
     # Retain actual material appearances rather than recoloring the whole graph per cut.
 
@@ -258,11 +280,24 @@ def animate(world, shot, frame, base):
     states=snapshot(world,frame)
     entities={e["id"]:e for e in world["entities"]}
     active=[a for a in world["actions"] if a["frame"]<=frame<=a["end"]]
+    visible_ids=set(shot.get("entity_ids",[]))
+    for a in active:
+        if a["actor"] in visible_ids or a["target"] in visible_ids:
+            visible_ids.update((a["actor"],a["target"]))
     for o,p in base:
         eid=o.get("entity_id")
         if not eid: continue
         role=o["entity_role"]; state=states[eid]
         o.location=p
+        if world.get("adaptive"):
+            if eid not in visible_ids:
+                o.hide_render=True
+                continue
+            o.hide_render=False
+            if role.startswith("adaptive_"):
+                from adaptive_geometry import animate as animate_adaptive
+                if animate_adaptive(o,p,entities[eid],world,states,active,frame):
+                    continue
         if role=="rigged":
             o.hide_render=not state["visible"]
             continue
@@ -371,6 +406,9 @@ def animate(world, shot, frame, base):
             if not visible: o.location.z-=15
     from human_actor import animate as animate_humans
     animate_humans(world,frame,states)
+    if world.get("adaptive"):
+        for o,_ in base:
+            if o.get("entity_id") and o["entity_id"] not in visible_ids:o.hide_render=True
 
 
 def focus(world,shot,frame):

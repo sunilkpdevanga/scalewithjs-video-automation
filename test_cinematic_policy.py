@@ -65,7 +65,8 @@ class CinematicPolicyTests(unittest.TestCase):
 
     def test_release_rejects_changed_or_legacy_native_evidence(self):
         events=timeline(["The smart doorbell sends a command"])
-        promote(events,{"title":"Smart doorbell"})
+        from adaptive_storyboard import compile_episode
+        events=compile_episode(events,{"title":"Smart doorbell"})
         plan=assign_cuts(events)
         with TemporaryDirectory() as tmp:
             root=Path(tmp);plates=root/"world-plates";plates.mkdir()

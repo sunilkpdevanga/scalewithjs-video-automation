@@ -14,9 +14,12 @@ def cuts_for(events,fps=24):
         if e["shot"]=="real_world":
             for cut in e.get("cuts",[]):
                 if not cut.get("words"):continue
+                adaptive=cut.get("adaptive_entities",[])
+                context=([w for neighbor in events[max(0,i-2):i+3] for w in neighbor.get("spoken",[])]
+                         if adaptive else words or cut["words"])
                 result.append(dict(cut,event_id=eid,semantic_kind="physical",
-                    concepts=list(dict.fromkeys([m["id"] for m in mentions(cut["words"])]))[:4],
-                    context_words=words or cut["words"]))
+                    concepts=[r["name"] for r in adaptive] if adaptive else list(dict.fromkeys([m["id"] for m in mentions(cut["words"])]))[:4],
+                    context_words=context))
         elif words:
             if e.get("topology")=="mechanism":
                 concepts=evidence(e)

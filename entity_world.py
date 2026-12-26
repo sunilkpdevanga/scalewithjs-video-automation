@@ -35,7 +35,7 @@ ALIASES = {
     "queue": ("queue", "task", "job"),
     "product": ("product", "inventory", "stock"),
 }
-FALLBACK = dict(doorbell="doorbell",thermostat="thermostat",watch="watch",handset="phone",update="phone",notebook="laptop",tablet="tablet",silicon="chip",
+FALLBACK = dict(adaptive="adaptive",doorbell="doorbell",thermostat="thermostat",watch="watch",handset="phone",update="phone",notebook="laptop",tablet="tablet",silicon="chip",
                 storage="database",network="router",workspace="laptop",optics="camera",
                 wearable="glasses",rack="server",inference="model",privacy="lock",
                 legal="document",retail="product",intrusion="lock",advisor="person")
@@ -79,6 +79,12 @@ def compile_world(plan, fps):
             scopes[shot.get("continuity_id","episode")].append(shot)
     worlds={}
     for scope,shots in scopes.items():
+        if any(s.get("adaptive") for s in shots):
+            if not all(s.get("adaptive") for s in shots):
+                raise ValueError("Mixed adaptive and legacy native world")
+            from adaptive_storyboard import world
+            worlds[scope]=world(shots,fps)
+            continue
         entities={}
         actions=[]
         layout=next((s.get("environment") for s in shots if s.get("environment") in LAYOUTS),None)

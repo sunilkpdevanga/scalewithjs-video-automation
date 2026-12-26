@@ -19,6 +19,9 @@ BOUNDS={"doorbell":(.36,.25,1.28),"thermostat":(.54,.25,.93),"watch":(.36,.33,.9
         "hostname":(.77,.27,1.40),"address":(.77,.27,1.40),"chip":(.76,.76,.36),
         "model":(.76,.76,.36),"database":(.62,.62,1.10),"replica":(.62,.62,1.10)}
 
+BOUNDS.update({k:(.79,.54,1.32) for k in ("semantic_interface","semantic_media","semantic_clock","semantic_signal","semantic_health","semantic_neural","semantic_commerce","custom")})
+BOUNDS.update({k:(.75,.45,.86) for k in ("semantic_state","semantic_queue","semantic_record","semantic_energy","semantic_mechanical","semantic_payment","semantic_vehicle")})
+BOUNDS.update(semantic_record=(.65,.49,.38),semantic_state=(.76,.49,.63),semantic_queue=(.76,.48,.76),semantic_energy=(.74,.48,.91),semantic_mechanical=(.76,.44,1.02),semantic_vehicle=(.75,.43,.84))
 
 def shot_style(shot,theme,multiple):
     """Editorial camera vocabulary: reveal, inspection, tracking and overview."""
@@ -31,6 +34,8 @@ def shot_style(shot,theme,multiple):
         return "tracking"
     if composition=="establish":
         return "establish"
+    if composition=="reveal":
+        return "reveal"
     return pick(("portrait","reveal","macro"),theme,shot["subject"],shot["first"])
 
 
@@ -46,6 +51,22 @@ def world_camera(world,shot,frame,theme):
             if a["actor"] in ids or a["target"] in ids:
                 ids.update((a["actor"],a["target"]))
     es=[e for e in world["entities"] if e["id"] in ids]
+    # In portrait format, make the spoken subject fill the usable frame.
+    # Establishing every possible object at once is not cinematic coverage.
+    if world.get("adaptive") and len(es)>1:
+        related=[a for a in world["actions"] if shot["first"]<=a["frame"]<shot["stop"] and a["target"] in ids]
+        ongoing=next((a for a in reversed(related) if a["frame"]<=frame<=a["end"]+2),None)
+        if ongoing:
+            focus={ongoing["actor"] if ongoing["kind"] in {"process","record","verify","scan"} else ongoing["target"]}
+            if ongoing["kind"] in {"send","confirm","compare","sync"} and ongoing["actor"]!=ongoing["target"]:
+                focus.add(ongoing["actor"])
+        else:
+            # Use the first entity as hero, then cut on a grounded noun
+            # only after the minimum 0.5-second hold. No filler-word cuts.
+            named=[a for a in shot.get("entity_focus",[]) if a["frame"]<=frame and a["frame"]>=shot["first"]+12]
+            focus={named[-1]["entity"] if named else shot["primary_entity"]}
+        selected=[e for e in es if e["id"] in focus]
+        if selected:es=selected
     if not es:
         es=world["entities"][:1]
     if not es:
@@ -59,7 +80,15 @@ def world_camera(world,shot,frame,theme):
             "portrait":(50,.22,.13,.22),"reveal":(38,.44,.26,.38)}
     lens,yaw,travel,elevation=optics[style]
     angle=direction*(yaw-travel*2*q)
-    if style=="relationship":
+    if style=="relationship" and world.get("adaptive"):
+        # Diagonal staging compresses a wide two-subject layout while still
+        # preserving the actual packet trajectory and physical positions.
+        dx=es[-1]["position"][0]-es[0]["position"][0]
+        dy=es[-1]["position"][1]-es[0]["position"][1]
+        angle=math.atan2(-dx,dy)+direction*(.32-.14*q)
+        if math.cos(angle)<0:angle+=math.pi
+        elevation=.57
+    elif style=="relationship":
         # A deep relationship is easier to read when viewed diagonally.
         dx=max(e["position"][0] for e in es)-min(e["position"][0] for e in es)
         dy=max(e["position"][1] for e in es)-min(e["position"][1] for e in es)
@@ -94,7 +123,10 @@ def world_camera(world,shot,frame,theme):
         off=tuple(x-y for x,y in zip(p,target))
         required=max(required,dot(off,back)+abs(dot(off,right))/(tan_x*.85),
                      dot(off,back)+abs(dot(off,up))/(tan_y*.69))
-    distance=max(2.55,required+.17)*(1.12-.065*q)
+    if world.get("adaptive"):
+        # Less breathing room and tighter framing around the actual geometry.
+        distance=max(1.55,(required+.06)*(.91-.045*q))
+    else:distance=max(2.55,required+.17)*(1.12-.065*q)
     location=tuple(t+distance*b for t,b in zip(target,back))
     return dict(style=style,lens=lens,target=target,location=location,distance=distance,
                 aperture=9.5 if len(es)>1 else 5.6 if style=="macro" else 7.1,
@@ -154,7 +186,7 @@ def lighting(scene,theme,prop,world,aim):
     scene.world.use_nodes=True
     b=scene.world.node_tree.nodes["Background"]
     b.inputs["Color"].default_value=(*tuple(.20+.50*v for v in bg),1)
-    b.inputs["Strength"].default_value=.42 if outdoor else .26
+    b.inputs["Strength"].default_value=.42 if outdoor else .17 if world and world.get("adaptive") else .26
     tint=lambda c,amount:tuple(1-amount+amount*v/max(.01,max(c)) for v in c)
     def area(name,location,target,power,size,color,shape="DISK",width=None):
         l=bpy.data.lights.new(name,"AREA");l.energy=power;l.color=color;l.shape=shape;l.size=size

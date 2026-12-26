@@ -108,13 +108,23 @@ def score_prompts(shot,narration,action=None):
         relevant=(f"3D technical illustration of {noun}, {action['kind']} {action['target']}" if action
                   else f"3D technical illustration of {noun}; {narration[:100]}")
         intended=f"a photograph or detailed 3D model of {subject}"
+        if shot.get("adaptive_entities"):
+            from adaptive_geometry import DESCRIPTORS
+            entities=shot["adaptive_entities"]
+            if action:
+                target=[r for r in entities if r["id"] in {action.get("actor"),action.get("target")}]
+                entities=target or entities
+            shapes=[DESCRIPTORS.get(r["kind"],r["name"]) for r in entities]
+            intended="a detailed three dimensional scene showing "+", ".join(shapes)
+            # Independent speech relevance remains a competing prompt.
+            if not terms:relevant=f"3D illustration of {narration[:140]}"
         negative=["a completely blank screen or uniform background without any visible objects",
                   "an unrelated photograph of outdoor scenery"]
         # An empty phone is a genuinely competing wrong interpretation when
         # spoken technical entities are not devices. Do not penalize phone shots
         # whose actual narration is about phone hardware or an interface.
         roles={m["role"] for m in mentions(spoken)}
-        if roles-{"device","person"} and (len(roles)>1 or not roles&{"device"}):
+        if roles-{"device","person"} and (len(roles)>1 or not roles&{"device"}) and not any(r["kind"] in {"phone","tablet","laptop","semantic_interface"} for r in shot.get("adaptive_entities",[])):
             negative.append("an unrelated generic mobile phone displaying empty rectangles")
         else:negative.append("an unrelated empty room with no technology")
     return [intended,relevant,*negative]

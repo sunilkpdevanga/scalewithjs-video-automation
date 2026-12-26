@@ -15,12 +15,14 @@ def sample_offsets(shots, world, stride=2):
     offset=0
     actions=world.get("actions",[]) if world else []
     appearances={e["first_frame"] for e in world.get("entities",[])} if world else set()
+    if world and world.get("adaptive"):
+        appearances.update(f["frame"] for s in shots for f in s.get("entity_focus",[]))
     for shot in shots:
         first,stop=shot["first"],shot["stop"]
         if stop<=first: raise ValueError("Empty shot")
         for frame in range(first,stop):
             critical=(frame in {first,stop-1} or not world or stride==1 or
-                any(a["frame"]-1<=frame<=a["end"]+1 for a in actions) or
+                any(a["frame"]-1<=frame<=a["end"]+(4 if world and world.get("adaptive") else 1) for a in actions) or
                 any(abs(frame-f)<=1 for f in appearances))
             if critical or (frame-first)%stride==0:
                 result.append(offset+frame-first)
@@ -95,6 +97,14 @@ def verify_evidence(folder):
     plan=json.loads((folder/"motion.json").read_text())
     worlds_path=folder/"entity-worlds.json"
     worlds=json.loads(worlds_path.read_text()) if worlds_path.exists() else {}
+    if any(s.get("adaptive") for s in plan):
+        # Persisted manifest precedes Blender's graph compilation. Rebuild
+        # exact focus frames for the independent merge/release verification.
+        from entity_world import compile_world
+        compiled=compile_world(plan,24)
+        for scope,world in compiled.items():
+            if world.get("adaptive") and world!=worlds.get(scope):
+                raise ValueError("Adaptive native world manifest differs from narration")
     reports=[]
     def key(shot):
         prop=shot["subject"]

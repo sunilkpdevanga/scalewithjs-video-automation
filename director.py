@@ -186,11 +186,14 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
         event["spoken"]=[[w,a] for _,_,group in cues for a,b,word in group
             if event["start"]<=a<event["end"] for w in tokens(word)]
     if topic.get("slot"):
-        from mechanism_visual import select as select_mechanisms
-        select_mechanisms(events,topic)
         if visual_backend=="native":
-            from cinematic_policy import promote
-            promote(events,topic)
+            from adaptive_storyboard import compile_episode
+            from episode_generator import model_json
+            print("Compiling narration-grounded native world",flush=True)
+            events=compile_episode(events,topic,model_json)
+        else:
+            from mechanism_visual import select as select_mechanisms
+            select_mechanisms(events,topic)
     from visual_theme import select_episode_theme,ass_accent
     from episode_generator import history
     theme=select_episode_theme(history() if topic.get('slot') else (),topic.get('theme'))
@@ -201,7 +204,7 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     print('Episode visual theme:',theme,flush=True)
     print(f'Initial scene planning: {time.monotonic()-started:.1f}s',flush=True)
     started=time.monotonic()
-    if any(event['shot']=='real_world' for event in events):
+    if any(event['shot']=='real_world' and not event.get("adaptive") for event in events):
         from context_storyboard import apply
         from episode_generator import model_json
         print("Starting context storyboard planning",flush=True)
@@ -248,7 +251,7 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
         subprocess.run(["ollama","stop","qwen2.5:3b"],check=False,timeout=60)
     return dict(topic=topic,events=events,edges=edges,cues=cues,assets=assets,
                 records=records,short=short,visual_backend=visual_backend,
-                cinematic_policy="native-first-v1" if topic.get("slot") and visual_backend=="native" else None)
+                cinematic_policy="adaptive-world-v2" if topic.get("slot") and visual_backend=="native" else None)
 
 
 def finish_direct(out,state,*,pre_rendered=False):

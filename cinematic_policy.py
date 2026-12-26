@@ -7,7 +7,7 @@ import json
 import math
 from entity_world import mentions, FALLBACK
 
-POLICY = "native-first-v1"
+POLICY = "adaptive-world-v2"
 MIN_NATIVE = .65
 MAX_DIAGRAM_RUN = 6.0
 # Dedicated, reusable native assets. Never count a generic package/label as
@@ -90,6 +90,25 @@ def promote(events, topic):
 def assess(events):
     """Quantify actual final planned native frame spans, never fake a quality score."""
     if not events:raise ValueError("Empty production scene plan")
+    if any(e.get("adaptive") for e in events):
+        from adaptive_storyboard import validate_events
+        validate_events(events)
+        total=native=0
+        for e in events:
+            first,stop=math.ceil(e["start"]*24),math.ceil(e["end"]*24)
+            total+=stop-first
+            cursor=first
+            for cut in e.get("cuts",[]):
+                if (cut.get("first")!=cursor or cut.get("subject")!="adaptive" or not cut.get("model")
+                        or cut.get("adaptive_entities")!=e["adaptive_entities"] or cut.get("native_primary")!=e["native_primary"]
+                        or cut.get("actions",[])!=e.get("adaptive_actions",[])):
+                    raise ValueError("Adaptive cut does not match grounded scene")
+                cursor=cut["stop"]
+            if cursor!=stop or stop<=first:raise ValueError("Adaptive native timeline has gaps")
+            native+=stop-first
+        return dict(policy=POLICY,content_frames=total,native_entity_frames=native,native_fraction=1.0,
+            opening_native=True,longest_non_native_seconds=0,generic_diagrams=[],passed=True,
+            scope="100% grounded native scene coverage, not a subjective premium quality rating")
     total=native=0; longest=run=0; opening=False; generic_diagrams=[]
     for i,e in enumerate(events):
         first,stop=math.ceil(e["start"]*24),math.ceil(e["end"]*24)
@@ -110,7 +129,7 @@ def assess(events):
         for c in cuts:
             if (c.get("model") and c.get("subject") in FALLBACK and
                     (c.get("native_primary") in SUPPORTED or
-                     FALLBACK[c["subject"]] in kinds(c.get("words",[])))):
+                     FALLBACK[c["subject"]] in kinds(c.get("words",[]),c.get("adaptive_entities",[]),c.get("actions",[])))):
                 a,b=max(first,c["first"]),min(stop,c["stop"])
                 if b>a:spans.append((a,b))
         cursor=first
@@ -143,6 +162,8 @@ def verify_folder(folder):
     if review.get("cinematic_policy")!=POLICY:
         raise ValueError("Missing native-first cinematic production policy")
     events=json.loads((folder/"direction.json").read_text())
+    if not all(e.get("adaptive") for e in events):
+        raise ValueError("Missing adaptive native scene coverage")
     report=require(events)
     plates=folder/"world-plates"
     renderer=json.loads((plates/"renderer.json").read_text())
@@ -150,7 +171,7 @@ def verify_folder(folder):
         raise ValueError("Native coverage needs actual native master render evidence")
     motion=json.loads((plates/"motion.json").read_text())
     def key(c):
-        return (c["first"],c["stop"],c["subject"],c.get("native_primary"),c.get("words",[]))
+        return (c["first"],c["stop"],c["subject"],c.get("native_primary"),c.get("words",[]),c.get("adaptive_entities",[]),c.get("actions",[]))
     planned=[key(c) for e in events if e.get("shot")=="real_world" for c in e.get("cuts",[])]
     if planned!=[key(c) for c in motion]:
         raise ValueError("Final native cut list differs from rendered motion manifest")
