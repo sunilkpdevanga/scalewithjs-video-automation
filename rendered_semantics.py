@@ -9,6 +9,13 @@ import math
 import subprocess
 from functools import lru_cache
 
+class SemanticFailure(ValueError):
+    """Shared exception identity, including when the recovery CLI is __main__."""
+    def __init__(self,rows):
+        self.rows=rows
+        checked=[r for r in rows if not r.get("diagnostic_only")]
+        super().__init__(f"Rendered narration-semantic review failed: {sum(bool(r['review_required']) for r in checked)} of {len(checked)} comparisons require review")
+
 def action_samples(shot, offset, fps, include_after=False, include_before=False, multi=False):
     length=shot["stop"]-shot["first"]
     samples=[dict(frame=offset+length//2,action=None)]
@@ -32,7 +39,11 @@ def action_samples(shot, offset, fps, include_after=False, include_before=False,
 def preview_samples(shot,fps=24):
     """Three representative frames plus a bounded representative cue pair."""
     first,stop=shot["first"],shot["stop"]
-    positions={first:(None,"early"),(first+stop-1)//2:(None,"midpoint"),stop-1:(None,"late")}
+    length=stop-first
+    # Sample the same representative positions as the encoded-master audit.
+    positions={first+length//2:(None,"midpoint")}
+    if length>=4:
+        positions.update({first+length//4:(None,"early"),first+3*length//4:(None,"late")})
     for action in shot.get("actions",[]):
         onset=math.ceil(action["at"]*fps)
         after=min(stop-1,onset+math.ceil(.28*fps))
@@ -60,7 +71,7 @@ def visual_crop(image):
     return image.crop((0,round(h*.20),w,round(h*.67)))
 
 def score_prompts(shot,narration,action=None):
-    from mechanism_visual import mentions,RELATIONS
+    from mechanism_visual import mentions,GENERIC
     subject=shot.get("ai_subject",shot.get("illustrates",shot["subject"])).replace("_"," ")
     # Concept evidence must come from speech, not a model's guessed visual.
     spoken=shot.get("context_words",shot.get("words",[]))
@@ -71,6 +82,11 @@ def score_prompts(shot,narration,action=None):
     diagram=shot.get("semantic_kind")=="diagram"
     if diagram:
         noun=", ".join(concepts[:4]) or subject
+        # A connective clause ("your device", "what happens next") has
+        # little visual meaning alone. Use actual nearby spoken entities as
+        # evidence while retaining the exact local narration and negatives.
+        if not local_terms or all(term in GENERIC for term in local_terms):
+            terms=list(dict.fromkeys(local_terms+[term for term in spoken_terms if term not in GENERIC]))
         relation_terms=", ".join(terms[:4] or concepts[:4])
         relation=action["kind"]+" "+action["target"] if action else narration[:120]
         # Describe grounded visual geometry, not just abstract words. The
@@ -78,7 +94,8 @@ def score_prompts(shot,narration,action=None):
         roles=shot.get("concept_roles",{})
         descriptors={"interface":"application window with controls","sequence":"ordered list of entries",
                      "time":"clock or timer","transfer":"file transfer or network connection symbol",
-                     "media":"audio media controls or microphone or headphones"}
+                     "media":"audio media controls or microphone or headphones",
+                     "state":"process state diagram with connected checkpoints"}
         shapes=list(dict.fromkeys(descriptors[roles[n]] for n in concepts if roles.get(n) in descriptors))
         intended=f"a labeled technical system diagram of {noun}"
         if shapes:intended+=" showing "+", ".join(shapes[:3])

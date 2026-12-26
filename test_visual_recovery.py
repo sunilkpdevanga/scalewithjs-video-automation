@@ -144,6 +144,117 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(len(calls),MAX_ATTEMPTS)
                     self.assertEqual(json.loads((out/"visual-recovery.json").read_text())["result"],"rejected")
 
+    def test_production_cli_catches_imported_semantic_failure(self):
+        # GitHub invokes visual_recovery.py as __main__, whereas audit_video
+        # imports the recovery module. This used to create two distinct
+        # SemanticFailure classes, skipping recovery entirely.
+        import runpy,sys,types
+        from rendered_semantics import SemanticFailure as AuditFailure
+        self.assertIs(AuditFailure,SemanticFailure)
+        with tempfile.TemporaryDirectory() as path:
+            out=Path(path);e=event("the device resolves a host name")
+            (out/"prepared-state.json").write_text("{}")
+            (out/"direction.json").write_text(json.dumps([e]))
+            (out/"short.mp4").write_bytes(b"rejected")
+            passed=[]
+            def audit(_):
+                passed.append(True)
+                raise AuditFailure([row(e)]*3)
+            with patch.dict(sys.modules,{"audit_video":types.SimpleNamespace(audit=audit)}), \
+                 patch.object(sys,"argv",["visual_recovery.py","--out",str(out)]), \
+                 patch("mechanism_visual.build",return_value=None), self.assertRaises(AuditFailure):
+                runpy.run_path(str(Path(__file__).with_name("visual_recovery.py")),run_name="__main__")
+            log=json.loads((out/"visual-recovery.json").read_text())
+            self.assertEqual(log["result"],"rejected")
+            self.assertEqual(log["failure_reason"],"no_grounded_safe_replacement")
+            self.assertEqual(len(passed),1)
+
+    def test_public_wifi_failed_clauses_use_grounded_context_not_phone(self):
+        lines=[
+            "public wi fi and suddenly your internet cuts out",
+            "how does your device know when",
+            "to reconnect and what state changes occur",
+            "when you resume an interrupted operation your device must",
+            "quickly negotiate a new link with the",
+            "wi fi access point",
+            "the wi fi access point responds with a new",
+            "link negotiation request",
+            "your device sends its network configuration"]
+        events=[event(line,i,i*4,prop="media:wi fi") for i,line in enumerate(lines)]
+        for e in events:e["editorial"]=True
+        revised,changed=repair_plan(events,[row(events[i]) for i in (1,3,7)],2)
+        self.assertEqual({r["event_id"] for r in changed},{events[i]["scene_id"] for i in (1,3,7)})
+        self.assertTrue(all(revised[i]["topology"]=="mechanism" for i in (1,3,7)))
+        self.assertIn("request",{n["id"] for n in revised[7]["mechanism"]["nodes"]})
+        from mechanism_visual import mentions
+        self.assertEqual({m["id"] for m in mentions(event("wi fi access point and access point")["spoken"])},{"access point"})
+        self.assertIn("Resume",{a["label"] for a in revised[3]["mechanism"]["actions"]})
+        select(events,{})
+        self.assertTrue(all(events[i]["shot"]=="architecture" for i in (1,3,7)))
+        self.assertEqual(events[5]["shot"],"real_world")
+        prompts=score_prompts(next(c for c in cuts_for(events) if c["event_id"]==events[1]["scene_id"]),
+                             lines[1])
+        self.assertIn("public wi fi",prompts[1])
+        self.assertIn(lines[1],prompts[1])
+        self.assertIn("blank",prompts[2])
+        # Session state is a reusable concept, beyond Wi-Fi.
+        for text in ("the database resumes an interrupted operation",
+                     "the payment resumes an interrupted operation",
+                     "the application resumes an interrupted operation"):
+            v=build(event(text))
+            self.assertIn("state",{n["role"] for n in v["nodes"]})
+            self.assertIn("Resume",{a["label"] for a in v["actions"]})
+
+    def test_preview_positions_and_engine_match_master(self):
+        from rendered_semantics import preview_samples,action_samples
+        from world_plates import preview_settings,native_settings
+        shot=dict(first=101,stop=149,actions=[])
+        self.assertEqual({f for f,_,_ in preview_samples(shot)},
+                         {r["frame"] for r in action_samples(shot,shot["first"],24,multi=True)})
+        with patch.dict("os.environ",{"SCALEWORLD_RENDER_PROFILE":"hosted",
+                                      "SCALEWORLD_NATIVE_ENGINE":"EEVEE","SCALEWORLD_NATIVE_SAMPLES":"4"}):
+            config=preview_settings()
+            self.assertEqual(config["engine"],native_settings()["engine"])
+            self.assertEqual(config["samples"],4)
+            self.assertEqual((config["width"],config["height"]),(180,320))
+            self.assertEqual(config["device"],"CPU")
+
+    def test_real_master_patch_preserves_frame_and_audio_packet_clock(self):
+        import hashlib,shutil,subprocess,time
+        from visual_recovery import media_clock,patch_master
+        from master import graphics
+        if not all(shutil.which(cmd) for cmd in ("ffmpeg","ffprobe")):
+            self.skipTest("Requires FFmpeg")
+        with tempfile.TemporaryDirectory() as path:
+            out=Path(path);v=out/"short.mp4"
+            # Short synthetic source, two disjoint odd-length replacement ranges.
+            subprocess.run(["ffmpeg","-v","error","-y","-f","lavfi","-i",
+                "testsrc2=size=1080x1920:rate=24:duration=3.125","-f","lavfi","-i",
+                "sine=frequency=330:sample_rate=48000:duration=3.125","-c:v","libx264",
+                "-threads","2","-preset","ultrafast","-pix_fmt","yuv420p","-c:a","aac",v],check=True)
+            a=event("device sends data",0,.5);a["end"]=29/24
+            b=event("server reads record",1,43/24);b["end"]=60/24
+            for e in (a,b):apply(e,build(e,attempt=1))
+            events=[a,b]
+            changed=[dict(event_id=e["scene_id"],first=math.ceil(e["start"]*24),stop=math.ceil(e["end"]*24)) for e in events]
+            graphics(out,[0,3.125],[(0,3.125,[(0,.5,"Example")])],events)
+            (out/"direction.json").write_text(json.dumps(events))
+            (out/"review.json").write_text("{}")
+            deadline=time.monotonic()+120
+            before=media_clock(v,deadline)
+            def audio_hash():
+                return subprocess.check_output(["ffmpeg","-v","error","-i",v,"-map","0:a:0",
+                    "-c:a","copy","-f","hash","-hash","sha256","-"])
+            audio=audio_hash()
+            # The fixture is shorter than a real episode; only skip the
+            # episode-length/full quality verifier, not FFmpeg or clock checks.
+            with patch("render.verify",side_effect=lambda out:hashlib.sha256(v.read_bytes()).hexdigest()), \
+                 patch("thumbnail_optimizer.select"):
+                patch_master(out,{},events,changed,deadline)
+            self.assertEqual(media_clock(v,deadline),before)
+            self.assertEqual(int(before[0]["nb_frames"]),75)
+            self.assertEqual(audio_hash(),audio)
+
     def test_asset_inventory_and_technical_failures_do_not_get_bypassed(self):
         e=event("a device maps data to a server")
         e["cuts"]=[dict(subject="media:train")]

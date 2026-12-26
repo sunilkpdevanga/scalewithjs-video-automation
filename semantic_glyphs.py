@@ -18,8 +18,9 @@ def draw_glyph(d,role,name,x,y,body,rim,accent,active,action,t,font):
         d.rounded_rectangle((x-w//2+7,y-h//2+7,x+w//2-7,y+h//2-7),7,fill=dark)
     def line(points,col=white,w=4):d.line(points,fill=col,width=w,joint="curve")
     def glyph_text(px,py,text,n=16):d.text((px,py),text,font=font(n),fill=white,anchor="mm")
-    phase=max(0,t-action["at"]) if action and active else 0
-    kind=action["label"] if action and active else ""
+    has_action=action and (active or role=="state" and action.get("target")==name)
+    phase=max(0,t-action["at"]) if has_action else 0
+    kind=action["label"] if has_action else ""
     if role=="media":
         panel(174,126)
         # Distinguish audio source, listening and episode playback.
@@ -55,6 +56,23 @@ def draw_glyph(d,role,name,x,y,body,rim,accent,active,action,t,font):
             d.rounded_rectangle((x-69,yy-8,x-50,yy+10),3,fill=light)
             line([(x-40,yy),(x+60-j*12,yy)],white,3)
             line([(x-40,yy+8),(x+32-j*7,yy+8)],edge,2)
+    elif role=="state":
+        # A process state is a checkpoint, not an empty phone or a made-up
+        # vendor protocol. Animate an interruption/resumption only on speech.
+        panel(174,130)
+        paused="interrupted" in name or kind=="Interruption"
+        resumed=kind=="Resume"
+        for j,dx in enumerate((-53,0,53)):
+            if j<2:line([(x+dx+13,y-14),(x+dx+40,y-14)],edge,3)
+            d.ellipse((x+dx-15,y-29,x+dx+15,y+1),fill=light if j==1 else fill,outline=white,width=2)
+        if resumed:
+            q=min(1,phase/.65)
+            d.ellipse((x-53+106*q-5,y-19,x-53+106*q+5,y-9),fill=white)
+            d.polygon([(x-8,y+14),(x-8,y+38),(x+13,y+26)],fill=white)
+        elif paused:
+            for dx in (-9,9):d.rounded_rectangle((x+dx-4,y+14,x+dx+4,y+38),3,fill=white)
+        else:
+            line([(x-52,y+27),(x+52,y+27)],edge,4)
     elif role=="sequence":
         panel(174,136)
         swap=kind=="Ordering" and .12<phase<.8
@@ -80,7 +98,7 @@ def draw_glyph(d,role,name,x,y,body,rim,accent,active,action,t,font):
         if kind=="Expiry":d.arc((x-r,y-r,x+r,y+r),-90,-90+min(360,phase*450),fill=accent,width=6)
     else:
         panel(166,126)
-        if any(w in name for w in ("connection","internet","network","signal","wifi","wi fi","bandwidth","offline")):
+        if any(w in name for w in ("connection","internet","network","signal","wifi","wi fi","bandwidth","offline","negotiation","reconnection")):
             for r in (23,43,63):d.arc((x-r,y-17-r,x+r,y-17+r),215,325,fill=light,width=6)
             d.ellipse((x-7,y+1,x+7,y+15),fill=white)
             if kind=="Disconnection":line([(x-48,y-40),(x+48,y+38)],accent,6)

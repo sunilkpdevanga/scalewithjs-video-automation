@@ -379,6 +379,12 @@ def bake(scene, camera, prop, track, output):
             at=next((t for w,t in shot["words"] if w in {
                 "tap","taps","pay","paid","stop","stops","rises","rise","fall","drops","opens",
                 "floods","charges","lost","drain","turn","grows","drive","moves"}),shot["at"])
+            preview=track.get("native_preview")
+            preview_frames=set()
+            if preview:
+                from rendered_semantics import preview_samples
+                midpoint=(shot["first"]+shot["stop"]-1)//2
+                preview_frames={midpoint} if preview=="midpoint" else {f for f,_,_ in preview_samples(shot,fps)}
             for frame in range(shot["first"],shot["stop"]):
                 t=frame/fps
                 u=(frame-shot["first"])/(shot["stop"]-shot["first"])
@@ -602,11 +608,7 @@ def bake(scene, camera, prop, track, output):
                         scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
                         bpy.ops.render.render(write_still=True)
                     native_index+=1
-                preview=track.get("native_preview")
-                midpoint=(shot["first"]+shot["stop"]-1)//2
-                from rendered_semantics import preview_samples
-                preview_frames={midpoint} if preview=="midpoint" else {f for f,_,_ in preview_samples(shot,fps)}
-                if preview and frame in preview_frames:
+                if frame in preview_frames:
                     scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
                     bpy.ops.render.render(write_still=True)
                 floats(matrix(camera)+[1920*camera.data.lens/36])
@@ -755,7 +757,7 @@ def render(prop, track, output):
         camera_data.sensor_height=36
         camera_data.dof.use_dof=True
         camera_data.dof.aperture_fstop=5.6
-        settings=native or dict(width=180,height=320,samples=8,engine="CYCLES")
+        settings=native or data.get("preview_render") or dict(width=180,height=320,samples=8,engine="CYCLES")
         if settings["engine"]=="EEVEE":
             scene.render.engine="BLENDER_EEVEE_NEXT" if bpy.app.version>=(4,2,0) else "BLENDER_EEVEE"
             if hasattr(scene,"eevee") and hasattr(scene.eevee,"taa_render_samples"):

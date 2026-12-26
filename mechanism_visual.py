@@ -14,10 +14,11 @@ VOCAB={
  "device":("mobile device","mobile phone","mobile data","smartphone","phone","tablet","laptop","computer","client","device"),
  "interface":("app","application","software","dashboard","interface","menu","screen","browser","website","settings"),
  "media":("podcast","podcast app","podcast apps","episode","audio","playback","listening","listening experience","audio stream","video","stream","playlist","music","recording","speaker","microphone","headphones"),
+ "state":("state transition","state transitions","state changes","state change","session state","transaction state","connection state","interrupted operation","operation state","recovery state","retry state","state","session","operation"),
  "sequence":("priority list","download queue","waiting list","list","sequence","ordering","priority","ranking","sort order","queue order","item","task","position"),
  "time":("download expiry","download expires","expiry","expiration","expires","timeout","time limit","deadline","timestamp","timer","clock","latency","duration","delay","retention period"),
- "transfer":("download","upload","downloaded file","file transfer","sync","synchronization","streaming","fetch","connection","internet connection","internet","network","offline","bandwidth","signal","wifi","wi fi"),
- "server":("dns resolver","dns server","local dns","dns","resolver","name server","server","cloud","host","worker","service","api","router","gateway","load balancer"),
+ "transfer":("link negotiation","connection negotiation","network connectivity","public wi fi","reconnection","download","upload","downloaded file","file transfer","sync","synchronization","streaming","fetch","connection","internet connection","internet","network","offline","bandwidth","signal","wifi","wi fi"),
+ "server":("wi fi access point","access point","dns resolver","dns server","local dns","dns","resolver","name server","server","cloud","host","worker","service","api","router","gateway","load balancer"),
  "record":("ip address","ip addresses","hostname","host name","host names","domain name","domain names","address","addresses","mapping","record","records","metadata","identifier","token","document","file","request","response","packet","message","data","content","result","information","entry","archive"),
  "storage":("database","read replica","replica","cache","redis","storage","memory","transaction log","index","queue","buffer","backup"),
  "processor":("processor","cpu","gpu","chip","microprocessor","circuit","controller","neural network","ai model","machine learning","inference","model","algorithm"),
@@ -91,7 +92,7 @@ def mentions(words):
         # Singular canonical identity for common variants.
         label={"ip addresses":"ip address","host names":"host name","hostname":"host name",
                "domain names":"domain name","records":"record","addresses":"address",
-               "local dns":"dns resolver","dns":"dns resolver","dns server":"dns resolver","download expires":"download expiry","expires":"expiry"}.get(phrase,phrase)
+               "local dns":"dns resolver","dns":"dns resolver","dns server":"dns resolver","wi fi access point":"access point","download expires":"download expiry","expires":"expiry"}.get(phrase,phrase)
         # Resolve grammatical forms to the known singular identity. "Order"
         # means a sequence rather than a purchase in sort/queue contexts.
         if label.rsplit(" ",1)[-1] not in {"lens","dns","ios","windows","news","access","status","series","analysis","graphics","wireless"} and label.endswith("s") and label[:-1] in table and table[label[:-1]]==role:
@@ -117,7 +118,7 @@ def build(event,neighbors=(),*,attempt=0):
     contextual=sorted(earlier[-20:]+later[:12],key=lambda m:(m["id"] not in GENERIC,priority(m),-abs(m["at"]-event["start"])),reverse=True)
     # At least one specific local entity when available; enrich weak scenes
     # from nearby actual narration. Keep four nodes on every attempt.
-    for m in concrete_local+contextual+local:
+    for m in concrete_local+local[:2]+contextual+local:
         if m["id"] not in chosen and len(chosen)<4:
             chosen[m["id"]]=m
     # Local generic subject is still relevant, but don't crowd out the mechanism.
@@ -133,6 +134,10 @@ def build(event,neighbors=(),*,attempt=0):
     actions=[]
     for i,(word,at) in enumerate(words):
         phrase=RELATIONS.get(norm(word))
+        # Resume/interrupt in an operational context is not media playback.
+        # Keep the shared sound-cue vocabulary unchanged; this is visual intent.
+        if norm(word) in {"resume","resumes","interrupt","interrupted"} and not any(m["role"]=="media" for m in own+earlier+later):
+            phrase="Resume" if norm(word) in {"resume","resumes"} else "Interruption"
         # A multiword noun such as download expiry or priority list is not
         # itself a transfer. Only explicit verbs drive movement.
         if any(m["index"]==i and len(m["evidence"].split())>1 and m["evidence"]!="download expires" for m in own):continue
@@ -146,7 +151,7 @@ def build(event,neighbors=(),*,attempt=0):
             pair=list(dict.fromkeys(m["id"] for m in after))
             if len(pair)>=2:a,b=pair[:2]
         target=b or a or next((m["id"] for m in local if m["id"] in chosen),nodes[0]["id"])
-        matching_roles={"Expiry":{"time"},"Ordering":{"sequence"},"Pause":{"media"},"Playback":{"media"},"Download":{"transfer","media","record"},"Upload":{"transfer","record"},"Disconnection":{"transfer"}}
+        matching_roles={"Expiry":{"time"},"Ordering":{"sequence"},"Pause":{"media"},"Playback":{"media"},"Download":{"transfer","media","record"},"Upload":{"transfer","record"},"Disconnection":{"transfer"},"Resume":{"state"},"Interruption":{"state"}}
         desired=matching_roles.get(phrase)
         if desired:
             targets=[m for m in local if m["id"] in chosen and m["role"] in desired]
@@ -178,6 +183,16 @@ def select(events,topic):
         # and repeated phone prop when a technical mechanism is present.
         generic=event.get("shot")=="architecture" and event.get("topology")=="story" or (
             event.get("shot")=="real_world" and event.get("prop") in {"phone","handset","media:server","media:phone","media:smartphone"})
+        # A broad product/subject label (media:...) can otherwise force a phone
+        # or router into connective narration about a process. Treat weak
+        # local clauses and abstract state/negotiation beats as generic, but
+        # retain physically anchored native scenes and genuine interactions.
+        if event.get("editorial") and event.get("shot")=="real_world" and str(event.get("prop","")).startswith("media:"):
+            physical_anchor=any(n["id"] in own and n["role"] in PHYSICAL|{"server"} for n in nodes)
+            weak=not own or own<=GENERIC
+            negotiated_record=roles&{"transfer"} and own&{"request","response"} and any(n["id"] in own and n["role"]=="transfer" and len(n["id"].split())>1 for n in nodes)
+            abstract_feature=bool((roles&{"state","concept"} or negotiated_record) and not physical_anchor and not roles&PHYSICAL)
+            generic=generic or bool(specific and (weak or abstract_feature))
         if event.get("editorial") and generic:
             from entity_world import mentions as native_mentions
             from narration_actions import build as native_actions
@@ -214,7 +229,7 @@ def select(events,topic):
                 continue
         # A generic device shot is not a picture of software state, media,
         # expiry, sequencing or connectivity. Route these to explicit visuals.
-        if event.get("editorial") and generic and roles&{"interface","media","sequence","time","transfer"} and specific:
+        if event.get("editorial") and generic and roles&{"interface","media","sequence","time","transfer","state"} and specific:
             apply(event,visual)
         elif event.get("editorial") and event["shot"]=="architecture" and event.get("topology")=="story":
             # Generic chapter blocks never communicate real mechanisms. A
@@ -222,11 +237,13 @@ def select(events,topic):
             apply(event,visual)
         elif generic and abstract and len(nodes)>=2 and not (roles and roles<=PHYSICAL):
             apply(event,visual)
+        elif event.get("editorial") and generic and str(event.get("prop","")).startswith("media:") and specific and (not own or own<=GENERIC):
+            apply(event,visual)
         elif event.get("editorial") and generic and event.get("prop") in {"media:server","media:phone","media:smartphone","phone","handset"}:
             # Never linger on an unrelated generic prop during connective
             # narration: carry forward actual earlier speech concepts.
             spoken_ids={n["id"] for n in mentions(event["spoken"])}
-            direct_device=bool(spoken_ids&{"mobile device","phone","smartphone","mobile phone","device"})
+            direct_device=bool(spoken_ids&{"mobile device","phone","smartphone","mobile phone"})
             if not direct_device or event.get("prop")=="media:server":
                 apply(event,visual)
 
@@ -347,11 +364,14 @@ def render(event,t,size=(540,960)):
         if role=="device":
             block(x,y,74,138,10,c);d.rounded_rectangle((x-28,y-57,x+28,y+57),8,fill=(14,28,39),outline=rim)
             for j in range(3):d.rounded_rectangle((x-21,y-33+j*27,x+21,y-20+j*27),3,fill=ac if active and j==0 else rim)
-        elif role in {"interface","media","sequence","time","transfer"}:
+        elif role in {"interface","media","sequence","time","transfer","state"}:
             # Larger, legible mechanism primitives are not empty phone replicas.
             from semantic_glyphs import draw_glyph
-            draw_glyph(d,role,n["id"],x,y,c,rim,ac,active,act,t,font)
-        elif role=="server" and n["id"] in {"router","gateway"}:
+            # Keep a completed process state visible past the short action
+            # accent, rather than returning to the interrupted icon.
+            state_action=next((a for a in reversed(vis["actions"]) if a["at"]<=t and a["target"]==n["id"] and a["label"] in {"Resume","Interruption"}),None) if role=="state" else None
+            draw_glyph(d,role,n["id"],x,y,c,rim,ac,active,state_action or act,t,font)
+        elif role=="server" and n["id"] in {"router","gateway","access point"}:
             block(x,y+14,127,47,14,c)
             for dx in (-46,46):
                 d.line((x+dx,y-12,x+dx*1.18,y-67),fill=rim,width=6)

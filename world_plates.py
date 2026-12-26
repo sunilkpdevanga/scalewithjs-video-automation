@@ -271,6 +271,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
             track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,
                                          theme=shots[0].get("theme"),
                                          native_preview=native_preview,recipe=recipe,
+                                         preview_render=preview_settings() if native_preview else None,
                                          entity_world=worlds.get(scope) if prop=="entity_world" else None,
                                          entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if prop=="entity_world" else None,
                                          native_render=dict(native_config, directory=str(native_dir), sample_indices=sample_indices)
@@ -336,6 +337,12 @@ def native_settings():
                 denoise=os.environ.get("SCALEWORLD_CYCLES_DENOISE","0")=="1")
 
 
+def preview_settings():
+    """Same production render engine and materials at a lightweight size."""
+    settings=native_settings()
+    return dict(settings,width=180,height=320,samples=min(settings["samples"],8))
+
+
 def render_world_clip(out, events, fps=24, records=None, native_preview=False,
                       native_preview_only=False, renderer="native", visual_backend="native", pre_rendered=False):
     folder = (out / "world-plates").resolve()
@@ -395,7 +402,7 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
         preview_dir=folder/"native-preview"
         preview_dir.mkdir(exist_ok=True)
         for i,shot in enumerate(plan):
-            middle=shot["first"]+(shot["stop"]-shot["first"]-1)//2
+            middle=shot["first"]+(shot["stop"]-shot["first"]-(1 if native_preview=="midpoint" else 0))//2
             source=folder/("preview-%06d.png"%middle)
             if not source.is_file():
                 raise ValueError("Missing Blender native preview at frame "+str(middle))

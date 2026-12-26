@@ -4,6 +4,7 @@ from mechanism_visual import evidence,mentions
 from narration_actions import build
 
 def cuts_for(events,fps=24):
+    events=list(events)
     result=[]
     for i,e in enumerate(events):
         first=math.ceil(e["start"]*fps);stop=math.ceil(e["end"]*fps)
@@ -44,9 +45,14 @@ def cuts_for(events,fps=24):
                 kind="physical";actions=build(words)
             # For diagrams the rendered labels are an independent subject
             # expectation, not a substitution of the narration with the plan.
+            context=words
+            if kind=="diagram":
+                # Independent, actual neighboring narration for connective
+                # clauses, not the entities requested by the storyboard.
+                context=[w for neighbor in events[max(0,i-2):i+3] for w in neighbor.get("spoken",[])]
             result.append(dict(subject=("technical diagram" if kind=="diagram" else e["shot"]),
                 illustrates=", ".join(concepts) if concepts else e.get("label",e["shot"]),
                 first=first,stop=stop,words=words,actions=actions,
-                event_id=eid,semantic_kind=kind,concepts=concepts,context_words=words,
+                event_id=eid,semantic_kind=kind,concepts=concepts,context_words=context,
                 concept_roles={n["id"]:n["role"] for n in e.get("mechanism",{}).get("nodes",[])}))
     return result

@@ -48,7 +48,8 @@ def audit(out):
     # Recheck the actual assembled master at absolute scene timestamps.
     # Never infer semantic correctness from source geometry or captions alone.
     from semantic_plan import cuts_for
-    from visual_recovery import rejected,SemanticFailure,POLICY
+    from visual_recovery import rejected,POLICY
+    from rendered_semantics import SemanticFailure
     cuts=cuts_for(events)
     if review.get("semantic_policy")==POLICY:
         if not cuts or {c["event_id"] for c in cuts}!={e["scene_id"] for e in events}:

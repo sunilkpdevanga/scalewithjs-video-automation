@@ -14,15 +14,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+from rendered_semantics import SemanticFailure
 
 MAX_ATTEMPTS=3
 POLICY="phase13-v1"
-
-class SemanticFailure(ValueError):
-    def __init__(self,rows):
-        self.rows=rows
-        checked=[r for r in rows if not r.get("diagnostic_only")]
-        super().__init__(f"Rendered narration-semantic review failed: {sum(bool(r['review_required']) for r in checked)} of {len(checked)} comparisons require review")
 
 def rejected(rows):
     """Retain the existing global gate and additionally reject bad individual scenes."""
@@ -193,6 +188,18 @@ def sha(path):
 def run(cmd,deadline,**kwargs):
     return subprocess.run(cmd,check=True,timeout=time_left(deadline),**kwargs)
 
+def media_clock(path,deadline):
+    """The master must preserve the exact video frame and audio packet clocks."""
+    doc=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+        "stream=codec_type,nb_frames,duration,r_frame_rate,sample_rate","-of","json",str(path)],
+        timeout=time_left(deadline)))
+    streams=doc["streams"]
+    if len(streams)!=2 or [s["codec_type"] for s in streams]!=["video","audio"] or any(
+            int(s.get("nb_frames",0))<=0 for s in streams):
+        raise ValueError("Missing original media frame/packet counts")
+    return streams
+
+
 def patch_master(out,state,events,changed,deadline):
     """Only affected frames are regenerated; unchanged video decoded/reencoded,
     audio stream copied bit-for-bit. No Blender is required on the merge job."""
@@ -205,6 +212,7 @@ def patch_master(out,state,events,changed,deadline):
     # are authored in the same absolute timeline. Keep closing card untouched.
     by_id={e["scene_id"]:e for e in events}
     path=out/"short.mp4"; source=out/"repair-input.mp4"
+    original_clock=media_clock(path,deadline)
     original_metadata={name:(out/name).read_bytes() for name in ("review.json","direction.json")}
     work=out/"repair-work";work.mkdir(exist_ok=True)
     path.replace(source)
@@ -214,11 +222,11 @@ def patch_master(out,state,events,changed,deadline):
             e=by_id[item["event_id"]];first,stop=item["first"],item["stop"]
             target=work/f"repair-{j:03d}.mp4"
             # Offset PTS before applying ASS, then reset for concatenation.
-            filtergraph=(f"setpts=PTS+{first}/(24*TB),ass={out.resolve()/'master.ass'},"
-                         "setpts=PTS-STARTPTS,"+SIGNATURE)
+            filtergraph=(f"settb=1/24,setpts=N+{first},ass={out.resolve()/'master.ass'},"
+                         "settb=1/24,setpts=N,"+SIGNATURE)
             cmd=["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","1080x1920",
                  "-r","24","-i","pipe:0","-vf",filtergraph,"-an","-c:v","libx264","-threads","2",
-                 "-preset","veryfast","-crf","15","-pix_fmt","yuv420p",str(target)]
+                 "-preset","veryfast","-crf","15","-pix_fmt","yuv420p","-r","24",str(target)]
             with subprocess.Popen(cmd,stdin=subprocess.PIPE) as p:
                 try:
                     for frame in range(first,stop):
@@ -229,6 +237,11 @@ def patch_master(out,state,events,changed,deadline):
                     if p.wait(timeout=time_left(deadline)):raise RuntimeError("Correction clip encode failed")
                 except BaseException:
                     p.kill();p.wait();raise
+            info=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
+                "-show_entries","stream=nb_frames,duration","-of","json",str(target)],timeout=time_left(deadline)))["streams"][0]
+            count=int(info["nb_frames"])
+            if count!=stop-first or abs(float(info["duration"])-(stop-first)/24)>.001:
+                raise ValueError(f"Correction scene {item['event_id']} encoded an invalid frame clock: {info}; expected {stop-first} frames")
             clips.append((first,stop,target))
         # Use original encoded scene ranges, not all original source assets or frames.
         args=["ffmpeg","-y","-v","error","-i",str(source)]
@@ -241,10 +254,16 @@ def patch_master(out,state,events,changed,deadline):
             tag=f"r{j}";filters.append(f"[{j}:v]trim=end_frame={stop-first},setpts=PTS-STARTPTS[{tag}]");labels.append(f"[{tag}]")
             cursor=stop
         filters.append(f"[0:v]trim=start_frame={cursor},setpts=PTS-STARTPTS[tail]");labels.append("[tail]")
-        filters.append("".join(labels)+f"concat=n={len(labels)}:v=1:a=0[v]")
+        # concat uses a microsecond timebase; accumulated segment rounding can
+        # otherwise silently drop/duplicate a frame at -r 24. Reclock each
+        # decoded frame by its sequential index on the original 24 fps grid.
+        filters.append("".join(labels)+f"concat=n={len(labels)}:v=1:a=0,settb=1/24,setpts=N[v]")
         run(args+["-filter_complex_threads","2","-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0",
                   "-c:a","copy","-c:v","libx264","-threads","2","-preset","veryfast","-crf","15",
                   "-pix_fmt","yuv420p","-r","24","-movflags","+faststart",str(path)],deadline)
+        repaired_clock=media_clock(path,deadline)
+        if repaired_clock!=original_clock:
+            raise ValueError(f"Correction changed the master frame or audio packet clock: {original_clock} -> {repaired_clock}")
         digest=verify(out)
         # Keep exact original audio, preserved by stream copy. Source and
         # timing metadata remain unchanged; only affected visual scene ranges change.
@@ -282,10 +301,14 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
             return log
         except SemanticFailure as error:
             rows=error.rows
-            if len(log["attempts"])>=MAX_ATTEMPTS:break
+            if len(log["attempts"])>=MAX_ATTEMPTS:
+                log["failure_reason"]="correction_attempts_exhausted"
+                break
             attempt=len(log["attempts"])+1
             revised,changed=repair_plan(events,rows,attempt)
-            if not changed:break
+            if not changed:
+                log["failure_reason"]="no_grounded_safe_replacement"
+                break
             (out/f"semantic-master-rejected-{attempt}.json").write_text(json.dumps(rows,indent=2))
             log["attempts"].append(dict(stage="master",attempt=attempt,scenes=changed))
             save_log(out,log)
