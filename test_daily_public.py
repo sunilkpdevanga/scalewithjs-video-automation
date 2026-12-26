@@ -38,12 +38,14 @@ class DailyTests(unittest.TestCase):
         before=path.read_bytes()
         publish(self.folder,self.record,self.client)
         snippet=self.client.upload.call_args.args[1]["snippet"]
-        expected=["#UPIApps","#PaymentRetries","#PaymentExperiences","#DuplicatePrevention"]
+        expected=["#UPIApps","#PaymentRetries","#PaymentExperiences","#DuplicatePrevention","#scalewithjs"]
         self.assertEqual(upload_hashtags(topic),expected)
         self.assertEqual(snippet["description"].splitlines()[-1]," ".join(expected))
         self.assertIn("https://example.com/page#retry",snippet["description"])
         self.assertNotIn("#SystemDesign",snippet["description"])
         self.assertNotIn("#Shorts",snippet["description"])
+        self.assertEqual(snippet["description"].casefold().count("#scalewithjs"),1)
+        self.assertEqual(snippet["description"].split()[-1],"#scalewithjs")
         self.assertEqual(path.read_bytes(),before)
         self.assertEqual(self.record["description"],description)
         self.assertTrue(any(tag.startswith("catalog-") for tag in snippet["tags"]))
@@ -66,7 +68,7 @@ class DailyTests(unittest.TestCase):
         topic=dict(catalog_id="cat-0066538",description="Text. #OldTag\nSource: https://example.com/a#b")
         final=upload_description(topic)
         self.assertEqual(upload_description(dict(topic,description=final)),final)
-        self.assertTrue(final.endswith("#PodcastApps #DownloadExpiry #MediaAndEducation #OrderingGuarantee"))
+        self.assertTrue(final.endswith("#PodcastApps #DownloadExpiry #MediaAndEducation #OrderingGuarantee #scalewithjs"))
         with self.assertRaisesRegex(ValueError,"metadata limits"):
             upload_description(dict(topic,description="é"*2500))
 

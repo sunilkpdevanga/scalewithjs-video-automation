@@ -61,7 +61,8 @@ def keywords(row):
     return list(dict.fromkeys(v.strip() for v in (p,f,d,"technology explainer",f"{p} {f}",f"{f} explained",f"{p} tutorial",f"{d} explained",o,f"{f} technology",f"{p} explained",f"{d} education") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
 
 
-# YouTube metadata only: four distinct topic-derived hashtags, no paid model.
+# YouTube metadata only: four topic-derived hashtags plus the channel brand.
+BRAND_HASHTAG="#scalewithjs"
 _HASHTAG_RE=re.compile(r"(?<!\S)#[\w]+",re.UNICODE)
 _ACRONYMS={"ai":"AI","api":"API","apis":"APIs","dns":"DNS","ip":"IP","ipv6":"IPv6",
            "http":"HTTP","https":"HTTPS","tcp":"TCP","udp":"UDP","vpn":"VPN",
@@ -95,7 +96,7 @@ def _unique_hashtags(phrases):
     result=[];seen=set()
     for phrase in phrases:
         tag=_hashtag(phrase)
-        if tag and tag.casefold() not in seen:
+        if tag and tag.casefold()!=BRAND_HASHTAG and tag.casefold() not in seen:
             result.append(tag);seen.add(tag.casefold())
             if len(result)==4:break
     return result
@@ -104,7 +105,7 @@ def _unique_hashtags(phrases):
 def upload_hashtags(topic):
     if topic.get("catalog_id"):
         from catalog_index import by_id
-        return catalog_hashtags(by_id(topic["catalog_id"]))
+        return [*catalog_hashtags(by_id(topic["catalog_id"])),BRAND_HASHTAG]
     # Non-catalog private preview/legacy fixtures: use their own reviewed metadata.
     title=topic.get("title","")
     old=_HASHTAG_RE.findall(topic.get("description",""))
@@ -113,19 +114,19 @@ def upload_hashtags(topic):
     words=re.findall(r"[A-Za-z0-9]+",title)
     phrases=[*topic.get("seo_keywords",[]),*old,title,
              *[" ".join(words[i:i+2]) for i in range(max(0,len(words)-1))],
-             "Technology Explained","Technology Education","ScaleWithJS","Technology"]
-    return _unique_hashtags(phrases)
+             "Technology Explained","Technology Education","Tech Insights","Technology"]
+    return [*_unique_hashtags(phrases),BRAND_HASHTAG]
 
 
 def upload_description(topic):
-    """Replace legacy inline hashtags with exactly four at the end.
+    """Replace legacy hashtags with four topic tags followed by the brand.
 
     Keep source URLs with fragments, credits and reviewed description text.
     Validate the final UTF-8 size before creating an upload request.
     """
     tags=upload_hashtags(topic)
-    if len(tags)!=4 or len({s.casefold() for s in tags})!=4:
-        raise ValueError("Four unique upload hashtags required")
+    if len(tags)!=5 or len({s.casefold() for s in tags})!=5 or tags[-1]!=BRAND_HASHTAG:
+        raise ValueError("Four distinct topic hashtags and the channel brand required")
     base=_HASHTAG_RE.sub("",topic["description"])
     base=re.sub(r"[ \t]+(?=\n|$)","",base).strip()
     result=base+"\n\n"+" ".join(tags) if base else " ".join(tags)

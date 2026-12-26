@@ -50,7 +50,8 @@ class UploadGuardTests(unittest.TestCase):
             self.assertEqual(client.upload.call_args.args[1]['status']['privacyStatus'],'private')
             description=client.upload.call_args.args[1]["snippet"]["description"]
             tags=description.splitlines()[-1].split()
-            self.assertEqual(len(tags),4)
-            self.assertEqual(len(set(t.casefold() for t in tags)),4)
+            self.assertEqual(len(tags),5)
+            self.assertEqual(len(set(t.casefold() for t in tags)),5)
+            self.assertEqual(tags[-1],"#scalewithjs")
             self.assertTrue(all(t.startswith("#") for t in tags))
             self.assertIn('ABCDEFGHIJK',(out/'summary').read_text())
