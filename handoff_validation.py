@@ -4,6 +4,9 @@ Never calls YouTube or changes a run. The audit trusts only byte-identical
 artifacts from this repository and records original release-window checks.
 An absent/expired candidate is explicitly reported, not treated as a replay.
 """
+import ast
+import base64
+import re
 import hashlib
 from io import BytesIO
 import json
@@ -51,6 +54,31 @@ def find_candidate():
     return None
 
 
+def historical_outro(folder,source):
+    """Recognize an exact superseded outro from the trusted original commit.
+
+    This is a read-only replay classification, not a release authorization:
+    the normal current-policy audit is never weakened. Arbitrary captions,
+    unavailable metadata, and mismatches at the original commit still fail.
+    """
+    from outro import CTA
+    captions=(folder/"captions.srt").read_text().strip()
+    if captions.endswith(CTA) and captions.count(CTA)==1:return None
+    if not re.fullmatch(r"[a-f0-9]{40}",source):raise ValueError("Invalid historical source")
+    response=json.loads(api(f"contents/outro.py?ref={source}"))
+    if response.get("encoding")!="base64":raise ValueError("Missing original closing policy")
+    code=base64.b64decode(response["content"]).decode()
+    if len(code)>100_000:raise ValueError("Oversized original closing policy")
+    # Parse a literal constant only. Never execute code from an old artifact.
+    old=None
+    for node in ast.parse(code).body:
+        if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="CTA" for t in node.targets):
+            if isinstance(node.value,ast.Constant) and isinstance(node.value.value,str):old=node.value.value
+    if old and old!=CTA and captions.endswith(old) and captions.count(old)==1:
+        return "superseded_source_commit_outro"
+    raise ValueError("Expected one current closing subscription line; historical captions do not match original policy")
+
+
 def replay(run,job,artifact):
     data=api(f"actions/artifacts/{artifact['id']}/zip")
     if hashlib.sha256(data).hexdigest()!=artifact["digest"].removeprefix("sha256:"):
@@ -70,6 +98,13 @@ def replay(run,job,artifact):
         validate_release(record,at)
         verify_source(run,record,folder,slot_request=run["event"]=="push")
         verify_catalog_episode(topic,json.loads((folder/"trend-evidence.json").read_text()),at.timestamp())
+        if hashlib.sha256((folder/"short.mp4").read_bytes()).hexdigest()!=digest:
+            raise ValueError("Artifact MP4 digest mismatch before replay")
+        obsolete=historical_outro(folder,run["head_sha"])
+        if obsolete:
+            return dict(status="historical_artifact_ineligible",reason=obsolete,
+                        source_run=run["id"],artifact_id=artifact["id"],sha256=digest,
+                        current_semantic_audit="not_run",publication=False)
         audit(folder)
         if verify(folder)!=digest:raise ValueError("Artifact MP4 digest mismatch after replay")
         rows=json.loads((folder/"semantic-master.json").read_text())

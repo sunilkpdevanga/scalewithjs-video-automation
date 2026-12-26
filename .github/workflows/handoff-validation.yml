@@ -28,7 +28,7 @@ jobs:
           python -m pip install --retries 3 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --retries 3 pillow 'transformers<5' 'numpy<2'
       - name: Test producer and consumer archive contracts
-        run: python -m unittest test_release_path test_daily_public test_scheduled_release test_youtube test_hosted_render -v
+        run: python -m unittest test_release_path test_daily_public test_scheduled_release test_youtube test_hosted_render test_native_repair test_handoff_validation -v
       - name: Re-audit original failed handoff if artifact is available
         env:
           GH_TOKEN: ${{ github.token }}
