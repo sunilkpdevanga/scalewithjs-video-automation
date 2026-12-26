@@ -33,6 +33,33 @@ def current_slot(now):
     raise ValueError("No open IST slot")
 
 
+def overlapping_run(current,runs):
+    """Return the earlier production run that was active when this was created."""
+    def stamp(value):
+        return datetime.fromisoformat(value.replace("Z","+00:00"))
+    trigger=stamp(current["created_at"])
+    for run in runs:
+        if (run.get("id")==current["id"] or run.get("head_branch")!="main"
+                or run.get("event") not in {"schedule","push","workflow_dispatch"}
+                or not run.get("run_started_at") or stamp(run["created_at"])>=trigger):
+            continue
+        # Concurrency serializes the two runs. A prior run may now be completed,
+        # but if it was active at the new trigger time, don't render a backlog.
+        if stamp(run["run_started_at"])<=trigger and (
+                run.get("status")!="completed" or stamp(run["updated_at"])>trigger):
+            return run["id"]
+    return None
+
+def queued_while_busy(env):
+    if not env.get("GH_TOKEN"):return None
+    base=f"repos/{env['GITHUB_REPOSITORY']}/actions"
+    def api(route):
+        return json.loads(subprocess.check_output(["gh","api",route],text=True,timeout=30))
+    current=api(f"{base}/runs/{env['GITHUB_RUN_ID']}")
+    runs=api(f"{base}/workflows/autonomous.yml/runs?branch=main&per_page=100")["workflow_runs"]
+    return overlapping_run(current,runs)
+
+
 def identify(now, env):
     event = env["GITHUB_EVENT_NAME"]
     if event == "workflow_dispatch":
@@ -65,7 +92,12 @@ def identify(now, env):
 
 
 if __name__ == "__main__":
-    slot = identify(datetime.now(IST),os.environ)
+    busy=queued_while_busy(os.environ)
+    if busy:
+        print(f"::notice::Previous production run {busy} was active at trigger time. Skipping queued run without generating.")
+        slot=""
+    else:
+        slot = identify(datetime.now(IST),os.environ)
     print("Selected slot",slot or "none")
     with open(os.environ["GITHUB_OUTPUT"],"a") as output:
         print("slot="+slot,file=output)

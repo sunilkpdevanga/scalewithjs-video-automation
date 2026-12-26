@@ -350,6 +350,10 @@ if __name__=='__main__':
         if not (topic.get("slot") and topic.get("catalog_id") and str(exc).startswith("No eligible verified visual for ")):
             raise
         import os,sys,subprocess,shutil
+        # Hosted attempts are orchestrated by the workflow so a trend failure
+        # can rerun all four workers on a different, explicitly random topic.
+        if os.getenv("CATALOG_WORKFLOW_ATTEMPT")=="true" and topic.get("topic_source")=="trending":
+            raise
         excluded=json.loads(os.environ.get("FAILED_VISUAL_TOPICS","[]"))
         excluded.append(topic["catalog_id"])
         if len(excluded)>=3:
@@ -358,7 +362,7 @@ if __name__=='__main__':
         print("Selecting another verified catalog topic after visual rejection",flush=True)
         from episode_generator import generate, NoFreshStory
         try:
-            generate(topic["slot"],excluded)
+            generate(topic["slot"],excluded,mode="random")
         except NoFreshStory as reason:
             print(f"::notice::{reason}. No publishable visual alternative.")
             sys.exit(78)

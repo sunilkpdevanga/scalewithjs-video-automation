@@ -2,7 +2,7 @@ import unittest
 import json
 from datetime import datetime
 from unittest.mock import patch
-from slot_guard import current_slot, identify, IST, validate_request
+from slot_guard import current_slot, identify, IST, validate_request, overlapping_run
 
 
 class GuardTests(unittest.TestCase):
@@ -27,6 +27,16 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(identify(datetime(2026,12,26,0,4,tzinfo=IST),env),"2026-12-26-00")
         with self.assertRaisesRegex(ValueError,"Unknown schedule"):
             identify(datetime(2026,12,26,8,4,tzinfo=IST),dict(env,CRON="bad"))
+
+    def test_skip_triggers_created_during_earlier_active_workflow(self):
+        current=dict(id=2,created_at="2026-12-26T10:00:00Z")
+        prior=dict(id=1,head_branch="main",event="schedule",created_at="2026-12-26T08:00:00Z",
+                   run_started_at="2026-12-26T08:02:00Z",updated_at="2026-12-26T10:15:00Z",status="completed")
+        self.assertEqual(overlapping_run(current,[prior]),1)
+        self.assertIsNone(overlapping_run(current,[dict(prior,updated_at="2026-12-26T09:59:00Z")]))
+        self.assertIsNone(overlapping_run(current,[dict(prior,run_started_at="2026-12-26T10:01:00Z")]))
+        self.assertIsNone(overlapping_run(current,[dict(prior,event="pull_request")]))
+        self.assertIsNone(overlapping_run(current,[dict(prior,id=2)]))
 
     @patch("slot_guard.git")
     @patch("slot_guard.Path.read_text")

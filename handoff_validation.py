@@ -25,7 +25,10 @@ def failed_handoff(run,jobs):
             or run.get("conclusion")!="failure"
             or run.get("event") not in ("workflow_dispatch","schedule","push")):
         return False
-    render=next((j for j in jobs if j["name"]=="3. Merge, encode and audit video"),{})
+    render=next((j for j in jobs if j["name"].split(" / ")[-1]=="3. Merge, encode and audit video"
+                 and j.get("conclusion")=="success" and
+                 (not j.get("steps") or any(s["name"]=="Render and audit candidate" and s.get("conclusion")=="success"
+                                            for s in j["steps"]))),{})
     publish=next((j for j in jobs if j["name"]=="4. Public YouTube upload and email"),{})
     steps={s["name"]:s.get("conclusion") for s in publish.get("steps",[])}
     if (render.get("conclusion")=="success" and publish.get("conclusion")=="failure"

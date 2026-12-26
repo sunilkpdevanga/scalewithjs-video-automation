@@ -82,13 +82,15 @@ class DistributedRenderTests(unittest.TestCase):
         self.assertFalse(has_world(dict(events=[dict(shot="architecture")])))
 
     def test_workflow_uses_four_cpu_workers_and_gates_publication(self):
-        workflow=Path(".github/workflows/autonomous.yml").read_text()
+        workflow=Path(".github/workflows/cinematic-attempt.yml").read_text()
+        caller=Path(".github/workflows/autonomous.yml").read_text()
         self.assertIn("worker: [0, 1, 2, 3]",workflow)
         self.assertIn("max-parallel: 4",workflow)
         self.assertIn("parallel_render.py shard",workflow)
         self.assertIn("parallel_render.py finish",workflow)
         self.assertIn("needs.world.result == 'success'",workflow)
-        self.assertIn("needs.generate.result == 'success'",workflow)
+        self.assertIn("needs.primary.result == 'success'",caller)
+        self.assertIn("needs.fallback.result == 'success'",caller)
         self.assertIn("SCALEWORLD_RENDER_PROFILE: hosted",workflow)
 
 if __name__=="__main__":unittest.main()

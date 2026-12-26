@@ -1,6 +1,8 @@
 """Send a receipt only for a completed ScaleWithJS milestone."""
 from email.message import EmailMessage
 import os
+import json
+from pathlib import Path
 import re
 import smtplib
 import ssl
@@ -10,7 +12,20 @@ ADDRESS = "sunilkpdevanga@gmail.com"
 BASE = "https://github.com/sunilkpdevanga/scalewithjs-video-automation/actions/runs/"
 
 
-def receipt(stage, run, value):
+SOURCE_LABELS={"trending":"Trending technology (matched to the approved catalog)",
+               "catalog_random":"Predefined topic list (random fallback)"}
+
+def source_details(stage):
+    # The actual audited episode is authoritative even after a fallback.
+    if stage=="render":
+        episode=json.loads(Path("output/review.json").read_text())["topic"]
+    elif stage=="public":
+        episode=json.loads(Path("verified-record.json").read_text())["episode"]
+    else:
+        raise ValueError("Unexpected receipt stage")
+    return episode["topic_source"],episode["title"]
+
+def receipt(stage, run, value, topic_source=None, title=None):
     if not re.fullmatch(r"[1-9][0-9]*", run):
         raise ValueError("Invalid run")
     if stage == "render" and re.fullmatch(r"[1-9][0-9]*", value):
@@ -26,7 +41,10 @@ def receipt(stage, run, value):
     msg = EmailMessage()
     msg["From"] = msg["To"] = ADDRESS
     msg["Subject"] = f"ScaleWithJS | {label} | {run}"
-    msg.set_content(f"{label}\n{link}\n\nGitHub Actions\n{BASE}{run}\n")
+    source_label=SOURCE_LABELS.get(topic_source,"Not recorded (legacy run)")
+    source_line="Uploaded topic source" if stage=="public" else "Rendered topic source"
+    topic_line=f"Topic: {title}\n" if title else ""
+    msg.set_content(f"{label}\n{link}\n\n{source_line}: {source_label}\n{topic_line}\nGitHub Actions\n{BASE}{run}\n")
     return msg
 
 
@@ -42,7 +60,9 @@ def send(msg):
 
 if __name__ == "__main__":
     try:
-        send(receipt(sys.argv[1], os.environ["GITHUB_RUN_ID"], os.environ["RESULT_ID"]))
+        source,title=source_details(sys.argv[1])
+        if source not in SOURCE_LABELS:raise ValueError("Unverified topic source")
+        send(receipt(sys.argv[1], os.environ["GITHUB_RUN_ID"], os.environ["RESULT_ID"],source,title))
     except Exception:
         print("::warning::Email unavailable. Check GMAIL_APP_PASSWORD and Gmail access. Do not retry the upload.")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:

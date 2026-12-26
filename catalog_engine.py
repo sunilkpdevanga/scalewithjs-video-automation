@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request,urlopen
 
-from catalog_index import by_id,shortlist,norm,VERSION
+from catalog_index import by_id,shortlist,trend_shortlist,trend_match,signal_valid,norm,VERSION
 
 # First-party technical specifications augment the category-specific sources.
 # They describe mechanisms, not undocumented internals of named products.
@@ -161,6 +161,20 @@ def verify_catalog_episode(episode,evidence,now=None):
     selected=evidence["selected"]
     if selected!=row or episode.get("id")!=row["id"] or episode.get("catalog_key")!=row["key"] or episode.get("catalog_family")!=row["family"] or episode.get("catalog_version")!=VERSION or episode.get("category")!=row["category"]:
         raise ValueError("Episode is not an indexed catalog topic")
+    # Older audited artifacts predate source provenance. New episodes bind the
+    # selection class to their ranking evidence, never infer it from the title.
+    if "topic_source" in episode or "topic_source" in evidence:
+        source=episode.get("topic_source")
+        rank=evidence.get("ranking",{})
+        if source!=evidence.get("topic_source"):
+            raise ValueError("Topic source provenance differs")
+        if source=="trending":
+            signal=rank.get("signal",{})
+            if (rank.get("method")!="recent_youtube_demand" or not signal_valid(signal)
+                    or not trend_match(row,signal) or rank.get("score")!=float(signal["views_per_hour"])):
+                raise ValueError("Missing genuine trend-match evidence")
+        elif source!="catalog_random" or rank.get("method")!="uniform_random" or "signal" in rank:
+            raise ValueError("Invalid random catalog provenance")
     proof=evidence["technical"]
     if (proof.get("url")!=episode.get("source_url") or
             episode.get("news_sources")!=([proof["url"]] if proof.get("url") else []) or
@@ -235,31 +249,43 @@ def draft(row,proof,slot,infer,deadline=None):
     check_local_scenes(episode)
     return episode
 
-def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc):
+def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
     from episode_generator import history,validate,NoFreshStory,model_json
+    if mode not in {"auto","random"}:raise ValueError("Invalid topic selection mode")
     previous=history()
     if any(x.get("slot")==slot for x in previous):raise NoFreshStory("Slot already published")
     infer=infer or model_json
     signal_path=Path("youtube-interest.json")
-    signals=json.loads(signal_path.read_text()) if signal_path.exists() else []
-    # A new secure random sample each run. The model never receives the entire catalog.
-    candidates=shortlist(previous,signals,limit=24,pool=320,excluded=excluded)
-    deadline=time.monotonic()+300
-    for ranked in candidates[:12]:
-        if time.monotonic()>deadline:break
-        row=canonical(ranked)
-        try:
-            proof=reference_context(row,fetch)
-            episode=draft(row,proof,slot,infer,deadline)
-            history_duplicate(episode,previous)
-            digest=validate(episode,previous)
-            evidence=dict(selected=row,technical=proof,ranking=ranked["rank"],script_sha256=digest)
-            verify_catalog_episode(episode,evidence)
-        except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
-            print("Catalog candidate rejected",row["id"],str(exc)[:200],flush=True)
-            continue
-        Path("candidate.json").write_text(json.dumps(episode,indent=2))
-        Path("trend-evidence.json").write_text(json.dumps(evidence,indent=2))
-        print("Selected catalog topic",row["id"],row["topic"],flush=True)
-        return
+    try:
+        signals=json.loads(signal_path.read_text()) if signal_path.exists() else []
+        if not isinstance(signals,list):signals=[]
+    except (ValueError,OSError):
+        signals=[]
+    failed=list(excluded)
+    # Separate bounded budgets so exhausted trend/script attempts cannot consume
+    # the entire random fallback budget. Only three trend scripts are attempted.
+    for source,seconds,attempts in ([("trending",120,3)] if mode=="auto" else [])+[("catalog_random",300,12)]:
+        candidates=(trend_shortlist(previous,signals,excluded=failed) if source=="trending"
+                    else shortlist(previous,limit=24,pool=320,excluded=failed))
+        deadline=time.monotonic()+seconds
+        print(f"Topic selection: {source}, {len(candidates)} eligible candidates",flush=True)
+        for ranked in candidates[:attempts]:
+            if time.monotonic()>deadline:break
+            row=canonical(ranked)
+            try:
+                proof=reference_context(row,fetch)
+                episode=draft(row,proof,slot,infer,deadline)
+                episode["topic_source"]=source
+                history_duplicate(episode,previous)
+                digest=validate(episode,previous)
+                evidence=dict(selected=row,technical=proof,ranking=ranked["rank"],script_sha256=digest,topic_source=source)
+                verify_catalog_episode(episode,evidence)
+            except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
+                print("Catalog candidate rejected",row["id"],str(exc)[:200],flush=True)
+                failed.append(row["id"])
+                continue
+            Path("candidate.json").write_text(json.dumps(episode,indent=2))
+            Path("trend-evidence.json").write_text(json.dumps(evidence,indent=2))
+            print("Selected",source,row["id"],row["topic"],flush=True)
+            return
     raise NoFreshStory("No unused catalog candidate passed the script and visual routing checks")

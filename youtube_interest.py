@@ -182,6 +182,10 @@ if __name__ == "__main__":
         sys.exit(0)
     with open(os.environ["GITHUB_OUTPUT"],"a") as output:
         print("available=true", file=output)
+    if os.getenv("CATALOG_SELECTION_MODE")=="random":
+        print("Random catalog fallback: skipping new trend search.")
+        Path("youtube-interest.json").write_text("[]")
+        sys.exit(0)
     results = []
     try:
         results = collect(int(time.time()),token)
@@ -190,5 +194,5 @@ if __name__ == "__main__":
         print("YouTube sampling unavailable",getattr(exc,"code",type(exc).__name__))
     print("Recent YouTube technology videos sampled:",len(results))
     if not results:
-        print("::warning::No YouTube signals. Using only independently verified technology reporting.")
+        print("::warning::No YouTube signals. Using a random eligible approved-catalog topic.")
     Path("youtube-interest.json").write_text(json.dumps(results))

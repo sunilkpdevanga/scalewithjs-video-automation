@@ -146,7 +146,7 @@ class CatalogTests(unittest.TestCase):
           "The customer understands why a retry should reuse the original identity."]
         raw=dict(zip(KEYS,lines),title="Why payment retries need an idempotency key")
         replies=iter([raw])
-        ranked=dict(row,rank=dict(score=2))
+        ranked=dict(row,rank=dict(score=0,method="uniform_random"))
         import os
         original=Path.cwd()
         with TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),patch("catalog_engine.shortlist",return_value=[ranked]):
@@ -186,7 +186,7 @@ class CatalogTests(unittest.TestCase):
     def test_production_and_visual_fallback_use_catalog(self):
         s=Path("director.py").read_text()
         self.assertIn('excluded.append(topic["catalog_id"])',s)
-        self.assertIn('generate(topic["slot"],excluded)',s)
+        self.assertIn('generate(topic["slot"],excluded,mode="random")',s)
         self.assertNotIn("everyday_episode",s)
         w=Path(".github/workflows/autonomous.yml").read_text()
         self.assertEqual(w.count("- cron:"),12)

@@ -22,6 +22,13 @@ def context(env):
     return env["GITHUB_SHA"], env["ARTIFACT_ID"], env["GITHUB_RUN_ID"]
 
 
+def require_topic_source(topic,evidence):
+    # Every newly produced upload must have a known provenance. Legacy review
+    # fixtures can still be inspected via the historical verifier, not uploaded.
+    if topic.get("topic_source") not in {"trending","catalog_random"} or topic["topic_source"]!=evidence.get("topic_source"):
+        raise ValueError("Missing or inconsistent uploaded topic source")
+
+
 def prepare(env):
     source, artifact, run_id = context(env)
     digest = env["RENDER_SHA256"]
@@ -35,6 +42,7 @@ def prepare(env):
     validate_release(record, datetime.now(IST))
     verify_source(run, record, FOLDER, slot_request=run["event"]=="push")
     evidence = json.loads((FOLDER / "trend-evidence.json").read_text())
+    require_topic_source(topic,evidence)
     verify_evidence(topic, evidence, datetime.now(IST).timestamp())
     RECORD.write_text(json.dumps(record))
 
@@ -49,7 +57,9 @@ if __name__ == "__main__":
                 or record["sha256"] != os.environ["RENDER_SHA256"]
                 or record["slot"] != os.environ["VIDEO_SLOT"]):
             raise ValueError("Artifact changed")
-        verify_evidence(record["episode"],json.loads((FOLDER/"trend-evidence.json").read_text()),datetime.now(IST).timestamp())
+        evidence=json.loads((FOLDER/"trend-evidence.json").read_text())
+        require_topic_source(record["episode"],evidence)
+        verify_evidence(record["episode"],evidence,datetime.now(IST).timestamp())
         video = publish(FOLDER, record, YouTube())
         from episode_policy import watch_url
         kind=record["episode"].get("format","short")

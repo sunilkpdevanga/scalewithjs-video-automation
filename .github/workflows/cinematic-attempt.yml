@@ -1,0 +1,380 @@
+name: ScaleWithJS cinematic attempt
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      video_slot:
+        type: string
+        default: ''
+      excluded_id:
+        type: string
+        default: ''
+    outputs:
+      artifact:
+        value: ${{ jobs.generate.outputs.artifact }}
+      sha256:
+        value: ${{ jobs.generate.outputs.sha256 }}
+      slot:
+        value: ${{ jobs.prepare.outputs.slot }}
+      topic_source:
+        value: ${{ jobs.prepare.outputs.topic_source }}
+      catalog_id:
+        value: ${{ jobs.prepare.outputs.catalog_id }}
+env:
+  SCALEWORLD_RENDER_PROFILE: hosted
+  SCALEWORLD_CYCLES_DEVICE: CPU
+  SCALEWORLD_CYCLES_DENOISE: ${{ vars.SCALEWORLD_CYCLES_DENOISE || '0' }}
+  OMP_NUM_THREADS: '2'
+jobs:
+  prepare:
+    name: 1. Catalog selection, script, narration and storyboard
+    if: vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      ready: ${{ steps.plan.outputs.ready }}
+      world: ${{ steps.plan.outputs.world }}
+      slot: ${{ steps.slot.outputs.slot }}
+      topic_source: ${{ steps.candidate.outputs.topic_source }}
+      catalog_id: ${{ steps.candidate.outputs.catalog_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify generation and prepare test artifact
+        if: github.event_name == 'pull_request'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1
+          python -m pip install 'numpy<2' pillow
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'transformers<5'
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python regression_100.py --report output/regression-100.json
+          python catalog_index.py --exhaustive > output/catalog-integrity.json
+          python -m unittest test_catalog -v
+          GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml" --jq '[.name,.state,.path]'
+          GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
+          echo "$GITHUB_SHA" > contract.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        id: fixture
+        with:
+          name: test-only
+          path: |
+            contract.txt
+            output/regression-100.json
+            output/catalog-integrity.json
+          retention-days: 1
+      - name: Enforce optional daily publishing ceiling
+        id: capacity
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAILY_LIMIT: ${{ vars.SCALE_DAILY_RUN_LIMIT || '12' }}
+        run: |
+          set -euo pipefail
+          [[ "$DAILY_LIMIT" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo "Invalid daily run limit (expected 0–999999999)"; exit 1; }
+          since=$(date -u +%Y-%m-%dT00:00:00Z)
+          count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?branch=main&created=%3E%3D$since&per_page=100" --jq '.workflow_runs[] | select(.event != "pull_request") | .id' | wc -l)
+          echo "Daily workflow attempts: $count / $DAILY_LIMIT"
+          if (( DAILY_LIMIT > 0 && count <= DAILY_LIMIT )); then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Daily run ceiling reached; skipping generation" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Identify IST slot
+        if: steps.capacity.outputs.allowed == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        id: slot
+        env:
+          CRON: ${{ github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
+          SELECTION_MODE: ${{ inputs.mode }}
+          ORIGINAL_SLOT: ${{ inputs.video_slot }}
+        run: |
+          if [[ "$SELECTION_MODE" == random ]]; then
+            python fallback_slot.py
+          else
+            python slot_guard.py
+          fi
+      - name: Test candidate validation
+        if: steps.slot.outputs.slot != ''
+        run: |
+          python -m pip install --retries 5 pillow 'numpy<2'
+          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_catalog test_trending_topics test_subject_media -v
+      - name: Check ScaleWithJS uploads and sample free technology demand
+        id: channel
+        if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
+          CATALOG_SELECTION_MODE: ${{ inputs.mode }}
+          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+        run: python -I youtube_interest.py
+      - name: Install local inference engine
+        if: steps.channel.outputs.available == 'true'
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o /tmp/install-ollama.sh
+          sh /tmp/install-ollama.sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:11434/api/tags; then break; fi
+            sleep 2
+          done
+          ollama pull qwen2.5:3b
+      - name: Prefer recent trending technology; otherwise choose random catalog topic
+        id: candidate
+        if: steps.channel.outputs.available == 'true'
+        env:
+          VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
+          CATALOG_SELECTION_MODE: ${{ inputs.mode }}
+          EXCLUDED_ID: ${{ inputs.excluded_id }}
+        run: |
+          export CHANNEL_UPLOADS=channel-uploads.json
+          export FAILED_VISUAL_TOPICS="$(python -c 'import json,os; print(json.dumps([os.environ["EXCLUDED_ID"]] if os.environ["EXCLUDED_ID"] else []))')"
+          python -u progress_runner.py episode_generator.py
+      - name: Install rendering dependencies
+        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --retries 5 kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' 'spacy>=3.8,<3.9'
+          # Misaki requires en_core_web_sm. Install the compatible wheel directly,
+          # avoiding spaCy's runtime compatibility-table request.
+          python -m pip install --retries 5 --timeout 60 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+          python -c "import spacy; spacy.load('en_core_web_sm'); print('Narration language model ready')"
+          blender --version
+          timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
+          python -m unittest test_semantic_context test_premium_quality test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery -v
+      - name: Prepare single narrated timeline
+        id: plan
+        continue-on-error: ${{ steps.candidate.outputs.topic_source == 'trending' }}
+        if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
+        env:
+          CATALOG_WORKFLOW_ATTEMPT: 'true'
+          EXCLUDED_ID: ${{ inputs.excluded_id }}
+        run: |
+          export FAILED_VISUAL_TOPICS="$(python -c 'import json,os; print(json.dumps([os.environ["EXCLUDED_ID"]] if os.environ["EXCLUDED_ID"] else []))')"
+          status=0
+          CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py --topic candidate.json --prepare-only || status=$?
+          ollama stop qwen2.5:3b || true
+          if [[ "$status" == 78 ]]; then
+            echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          cp trend-evidence.json output/
+          if [[ -f engagement-experiment.json ]]; then cp engagement-experiment.json output/; fi
+          echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Preserve rejected preflight evidence
+        if: (failure() || steps.plan.outcome == 'failure' || steps.plan.outputs.ready != 'true') && steps.candidate.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-preflight-${{ inputs.mode }}-${{ github.run_id }}
+          path: |
+            output/semantic-preview*.json
+            output/preflight-plan.json
+            output/semantic-previews/
+            output/visual-recovery.json
+            output/editorial-sync.json
+            output/human-motion.json
+            output/engagement-experiment.json
+          if-no-files-found: warn
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.ready == 'true'
+        with:
+          name: prepared-${{ inputs.mode }}-${{ github.run_id }}
+          path: output/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  world:
+    name: 2. Blender CPU worker ${{ matrix.worker }}
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'true' && needs.prepare.outputs.world == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        worker: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ inputs.mode }}-${{ github.run_id }}
+          path: output
+      - name: Install Blender for native CPU frames
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get install -y --no-install-recommends blender libgl1-mesa-dri libegl1 libgl1 ffmpeg
+      - name: Render disjoint slice of native frames
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          timeout --kill-after=30s 50m python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+          echo "Worker ${{ matrix.worker }} completed in $((SECONDS-start)) seconds (including staging)." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-shard-${{ inputs.mode }}-${{ github.run_id }}-${{ matrix.worker }}
+          path: shard-output/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  generate:
+    name: 3. Merge, encode and audit video
+    permissions:
+      contents: read
+      actions: write
+    needs: [prepare, world]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.ready == 'true' && (needs.world.result == 'success' || (needs.world.result == 'skipped' && needs.prepare.outputs.world == 'false'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+      slot: ${{ needs.prepare.outputs.slot }}
+      sha256: ${{ steps.render.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-${{ inputs.mode }}-${{ github.run_id }}
+          path: output
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.world == 'true'
+        with:
+          pattern: world-shard-${{ inputs.mode }}-${{ github.run_id }}-*
+          path: shards
+          merge-multiple: false
+      - name: Install CPU assembly and semantic audit dependencies
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          packages=()
+          for pkg in ffmpeg fonts-dejavu-core g++; do
+            if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
+              packages+=("$pkg")
+            fi
+          done
+          if (( ${#packages[@]} )); then
+            echo "Installing missing assembly packages: ${packages[*]}"
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${packages[@]}"
+          else
+            echo "Assembly system packages already installed"
+          fi
+          echo "Native Blender frames are prepared by the world workers; no Blender installation in merge job"
+          echo "Installing CPU Python dependencies"
+          python -m pip install --retries 5 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --retries 5 pillow 'transformers<5' 'numpy<2'
+          test -s output/closing.wav # generated once in the preparation job
+      - name: Render and audit candidate
+        id: render
+        continue-on-error: ${{ needs.prepare.outputs.topic_source == 'trending' }}
+        run: |
+          python -u progress_runner.py parallel_render.py finish --count 4
+          timeout --kill-after=30s 12m python -u progress_runner.py visual_recovery.py --seconds 480
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog test_cinematic_finish test_editorial_sync test_visual_recovery -q
+          ffmpeg -v error -xerror -i output/short.mp4 -f null -
+          sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
+          cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f output/parallel-performance.json ]]; then
+            echo "### Parallel renderer timings" >> "$GITHUB_STEP_SUMMARY"
+            cat output/parallel-performance.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.render.outcome == 'success' && steps.render.outputs.sha256 != ''
+        id: artifact
+        with:
+          name: ScaleWithJS-HD-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            output/trend-evidence.json
+            output/short.mp4
+            output/captions.srt
+            output/direction.json
+            output/review.json
+            output/summary.md
+            output/parallel-performance.json
+            output/production-quality.json
+            output/audio-quality.json
+            output/thumbnail.jpg
+            output/thumbnail-report.json
+            output/semantic-master.json
+            output/semantic-preview.json
+            output/visual-recovery.json
+            output/editorial-sync.json
+            output/human-motion.json
+            output/engagement-experiment.json
+            output/world-plates/renderer.json
+            output/world-plates/motion.json
+            output/world-plates/entity-worlds.json
+            output/world-plates/semantic-audit.json
+            output/world-plates/native-samples-*.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload rejected candidate for semantic diagnosis
+        if: failure() || steps.render.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-diagnostics-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            output/short.mp4
+            output/direction.json
+            output/review.json
+            output/semantic-master*.json
+            output/semantic-preview*.json
+            output/semantic-previews/
+            output/visual-recovery.json
+            output/editorial-sync.json
+            output/human-motion.json
+            output/engagement-experiment.json
+            output/world-plates/semantic-audit.json
+            output/world-plates/entity-worlds.json
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Preserve render artifacts on assembly failure
+        if: failure() || steps.render.outcome == 'failure'
+        run: echo 'Prepared timeline and completed render shards retained until their one-day expiry for diagnosis.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete this run's temporary render artifacts
+        if: success() && steps.artifact.outputs.artifact-id != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEMPT_MODE: ${{ inputs.mode }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"prepared-$ATTEMPT_MODE-$GITHUB_RUN_ID\" or (.name | startswith(\"world-shard-$ATTEMPT_MODE-$GITHUB_RUN_ID-\"))) | .id" | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+
+      - name: Email render receipt
+        if: steps.artifact.outputs.artifact-id != ''
+        continue-on-error: true
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RESULT_ID: ${{ steps.artifact.outputs.artifact-id }}
+        run: python notify_stage.py render
+

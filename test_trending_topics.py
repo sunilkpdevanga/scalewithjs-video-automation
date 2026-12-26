@@ -1,0 +1,149 @@
+"""Exercise trend ranking, failover, provenance, and production graph offline."""
+import json
+import os
+import random
+import time
+import unittest
+from datetime import datetime,timezone,timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from catalog_index import trend_shortlist,shortlist,by_id,signal_valid
+from catalog_engine import generate,verify_catalog_episode
+from episode_generator import NoFreshStory,IST
+from fallback_slot import retry_slot
+from notify_stage import receipt,source_details
+from test_catalog import sample
+
+def signal(title,speed=200,sampled=None):
+    now=time.time() if sampled is None else sampled
+    return dict(title=title,source="https://www.youtube.com/watch?v=ABCDEFGHIJK",
+                published=datetime.fromtimestamp(now-3600,timezone.utc).isoformat(),
+                sampled=now,views_per_hour=speed)
+
+class TrendingTests(unittest.TestCase):
+    def test_global_match_not_generic_or_stale(self):
+        now=time.time()
+        signals=[signal("Tech AI new best",100000),signal("WhatsApp message delivery",20),
+                 signal("Google Maps location accuracy",100),signal("YouTube adaptive bitrate",99999,now-7200)]
+        rows=trend_shortlist([],signals,rng=random.Random(1),now=now+1)
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]["product"],"Google Maps")
+        self.assertEqual(rows[0]["feature"],"location accuracy")
+        self.assertTrue(all(r["rank"]["method"]=="recent_youtube_demand" for r in rows))
+        self.assertTrue(all(by_id(r["id"])["key"]==r["key"] for r in rows))
+        self.assertNotIn("YouTube",[r["product"] for r in rows])
+        self.assertEqual(trend_shortlist([],signals[:1],now=now+1),[])
+        rejected=rows[0]
+        next_rows=trend_shortlist([],signals,excluded=[rejected["id"]],now=now+1)
+        self.assertFalse(any(r["product"]==rejected["product"] and r["feature"]==rejected["feature"] for r in next_rows))
+
+    def test_missing_and_invalid_signals(self):
+        for bad in ({},dict(signal("WhatsApp message delivery"),source="https://example.org"),
+                    dict(signal("WhatsApp message delivery"),views_per_hour=float("inf"))):
+            self.assertFalse(signal_valid(bad))
+            self.assertEqual(trend_shortlist([],[bad]),[])
+
+    def test_successful_trend_does_not_call_random_selector(self):
+        with (TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),
+              patch("catalog_engine.shortlist") as fallback,patch("catalog_engine.reference_context",return_value={}),
+              patch("catalog_engine.draft",return_value={"title":"approved"}),
+              patch("episode_generator.validate",return_value="digest"),patch("catalog_engine.verify_catalog_episode")):
+            cwd=Path.cwd()
+            try:
+                os.chdir(tmp)
+                Path("youtube-interest.json").write_text(json.dumps([signal("Android app permissions")]))
+                generate("slot",infer=lambda *_:None)
+                episode=json.loads(Path("candidate.json").read_text())
+                evidence=json.loads(Path("trend-evidence.json").read_text())
+            finally:os.chdir(cwd)
+            fallback.assert_not_called()
+            self.assertEqual(episode["topic_source"],"trending")
+            self.assertEqual(evidence["selected"]["product"],"Android phones")
+            self.assertEqual(evidence["selected"]["feature"],"app permissions")
+            self.assertEqual(evidence["ranking"]["method"],"recent_youtube_demand")
+
+    def test_failed_trend_script_falls_back_to_uniform_catalog(self):
+        row=sample()
+        trend=trend_shortlist([], [signal("WhatsApp message delivery")])[0]
+        random_row=dict(row,rank=dict(method="uniform_random",score=0))
+        with TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),\
+             patch("catalog_engine.trend_shortlist",return_value=[trend]),\
+             patch("catalog_engine.shortlist",return_value=[random_row]) as fallback,\
+             patch("catalog_engine.reference_context",return_value={}),\
+             patch("catalog_engine.draft",side_effect=[ValueError("script rejected"),{"title":"approved"}]),\
+             patch("episode_generator.validate",return_value="digest"),\
+             patch("catalog_engine.verify_catalog_episode"):
+            cwd=Path.cwd()
+            try:
+                os.chdir(tmp)
+                generate("slot",infer=lambda *_:None)
+                episode=json.loads(Path("candidate.json").read_text())
+                evidence=json.loads(Path("trend-evidence.json").read_text())
+            finally:os.chdir(cwd)
+            self.assertEqual(episode["topic_source"],"catalog_random")
+            self.assertEqual(evidence["topic_source"],"catalog_random")
+            self.assertIn(trend["id"],fallback.call_args.kwargs["excluded"])
+
+    def test_random_mode_never_tries_trend(self):
+        with patch("episode_generator.history",return_value=[]),patch("catalog_engine.trend_shortlist") as trends,\
+             patch("catalog_engine.shortlist",return_value=[]) as fallback:
+            with self.assertRaises(NoFreshStory):
+                generate("slot",["cat-0000001"],mode="random")
+            trends.assert_not_called()
+            self.assertEqual(fallback.call_args.kwargs["excluded"],["cat-0000001"])
+
+    def test_provenance_binding(self):
+        from catalog_engine import reference_context
+        row=trend_shortlist([], [signal("WhatsApp message delivery")])[0]
+        rank=row.pop("rank")
+        proof=reference_context(row,lambda _: ["Message delivery describes how the message is delivered."])
+        url=proof["url"]
+        desc=f"Catalog topic: {row['id']}\n"+(url or "No external reference verified")
+        episode=dict(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
+                     catalog_version=row["version"],category=row["category"],source_url=url,news_sources=[url] if url else [],
+                     description=desc,topic_source="trending")
+        evidence=dict(selected=row,technical=proof,ranking=rank,topic_source="trending")
+        self.assertEqual(verify_catalog_episode(episode,evidence),row)
+        with self.assertRaises(ValueError):verify_catalog_episode(dict(episode,topic_source="catalog_random"),evidence)
+        with self.assertRaises(ValueError):verify_catalog_episode(episode,dict(evidence,ranking=dict(rank,signal=signal("Unrelated tech"))))
+
+    def test_email_source_comes_from_actual_review_and_public_record(self):
+        for source,label in [("trending","Trending technology"),("catalog_random","Predefined topic list (random fallback)")]:
+            with TemporaryDirectory() as tmp:
+                cwd=Path.cwd()
+                try:
+                    os.chdir(tmp)
+                    Path("output").mkdir()
+                    episode=dict(topic_source=source,title="Actual audited title")
+                    Path("output/review.json").write_text(json.dumps(dict(topic=episode)))
+                    Path("verified-record.json").write_text(json.dumps(dict(episode=episode)))
+                    for stage,value in [("render","456"),("public","ABCDEFGHIJK")]:
+                        msg=receipt(stage,"123",value,*source_details(stage))
+                        self.assertIn(label,msg.get_content())
+                        self.assertIn(episode["title"],msg.get_content())
+                finally:os.chdir(cwd)
+
+    def test_same_slot_and_expiry(self):
+        start=datetime(2026,12,26,10,tzinfo=IST)
+        self.assertEqual(retry_slot("2026-12-26-10",start+timedelta(hours=2)),"2026-12-26-10")
+        self.assertEqual(retry_slot("2026-12-26-10",start+timedelta(hours=2,minutes=30)),"")
+        with self.assertRaises(ValueError):retry_slot("not-a-slot",start)
+
+    def test_fallback_workflow_single_publication_and_artifact_isolation(self):
+        parent=Path(".github/workflows/autonomous.yml").read_text()
+        attempt=Path(".github/workflows/cinematic-attempt.yml").read_text()
+        self.assertEqual(parent.count("uses: ./.github/workflows/cinematic-attempt.yml"),2)
+        self.assertIn("needs.primary.outputs.topic_source == 'trending'",parent)
+        self.assertIn("needs.primary.outputs.artifact == ''",parent)
+        self.assertIn("mode: random",parent)
+        self.assertIn("excluded_id: ${{ needs.primary.outputs.catalog_id }}",parent)
+        self.assertEqual(parent.count("scheduled_release.py publish"),1)
+        self.assertIn("topic_source=record['episode']['topic_source']",parent)
+        self.assertIn("prepared-${{ inputs.mode }}-${{ github.run_id }}",attempt)
+        self.assertIn("world-shard-${{ inputs.mode }}-${{ github.run_id }}",attempt)
+        self.assertIn("worker: [0, 1, 2, 3]",attempt)
+        self.assertIn("visual_recovery.py --seconds 480",attempt)
+        self.assertIn("steps.render.outcome == 'success'",attempt)
+
+if __name__=="__main__":unittest.main()

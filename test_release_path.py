@@ -138,7 +138,7 @@ class HostedArtifactContract(unittest.TestCase):
         # Check the real production upload block, not an incomplete synthetic ZIP.
         # Any future added diagnostic must be deliberately allowed before release.
         import re
-        workflow=Path(".github/workflows/autonomous.yml").read_text()
+        workflow=Path(".github/workflows/cinematic-attempt.yml").read_text()
         block=workflow.split("id: artifact\n",1)[1].split("if-no-files-found:",1)[0]
         paths=set(re.findall(r"^\s+output/([^\s]+)\s*$",block,re.M))
         expected=FILES | EXTRA_FILES | {"trend-evidence.json","world-plates/native-samples-*.json"}
@@ -181,7 +181,7 @@ class HostedArtifactContract(unittest.TestCase):
         for name in ("world-plates/renderer.json","world-plates/motion.json",
                      "world-plates/entity-worlds.json","world-plates/semantic-audit.json",
                      "world-plates/native-samples-*.json","semantic-master.json"):
-            self.assertIn("output/"+name,workflow)
+            self.assertIn("output/"+name,Path(".github/workflows/cinematic-attempt.yml").read_text())
         publish=workflow.split("\n  publish:",1)[1]
         self.assertIn("torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu",publish)
         self.assertIn("transformers<5",publish)

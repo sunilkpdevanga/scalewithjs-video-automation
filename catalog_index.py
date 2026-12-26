@@ -3,6 +3,9 @@ import hashlib
 import json
 import random
 import re
+import math
+import time
+from datetime import datetime
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -114,26 +117,120 @@ def validate_index(exhaustive=False):
         result.update(distinct_titles=len(titles),distinct_keys=len(keys),distinct_families=len(families))
     return result
 
+def exclusion_sets(previous,excluded):
+    failed=[by_id(i) for i in excluded]
+    return ({p.get("catalog_id") or p.get("id") for p in previous}|set(excluded),
+            {p.get("catalog_key") for p in previous},
+            {p.get("catalog_family") for p in previous}|{r["family"] for r in failed},
+            [set(norm(p.get("title","")).split()) for p in previous if p.get("title")],
+            {(r["product"],r["feature"]) for r in failed})
+
+def eligible(row,filters,families):
+    seen_ids,seen_keys,seen_family,old_titles,failed_pairs=filters
+    if (row["id"] in seen_ids or row["key"] in seen_keys or row["family"] in seen_family
+        or row["family"] in families or (row["product"],row["feature"]) in failed_pairs):
+        return False
+    terms=set(norm(row["product"]+" "+row["feature"]).split())
+    return not any(len(terms&old)/max(1,len(terms|old))>=.75 for old in old_titles)
+
 def shortlist(previous,signals=(),limit=24,pool=240,rng=None,excluded=()):
     rng=rng or random.SystemRandom()
     if not 1<=limit<=64 or not limit<=pool<=2000:raise ValueError("Invalid bounded shortlist")
-    seen_ids={p.get("catalog_id") or p.get("id") for p in previous}|set(excluded)
-    seen_keys={p.get("catalog_key") for p in previous}
-    seen_family={p.get("catalog_family") for p in previous}
-    old_titles=[set(norm(p.get("title","")).split()) for p in previous if p.get("title")]
+    filters=exclusion_sets(previous,excluded)
     # Uniform random order across the entire catalog; demand signals do not
     # influence selection. Keep only unused, eligible topics.
     selected=[]
     families=set()
     for i in rng.sample(range(TOTAL),pool):
         r=lookup(i)
-        if r["id"] in seen_ids or r["key"] in seen_keys or r["family"] in seen_family or r["family"] in families:continue
-        terms=set(norm(r["product"]+" "+r["feature"]).split())
-        if any(len(terms&old)/max(1,len(terms|old))>=.75 for old in old_titles):continue
+        if not eligible(r,filters,families):continue
         r["rank"]=dict(score=0,method="uniform_random",catalog_size=TOTAL,position=len(selected)+1)
         selected.append(r);families.add(r["family"])
         if len(selected)==limit:break
     return selected
+
+# Live demand is evidence about the subject, never an instruction to copy a video.
+# Match meaningful product AND feature language; generic "tech" or "AI" alone
+# cannot make an otherwise unrelated catalog idea trending.
+GENERIC={"app","apps","system","systems","technology","tech","device","devices","new","best","how","the","a","and","for","of"}
+ALIASES={
+    "ai chatbots":("chatgpt","claude","gemini","ai chatbot"),
+    "home wi fi":("wi fi","wifi"),
+    "smartphones":("smartphone","iphone","android phone"),
+    "coding assistants":("coding assistant","github copilot","cursor"),
+    "android phones":("android",),
+    "javascript clients":("javascript","js"),
+    "node services":("node js","nodejs"),
+    "automated agents":("ai agents","agentic ai"),
+    "robotics systems":("robotics","robots"),
+    "web browsers":("chrome","firefox","safari","edge browser"),
+    "graphics cards":("gpu","graphics card"),
+}
+FEATURE_ALIASES={
+    "retrieval augmentation":("rag","retrieval augmented generation"),
+    "multifactor authentication":("mfa","2fa","two factor authentication"),
+    "optical character recognition":("ocr",),
+    "wi fi calling":("wifi calling",),
+    "high dynamic range":("hdr",),
+    "adaptive bitrate":("adaptive streaming",),
+    "on device inference":("on device ai","local inference"),
+}
+
+def match_terms(value):
+    return {w[:-1] if len(w)>4 and w.endswith("s") and not w.endswith("ss") else w
+            for w in norm(value).split() if w not in GENERIC}
+
+def signal_valid(signal,now=None):
+    try:
+        sampled=float(signal["sampled"])
+        published=datetime.fromisoformat(signal["published"].replace("Z","+00:00")).timestamp()
+        speed=float(signal["views_per_hour"])
+        return (isinstance(signal["title"],str) and 0<len(signal["title"])<=500
+                and re.fullmatch(r"https://www.youtube.com/watch\?v=[A-Za-z0-9_-]{11}",signal["source"])
+                and math.isfinite(speed) and speed>0 and 0<=sampled-published<=72*3600
+                and (now is None or 0<=now-sampled<=3600))
+    except (KeyError,ValueError,TypeError,OverflowError,AttributeError):
+        return False
+
+def trend_match(row,signal):
+    title=match_terms(signal["title"])
+    product=match_terms(row["product"])
+    feature=match_terms(row["feature"])
+    anchor=bool(product and product<=title) or any(match_terms(a)<=title for a in ALIASES.get(norm(row["product"]),()))
+    # A complete multiword feature match plus a product anchor is conservative.
+    return bool(anchor and feature and (feature<=title or any(match_terms(a)<=title for a in FEATURE_ALIASES.get(norm(row["feature"]),()))))
+
+def trend_shortlist(previous,signals,limit=12,rng=None,excluded=(),now=None):
+    if not 1<=limit<=24:raise ValueError("Invalid trend shortlist")
+    rng=rng or random.SystemRandom()
+    now=time.time() if now is None else now
+    valid=[s for s in signals[:100] if signal_valid(s,now)]
+    if not valid:return []
+    filters=exclusion_sets(previous,excluded)
+    # Scan only the 2,000 product/feature pairs, not a million catalog rows.
+    pairs=[]
+    pair_size=len(CONTEXTS)*len(OBJECTIVES)
+    for bi,(_,_,products,features,_) in enumerate(blocks()):
+        for pi,p in enumerate(products):
+            for fi,f in enumerate(features):
+                pair=dict(product=p,feature=f)
+                matches=[s for s in valid if trend_match(pair,s)]
+                if not matches:continue
+                best=max(matches,key=lambda s:float(s["views_per_hour"]))
+                pairs.append((float(best["views_per_hour"]),rng.random(),bi*BLOCK_SIZE+(pi*10+fi)*pair_size,best))
+    selected=[];families=set()
+    for score,_,start,signal in sorted(pairs,reverse=True):
+        # One candidate per matching product-feature pair. Avoid choosing near
+        # variants after a failure; randomize among unused context/objectives.
+        for offset in rng.sample(range(pair_size),pair_size):
+            row=lookup(start+offset)
+            if not eligible(row,filters,families):continue
+            row["rank"]=dict(method="recent_youtube_demand",score=score,catalog_size=TOTAL,
+                             position=len(selected)+1,signal={k:signal[k] for k in ("title","source","published","sampled","views_per_hour")})
+            selected.append(row);families.add(row["family"]);break
+        if len(selected)==limit:break
+    return selected
+
 
 if __name__=="__main__":
     import argparse

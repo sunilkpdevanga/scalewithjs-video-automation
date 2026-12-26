@@ -118,7 +118,7 @@ class LocalTechnologyTests(unittest.TestCase):
 
     def test_replacement_reads_channel_only(self):
         from pathlib import Path
-        workflow=(Path(__file__).parent/".github/workflows/autonomous.yml").read_text()
+        workflow=(Path(__file__).parent/".github/workflows/cinematic-attempt.yml").read_text()
         render=workflow.index("CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py")
         self.assertNotIn("actions/cache", workflow)
         prepare_upload=workflow.index("uses: actions/upload-artifact",render)

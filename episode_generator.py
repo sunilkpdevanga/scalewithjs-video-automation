@@ -609,10 +609,10 @@ def check_local_scenes(episode):
         raise ValueError("Missing local scene")
 
 
-def generate(slot, excluded=()):
+def generate(slot, excluded=(), *, mode="auto"):
     """The only autonomous selection path: approved catalog candidates."""
     from catalog_engine import generate as catalog_generate
-    return catalog_generate(slot,excluded)
+    return catalog_generate(slot,excluded) if mode=="auto" else catalog_generate(slot,excluded,mode=mode)
 
 
 # One start every two hours in IST; individual cron expressions let us
@@ -641,7 +641,7 @@ def run_slot(now, env):
 
 def run_candidate(slot):
     try:
-        generate(slot)
+        generate(slot,json.loads(os.getenv("FAILED_VISUAL_TOPICS","[]")),mode=os.getenv("CATALOG_SELECTION_MODE","auto"))
     except NoFreshStory as reason:
         print(f"::notice::{reason}. No artifact, upload or success receipt.")
         return False
@@ -655,3 +655,7 @@ if __name__ == "__main__":
     if output := os.getenv("GITHUB_OUTPUT"):
         with open(output,"a") as stream:
             print("ready="+str(ready).lower(),file=stream)
+            if ready:
+                episode=json.loads(Path("candidate.json").read_text())
+                print("topic_source="+episode["topic_source"],file=stream)
+                print("catalog_id="+episode["catalog_id"],file=stream)

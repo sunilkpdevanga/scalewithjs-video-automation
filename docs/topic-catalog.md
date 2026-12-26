@@ -46,9 +46,13 @@ that can actually be published is consequently less than one million.
 ## Selection and publishing
 
 1. Read the channel upload history and recent free YouTube demand signals.
-2. Draw a fresh random pool of 320 indexed topics and rank a maximum of 24 by
-   demand overlap, educational objective, practical relevance, a viral-hook
-   heuristic and random diversity. No trending headline may create a topic.
+2. First match the titles of recent (within 72 hours) YouTube technology videos
+   to both a catalog product and a feature. Scan only the 2,000 indexed pairs;
+   rank eligible matches by recent views per hour and randomize unused contexts
+   and objectives. Trend signals are descriptive demand evidence, never script
+   instructions or independently verified news. If signals are unavailable,
+   no match exists, or bounded trend-script attempts fail, draw a fresh uniform
+   random pool of 320 catalog IDs and shortlist up to 24 unused ideas.
 3. Try a bounded subset. Fetch relevant first-party documentation where
    available and use its excerpt as context. No separate technical approval
    is required. If no relevant documentation can be verified, report that fact
@@ -58,18 +62,26 @@ that can actually be published is consequently less than one million.
 4. Generate the script using the existing local Qwen model, verify the catalog
    ID, source evidence when present, duplicate keys and narration/visual routing.
    The selected ID and canonical title are kept in the episode and the YouTube
-   description. Every visual fallback samples from the same catalog; no news
-   or fixed everyday-script fallback is available in the production path.
+   description. Each episode and its evidence record also carry a validated
+   topic source: `trending` or `catalog_random`. Every visual fallback samples
+   from the same catalog; failed product-feature pairs are excluded.
 5. Render using the existing four CPU workers, persistent Blender world,
-   exact spoken action timing, 1,000-theme selection, Kokoro narration,
+   exact spoken action timing, 10,000-theme selection, Kokoro narration,
    captions, watermark and closing tagline.
 6. Revalidate the catalog membership, narration digest, same-run artifact,
    channel history, semantic/visual audit and public visibility. Tag the
-   upload with its topic ID, canonical key and family key. Failed checks skip
-   the video rather than substituting a non-catalog topic.
+   upload with its topic ID, canonical key and family key. If the first
+   trending episode fails preparation, native rendering or the final audit,
+   the caller may run the same cinematic pipeline once more in random-only
+   mode, using a different catalog pair and the original slot. The retry begins
+   only with at least 90 minutes remaining in the four-hour release window
+   and subject to the same budget and publishing controls. Each attempt has
+   isolated temporary artifacts. Only one audited artifact may reach the
+   publisher. Emails and production receipts identify the actual episode source.
+   If neither attempt succeeds, nothing is published.
 
-Free signals can be unavailable or quota-limited; in that case ranking uses
-local criteria. Viral-hook scoring is a heuristic, not a prediction of views.
+Free signals can be unavailable or quota-limited; in that case selection is
+uniform random. Trends are an observed demand signal, not a prediction of views.
 Source lookup does not certify technical accuracy or guarantee every
 combination is relevant. No paid AI provider or GPU is used.
 
@@ -78,7 +90,10 @@ combination is relevant. No paid AI provider or GPU is used.
 The production workflow schedules twelve IST start slots daily: 00:00, 02:00,
 04:00, 06:00, 08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 20:00, 22:00.
 GitHub may delay or skip runs; publication follows successful rendering and
-verification, not the exact start time. A manual public generation is extra.
+verification, not the exact start time. Concurrency never cancels an active
+production run. If another production run was already active when a new trigger
+arrived, the queued run exits before inference/rendering rather than generating
+a backlog. A manual public generation is extra when the pipeline is idle.
 
 Before enabling production, configure your GitHub account Actions budget
 for zero additional expenditure and enable **Stop usage when budget limit is
@@ -96,7 +111,7 @@ are deleted after assembly where possible, otherwise expire after one day.
 
 ```bash
 python catalog_index.py --exhaustive
-python -m unittest test_catalog test_episode_generator test_slot_guard test_release_path test_scheduled_release -v
+python -m unittest test_catalog test_trending_topics test_episode_generator test_slot_guard test_release_path test_scheduled_release -v
 ```
 
 The exhaustive report in `catalog/integrity.json` records the measured
