@@ -135,3 +135,24 @@ python premium_preview.py --out plan-preview --plan-only
 These tests are independent of neural models. A real narrated preview and
 the full 100-script workload require the GitHub-hosted workflow and model
 downloads, not a personal GPU.
+
+### Shared FFmpeg runtime (assembly and publication)
+
+The preparation runner already installs Ubuntu FFmpeg/FFprobe for narration,
+visual previews and the closing card. After successful preflight it copies
+those installed executables and their resolved shared libraries into a
+one-day, attempt-scoped Actions artifact. The runtime manifest SHA-256 is
+passed as a workflow output; consumers verify the exact inventory, hashes and
+host ABI before restoring executable permissions. A short actual
+H.264/AAC/ASS/drawtext/FFprobe smoke test checks encoding and decoding before
+the runner adds isolated wrappers to PATH. The wrappers set library paths
+only for the media processes, not for Python or Blender.
+
+Neither merge nor publication uses apt. This avoids repeated slow Ubuntu
+downloads and leaves the existing final visual, audio and semantic gates
+unchanged. The final video evidence archive never includes executable runtime
+files. A verified public upload deletes its temporary runtime artifact;
+failed attempts expire after one day. The initial installation of Blender
+and FFmpeg on preparation, and Blender on native frame workers, still needs
+Ubuntu packages. Runtime transfer uses GitHub artifact storage and remains
+subject to the repository's zero-additional-spend billing controls.

@@ -56,6 +56,9 @@ jobs:
     secrets: inherit
   publish:
     name: 4. Public YouTube upload and email
+    permissions:
+      contents: read
+      actions: write
     needs: [primary, fallback]
     if: always() && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.primary.result == 'success') || (github.event_name != 'pull_request' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && ((needs.primary.result == 'success' && needs.primary.outputs.artifact != '') || (needs.fallback.result == 'success' && needs.fallback.outputs.artifact != ''))))
     runs-on: ubuntu-24.04
@@ -64,6 +67,8 @@ jobs:
       ARTIFACT_ID: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.artifact || needs.primary.outputs.artifact }}
       VIDEO_SLOT: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.slot || needs.primary.outputs.slot }}
       RENDER_SHA256: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.sha256 || needs.primary.outputs.sha256 }}
+      MEDIA_RUNTIME_SHA256: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.media_runtime_sha || needs.primary.outputs.media_runtime_sha }}
+      MEDIA_RUNTIME_MODE: ${{ needs.fallback.outputs.artifact != '' && 'random' || 'auto' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,11 +87,19 @@ jobs:
         run: |
           test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
           python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release -v
+      - uses: actions/download-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: media-runtime-${{ env.MEDIA_RUNTIME_MODE }}-${{ github.run_id }}
+          path: media-runtime
+      - name: Activate and verify the prepared FFmpeg runtime (no apt)
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 3
+        run: python -u progress_runner.py media_runtime.py activate media-runtime
       - name: Install dependencies
         if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        timeout-minutes: 12
         run: |
-          sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y --no-install-recommends ffmpeg
           python -m pip install 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
           # The public handoff re-audits actual master frames, using the same
           # CPU-only CLIP dependencies as the generation job.
@@ -132,6 +145,16 @@ jobs:
           RESULT_ID: ${{ steps.release.outputs.video_id }}
           VIDEO_FORMAT: ${{ steps.release.outputs.video_format }}
         run: python notify_stage.py public
+
+      - name: Delete verified runtime artifact after publication
+        if: steps.release.outputs.video_id != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"media-runtime-$MEDIA_RUNTIME_MODE-$GITHUB_RUN_ID\") | .id" | while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
 
   exhausted:
     name: No publishable fallback

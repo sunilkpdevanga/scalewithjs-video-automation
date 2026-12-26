@@ -22,6 +22,8 @@ on:
         value: ${{ jobs.prepare.outputs.topic_source }}
       catalog_id:
         value: ${{ jobs.prepare.outputs.catalog_id }}
+      media_runtime_sha:
+        value: ${{ jobs.prepare.outputs.media_runtime_sha }}
 env:
   SCALEWORLD_RENDER_PROFILE: hosted
   SCALEWORLD_CYCLES_DEVICE: CPU
@@ -39,6 +41,7 @@ jobs:
       slot: ${{ steps.slot.outputs.slot }}
       topic_source: ${{ steps.candidate.outputs.topic_source }}
       catalog_id: ${{ steps.candidate.outputs.catalog_id }}
+      media_runtime_sha: ${{ steps.media_runtime.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +57,7 @@ jobs:
           python -m pip install 'numpy<2' pillow
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_subject_media test_assembly test_slot_guard test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -106,7 +109,7 @@ jobs:
         if: steps.slot.outputs.slot != ''
         run: |
           python -m pip install --retries 5 pillow 'numpy<2'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_catalog test_trending_topics test_subject_media -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_catalog test_trending_topics test_media_runtime test_subject_media -v
       - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -186,6 +189,19 @@ jobs:
             output/human-motion.json
             output/engagement-experiment.json
           if-no-files-found: warn
+          retention-days: 1
+      - name: Package and smoke-test the installed FFmpeg runtime
+        id: media_runtime
+        if: steps.plan.outputs.ready == 'true'
+        timeout-minutes: 4
+        run: python -u progress_runner.py media_runtime.py build media-runtime
+      - uses: actions/upload-artifact@v4
+        if: steps.media_runtime.outputs.sha256 != ''
+        with:
+          name: media-runtime-${{ inputs.mode }}-${{ github.run_id }}
+          path: media-runtime/
+          compression-level: 3
+          if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.ready == 'true'
@@ -267,25 +283,23 @@ jobs:
           pattern: world-shard-${{ inputs.mode }}-${{ github.run_id }}-*
           path: shards
           merge-multiple: false
-      - name: Install CPU assembly and semantic audit dependencies
+      - uses: actions/download-artifact@v4
+        with:
+          name: media-runtime-${{ inputs.mode }}-${{ github.run_id }}
+          path: media-runtime
+      - name: Activate and verify the prepared FFmpeg runtime (no apt)
+        timeout-minutes: 3
+        env:
+          MEDIA_RUNTIME_SHA256: ${{ needs.prepare.outputs.media_runtime_sha }}
+        run: |
+          python -u progress_runner.py media_runtime.py activate media-runtime
+          command -v g++ >/dev/null
+          test -r /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          echo "Native Blender frames are prepared by the world workers; no Blender installation in merge job"
+      - name: Install CPU Python semantic audit dependencies
         timeout-minutes: 12
         run: |
           set -euo pipefail
-          packages=()
-          for pkg in ffmpeg fonts-dejavu-core g++; do
-            if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then
-              packages+=("$pkg")
-            fi
-          done
-          if (( ${#packages[@]} )); then
-            echo "Installing missing assembly packages: ${packages[*]}"
-            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
-            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${packages[@]}"
-          else
-            echo "Assembly system packages already installed"
-          fi
-          echo "Native Blender frames are prepared by the world workers; no Blender installation in merge job"
-          echo "Installing CPU Python dependencies"
           python -m pip install --retries 5 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --retries 5 pillow 'transformers<5' 'numpy<2'
           test -s output/closing.wav # generated once in the preparation job
