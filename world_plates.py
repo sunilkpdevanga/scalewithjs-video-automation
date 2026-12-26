@@ -338,9 +338,15 @@ def native_settings():
 
 
 def preview_settings():
-    """Same production render engine and materials at a lightweight size."""
+    """Bound preview cost while preserving the actual scene/camera/materials.
+
+    Software EEVEE shader initialization can dominate a tiny preview on CPU
+    runners. Use lightweight CPU Cycles here; the final native EEVEE master
+    remains independently audited at the same representative timestamps.
+    """
     settings=native_settings()
-    return dict(settings,width=180,height=320,samples=min(settings["samples"],8))
+    samples=min(8,max(4,settings["samples"])) if settings["engine"]=="CYCLES" else 6
+    return dict(settings,width=180,height=320,engine="CYCLES",device="CPU",samples=samples)
 
 
 def render_world_clip(out, events, fps=24, records=None, native_preview=False,

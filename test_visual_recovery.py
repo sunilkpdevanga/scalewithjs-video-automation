@@ -205,7 +205,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertIn("state",{n["role"] for n in v["nodes"]})
             self.assertIn("Resume",{a["label"] for a in v["actions"]})
 
-    def test_preview_positions_and_engine_match_master(self):
+    def test_preview_positions_match_master_and_cpu_cost_is_bounded(self):
         from rendered_semantics import preview_samples,action_samples
         from world_plates import preview_settings,native_settings
         shot=dict(first=101,stop=149,actions=[])
@@ -214,8 +214,9 @@ class RecoveryTests(unittest.TestCase):
         with patch.dict("os.environ",{"SCALEWORLD_RENDER_PROFILE":"hosted",
                                       "SCALEWORLD_NATIVE_ENGINE":"EEVEE","SCALEWORLD_NATIVE_SAMPLES":"4"}):
             config=preview_settings()
-            self.assertEqual(config["engine"],native_settings()["engine"])
-            self.assertEqual(config["samples"],4)
+            self.assertEqual(native_settings()["engine"],"EEVEE")
+            self.assertEqual(config["engine"],"CYCLES")
+            self.assertEqual(config["samples"],6)
             self.assertEqual((config["width"],config["height"]),(180,320))
             self.assertEqual(config["device"],"CPU")
 
