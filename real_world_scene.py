@@ -575,6 +575,18 @@ def bake(scene, camera, prop, track, output):
                     design=world_camera(world,shot,frame,theme)
                     focus_target=Vector(design["target"])
                     camera.location=design["location"]
+                    if world.get("adaptive"):
+                        from cinematic_stage import light_pose,visibility
+                        light_pose(scene,design,aim)
+                        visibility(base,set(design["entities"]))
+                        # An explicit hero/inspection repair suppresses incidental
+                        # geometry beyond the audited spoken subject. State is
+                        # still evaluated on the original absolute world clock.
+                        if shot.get("native_variant") in {"hero","inspection"}:
+                            focus_ids=set(design["entities"])
+                            for obj,_ in base:
+                                if obj.get("entity_id") and obj["entity_id"] not in focus_ids:
+                                    obj.hide_render=True
                     if track.get("native_render") or track.get("native_preview"):
                         camera.data.lens=design["lens"]
                         camera.data.dof.aperture_fstop=design["aperture"]
@@ -610,7 +622,17 @@ def bake(scene, camera, prop, track, output):
                     native_index+=1
                 if frame in preview_frames:
                     scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
-                    bpy.ops.render.render(write_still=True)
+                    try:
+                        bpy.ops.render.render(write_still=True)
+                    except RuntimeError as error:
+                        # Some distro Blender builds omit OpenImageDenoise.
+                        # This is only the low-cost preview; never silently
+                        # change an explicitly configured native master.
+                        if scene.render.engine!="CYCLES" or not scene.cycles.use_denoising or "denoise" not in str(error).lower():raise
+                        print("Preview denoiser unavailable; rerendering at 12 samples",flush=True)
+                        scene.cycles.use_denoising=False
+                        scene.cycles.samples=max(12,scene.cycles.samples)
+                        bpy.ops.render.render(write_still=True)
                 floats(matrix(camera)+[1920*camera.data.lens/36])
                 for obj in objects:
                     floats(matrix(obj))
@@ -734,7 +756,8 @@ def render(prop, track, output):
     theme=data.get("theme") or choose(data.get("plan") or data.get("shots") or [])
     from procedural_environment import build as build_environment
     environment=(data.get("entity_world") or {}).get("layout")
-    build_environment(prop,theme,box,concrete,environment)
+    adaptive=(data.get("entity_world") or {}).get("adaptive")
+    if not adaptive:build_environment(prop,theme,box,concrete,environment)
     if prop!="assembly":
         for material in bpy.data.materials:
             if material.use_nodes:
@@ -776,6 +799,8 @@ def render(prop, track, output):
                 for d in prefs.devices:
                     d.use=d.type==backend
             scene.cycles.samples=settings["samples"]
+            scene.cycles.use_adaptive_sampling=True
+            scene.cycles.adaptive_threshold=.035 if settings["samples"]>=12 else .06
             scene.cycles.use_denoising=settings.get("denoise",False)
             scene.cycles.max_bounces=6
         scene.render.resolution_x=settings["width"]
@@ -784,8 +809,12 @@ def render(prop, track, output):
         scene.render.image_settings.file_format="PNG"
         scene.render.image_settings.color_mode="RGB"
         scene.render.image_settings.compression=15
-        from cinematic_finish import lighting
-        lighting(scene,theme,prop,data.get("entity_world"),aim)
+        if adaptive:
+            from cinematic_stage import lights
+            lights(scene,theme,aim)
+        else:
+            from cinematic_finish import lighting
+            lighting(scene,theme,prop,data.get("entity_world"),aim)
     bake(scene,camera,prop,data,output)
 
 

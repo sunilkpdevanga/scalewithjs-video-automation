@@ -3,7 +3,7 @@
 Preflight uses actual native Blender thumbnails and the production diagram
 renderer. Post-render repair reuses the approved soundtrack, captions, closing
 card and all unaffected decoded frames; it regenerates only rejected event
-ranges as grounded spatial diagrams. Native worker evidence is retained.
+ranges as native Blender scenes where applicable. Native worker evidence is retained.
 """
 import copy
 import hashlib
@@ -54,9 +54,9 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
         if eid not in ids:continue
         # Never silently downgrade a native production scene to labeled
         # boxes. Before the expensive pass, try an alternate real camera.
-        # After assembly, native failures cannot be fixed by a diagram.
+        # After assembly, native failures are corrected by native frames, not diagrams.
         if native_first and event.get("shot")=="real_world":
-            if not pre_render or not event.get("native_primary"):continue
+            if (not pre_render and not event.get("adaptive")) or not event.get("native_primary"):continue
             camera=("establish","detail","tracking")[(attempt-1)%3]
             if camera==event.get("native_camera"):
                 camera=("detail" if camera!="detail" else "tracking")
@@ -69,10 +69,16 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     focus=entities[attempt%len(entities)]
                     event["native_primary"]=focus["id"]
                     event["native_label"]=focus["name"]
-                    event["adaptive_entities"]=[focus]+[r for r in entities if r["id"]!=focus["id"]]
+                # Identity/placement and action endpoints MUST NOT change;
+                # order of the scene graph is immutable across native retries.
+                reason={r.get("reason") for r in failed if r.get("event_id")==eid and r.get("review_required")}
+                if "no_visible_action_change" in reason:
+                    event["native_variant"]="action"
+                else:
+                    event["native_variant"]=("hero","relationship","inspection")[(attempt-1)%3]
             event["correction_attempt"]=attempt
             changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
-                stop=math.ceil(event["end"]*24),reasons=["native_camera_reframe"],entities=[event["native_primary"]]))
+                stop=math.ceil(event["end"]*24),reasons=["native_scene_regeneration"] if event.get("adaptive") else ["native_camera_reframe"],entities=[event["native_primary"]]))
             continue
         # A replacement must not invalidate a verified licensed/recipe asset
         # inventory. Uncorrectable assets fail closed, not silently discarded.
@@ -153,7 +159,7 @@ def preview_frames(out,state,deadline):
                         if len(b)!=1080*1920*3:raise ValueError("Incomplete media preview")
                         images[f]=Image.frombytes("RGB",(1080,1920),b).resize((224,398))
                 raw.unlink()
-            prior=None
+            prior={}
             for f,action,phase in samples:
                 if f in images:image=images[f]
                 elif native:
@@ -162,13 +168,14 @@ def preview_frames(out,state,deadline):
                     image=event_frame(event,f/24,(224,398))
                 else:
                     raise ValueError(f"No preflight renderer for {event['shot']}")
-                verdict=evaluate_image(image,shot,action=action)
+                verdict=evaluate_image(image,shot,action.get("context") if action else None,action,frame=f)
+                key=(action["at"],action["kind"],action["object_id"]) if action else None
                 if phase=="before":
-                    prior=visual_crop(image)
+                    prior[key]=visual_crop(image)
                     verdict["review_required"]=verdict["reason"]=="blank_visual_region"
                     verdict["diagnostic_only"]=not verdict["review_required"]
-                elif phase=="after" and prior is not None:
-                    change=sum(ImageStat.Stat(ImageChops.difference(prior,visual_crop(image))).mean)/3
+                elif phase=="after" and key in prior:
+                    change=sum(ImageStat.Stat(ImageChops.difference(prior[key],visual_crop(image))).mean)/3
                     if change<.35:verdict.update(review_required=True,reason="no_visible_action_change")
                 result.append(dict(frame=f,time_seconds=f/24,event_id=shot["event_id"],
                     cut_first=first,cut_stop=stop,subject=shot["subject"],phase=phase,**verdict))
@@ -227,7 +234,7 @@ def media_clock(path,deadline):
 
 def patch_master(out,state,events,changed,deadline):
     """Only affected frames are regenerated; unchanged video decoded/reencoded,
-    audio stream copied bit-for-bit. No Blender is required on the merge job."""
+    audio stream copied bit-for-bit. Blender is only required for native repairs."""
     from architecture import event_frame
     from branding import SIGNATURE
     from master import graphics
@@ -239,6 +246,20 @@ def patch_master(out,state,events,changed,deadline):
     path=out/"short.mp4"; source=out/"repair-input.mp4"
     original_clock=media_clock(path,deadline)
     original_metadata={name:(out/name).read_bytes() for name in ("review.json","direction.json")}
+    native=bool(state.get("cinematic_policy")) and all(e.get("adaptive") for e in events)
+    plates=out/"world-plates"
+    native_rows=[]
+    if native:
+        from native_repair import plan_for,load,fingerprint,audio_hash,POLICY as REPAIR_POLICY
+        before,after,worlds,new=plan_for(out,events,changed)
+        config=json.loads((plates/"renderer.json").read_text())["native"]
+        if config.get("device")!="CPU":raise ValueError("Native recovery must stay CPU-only")
+        original_metadata["world-plates/motion.json"]=(plates/"motion.json").read_bytes()
+        ledger=load(plates)
+        if ledger:original_metadata["world-plates/native-repairs.json"]=(plates/"native-repairs.json").read_bytes()
+        else:ledger=dict(policy=REPAIR_POLICY,base_plan=before,world_sha256=fingerprint(worlds),config=config,
+                         original_master_sha256=sha(path),attempts=[])
+        input_hash=sha(path);original_audio=audio_hash(path,deadline)
     work=out/"repair-work";work.mkdir(exist_ok=True)
     path.replace(source)
     clips=[]
@@ -246,22 +267,28 @@ def patch_master(out,state,events,changed,deadline):
         for j,item in enumerate(sorted(changed,key=lambda r:r["first"])):
             e=by_id[item["event_id"]];first,stop=item["first"],item["stop"]
             target=work/f"repair-{j:03d}.mp4"
-            # Offset PTS before applying ASS, then reset for concatenation.
-            filtergraph=(f"settb=1/24,setpts=N+{first},ass={out.resolve()/'master.ass'},"
+            if native:
+                from native_repair import render_clip
+                shot=new[item["event_id"]]
+                if (first,stop)!=(shot["first"],shot["stop"]):raise ValueError("Repair scene clock differs")
+                native_rows.append(render_clip(out,work,shot,worlds[shot["continuity_id"]],config,after,deadline,target))
+            else:
+                # Offset PTS before applying ASS, then reset for concatenation.
+                filtergraph=(f"settb=1/24,setpts=N+{first},ass={out.resolve()/'master.ass'},"
                          "settb=1/24,setpts=N,"+SIGNATURE)
-            cmd=["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","1080x1920",
-                 "-r","24","-i","pipe:0","-vf",filtergraph,"-an","-c:v","libx264","-threads","2",
-                 "-preset","veryfast","-crf","15","-pix_fmt","yuv420p","-r","24",str(target)]
-            with subprocess.Popen(cmd,stdin=subprocess.PIPE) as p:
-                try:
-                    for frame in range(first,stop):
-                        time_left(deadline)
-                        if (frame-first)%120==0:print(f"Repair {item['event_id']}: {frame-first}/{stop-first} frames",flush=True)
-                        p.stdin.write(event_frame(e,frame/24).tobytes())
-                    p.stdin.close()
-                    if p.wait(timeout=time_left(deadline)):raise RuntimeError("Correction clip encode failed")
-                except BaseException:
-                    p.kill();p.wait();raise
+                cmd=["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","1080x1920",
+                     "-r","24","-i","pipe:0","-vf",filtergraph,"-an","-c:v","libx264","-threads","2",
+                     "-preset","veryfast","-crf","15","-pix_fmt","yuv420p","-r","24",str(target)]
+                with subprocess.Popen(cmd,stdin=subprocess.PIPE) as p:
+                    try:
+                        for frame in range(first,stop):
+                            time_left(deadline)
+                            if (frame-first)%120==0:print(f"Repair {item['event_id']}: {frame-first}/{stop-first} frames",flush=True)
+                            p.stdin.write(event_frame(e,frame/24).tobytes())
+                        p.stdin.close()
+                        if p.wait(timeout=time_left(deadline)):raise RuntimeError("Correction clip encode failed")
+                    except BaseException:
+                        p.kill();p.wait();raise
             info=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
                 "-show_entries","stream=nb_frames,duration","-of","json",str(target)],timeout=time_left(deadline)))["streams"][0]
             count=int(info["nb_frames"])
@@ -289,23 +316,54 @@ def patch_master(out,state,events,changed,deadline):
         repaired_clock=media_clock(path,deadline)
         if repaired_clock!=original_clock:
             raise ValueError(f"Correction changed the master frame or audio packet clock: {original_clock} -> {repaired_clock}")
+        if native and audio_hash(path,deadline)!=original_audio:
+            raise ValueError("Native repair changed the original encoded narration/audio")
         digest=verify(out)
         # Keep exact original audio, preserved by stream copy. Source and
         # timing metadata remain unchanged; only affected visual scene ranges change.
         review=json.loads((out/"review.json").read_text());review["sha256"]=digest
         (out/"review.json").write_text(json.dumps(review,indent=2))
         (out/"direction.json").write_text(json.dumps(events,indent=2))
+        if native:
+            ledger["attempts"].append(dict(plan=after,scenes=native_rows,input_sha256=input_hash,
+                output_sha256=digest,audio_packets_sha256=original_audio))
+            (plates/"motion.json").write_text(json.dumps(after,indent=2))
+            (plates/"native-repairs.json").write_text(json.dumps(ledger,indent=2))
+            from hosted_render import verify_evidence
+            verify_evidence(plates)
         try:thumbnail(out)
         except (ValueError,OSError,subprocess.SubprocessError) as exc:print("Cover preview unavailable:",type(exc).__name__,flush=True)
     except BaseException:
         if path.exists():path.unlink()
         source.replace(path)
         for name,old in original_metadata.items():(out/name).write_bytes(old)
+        if native and "world-plates/native-repairs.json" not in original_metadata:
+            (plates/"native-repairs.json").unlink(missing_ok=True)
         raise
     finally:
         shutil.rmtree(work,ignore_errors=True)
     source.unlink()
     return digest
+
+def probe(out):
+    """Normal merge path needs no Blender. Return 75 only for repairable semantic failure."""
+    from audit_video import audit
+    state=json.loads((out/"prepared-state.json").read_text())
+    log=load_log(out);log["original_sha256"]=sha(out/"short.mp4")
+    try:
+        audit(out)
+    except SemanticFailure as error:
+        events=json.loads((out/"direction.json").read_text())
+        _,changed=repair_plan(events,error.rows,len(log["attempts"])+1,native_first=bool(state.get("cinematic_policy")))
+        if len(log["attempts"])>=MAX_ATTEMPTS or not changed:
+            log.update(result="rejected",failure_reason="no_remaining_safe_repair")
+            save_log(out,log);raise
+        log["pending_master_sha256"]=sha(out/"short.mp4")
+        save_log(out,log)
+        return 75
+    log.update(result="passed",final_sha256=sha(out/"short.mp4"))
+    save_log(out,log)
+    return 0
 
 def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
     """No rerender on technical gate failure; only semantic failures are recoverable."""
@@ -314,11 +372,19 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
     state=json.loads((out/"prepared-state.json").read_text())
     events=json.loads((out/"direction.json").read_text());log=load_log(out)
     deadline=time.monotonic()+seconds
-    log["original_sha256"]=sha(out/"short.mp4")
+    log.setdefault("original_sha256",sha(out/"short.mp4"))
+    pending=log.pop("pending_master_sha256",None)
+    initial_rows=None
+    if pending==sha(out/"short.mp4") and (out/"semantic-master.json").is_file():
+        initial_rows=json.loads((out/"semantic-master.json").read_text())
+        if not rejected(initial_rows):raise ValueError("Inconsistent rejected-master probe")
     save_log(out,log)
     while True:
         time_left(deadline)
         try:
+            if initial_rows is not None:
+                rows0=initial_rows;initial_rows=None
+                raise SemanticFailure(rows0)
             audit(out)
             log.update(result="passed",final_sha256=sha(out/"short.mp4"))
             save_log(out,log)
@@ -340,8 +406,15 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
             print(f"Master correction {attempt}/{MAX_ATTEMPTS}: regenerating {len(changed)} rejected scenes",flush=True)
             if state.get("cinematic_policy"):
                 from cinematic_policy import require
+                assign_cuts(revised)
                 require(revised)
-            patch(out,state,revised,changed,deadline)
+            try:
+                patch(out,state,revised,changed,deadline)
+            except (ValueError,OSError,subprocess.SubprocessError,TimeoutError) as exc:
+                log["attempts"][-1]["render_error"]=str(exc)[:350]
+                log.update(result="rejected",failure_reason="native_regeneration_failed",final_sha256=sha(out/"short.mp4"))
+                save_log(out,log)
+                raise
             events=revised
     log.update(result="rejected",final_sha256=sha(out/"short.mp4"));save_log(out,log)
     raise SemanticFailure(rows)
@@ -351,5 +424,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--out",type=Path,default=Path("output"))
     p.add_argument("--seconds",type=int,default=480)
+    p.add_argument("--probe",action="store_true")
     args=p.parse_args()
+    if args.probe:raise SystemExit(probe(args.out))
     recover_and_audit(args.out,seconds=args.seconds)

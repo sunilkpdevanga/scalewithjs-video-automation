@@ -21,6 +21,12 @@ DESCRIPTORS={
  "semantic_neural":"connected neural layers and illuminated nodes",
  "semantic_vehicle":"three dimensional vehicle with wheels and chassis",
  "semantic_commerce":"inventory shelf and labeled packages",
+ "semantic_graph":"connected spatial network of nodes and illuminated traversal edges",
+ "semantic_layer":"stack of separate translucent architectural layers",
+ "semantic_filter":"physical filter mesh separating input and output particles",
+ "semantic_wave":"three dimensional oscillating signal waveform",
+ "semantic_optics":"optical bench with real glass lenses and light beam",
+ "semantic_transform":"distinct input and output solid geometry connected through a transformation",
 }
 
 def build(e,b,c,label,paint):
@@ -46,8 +52,30 @@ def build(e,b,c,label,paint):
             bpy.ops.mesh.primitive_cone_add(vertices=32,radius1=.5,depth=1,location=origin+Vector(loc))
             scale=list(size)
         elif shape=="cylinder":
-            bpy.ops.mesh.primitive_cylinder_add(vertices=32,radius=.5,depth=1,location=origin+Vector(loc))
+            bpy.ops.mesh.primitive_cylinder_add(vertices=48,radius=.5,depth=1,location=origin+Vector(loc))
             scale=list(size)
+        elif shape in {"capsule","tube","dish"}:
+            # Surfaces of revolution with real thickness, curved ends and
+            # crisp material reflections rather than overlapping cubes.
+            if shape=="capsule":profile=[(.0,-.5),(.22,-.49),(.40,-.41),(.49,-.26),(.5,-.12),(.5,.12),(.49,.26),(.40,.41),(.22,.49),(.0,.5)]
+            elif shape=="tube":profile=[(.5,-.5),(.5,.5),(.38,.5),(.38,-.5),(.5,-.5)]
+            else:profile=[(.02,-.18),(.20,-.14),(.36,-.02),(.50,.18),(.50,.22),(.35,.08),(.19,-.05),(.02,-.10)]
+            verts=[(r*math.cos(j*math.tau/48),r*math.sin(j*math.tau/48),z) for r,z in profile for j in range(48)]
+            faces=[(i*48+j,i*48+(j+1)%48,(i+1)*48+(j+1)%48,(i+1)*48+j) for i in range(len(profile)-1) for j in range(48)]
+            data=bpy.data.meshes.new(eid+" revolved surface");data.from_pydata(verts,[],faces);data.update()
+            o=bpy.data.objects.new(eid+" "+name,data);bpy.context.collection.objects.link(o);bpy.context.view_layer.objects.active=o
+            o.location=origin+Vector(loc);o.scale=size;o.rotation_euler=rot;o.data.materials.append(mat)
+            o["entity_id"]=eid;o["entity_role"]=role
+            for poly in data.polygons:poly.use_smooth=True
+            return o
+        elif shape=="wedge":
+            verts=[(-.5,-.5,-.5),(.5,-.5,-.5),(.5,.5,-.5),(-.5,.5,-.5),(-.5,.5,.5),(.5,.5,.5)]
+            faces=[(0,3,2,1),(0,1,5,4),(3,4,5,2),(0,4,3),(1,2,5)]
+            data=bpy.data.meshes.new(eid+" wedge");data.from_pydata(verts,[],faces);data.update()
+            o=bpy.data.objects.new(eid+" "+name,data);bpy.context.collection.objects.link(o)
+            o.location=origin+Vector(loc);o.scale=size;o.rotation_euler=rot;o.data.materials.append(mat)
+            o["entity_id"]=eid;o["entity_role"]=role
+            return o
         else:
             o=b(name,loc,size,mat,.018,role);o.rotation_euler=rot;return o
         o=bpy.context.object;o.name=eid+" "+name
@@ -147,7 +175,9 @@ def build(e,b,c,label,paint):
         for j in range(10):
             a=j*math.tau/10
             b("stator cooling fin",(0,.37*math.cos(a),.49+.37*math.sin(a)),(.73,.042,.09),dark,.007).rotation_euler.x=a
-        c("motor output shaft",(.54,0,.49),.078,.36,copper,(0,math.pi/2,0))
+        c("motor output shaft",(.54,0,.49),.078,.36,copper,(0,math.pi/2,0),"adaptive_motor_rotor")
+        b("visible shaft keyway",(.60,-.073,.49),(.24,.045,.042),dark,.005,"adaptive_motor_rotor")
+        b("shaft rotation marker",(.715,0,.54),(.025,.035,.065),copper,.004,"adaptive_motor_rotor")
         c("motor faceplate",(.43,0,.49),.30,.075,metal,(0,math.pi/2,0))
         for j in range(4):
             a=j*math.tau/4;c("mounting screw",(.48,.23*math.cos(a),.49+.23*math.sin(a)),.035,.022,dark,(0,math.pi/2,0))
@@ -211,6 +241,46 @@ def build(e,b,c,label,paint):
             b("stock carton",(x,0,z),(.34,.49,.32),[white,amber,teal][i%3],.025,"adaptive_stock_"+str(i))
             b("barcode label",(x,-.252,z),(.19,.018,.12),white,.006,"adaptive_stock_"+str(i))
             for j in range(5):b("barcode",(x-.074+j*.030,-.264,z),(.012,.006,.078),dark,.001,"adaptive_stock_"+str(i))
+    elif kind=="semantic_graph":
+        pts=[(-.53,0,.2),(0,0,.22),(.53,0,.2),(-.33,0,.68),(.33,0,.68),(0,0,1.08)]
+        edges=[(0,1),(1,2),(0,3),(1,3),(1,4),(2,4),(3,5),(4,5)]
+        for i,j in edges:rod("graph edge",pts[i],pts[j],.023,metal)
+        for i,pt in enumerate(pts):
+            ball("graph node",pt,.09,teal if i in (0,5) else metal,"adaptive_graph_"+str(i))
+        ball("traversal marker",pts[0],.05,amber,"adaptive_graph_motion")
+    elif kind=="semantic_layer":
+        for j in range(4):
+            z=.15+.29*j
+            b("stacked substrate",(0,0,z),(1.34,.78,.095),[metal,glass,teal,white][j],.032,"adaptive_layer_"+str(j))
+            for k in range(4):b("layer trace",(-.45+k*.30,0,z+.061),(.185,.59,.013),dark,.005,"adaptive_layer_"+str(j))
+    elif kind=="semantic_filter":
+        b("filter frame",(0,0,.08),(1.48,.82,.14),dark,.035)
+        for z in (.18,.87):b("filter rail",(0,0,z),(.075,.80,.09),metal)
+        for i in range(7):
+            c("filter mesh wire",(0,-.33+i*.11,.52),.014,.68,metal)
+            c("filter mesh crossbar",(0,0,.25+i*.088),.014,.70,metal,(math.pi/2,0,0))
+        for j in range(8):ball("input particle",(-.56,-.25+(j%4)*.16,.26+(j//4)*.32),.054 if j%2 else .078,amber if j%2 else teal,"adaptive_filter_"+str(j))
+    elif kind=="semantic_wave":
+        b("wave reference base",(0,.25,.08),(1.50,.75,.14),dark,.03)
+        for j in range(21):
+            x=-.67+j*.067
+            ball("sampled signal point",(x,0,.50+.32*math.sin(j*.48)),.043,teal,"adaptive_wavepoint_"+str(j))
+            if j:
+                rod("wave trace",(x-.067,0,.50+.32*math.sin((j-1)*.48)),(x,0,.50+.32*math.sin(j*.48)),.015,metal)
+    elif kind=="semantic_optics":
+        b("optical bench rail",(0,0,.075),(1.46,.57,.13),dark,.024)
+        for x,r in ((-.40,.26),(.17,.22),(.54,.18)):
+            b("lens mount",(x,0,.18),(.12,.37,.11),metal,.018)
+            o=mesh("optical glass lens","sphere",(x,0,.52),(.115,r*2,r*2),glass)
+            ring("machined lens rim",(x,0,.52),r,metal,vertical=False).rotation_euler=(0,math.pi/2,0)
+        rod("optical axis",(-.68,0,.52),(.68,0,.52),.018,teal)
+        ball("optical light pulse",(-.68,0,.52),.052,amber,"adaptive_optic_motion")
+    elif kind=="semantic_transform":
+        b("transformation base",(0,0,.08),(1.45,.90,.14),dark,.035)
+        for j in range(4):
+            b("input solid",(-.50+(j%2)*.17,-.16+(j//2)*.32,.35),(.145,.145,.32),metal,.012,"adaptive_transform_input")
+            mesh("output rounded form","sphere",(.39+(j%2)*.15,-.15+(j//2)*.30,.35),(.14,.14,.30),teal,role="adaptive_transform_output")
+        ring("transform ring",(0,0,.52),.21,copper,"adaptive_transform_ring")
     else:raise ValueError("No distinct adaptive geometry for "+kind)
     # Small semantic name label is supplementary to the actual shape.
     label("subject identifier",(0,-.42,.035),e["name"].upper()[:24],.065,white)
@@ -229,7 +299,27 @@ def animate(o,p,e,world,states,active,frame):
     q=min(1,max(0,(frame-a["frame"])/max(1,a["end"]-a["frame"]))) if a else 0
     effect=math.sin(math.pi*q);kind=a["kind"] if a else ""
     count=sum(1 for x in related if x["kind"] in {"change","sync","retry","record","process","confirm","reorder"})
-    if role.startswith("adaptive_gear_") and kind in {"rotate","move","process"}:
+    if role=="adaptive_graph_motion" and kind in {"move","process","send","compare"}:
+        pts=[(-.53,0,.2),(0,0,.22),(.33,0,.68),(0,0,1.08)]
+        pos=q*3;j=min(2,int(pos));o.location=origin+Vector(pts[j]).lerp(Vector(pts[j+1]),pos-j)
+    elif role.startswith("adaptive_graph_") and role!="adaptive_graph_motion" and kind in {"move","process","send","compare"}:
+        o.scale*=1+.25*effect
+    elif role.startswith("adaptive_layer_") and kind in {"open","change","process","compare","sync"}:
+        j=int(role[-1]);o.location.z+=.10*j*effect
+    elif role.startswith("adaptive_filter_") and kind in {"process","send","move","scan"}:
+        j=int(role[-1]);o.location.x+=(.95 if j%2 else .45)*q
+    elif role.startswith("adaptive_wavepoint_") and kind in {"process","rotate","change","send"}:
+        j=int(role.rsplit("_",1)[1]);o.location.z=origin.z+.50+.32*math.sin(j*.48+q*math.tau)
+    elif role=="adaptive_optic_motion" and kind in {"change","process","send","move"}:o.location.x+=1.36*q
+    elif role.startswith("adaptive_transform_") and kind in {"process","change","move","sync"}:
+        if role.endswith("ring"):o.rotation_euler.y+=q*math.tau
+        elif role.endswith("input"):o.location.x+=.20*q
+        else:o.scale*=.6+.4*q
+    elif role=="adaptive_motor_rotor" and kind in {"rotate","move","process"}:
+        center=origin+Vector((p.x-origin.x,0,.49))
+        angle=q*math.tau*2;o.location=center+Matrix.Rotation(angle,3,"X")@(p-center)
+        o.rotation_euler.x+=angle
+    elif role.startswith("adaptive_gear_") and kind in {"rotate","move","process"}:
         j=int(role[-1]);center=origin+Vector((-.37 if j==0 else .36,0,.56))
         angle=q*math.tau*(1 if j==0 else -1);o.location=center+Matrix.Rotation(angle,3,"Y")@(p-center);o.rotation_euler.y+=angle
     elif role.startswith("adaptive_hand_") and kind in {"expire","retry","process","change","compare"}:

@@ -22,62 +22,66 @@ def build(world, box, cylinder, paint):
     floor=paint("Dark concrete floor",(.018,.032,.051),.62,.05)
     table=paint("Brushed workstation",(.045,.10,.145),.29,.57)
     wall=paint("Midnight architectural panels",(.018,.038,.075),.71,.05)
-    # Open technical exhibition studio; each bay is a fixed spatial anchor.
-    rows=max(1,math.ceil(len(world["entities"])/3))
-    box("Continuous studio floor",(0,(rows-1)*1.125,-.11),(18,rows*2.25+10,.22),floor,.02)
-    rear=(rows-1)*2.25+2.2
-    box("Continuous architectural back wall",(0,rear,2.5),(9,.16,5),wall,.035)
-    for i in range(9):
-        x=i-4
-        box("Recessed vertical wall panel",(x,rear-.105,2.5),(.89,.12,4.75),wall,.025)
-        if i%2==0:
-            box("Wall light inlay",(x+.42,rear-.18,2.5),(.045,.03,4.48),teal,.008)
-    for j in range(rows+2):
-        box("Floor light rail",(0,j*2.25-1.25,.022),(7.6,.035,.018),teal,.004)
-    for x in (-7.5,7.5):
-        box("Studio side wall",(x,(rows-1)*1.125+1.7,1.8),(.12,rows*2.25+2,3.6),wall)
-        for j in range(rows+2):
-            box("Recessed architectural strip",(x*.985,j*2.25+.35,1.8),(.04,.055,3.2),titanium)
-    layout=world.get("layout","workbench")
-    # Architectural context uses a distinct fixed set, not a blank background.
-    if layout in {"network lab","operations center"}:
-        for j in range(rows):
-            for x in (-3.65,3.65):
-                box("Equipment cabinet",(x,j*2.25,1.28),(.75,1.18,2.55),graphite,.055)
-                for k in range(5):
-                    box("Cabinet rack face",(x,j*2.25-.604,.42+k*.43),(.63,.035,.34),titanium,.025)
-                    box("Cabinet link light",(x+.20,j*2.25-.629,.42+k*.43),(.09,.012,.035),teal,.004)
-    elif layout in {"domestic interior","clinical lab","mechanical workshop","commerce studio"}:
-        neutral=paint("Environment neutral surface",(.32,.36,.38),.65)
-        timber=paint("Environment timber",(.24,.13,.075),.54)
-        for j in range(rows):
-            y=j*2.25
-            if layout=="domestic interior":
-                box("Interior window frame",(3.55,y,1.75),(.10,1.72,1.65),timber,.035)
-                for k in (-.42,.42):box("Window pane",(3.48,y+k,1.75),(.045,.78,1.45),glass,.01)
-                box("Interior console",(3.48,y,.48),(.60,1.68,.92),timber,.055)
-            elif layout=="mechanical workshop":
-                box("Workshop steel bench",(3.42,y,.85),(.90,1.64,.16),titanium)
-                for k in range(5):box("Workshop tool drawer",(3.55,y,.17+k*.135),(.58,1.45,.11),graphite,.01)
-            elif layout=="clinical lab":
-                box("Clinical examination counter",(3.42,y,.82),(.82,1.65,.16),neutral,.05)
-                box("Clinical cabinet",(3.50,y,.40),(.82,1.51,.66),paper,.055)
-            else:
-                for z in (.35,.85,1.35):
-                    box("Retail display shelf",(3.45,y,z),(.74,1.66,.09),titanium)
-                    for k in range(3):box("Retail carton",(3.45,y-.51+k*.51,z+.22),(.55,.40,.34),neutral,.025)
-    elif layout=="studio":
-        for x in (-3.8,3.8):
-            box("Acoustic studio panel",(x,(rows-1)*1.125,1.75),(.15,rows*2.25+2,2.7),rubber,.04)
+    if world.get("adaptive"):
+        from cinematic_stage import build_base
+        build_base(world,box,paint)
     else:
-        for j in range(rows):
-            box("Workbench utility shelf",(3.4,j*2.25,1.0),(.7,1.7,.12),titanium)
-            for k in range(3):
-                box("Workbench storage case",(3.4,j*2.25-.55+k*.55,1.24),(.56,.47,.38),rubber)
-    from cinematic_finish import architecture_details
-    architecture_details(world,box,cylinder,paint)
-    from environment_finish import set_dressing
-    set_dressing(world,box,cylinder,paint)
+        # Open technical exhibition studio; each bay is a fixed spatial anchor.
+        rows=max(1,math.ceil(len(world["entities"])/3))
+        box("Continuous studio floor",(0,(rows-1)*1.125,-.11),(18,rows*2.25+10,.22),floor,.02)
+        rear=(rows-1)*2.25+2.2
+        box("Continuous architectural back wall",(0,rear,2.5),(9,.16,5),wall,.035)
+        for i in range(9):
+            x=i-4
+            box("Recessed vertical wall panel",(x,rear-.105,2.5),(.89,.12,4.75),wall,.025)
+            if i%2==0:
+                box("Wall light inlay",(x+.42,rear-.18,2.5),(.045,.03,4.48),teal,.008)
+        for j in range(rows+2):
+            box("Floor light rail",(0,j*2.25-1.25,.022),(7.6,.035,.018),teal,.004)
+        for x in (-7.5,7.5):
+            box("Studio side wall",(x,(rows-1)*1.125+1.7,1.8),(.12,rows*2.25+2,3.6),wall)
+            for j in range(rows+2):
+                box("Recessed architectural strip",(x*.985,j*2.25+.35,1.8),(.04,.055,3.2),titanium)
+        layout=world.get("layout","workbench")
+        # Architectural context uses a distinct fixed set, not a blank background.
+        if layout in {"network lab","operations center"}:
+            for j in range(rows):
+                for x in (-3.65,3.65):
+                    box("Equipment cabinet",(x,j*2.25,1.28),(.75,1.18,2.55),graphite,.055)
+                    for k in range(5):
+                        box("Cabinet rack face",(x,j*2.25-.604,.42+k*.43),(.63,.035,.34),titanium,.025)
+                        box("Cabinet link light",(x+.20,j*2.25-.629,.42+k*.43),(.09,.012,.035),teal,.004)
+        elif layout in {"domestic interior","clinical lab","mechanical workshop","commerce studio"}:
+            neutral=paint("Environment neutral surface",(.32,.36,.38),.65)
+            timber=paint("Environment timber",(.24,.13,.075),.54)
+            for j in range(rows):
+                y=j*2.25
+                if layout=="domestic interior":
+                    box("Interior window frame",(3.55,y,1.75),(.10,1.72,1.65),timber,.035)
+                    for k in (-.42,.42):box("Window pane",(3.48,y+k,1.75),(.045,.78,1.45),glass,.01)
+                    box("Interior console",(3.48,y,.48),(.60,1.68,.92),timber,.055)
+                elif layout=="mechanical workshop":
+                    box("Workshop steel bench",(3.42,y,.85),(.90,1.64,.16),titanium)
+                    for k in range(5):box("Workshop tool drawer",(3.55,y,.17+k*.135),(.58,1.45,.11),graphite,.01)
+                elif layout=="clinical lab":
+                    box("Clinical examination counter",(3.42,y,.82),(.82,1.65,.16),neutral,.05)
+                    box("Clinical cabinet",(3.50,y,.40),(.82,1.51,.66),paper,.055)
+                else:
+                    for z in (.35,.85,1.35):
+                        box("Retail display shelf",(3.45,y,z),(.74,1.66,.09),titanium)
+                        for k in range(3):box("Retail carton",(3.45,y-.51+k*.51,z+.22),(.55,.40,.34),neutral,.025)
+        elif layout=="studio":
+            for x in (-3.8,3.8):
+                box("Acoustic studio panel",(x,(rows-1)*1.125,1.75),(.15,rows*2.25+2,2.7),rubber,.04)
+        else:
+            for j in range(rows):
+                box("Workbench utility shelf",(3.4,j*2.25,1.0),(.7,1.7,.12),titanium)
+                for k in range(3):
+                    box("Workbench storage case",(3.4,j*2.25-.55+k*.55,1.24),(.56,.47,.38),rubber)
+        from cinematic_finish import architecture_details
+        architecture_details(world,box,cylinder,paint)
+        from environment_finish import set_dressing
+        set_dressing(world,box,cylinder,paint)
     materials={"metal":titanium,"glass":glass,"polymer":rubber,"paper":paper,"fabric":rubber}
     for e in world["entities"]:
         eid=e["id"]; kind=e["kind"]; origin=Vector(e["position"])
@@ -103,7 +107,10 @@ def build(world, box, cylinder, paint):
             o["entity_id"]=eid; o["entity_role"]=role
             return o
         # Fixed supports are separate from removable equipment.
-        if kind in {"server","resolver","cache","queue"}:
+        if world.get("adaptive") and kind not in {"doorbell","thermostat"}:
+            from cinematic_stage import build_zone
+            build_zone(e,box,cylinder,paint)
+        elif kind in {"server","resolver","cache","queue"}:
             box(eid+" floor equipment base",(origin.x,origin.y,.03),(1.25,1.02,.06),graphite,.025)
             label("equipment identification",(0,-.535,.13),kind.upper().replace("_"," "),.085,paper)
         elif kind in {"doorbell","thermostat"}:
@@ -284,6 +291,9 @@ def animate(world, shot, frame, base):
     for a in active:
         if a["actor"] in visible_ids or a["target"] in visible_ids:
             visible_ids.update((a["actor"],a["target"]))
+    if world.get("adaptive"):
+        from cinematic_stage import visibility
+        visibility(base,visible_ids)
     for o,p in base:
         eid=o.get("entity_id")
         if not eid: continue

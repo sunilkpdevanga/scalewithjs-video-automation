@@ -70,7 +70,7 @@ def visual_crop(image):
     w,h=image.size
     return image.crop((0,round(h*.20),w,round(h*.67)))
 
-def score_prompts(shot,narration,action=None):
+def score_prompts(shot,narration,action=None,frame=None):
     from mechanism_visual import mentions,GENERIC
     subject=shot.get("ai_subject",shot.get("illustrates",shot["subject"])).replace("_"," ")
     # Concept evidence must come from speech, not a model's guessed visual.
@@ -111,13 +111,35 @@ def score_prompts(shot,narration,action=None):
         if shot.get("adaptive_entities"):
             from adaptive_geometry import DESCRIPTORS
             entities=shot["adaptive_entities"]
-            if action:
-                target=[r for r in entities if r["id"] in {action.get("actor"),action.get("target")}]
-                entities=target or entities
-            shapes=[DESCRIPTORS.get(r["kind"],r["name"]) for r in entities]
-            intended="a detailed three dimensional scene showing "+", ".join(shapes)
-            # Independent speech relevance remains a competing prompt.
-            if not terms:relevant=f"3D illustration of {narration[:140]}"
+            # The camera follows the spoken subject rather than showing all
+            # episode nouns throughout each cut. Evaluate the expected current
+            # subject while retaining an independent speech-derived prompt.
+            focal=action
+            if focal is None and frame is not None:
+                focal=next((a for a in reversed(shot.get("actions",[]))
+                    if math.ceil(a["at"]*24)<=frame<=math.ceil(a["at"]*24)+15),None)
+            ids=set()
+            if focal:
+                if focal["kind"] in {"send","confirm","compare","sync"}:
+                    ids={focal.get("actor"),focal.get("target")}
+                else:
+                    ids={focal.get("actor") if focal["kind"] in {"process","record","verify","scan"} else focal.get("target")}
+            elif shot.get("native_variant")=="relationship":
+                ids={r["id"] for r in entities}
+            else:
+                mentions_now=[r for r in entities if frame is not None and shot["first"]+12<=math.ceil(r["at"]*24)<=frame]
+                ids={mentions_now[-1]["id"] if mentions_now and shot.get("native_variant")!="hero" else shot.get("native_primary")}
+            chosen=[r for r in entities if r["id"] in ids] or entities
+            shapes=[DESCRIPTORS.get(r["kind"],r["name"]) for r in chosen]
+            intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
+            # Exact literal spoken evidence, not a proposed asset label or
+            # planned geometry, must support the second independent positive.
+            at=frame/24 if frame is not None else None
+            clock_words=[(w,t) for w,t in shot.get("words",[]) if at is None or abs(t-at)<=1.15]
+            evidence=[m["evidence"] for m in mentions(clock_words)]
+            if not evidence:evidence=local_terms or spoken_terms
+            context=" ".join(w for w,_ in clock_words) or narration
+            relevant="A technical visual explanation of "+(", ".join(evidence[:4])+"; " if evidence else "")+context[:120]
         negative=["a completely blank screen or uniform background without any visible objects",
                   "an unrelated photograph of outdoor scenery"]
         # An empty phone is a genuinely competing wrong interpretation when
@@ -129,14 +151,14 @@ def score_prompts(shot,narration,action=None):
         else:negative.append("an unrelated empty room with no technology")
     return [intended,relevant,*negative]
 
-def evaluate_image(image,shot,narration=None,action=None,*,model=None):
+def evaluate_image(image,shot,narration=None,action=None,*,model=None,frame=None):
     from PIL import ImageStat
     from production_quality import frame_metrics,assess
     narration=narration or " ".join(w for w,_ in shot.get("words",[]))
     crop=visual_crop(image)
     metrics=frame_metrics(crop,0)
     defect=not assess([metrics])["passed"]
-    prompts=score_prompts(shot,narration,action)
+    prompts=score_prompts(shot,narration,action,frame)
     if model is None:
         import torch
         net,processor=classifier()
@@ -151,25 +173,46 @@ def evaluate_image(image,shot,narration=None,action=None,*,model=None):
         "narration_mismatch" if result["narration_margin"]<=0 else "pass")
     return dict(scores=scores,prompts=prompts,visual_metrics=metrics,**result)
 
+def extract_frames(video,frames,*,timeout=180):
+    """Decode only requested absolute frame indices, preserving exact order."""
+    from PIL import Image
+    unique=sorted(set(frames))
+    if not unique or unique[0]<0 or len(unique)>2500:raise ValueError("Invalid semantic sample inventory")
+    # Keep the compressed image buffer bounded (224*398*3 bytes per frame).
+    result={};size=224*398*3
+    for start in range(0,len(unique),256):
+        group=unique[start:start+256]
+        expression="+".join(f"eq(n\\,{i})" for i in group)
+        raw=subprocess.check_output(["ffmpeg","-v","error","-threads","2","-i",str(video),"-an",
+            "-vf","select="+expression+",scale=224:398","-fps_mode","passthrough","-pix_fmt","rgb24",
+            "-f","rawvideo","-"],timeout=timeout)
+        if len(raw)!=size*len(group):raise ValueError("Missing exact encoded semantic sample(s)")
+        for index,n in enumerate(group):result[n]=Image.frombytes("RGB",(224,398),raw[index*size:(index+1)*size])
+    return result
+
 def audit(video,plan,fps,report,*,absolute_frames=False,include_after=True,multi=True):
     from PIL import Image,ImageChops,ImageStat
     results=[];offset=0
-    for index,shot in enumerate(plan):
+    jobs=[]
+    for shot in plan:
+        length=shot["stop"]-shot["first"]
+        if shot.get("words"):
+            jobs.append((shot,shot["first"] if absolute_frames else offset,
+                action_samples(shot,shot["first"] if absolute_frames else offset,fps,include_after,include_after,multi=multi)))
+        offset+=length
+    if not jobs:raise ValueError("No narrated rendered frames to evaluate")
+    images=extract_frames(video,[x["frame"] for _,_,samples in jobs for x in samples])
+    for shot,source_offset,samples in jobs:
         length=shot["stop"]-shot["first"]
         words=" ".join(w for w,_ in shot["words"])
-        if not words:
-            offset+=length;continue
         subject=shot.get("ai_subject",shot.get("illustrates",shot["subject"])).replace("_"," ")
         prior={}
-        for sample in action_samples(shot,shot["first"] if absolute_frames else offset,fps,
-                                     include_after,include_after,multi=multi):
+        for sample in samples:
             action=sample["action"];narration=action["context"] if action else words
             pos=sample["frame"]/fps
-            raw=subprocess.check_output(["ffmpeg","-v","error","-ss",str(pos),"-i",str(video),
-                "-frames:v","1","-vf","scale=224:398","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=20)
-            if len(raw)!=224*398*3:raise ValueError(f"Missing encoded visual frame at {pos:.3f}s")
-            image=Image.frombytes("RGB",(224,398),raw)
-            verdict=evaluate_image(image,shot,narration,action)
+            image=images[sample["frame"]]
+            absolute=shot["first"]+sample["frame"]-source_offset
+            verdict=evaluate_image(image,shot,narration,action,frame=absolute)
             phase=sample.get("phase","onset" if action else "midpoint")
             key=(action["at"],action["kind"],action["object_id"]) if action else None
             change=None
@@ -187,7 +230,6 @@ def audit(video,plan,fps,report,*,absolute_frames=False,include_after=True,multi
                 event_id=shot.get("event_id"),cut_first=shot["first"],cut_stop=shot["stop"],phase=phase,
                 pixel_change_from_before=change,visual_backend=shot.get("visual_backend","native"),
                 semantic_kind=shot.get("semantic_kind","physical"),action=action,**verdict))
-        offset+=length
     if not results:raise ValueError("No narrated rendered frames to evaluate")
     report.write_text(json.dumps(results,indent=2))
     return results

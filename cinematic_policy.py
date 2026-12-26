@@ -129,7 +129,7 @@ def assess(events):
         for c in cuts:
             if (c.get("model") and c.get("subject") in FALLBACK and
                     (c.get("native_primary") in SUPPORTED or
-                     FALLBACK[c["subject"]] in kinds(c.get("words",[]),c.get("adaptive_entities",[]),c.get("actions",[])))):
+                     FALLBACK[c["subject"]] in kinds(c.get("words",[])))):
                 a,b=max(first,c["first"]),min(stop,c["stop"])
                 if b>a:spans.append((a,b))
         cursor=first
@@ -171,10 +171,16 @@ def verify_folder(folder):
         raise ValueError("Native coverage needs actual native master render evidence")
     motion=json.loads((plates/"motion.json").read_text())
     def key(c):
-        return (c["first"],c["stop"],c["subject"],c.get("native_primary"),c.get("words",[]),c.get("adaptive_entities",[]),c.get("actions",[]))
+        return (c["first"],c["stop"],c["subject"],c.get("native_primary"),c.get("words",[]),c.get("adaptive_entities",[]),c.get("actions",[]),c.get("camera"),c.get("native_variant"),c.get("repair_attempt"))
     planned=[key(c) for e in events if e.get("shot")=="real_world" for c in e.get("cuts",[])]
     if planned!=[key(c) for c in motion]:
         raise ValueError("Final native cut list differs from rendered motion manifest")
+    log_path=folder/"visual-recovery.json"
+    if log_path.exists():
+        log=json.loads(log_path.read_text())
+        master_attempts=[a for a in log.get("attempts",[]) if a.get("stage")=="master" and a.get("scenes")]
+        if master_attempts and not (plates/"native-repairs.json").exists():
+            raise ValueError("Missing native regeneration ledger")
     from hosted_render import verify_evidence
     verify_evidence(plates)
     return report

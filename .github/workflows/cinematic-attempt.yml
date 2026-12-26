@@ -57,7 +57,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -159,7 +159,7 @@ jobs:
           python -c "import spacy; spacy.load('en_core_web_sm'); print('Narration language model ready')"
           blender --version
           timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
-          python -m unittest test_semantic_context test_premium_quality test_adaptive_storyboard test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery -v
+          python -m unittest test_semantic_context test_premium_quality test_adaptive_storyboard test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair -v
       - name: Prepare single narrated timeline
         id: plan
         continue-on-error: ${{ steps.candidate.outputs.topic_source == 'trending' }}
@@ -313,8 +313,16 @@ jobs:
         continue-on-error: ${{ needs.prepare.outputs.topic_source == 'trending' }}
         run: |
           python -u progress_runner.py parallel_render.py finish --count 4
-          timeout --kill-after=30s 12m python -u progress_runner.py visual_recovery.py --seconds 480
-          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog test_adaptive_storyboard test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery -q
+          status=0
+          python -u progress_runner.py visual_recovery.py --probe || status=$?
+          if [[ "$status" == 75 ]]; then
+            echo "Rejected native scene(s): installing Blender only for bounded correction"
+            python -u retry_setup.py apt --total-seconds 240 -- blender libgl1-mesa-dri libegl1 libgl1
+            timeout --kill-after=30s 10m python -u progress_runner.py visual_recovery.py --seconds 480
+          elif [[ "$status" != 0 ]]; then
+            exit "$status"
+          fi
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog test_adaptive_storyboard test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -350,6 +358,7 @@ jobs:
             output/world-plates/entity-worlds.json
             output/world-plates/semantic-audit.json
             output/world-plates/native-samples-*.json
+            output/world-plates/native-repairs.json
           if-no-files-found: error
           retention-days: 1
 
@@ -371,6 +380,7 @@ jobs:
             output/engagement-experiment.json
             output/world-plates/semantic-audit.json
             output/world-plates/entity-worlds.json
+            output/world-plates/native-repairs.json
           if-no-files-found: warn
           retention-days: 1
 

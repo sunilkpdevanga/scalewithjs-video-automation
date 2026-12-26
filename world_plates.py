@@ -58,6 +58,7 @@ def _motion_plan(events, fps=24):
                 yield dict(subject="adaptive",model=True,adaptive=True,first=first,stop=stop,
                     at=e["start"],words=e["spoken"],actions=e["adaptive_actions"],
                     camera=e["native_camera"],native_primary=e["native_primary"],
+                    native_variant=e.get("native_variant","auto"),repair_attempt=e.get("correction_attempt",0),
                     adaptive_entities=e["adaptive_entities"],adaptive_environment=e["adaptive_environment"],
                     illustrates=" and ".join(r["name"] for r in e["adaptive_entities"]))
             previous=None
@@ -349,7 +350,7 @@ def native_settings():
     premium=profile=="premium"
     hosted=profile=="hosted"
     width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","1080" if premium else "540"))
-    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "4"))
+    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "12" if hosted else "8"))
     engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","CYCLES" if premium else "EEVEE").upper()
     if premium and (width!=1080 or samples<32):
         raise ValueError("Premium render requires native 1080 width and at least 32 samples")
@@ -375,7 +376,7 @@ def preview_settings():
     """
     settings=native_settings()
     samples=min(8,max(4,settings["samples"])) if settings["engine"]=="CYCLES" else 6
-    return dict(settings,width=180,height=320,engine="CYCLES",device="CPU",samples=samples)
+    return dict(settings,width=180,height=320,engine="CYCLES",device="CPU",samples=samples,denoise=True)
 
 
 def render_world_clip(out, events, fps=24, records=None, native_preview=False,

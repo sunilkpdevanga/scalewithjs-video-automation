@@ -23,6 +23,8 @@ BOUNDS.update({k:(.79,.54,1.32) for k in ("semantic_interface","semantic_media",
 BOUNDS.update({k:(.75,.45,.86) for k in ("semantic_state","semantic_queue","semantic_record","semantic_energy","semantic_mechanical","semantic_payment","semantic_vehicle")})
 BOUNDS.update(semantic_record=(.65,.49,.38),semantic_state=(.76,.49,.63),semantic_queue=(.76,.48,.76),semantic_energy=(.74,.48,.91),semantic_mechanical=(.76,.44,1.02),semantic_vehicle=(.75,.43,.84))
 
+BOUNDS.update({k:(.77,.48,1.27) for k in ("semantic_graph","semantic_layer","semantic_filter","semantic_wave","semantic_optics","semantic_transform")})
+
 def shot_style(shot,theme,multiple):
     """Editorial camera vocabulary: reveal, inspection, tracking and overview."""
     composition=shot.get("composition") or shot.get("camera")
@@ -56,7 +58,12 @@ def world_camera(world,shot,frame,theme):
     if world.get("adaptive") and len(es)>1:
         related=[a for a in world["actions"] if shot["first"]<=a["frame"]<shot["stop"] and a["target"] in ids]
         ongoing=next((a for a in reversed(related) if a["frame"]<=frame<=a["end"]+2),None)
-        if ongoing:
+        variant=shot.get("native_variant","auto")
+        if variant=="hero" and not ongoing:
+            focus={shot["primary_entity"]}
+        elif variant=="relationship" and len(es)<=3:
+            focus={e["id"] for e in es}
+        elif ongoing:
             focus={ongoing["actor"] if ongoing["kind"] in {"process","record","verify","scan"} else ongoing["target"]}
             if ongoing["kind"] in {"send","confirm","compare","sync"} and ongoing["actor"]!=ongoing["target"]:
                 focus.add(ongoing["actor"])
@@ -72,6 +79,9 @@ def world_camera(world,shot,frame,theme):
     if not es:
         raise ValueError("Cinematic shot has no entity")
     style=shot_style(shot,theme,len(es)>1)
+    if world.get("adaptive") and len(es)==1:
+        if shot.get("native_variant")=="inspection":style="macro"
+        elif shot.get("native_variant")=="action":style="tracking"
     q=smooth((frame-shot["first"])/max(1,shot["stop"]-shot["first"]-1))
     direction=pick((-1,1),theme,shot["subject"],shot["first"])
     # Long-lens compression for a detail, wider lens and stronger parallax for reveals.
@@ -125,7 +135,7 @@ def world_camera(world,shot,frame,theme):
                      dot(off,back)+abs(dot(off,up))/(tan_y*.69))
     if world.get("adaptive"):
         # Less breathing room and tighter framing around the actual geometry.
-        distance=max(1.55,(required+.06)*(.91-.045*q))
+        distance=max(1.42,(required+.04)*(.83-.035*q))
     else:distance=max(2.55,required+.17)*(1.12-.065*q)
     location=tuple(t+distance*b for t,b in zip(target,back))
     return dict(style=style,lens=lens,target=target,location=location,distance=distance,

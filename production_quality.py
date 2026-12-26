@@ -1,8 +1,6 @@
 """Conservative master defect checks and transparent technical quality indicators."""
 import json
-import subprocess
-from PIL import Image, ImageStat, ImageFilter
-from io import BytesIO
+from PIL import ImageStat, ImageFilter
 
 def frame_metrics(image,at):
     gray=image.convert("L")
@@ -16,7 +14,10 @@ def frame_metrics(image,at):
 
 def assess(samples):
     if not samples:raise ValueError("No production quality samples")
-    defects=[s for s in samples if s["black_fraction"]>.99 or s["white_fraction"]>.99 or s["contrast"]<1]
+    # Reject near-uniform pixels or simultaneous extreme softness and low
+    # contrast; ordinary dark, bright or shallow-DOF scenes remain eligible.
+    defects=[s for s in samples if s["black_fraction"]>.99 or s["white_fraction"]>.99
+             or s["contrast"]<1 or (s["contrast"]<4 and s["edge_strength"]<.6)]
     warnings=[s for s in samples if s["contrast"]<8 or s["edge_strength"]<1 or s["brightness"]<12 or s["brightness"]>243]
     return dict(samples=samples,defects=defects,warnings=warnings,passed=not defects,
                 technical_sample_pass_percent=round(100*(len(samples)-len(defects))/len(samples),2),
@@ -24,15 +25,15 @@ def assess(samples):
 
 def measure(video,events):
     samples=[]
-    times=[]
     for event in events:
         start,end=event["start"],event["end"]
         if end<=start:raise ValueError("Invalid production quality scene duration")
-        times.extend(start+(end-start)*fraction for fraction in (.2,.5,.8))
-    for at in times:
-        data=subprocess.check_output(["ffmpeg","-v","error","-ss",str(at),"-i",str(video),"-frames:v","1","-vf","scale=180:320","-f","image2pipe","-vcodec","png","-"],timeout=30)
-        with Image.open(BytesIO(data)) as image:
-            samples.append(frame_metrics(image,at))
+    from rendered_semantics import extract_frames
+    import math
+    requested=[min(math.ceil(e["end"]*24)-1,max(math.ceil(e["start"]*24),round((e["start"]+(e["end"]-e["start"])*q)*24)))
+               for e in events for q in (.2,.5,.8)]
+    frames=extract_frames(video,requested)
+    for n in requested:samples.append(frame_metrics(frames[n],n/24))
     return assess(samples)
 
 def gate(out,events):

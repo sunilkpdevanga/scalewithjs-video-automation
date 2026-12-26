@@ -97,6 +97,9 @@ def verify_evidence(folder):
     plan=json.loads((folder/"motion.json").read_text())
     worlds_path=folder/"entity-worlds.json"
     worlds=json.loads(worlds_path.read_text()) if worlds_path.exists() else {}
+    if (folder/"native-repairs.json").exists():
+        from native_repair import verify
+        plan=verify(folder,plan,worlds,native)
     if any(s.get("adaptive") for s in plan):
         # Persisted manifest precedes Blender's graph compilation. Rebuild
         # exact focus frames for the independent merge/release verification.
