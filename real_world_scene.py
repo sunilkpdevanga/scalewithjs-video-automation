@@ -355,10 +355,13 @@ def bake(scene, camera, prop, track, output):
     base = [(o,o.location.copy()) for o in objects]
     graph=bpy.context.evaluated_depsgraph_get()
     rotations = [o.rotation_euler.to_matrix() for o in objects]
+    schedule=track.get("preview_schedule")
+    if schedule is not None and (not world or not track.get("native_preview") or track.get("native_render") or len(schedule)!=len(shots)):
+        raise ValueError("Sparse evaluation is only valid for entity previews")
     with open(output,"wb") as stream:
         def floats(values):
             array("f",values).tofile(stream)
-        stream.write(struct.pack("ii",len(objects),sum(s["stop"]-s["first"] for s in shots)))
+        stream.write(struct.pack("ii",len(objects),sum(map(len,schedule)) if schedule is not None else sum(s["stop"]-s["first"] for s in shots)))
         for obj in objects:
             shader=obj.data.materials[0].node_tree.nodes.get("Principled BSDF")
             floats([255*c**.46 for c in shader.inputs["Base Color"].default_value[:3]])
@@ -386,7 +389,12 @@ def bake(scene, camera, prop, track, output):
                 from rendered_semantics import preview_samples
                 midpoint=(shot["first"]+shot["stop"]-1)//2
                 preview_frames={midpoint} if preview=="midpoint" else {f for f,_,_ in preview_samples(shot,fps)}
-            for frame in range(shot["first"],shot["stop"]):
+            frames=range(shot["first"],shot["stop"])
+            if schedule is not None:
+                frames=schedule[index]
+                if not preview_frames.issubset(frames) or frames!=sorted(set(frames)) or frames[0]!=shot["first"] or frames[-1]!=shot["stop"]-1:
+                    raise ValueError("Incomplete preview frame schedule")
+            for frame in frames:
                 t=frame/fps
                 u=(frame-shot["first"])/(shot["stop"]-shot["first"])
                 progress=ease((t-at)/max(.45,shot["stop"]/fps-at))
