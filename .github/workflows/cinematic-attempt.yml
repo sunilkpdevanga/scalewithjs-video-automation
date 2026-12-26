@@ -159,7 +159,6 @@ jobs:
           python -m unittest test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair -v
       - name: Prepare single narrated timeline
         id: plan
-        continue-on-error: ${{ steps.candidate.outputs.topic_source == 'trending' }}
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         env:
           CATALOG_WORKFLOW_ATTEMPT: 'true'
@@ -170,10 +169,13 @@ jobs:
           CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py --topic candidate.json --prepare-only || status=$?
           ollama stop qwen2.5:3b || true
           if [[ "$status" == 78 ]]; then
-            echo "Skipped publication. No fresh verified visual alternative." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            echo "No verified visual alternative. Rendering blocked." >> "$GITHUB_STEP_SUMMARY"
+            exit 78
           fi
-          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          if [[ "$status" != 0 ]]; then
+            echo "::error::Storyboard or Blender preflight failed (exit $status). No video produced by this attempt."
+            exit "$status"
+          fi
           cp trend-evidence.json output/
           if [[ -f engagement-experiment.json ]]; then cp engagement-experiment.json output/; fi
           echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
@@ -312,7 +314,6 @@ jobs:
         env:
           SCALEWORLD_REQUIRE_PHOTO_SKIN: "1"
         id: render
-        continue-on-error: ${{ needs.prepare.outputs.topic_source == 'trending' }}
         run: |
           python -u progress_runner.py parallel_render.py finish --count 4
           status=0
