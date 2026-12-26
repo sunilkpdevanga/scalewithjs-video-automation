@@ -168,6 +168,28 @@ def lexical_kind(phrase,role=None):
         return ROLES.get(product_role,"custom")
     return None
 
+# UI alerts have a known silhouette. Match the complete spoken phrase even
+# when entity inference times out or proposes a conflicting visual role.
+ALERTS={f"{level} {noun}{suffix}":color
+        for level,color in (("error",8),("warning",6),("failure",8))
+        for noun in ("message","dialog","alert","notification","popup","banner")
+        for suffix in ("","s")}
+
+def alert_geometry(name):
+    # Front faces negative Y. Raised badge, exclamation, copy and dismiss button.
+    accent=ALERTS[name]
+    return validate_recipe({"components":[
+        [0,0,0,0,0,154,12,94,0,0,0],
+        [0,2,0,-7,0,146,4,86,0,0,0],
+        [1,accent,-44,-11,7,42,42,5,90,0,0],
+        [0,2,-44,-14,12,5,3,17,0,0,0],
+        [3,2,-44,-15,-2,6,4,6,0,0,0],
+        [0,0,21,-10,19,68,3,7,0,0,0],
+        [0,1,16,-10,5,58,3,4,0,0,0],
+        [0,1,9,-10,-5,44,3,4,0,0,0],
+        [0,accent,41,-11,-26,36,5,13,0,0,0],
+    ]})
+
 def occurrences(words,extra=()):
     """Exact, longest-span anchors with stable IDs; no model-invented nouns."""
     tokens=[w for w,_ in words]
@@ -177,7 +199,7 @@ def occurrences(words,extra=()):
         if not phrase or phrase in STOP:return
         if phrase in {"brakes","rolls","drives","steers"} and set(tokens[max(0,index-3):index])&{"vehicle","car","driver","truck","bus","bike"}:
             return
-        kind=kind or lexical_kind(phrase,role)
+        kind="custom" if phrase in ALERTS else kind or lexical_kind(phrase,role)
         if not kind:return
         # Known physical aliases share the same persistent identity. Model
         # objects use their exact phrase; distinct records don't share a slot.
@@ -186,6 +208,8 @@ def occurrences(words,extra=()):
     for m in mechanism_mentions(words):
         add(m["index"],m["evidence"],m["role"])
     for i in range(len(tokens)):
+        pair=" ".join(tokens[i:i+2])
+        if pair in ALERTS:add(i,pair)
         for term in TERMS:
             p=term.split()
             if tokens[i:i+len(p)]==p:
@@ -289,7 +313,7 @@ def design(name,context,infer,attempt=0):
     if infer is None:raise ValueError("A new physical object needs procedural design: "+name)
     prompt=("Design an ORIGINAL recognizable three-dimensional miniature of the named PHYSICAL object. "
         "No logos, letters, text boards, generic rounded cubes, or invented product internals. Include silhouette, housing, controls, distinct physically touching components and real material details. "
-        "Frontend at negative Y, Z up, coordinates and full dimensions in centimeters; choose 6-12 components. "
+        "Frontend at negative Y, Z up, coordinates and full dimensions in centimeters; choose 6-12 components. Each center coordinate must be -100..100, each dimension 2..180 and each rotation -180..180. Use integer values only. "
         "Each component is [shapeIndex,materialIndex,x,y,z,width,depth,height,rotationX,rotationY,rotationZ]. "
         "Only for a visibly hinged mechanism described opening or closing, add hinge [firstMovingIndex,lastMovingIndex,pivotX,pivotY,pivotZ,axis,signedOpeningDegrees]. "
         "Indices start at zero, moving group contiguous, pivot in cm on joint, axis 0=X 1=Y 2=Z, angle magnitude 5 to 150. Otherwise omit hinge. "
@@ -437,7 +461,9 @@ def compile_episode(events,topic,infer=None,seconds=155):
         for item in chosen:
             r=dict(item);eid=r["id"]
             if r["kind"]=="custom":
-                if eid not in recipes:
+                if r["name"] in ALERTS:
+                    r["recipe"]=alert_geometry(r["name"])
+                elif eid not in recipes:
                     if len(recipes)>=MAX_CUSTOM or time.monotonic()-start>seconds:
                         raise ValueError("No eligible verified visual for bounded procedural asset "+r["name"])
                     context=" ".join(w for neighbor in events[max(0,i-1):i+2] for w,_ in neighbor["spoken"])
@@ -450,7 +476,7 @@ def compile_episode(events,topic,infer=None,seconds=155):
                         try:recipes[eid]=design(r["name"],context+"; previous design invalid: "+str(exc)[:160],infer,attempt=1)
                         except (OSError,ValueError,KeyError,TypeError,IndexError) as retry:
                             raise ValueError("No eligible verified visual for procedural asset "+r["name"]) from retry
-                r["recipe"]=recipes[eid]
+                if r["name"] not in ALERTS:r["recipe"]=recipes[eid]
             # Stable identity uses first accepted definition with later spoken
             # aliases retained as evidence; geometry never mutates per cut.
             if eid in definitions:
