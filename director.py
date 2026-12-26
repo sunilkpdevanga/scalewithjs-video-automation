@@ -310,7 +310,7 @@ def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",
             os.environ["SCALEWORLD_SKIN_DIR"]=str(directory.resolve())
             os.environ["SCALEWORLD_REQUIRE_PHOTO_SKIN"]="1"
         from visual_recovery import preflight,POLICY
-        preflight(out,state,seconds=300)
+        preflight(out,state)
         state["semantic_policy"]=POLICY
     if prepare_only:
         if visual_backend!="native":
