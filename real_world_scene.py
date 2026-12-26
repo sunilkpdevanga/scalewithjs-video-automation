@@ -578,7 +578,7 @@ def bake(scene, camera, prop, track, output):
                     if world.get("adaptive"):
                         from cinematic_stage import light_pose,visibility
                         light_pose(scene,design,aim)
-                        visibility(base,set(design["entities"]))
+                        visibility(base,set(design["entities"]),design["location"])
                         # An explicit hero/inspection repair suppresses incidental
                         # geometry beyond the audited spoken subject. State is
                         # still evaluated on the original absolute world clock.
@@ -611,7 +611,8 @@ def bake(scene, camera, prop, track, output):
                                 humans.append(dict(entity=actor["human_entity"],joints=joints))
                             trace.append(dict(frame=frame,action_id=action["id"],human_joints=humans,
                                 transforms=[dict(entity=o["entity_id"],role=o["entity_role"],
-                                    name=o.name,world_translation=list(o.matrix_world.translation))
+                                    name=o.name,world_translation=list(o.matrix_world.translation),
+                                    world_matrix=matrix(o),visible=not o.hide_render)
                                     for o in objects if o.get("entity_id") in entities]))
                 # Optional bounded native preview of the actual animated scene.
                 native=track.get("native_render")
@@ -811,7 +812,7 @@ def render(prop, track, output):
         scene.render.image_settings.compression=15
         if adaptive:
             from cinematic_stage import lights
-            lights(scene,theme,aim)
+            lights(scene,theme,aim,data.get("entity_world"))
         else:
             from cinematic_finish import lighting
             lighting(scene,theme,prop,data.get("entity_world"),aim)

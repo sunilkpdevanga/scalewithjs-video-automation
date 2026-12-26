@@ -9,7 +9,25 @@ def bind(plan, entities, fps):
     events=[dict(shot="real_world",spoken=s.get("words",[]),at=s.get("at",s["first"]/fps)) for s in plan]
     current=None
     last=-3
-    for i,action in sorted(storyboard(events).items()):
+    recipes=storyboard(events)
+    # An explicit device opening/showing a named interface should expose that
+    # interface *on the same device*, not cut away to an unrelated monitor.
+    for i,shot in enumerate(plan):
+        if i in recipes:continue
+        local=[entities[key] for key in shot["entity_ids"]]
+        device=next((e for e in local if e["kind"] in DEVICES),None)
+        spoken=shot.get("words",[])
+        verb=next(((j,t) for j,(w,t) in enumerate(spoken) if w in
+                   {"opens","open","shows","show","displays","display","launches","launch","loads","load"}),None)
+        if not device or verb is None:continue
+        if {w for w,_ in spoken[max(0,verb[0]-3):verb[0]]}&{"not","never","without"}:continue
+        interface=next((r for r in shot.get("adaptive_entities",[]) if r["kind"]=="semantic_interface"
+                        and r["at"]>=verb[1]),None)
+        if interface:
+            recipes[i]=dict(family="workspace",action="done",at=verb[1],device=device["kind"],
+                            beats=[("busy",verb[1]),("done",max(verb[1],interface["at"]))],
+                            view=interface["name"])
+    for i,action in sorted(recipes.items()):
         shot=plan[i]
         if i-last>2:current=None
         local=[entities[key] for key in shot["entity_ids"] if entities[key]["kind"] in DEVICES]
@@ -32,9 +50,31 @@ def install(e,box,cylinder,paint):
     from mathutils import Vector
     before=set(bpy.context.scene.objects)
     build(box,cylinder,paint)
+    views=sorted({c["view"] for c in e["display_track"] if c.get("family")=="workspace"})
+    if views:
+        panel=paint("Workspace paper",(.72,.80,.86),.55)
+        text=paint("Workspace ink",(.028,.054,.09),.64)
+        accent=paint("Workspace highlight",(.04,.32,.35),.36)
+        # Idle home screen remains visibly functional before the named result.
+        for j in range(3):
+            for k in range(3):
+                x=-.37+.37*k;z=2.16-j*.35
+                box("UIworkspaceHome",(x,-.186,z),(.25,.022,.23),panel,.035)
+                box("UIworkspaceHome",(x,-.203,z),(.106,.012,.095),accent,.025)
+        for j in range(3):
+            z=2.03-j*.28
+            box("UIworkspaceCard",(0,-.181,z),(1.06,.022,.215),panel,.015)
+            box("UIworkspaceIcon",(-.41,-.203,z),(.15,.012,.13),accent,.012)
+            box("UIworkspaceLine",(.04,-.203,z+.043),(.54,.012,.027),text,.004)
+            box("UIworkspaceLine",(-.06,-.203,z-.035),(.34,.012,.019),text,.003)
+        for view in views:
+            bpy.ops.object.text_add(location=(0,-.225,2.34),rotation=(math.pi/2,0,0))
+            o=bpy.context.object;o.data.body=view.upper()[:24];o.data.align_x="CENTER";o.data.align_y="CENTER"
+            o.data.size=min(.15,1.6/max(1,len(view)));o.data.materials.append(panel)
+            bpy.ops.object.convert(target="MESH");o.name="UIworkspaceTitle";o["workspace_view"]=view
     # Keep the real chassis, keys and surroundings from the production world.
     for o in set(bpy.context.scene.objects)-before:
-        if o.name.startswith(("Phone","Laptop","Backdrop","Studio","Server","Packet")):
+        if o.name.startswith(("Phone","Laptop","Backdrop","Studio","Server","Packet")) or (e.get("handled_by") and o.name.startswith(("Finger","Pointer"))):
             bpy.data.objects.remove(o,do_unlink=True)
             continue
         o["entity_id"]=e["id"]
@@ -74,7 +114,9 @@ def prompt(shot,frame):
     cue=shot["display_cue"]
     t=frame/cue["fps"]
     pose=state(cue,t,cue["fps"])
-    if "family" in cue:
+    if cue.get("family")=="workspace":
+        detail=(cue["view"]+" interface" if pose[1]=="done" else "an interface loading")
+    elif "family" in cue:
         detail=cue["family"]+" interface showing "+pose[1]
     else:
         detail="a photo with "+("a bright red heart" if pose[4] else "an outlined heart")
@@ -98,14 +140,14 @@ def place(o,e,sample):
 
 def camera(e,frame,cue):
     # A steady, front-facing closeup keeps small state changes legible.
-    x,y,z=e["position"]
+    x,y,z=e["position"];scale=e.get("physical_scale",1.)
     laptop=e["kind"]=="laptop"
-    z+=.67 if laptop else .6
-    y+=.34 if laptop else 0
-    distance=3.05 if laptop else 2.58
+    z+=(.67 if laptop else .6)*scale
+    y+=(.34 if laptop else 0)*scale
+    distance=(3.05 if laptop else 2.58)*scale
     u=frame/cue["fps"]
     yaw=.13*math.sin(.91*u)
-    distance+=.11*math.cos(.73*u)
+    distance+=.11*scale*math.cos(.73*u)
     return dict(style="macro",lens=51,target=(x,y,z),
-        location=(x+distance*math.sin(yaw),y-distance*math.cos(yaw),z+.21),
+        location=(x+distance*math.sin(yaw),y-distance*math.cos(yaw),z+.21*scale),
         distance=distance,aperture=7.1,entities=[e["id"]])

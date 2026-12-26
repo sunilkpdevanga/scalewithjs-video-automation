@@ -178,8 +178,11 @@ def compile_world(plan, fps):
 
 def snapshot(world, frame):
     """Deterministic state replay; never reset on a camera cut."""
-    states={e["id"]:dict(position=list(e["position"]),status="idle",visible=frame>=e["first_frame"],
+    states={e["id"]:dict(position=list(e["position"]),status="idle",visible=frame>=max(e["first_frame"],e.get("install_frame",e["first_frame"])),
                          records=0,history=[]) for e in world["entities"]}
+    if world.get("adaptive"):
+        from narrative_world import position
+        for e in world["entities"]:states[e["id"]]["position"]=list(position(world,e,frame))
     for action in world["actions"]:
         if action["frame"]>frame: break
         state=states[action["target"]]
@@ -195,5 +198,5 @@ def snapshot(world, frame):
                 actor["status"]="sent" if frame>=action["end"] else "in_flight"
         if kind=="record": state["records"]+=1
         if kind=="remove" and frame>=action["end"]: state["visible"]=False
-        if kind=="restore": state["visible"]=True
+        if kind in {"restore","install"}: state["visible"]=True
     return states

@@ -69,3 +69,51 @@ preserved the exact 2.5-second video/audio clocks and AAC packet hash.
 The measured local time was 100.86 seconds using 180x320 CPU Cycles source
 frames. It is evidence of native regeneration and media integrity, not an
 actual CLIP evaluation, full-length Kokoro video, or hosted runtime prediction.
+
+## Continuous physical story sets
+
+The adaptive compiler now chooses a reusable location from grounded narration
+and keeps it for the episode: road/terrain, office, workshop, home, clinic,
+retail, operations or data center. A device explicitly handled by an actor
+uses a scaled physical mesh on a shared worktop, the same actor/asset IDs and
+a local arm target. Cameras cut from an actor to an interaction to the result. Explicit device interface
+open/show/load cues now bind a named, stateful visual screen to the same
+physical device instead of introducing a separate display.
+Room geometry is removed from a particular camera view only if that camera
+would otherwise be behind the wall; geometry remains fixed in the location.
+Explicit vehicle actions advance the chassis along the road and rotate its
+actual wheel meshes, preserving displacement at the next shot. A newly
+introduced installed component appears at the verb onset and moves down into
+its settled position. These are illustrative motions, not a general physical
+simulation of mating parts. The same layout and transforms are replayed on
+all four workers and selective native repairs. Dynamic theme colors also
+change painted assets and accent geometry, not natural skin or grass.
+
+The independent semantic evaluator and all existing publication gates remain
+required. The updated audit conditions its subject prompt on the actual
+interaction camera cut, without lowering the acceptance thresholds.
+
+### Verification (no publication)
+
+Run `python narrative_render_regression.py --out /tmp/story-proof-new`.
+The default samples native frames on the CPU; optional `--full` encodes
+all frames and takes considerably longer. The fixture uses synthetic
+word timings, not recorded audio, and is not a substitute for the finished
+master's independent semantic review.
+
+On Blender 4.3.2 (CPU Cycles, 360x640, 12 samples), three fixtures
+produced six sampled frames each, including introduction, action onset,
+interaction, result/continuity; none was blank. Local elapsed time was
+52.25 s for character/device contact, 55.28 s for component installation,
+and 41.10 s for the final organic-foliage road fixture. The vehicle chassis
+moved 1.7 m and evaluated wheel orientation changed; the component appeared
+at frame 11 and settled 0.4 m lower. The nearest wrist was 0.1733 m from
+the selected control target at midpoint: this measures a gesture, not
+verified exact fingertip contact. The original 100-script planning
+regression and 59 targeted tests passed. The broader suite ran 285 tests;
+281 passed, one skipped and three could not execute their independent
+semantic inference because Torch was not available locally. The new focused suite includes physical theme variation and in-device
+interface continuity, added to the production workflow test lists. Production semantic acceptance, full motion with human
+gait, photorealistic characters, arbitrary-script coverage and commercial
+quality parity have not been established by these samples. No hosted
+workflow or real upload was triggered for this change.

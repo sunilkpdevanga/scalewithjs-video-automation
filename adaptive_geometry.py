@@ -237,12 +237,58 @@ def build(e,b,c,label,paint):
                     for q in layers[i-1]:rod("weighted edge",q,p,.015,dark)
         b("model base",(0,0,.06),(1.45,.61,.1),dark,.03)
     elif kind=="semantic_vehicle":
-        b("vehicle chassis",(0,0,.32),(1.38,.71,.26),metal,.075,"adaptive_vehicle")
-        b("vehicle cabin",(.04,0,.59),(.66,.63,.36),glass,.09,"adaptive_vehicle")
-        for x in (-.48,.48):
-            for y in (-.355,.355):
-                c("rubber tire",(x,y,.22),.21,.14,dark,(math.pi/2,0,0),"adaptive_vehicle")
-                c("wheel hub",(x,y*1.21,.22),.105,.043,metal,(math.pi/2,0,0),"adaptive_vehicle")
+        # Original hatchback-shaped vehicle, with an actual body silhouette,
+        # separate glass, lamp housings, wheels and visible moving drivetrain.
+        # Not a branded vehicle, not a copy of the reference's bed/car.
+        enamel=paint("Automotive painted teal enamel",(.045,.21,.24),.24,.58)
+        window=paint("Automotive smoked glass",(.038,.09,.12),.16,.30)
+        tire=paint("Automotive tyre rubber",(.022,.025,.026),.74)
+        lamp=paint("Automotive headlight enamel",(.86,.87,.77),.19,.15)
+        def loft(name,sections,mat,role="adaptive_vehicle"):
+            # Beveled cross section (x, half width, bottom, top). Real
+            # curved-looking silhouette at an inexpensive mesh count.
+            vs=[];fs=[]
+            for x,w,lo,hi in sections:
+                vs.extend([(x,-w*.82,lo),(x,-w,lo+.045),(x,-w,hi-.055),(x,-w*.80,hi),
+                           (x,w*.80,hi),(x,w,hi-.055),(x,w,lo+.045),(x,w*.82,lo)])
+            for i in range(len(sections)-1):
+                for j in range(8):fs.append((i*8+j,i*8+(j+1)%8,(i+1)*8+(j+1)%8,(i+1)*8+j))
+            fs.extend([tuple(reversed(range(8))),tuple(range((len(sections)-1)*8,len(sections)*8))])
+            data=bpy.data.meshes.new(eid+" "+name);data.from_pydata(vs,[],fs);data.update()
+            o=bpy.data.objects.new(eid+" "+name,data);bpy.context.collection.objects.link(o)
+            o.location=origin;o.data.materials.append(mat);o["entity_id"]=eid;o["entity_role"]=role
+            bevel=o.modifiers.new("Stamped panel edge","BEVEL");bevel.width=.018;bevel.segments=3
+            o.modifiers.new("Panel normals","WEIGHTED_NORMAL")
+            return o
+        loft("stamped vehicle shell",[(-.76,.28,.21,.47),(-.65,.35,.20,.50),(-.34,.365,.21,.52),
+             (.28,.36,.21,.51),(.61,.35,.22,.45),(.76,.285,.23,.41)],enamel)
+        loft("glazed passenger cabin",[(-.49,.29,.49,.59),(-.32,.30,.50,.77),(.14,.29,.50,.77),(.43,.27,.49,.55)],window)
+        loft("roof shell",[(-.35,.29,.75,.785),(-.26,.29,.775,.812),(.10,.28,.775,.812),(.17,.27,.755,.785)],enamel)
+        for y in (-.31,.31):
+            b("door centre pillar",(-.10,y,.65),(.045,.025,.23),enamel,.007,"adaptive_vehicle")
+            b("body side door seam",(-.10,y*1.16,.37),(.013,.009,.21),dark,.003,"adaptive_vehicle")
+            b("recessed door handle",(-.25,y*1.165,.465),(.10,.025,.028),metal,.007,"adaptive_vehicle")
+            b("wing mirror",(.36,y*1.28,.59),(.13,.12,.07),enamel,.018,"adaptive_vehicle")
+            b("outer headlamp",(.718,y*.76,.395),(.045,.19,.080),lamp,.018,"adaptive_vehicle")
+            b("outer tail lamp",(-.725,y*.79,.410),(.036,.152,.078),red,.012,"adaptive_vehicle")
+        b("front grille",(.764,0,.32),(.025,.42,.11),dark,.016,"adaptive_vehicle")
+        for j in range(6):b("grille slat",(.778,-.17+j*.068,.32),(.019,.020,.085),metal,.003,"adaptive_vehicle")
+        b("lower bumper",(.75,0,.245),(.09,.57,.055),dark,.018,"adaptive_vehicle")
+        for i,x in enumerate((-.49,.49)):
+            for j,y in enumerate((-.377,.377)):
+                role=f"adaptive_vehicle_wheel_{i}_{j}"
+                c("rubber tyre",(x,y,.205),.205,.133,tire,(math.pi/2,0,0),role)
+                c("machined wheel rim",(x,y*1.16,.205),.137,.040,metal,(math.pi/2,0,0),role)
+                c("wheel hub",(x,y*1.20,.205),.052,.043,dark,(math.pi/2,0,0),role)
+                # Spokes rotate around the axle with the visible wheel.
+                for k in range(5):
+                    ang=k*math.tau/5
+                    o=b("wheel spoke",(x+.078*math.sin(ang),y*1.205,.205+.078*math.cos(ang)),(.035,.019,.106),metal,.006,role)
+                    o.rotation_euler.y=ang
+                for k in range(16):
+                    ang=k*math.tau/16
+                    o=b("tyre tread",(x+.198*math.sin(ang),y,.205+.198*math.cos(ang)),(.025,.118,.014),tire,.002,role)
+                    o.rotation_euler.y=ang
     elif kind=="semantic_commerce":
         for x in (-.67,.67):b("shelf upright",(x,0,.61),(.07,.72,1.18),metal)
         for z in (.08,.49,.93):b("inventory shelf",(0,0,z),(1.43,.72,.07),metal,.012)
@@ -353,7 +399,18 @@ def animate(o,p,e,world,states,active,frame):
     elif role=="adaptive_verified" and kind in {"verify","confirm","process"}:o.scale.x*=1+2*q
     elif role=="adaptive_select" and kind in {"tap","change","open","process"}:o.location.z+=.27*(count%3)*q
     elif role=="adaptive_pulse" and kind in {"scan","process","record","compare"}:o.location.x+=1.04*q;o.location.z+=.12*math.sin(q*math.tau*2)
-    elif role=="adaptive_vehicle" and kind in {"move","rotate","restore"}:o.location.y+=.40*q
+    elif role.startswith("adaptive_vehicle"):
+        if world.get("story_set",{}).get("kind")=="road" and role.startswith("adaptive_vehicle_wheel_"):
+            from narrative_world import displacement
+            _,_,_,i,j=role.split("_")
+            center=origin+Vector((-.49 if i=="0" else .49,-.377 if j=="0" else .377,.205))
+            distance=displacement(world,e,frame)[0]
+            angle=distance/(.205*e.get("physical_scale",1.))
+            rotation=Matrix.Rotation(angle,3,"Y")
+            o.location=center+rotation@(p-center)
+            o.rotation_euler=(rotation@o.rotation_euler.to_matrix()).to_euler()
+        elif world.get("story_set",{}).get("kind")!="road" and kind in {"move","rotate","restore"}:
+            o.location.y+=.40*q
     elif role.startswith("adaptive_stock_") and kind in {"record","reorder","move","remove","send"} and int(role[-1])==count%6:o.location.y-=.35*q
     elif role=="adaptive_custom":
         # Compose settled actions from the original pose even when workers seek backwards.

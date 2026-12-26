@@ -123,9 +123,14 @@ def animate(o,p,shot,t,info):
     n=o.get("part",o.name)
     laptop=shot["device"]=="laptop"
     chat=family=="chat"
-    show=n.startswith(("Backdrop","Studio","UIpanel","UIinput"))
+    show=n.startswith(("Backdrop","Studio","UIpanel")) or (family!="workspace" and n.startswith("UIinput"))
     if n.startswith(("Phone","Laptop")):
         show=laptop==n.startswith("Laptop")
+    elif n.startswith("UIworkspaceHome"):
+        show=family=="workspace" and action=="idle"
+    elif n.startswith("UIworkspace"):
+        show=family=="workspace" and action=="done"
+        if n.startswith("UIworkspaceTitle"):show=show and o.get("workspace_view")==shot.get("view")
     elif n.startswith(("UIbutton","UItitle","UIfield")):
         show=n.endswith(family)
     elif n.startswith("UIstatus"):
@@ -145,7 +150,7 @@ def animate(o,p,shot,t,info):
         if tap is not None and t>tap+.5:
             show=False
     elif n.startswith(("UIrail","UIprogress")):
-        show=not chat
+        show=not chat and (family!="workspace" or action!="done")
         if n.startswith("UIprogress"):
             f={"done":1,"pause":.52,"error":.06,"busy":min(.91,.12+dt*.37)}.get(action,.02)
             o.scale.x=f

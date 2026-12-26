@@ -77,7 +77,8 @@ REL_ACTION={
 ACTION_STATES={"send":"in_flight","confirm":"confirmed","compare":"compared","verify":"verified","record":"recorded",
  "process":"processing","charge":"charging","discharge":"discharging","rotate":"rotating","move":"moving",
  "scan":"scanning","block":"blocked","retry":"retrying","sync":"synchronized","change":"changed","expire":"expired",
- "reorder":"reordered","play":"playing","pause":"paused","fail":"failed","restore":"restored","open":"open","close":"closed","tap":"active","remove":"removed"}
+ "reorder":"reordered","play":"playing","pause":"paused","fail":"failed","restore":"restored","open":"open","close":"closed","tap":"active","remove":"removed",
+ "install":"installed","drive":"driving","roll":"rolling","brake":"braking","steer":"steering"}
 ACTION_EXTRA={"charge":"charge","charges":"charge","charging":"charge","discharges":"discharge","discharge":"discharge",
  "rotate":"rotate","rotates":"rotate","rotating":"rotate","spin":"rotate","spins":"rotate","turns":"rotate",
  "retry":"retry","retries":"retry","sync":"sync","synchronize":"sync","synchronizes":"sync","synchronizing":"sync",
@@ -88,7 +89,11 @@ ACTION_EXTRA={"charge":"charge","charges":"charge","charging":"charge","discharg
  "filters":"process","filter":"process","splits":"change","merges":"sync","traverses":"move","traverse":"move",
  "reflects":"change","refracts":"change","bends":"change","oscillates":"rotate","folds":"change","unfolds":"restore",
  "converts":"process","transforms":"process","renders":"process","compiles":"process","decrypts":"process",
- "indexes":"record","replicates":"sync","transmits":"send","transfers":"send"}
+ "indexes":"record","replicates":"sync","transmits":"send","transfers":"send",
+ "install":"install","installs":"install","installed":"install","attach":"install","attaches":"install",
+ "connects":"send","remove":"remove","removes":"remove","detaches":"remove","detach":"remove",
+ "drives":"drive","drive":"drive","driving":"drive","travels":"drive","navigates":"drive",
+ "rolls":"roll","roll":"roll","brakes":"brake","braking":"brake","stops":"brake","steers":"steer","steer":"steer"}
 # A unit of content is a role-specific physical or illustrative representation,
 # not proof of a branded product's internal hardware.
 ILLUSTRATIVE={"semantic_interface","semantic_media","semantic_state","semantic_queue","semantic_clock","semantic_signal",
@@ -132,7 +137,7 @@ OVERRIDES={"app":"semantic_interface","mobile app":"semantic_interface","screen"
 def lexical_kind(phrase,role=None):
     if phrase in {"aircraft","airplane","drone","helicopter","train","bus","truck","ship","satellite","microscope","telescope","wind turbine"}:
         return "custom"
-    if phrase.rstrip("s") in {"scientist","developer","programmer","engineer","technician","researcher","cashier","shopper","designer","analyst"}:
+    if phrase.rstrip("s") in {"scientist","developer","programmer","engineer","technician","researcher","cashier","shopper","designer","analyst","driver","operator","mechanic","customer","worker"}:
         return "person"
     if phrase in OVERRIDES:return OVERRIDES[phrase]
     if phrase.endswith("s") and phrase[:-1] in OVERRIDES:return OVERRIDES[phrase[:-1]]
@@ -164,6 +169,8 @@ def occurrences(words,extra=()):
     def add(index,phrase,role=None,kind=None):
         phrase=norm(phrase)
         if not phrase or phrase in STOP:return
+        if phrase in {"brakes","rolls","drives","steers"} and set(tokens[max(0,index-3):index])&{"vehicle","car","driver","truck","bus","bike"}:
+            return
         kind=kind or lexical_kind(phrase,role)
         if not kind:return
         # Known physical aliases share the same persistent identity. Model
@@ -311,6 +318,8 @@ def action_plan(event,visible,local):
         if word in {"drops","dropping"} and not set(tokens[max(0,i-4):i+5])&{"connection","signal","network","connectivity","wifi"}:continue
         if word in {"opens","open","closes","close"} and any(r["kind"]=="custom" for r in near):
             kind="open" if word.startswith("open") else "close"
+        if kind in {"drive","roll","brake","steer"} and not any(r["kind"]=="semantic_vehicle" for r in near):continue
+        if kind in {"install","remove","drive","roll","brake","steer"} and i and tokens[i-1] in {"a","an","the","your","its","this","that","their"}:continue
         if not kind or kind not in ACTION_STATES:continue
         before=[r for r in near if r["index"]<i];after=[r for r in near if r["index"]>i]
         actor=before[-1]["id"] if before else visible[0]["id"]
@@ -322,6 +331,8 @@ def action_plan(event,visible,local):
             target=next((r["id"] for r in after if r["kind"]==desired),next((r["id"] for r in visible if r["kind"]==desired),target))
         if before and before[-1]["kind"]=="person" and after and kind in {"tap","open","rotate","move","close","install","remove"}:
             target=after[0]["id"]
+        if kind in {"drive","roll","brake","steer"}:
+            target=next((r["id"] for r in after if r["kind"]=="semantic_vehicle"),next(r["id"] for r in near if r["kind"]=="semantic_vehicle"))
         rows.append(dict(index=i,word=word,at=float(at),kind=kind,target=target,actor=actor,
              object_id=target,state=ACTION_STATES[kind],context=" ".join(tokens[max(0,i-4):i+5])))
     return rows
@@ -453,7 +464,12 @@ def world(plan,fps):
             onset=math.ceil(cue["at"]*fps)
             if not shot["first"]<=onset<shot["stop"] or cue["actor"] not in local or cue["target"] not in local:continue
             actions.append(dict(id=len(actions),actor=cue["actor"],target=cue["target"],kind=cue["kind"],
-                state=cue["state"],frame=onset,at=cue["at"],end=onset+max(2,round(.55*fps)),word=cue["word"],context=cue["context"]))
+                state=cue["state"],frame=onset,at=cue["at"],
+                end=onset+max(2,round((1.05 if cue["kind"] in {"install","remove","drive","roll","brake","steer"} else .55)*fps)),
+                word=cue["word"],context=cue["context"]))
+    layout=layout_counts.most_common(1)[0][0]
+    from narrative_world import configure
+    story_set=configure(entities,actions,plan,layout)
     from native_screen import bind
     bind(plan,entities,fps)
     for shot in plan:
@@ -465,11 +481,11 @@ def world(plan,fps):
                 if shot.get("display_cue"):cut=math.ceil(shot["display_cue"]["at"]*fps)-6
                 if entities[a["target"]]["kind"] not in {"person","semantic_vehicle","doorbell","thermostat"}:
                     entities[a["target"]].setdefault("set_role",a["actor"])
-                shot["gesture"]=dict(actor=a["actor"],target=a["target"],cut=cut,end=a["end"])
+                shot["gesture"]=dict(actor=a["actor"],target=a["target"],cut=cut,end=a["end"],onset=a["frame"],contact=bool(a.get("contact")))
                 break
     actions.sort(key=lambda a:(a["frame"],a["id"]))
     for i,a in enumerate(actions):a["id"]=i
-    return dict(version=2,scope=plan[0].get("continuity_id","episode"),layout=layout_counts.most_common(1)[0][0],
+    return dict(version=2,scope=plan[0].get("continuity_id","episode"),layout=layout,story_set=story_set,
                 entities=list(entities.values()),actions=actions,adaptive=True)
 
 def validate_events(events):

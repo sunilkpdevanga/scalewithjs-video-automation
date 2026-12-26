@@ -48,6 +48,7 @@ def world_camera(world,shot,frame,theme):
     are projected analytically (including depth), not approximated by grid span.
     """
     result_target=None
+    from narrative_world import position,physical_bounds
     if world.get("adaptive") and shot.get("native_variant","auto")=="auto":
         cue=shot.get("gesture")
         actor_id=cue["actor"] if cue else shot.get("primary_entity")
@@ -57,13 +58,23 @@ def world_camera(world,shot,frame,theme):
             cut=cue["cut"] if cue else shot["stop"]
             partner=next((e for e in world["entities"] if cue and e["id"]==cue["target"]),None)
             if partner and cut<=frame<=cue["end"]+2:result_target=partner["id"]
+            if partner and cue.get("contact") and cue["onset"]<frame<cut:
+                # Cut on the actual gesture to an over-the-side two-shot;
+                # both actor and manipulated object stay visibly grounded.
+                x,y,z=position(world,actor,frame)
+                px,py,pz=position(world,partner,frame)
+                side=1 if px>=x else -1
+                return dict(style="interaction",target=((x+px)*.5,(y+py)*.5,z+1.00),
+                    location=(x+side*2.50,y-1.35,z+1.48),distance=3.,lens=40,
+                    aperture=8.,entities=sorted([actor["id"],partner["id"]]))
             if cut-first>=14 and frame<cut:
                 u=smooth((frame-first)/max(1,cut-first-1))
-                x,y,z=actor["position"]
+                x,y,z=position(world,actor,frame)
                 direction=0 if not partner else max(-1,min(1,partner["position"][0]-x))
                 d=3.32-.06*u if partner else 2.56-.14*u
-                return dict(style="portrait",actor_portrait=True,target=(x+.19*direction,y-.065,z+(1.32 if partner else 1.47)),
-                    location=(x+.36-.28*u,y-d,z+1.54),distance=d,lens=52,
+                yaw=actor.get("yaw",0.);f=(math.sin(yaw),-math.cos(yaw))
+                return dict(style="portrait",actor_portrait=True,target=(x+.19*direction,y+f[1]*.065,z+(1.32 if partner else 1.47)),
+                    location=(x+.36-.28*u+f[0]*d,y+f[1]*d,z+1.54),distance=d,lens=52,
                     aperture=4.5,entities=[actor["id"]])
     if shot.get("display_id") and shot.get("native_variant","auto")=="auto":
         from native_screen import camera
@@ -101,6 +112,8 @@ def world_camera(world,shot,frame,theme):
         es=world["entities"][:1]
     if not es:
         raise ValueError("Cinematic shot has no entity")
+    if world.get("adaptive"):
+        es=[dict(e,position=position(world,e,frame)) for e in es]
     style=shot_style(shot,theme,len(es)>1)
     if world.get("adaptive") and len(es)==1:
         if shot.get("native_variant")=="inspection":style="macro"
@@ -113,6 +126,11 @@ def world_camera(world,shot,frame,theme):
             "portrait":(50,.22,.13,.22),"reveal":(38,.44,.26,.38)}
     lens,yaw,travel,elevation=optics[style]
     angle=direction*(yaw-travel*2*q)
+    if world.get("story_set",{}).get("kind")=="road" and len(es)==1 and es[0]["kind"]=="semantic_vehicle":
+        # Low chase/side camera follows the moving chassis rather than
+        # oscillating on a static tabletop. Wide first shot establishes place.
+        lens=35 if style in {"tracking","establish","relationship"} else 49
+        angle=direction*(.75-.28*q);elevation=.16 if style=="tracking" else .24
     if style=="relationship" and world.get("adaptive"):
         # Diagonal staging compresses a wide two-subject layout while still
         # preserving the actual packet trajectory and physical positions.
@@ -129,10 +147,10 @@ def world_camera(world,shot,frame,theme):
     corners=[]
     for e in es:
         x,y,z=e["position"]
-        w,d,h=BOUNDS.get(e["kind"],(.70,.62,1.18))
+        w,d,h=physical_bounds(e,BOUNDS.get(e["kind"],(.70,.62,1.18)))
         for sx in (-1,1):
             for sy in (-1,1):
-                for zz in (z-.15,z+h):
+                for zz in (z-.15*e.get("physical_scale",1.),z+h):
                     corners.append((x+sx*w,y+sy*d,zz))
     target=tuple((min(p[i] for p in corners)+max(p[i] for p in corners))*.5 for i in range(3))
     # A little extra focus headroom for flying packets between entities.
@@ -158,7 +176,10 @@ def world_camera(world,shot,frame,theme):
                      dot(off,back)+abs(dot(off,up))/(tan_y*.69))
     if world.get("adaptive"):
         # Less breathing room and tighter framing around the actual geometry.
-        distance=max(1.42,(required+.04)*(.83-.035*q))
+        small=len(es)==1 and es[0].get("physical_scale",1.)<.65
+        if small:distance=max(.25,(required+.012)*1.04)
+        elif world.get("story_set",{}).get("kind")=="road":distance=max(2.6,(required+.04)*1.04)
+        else:distance=max(1.42,(required+.04)*(.88-.035*q))
     else:distance=max(2.55,required+.17)*(1.12-.065*q)
     location=tuple(t+distance*b for t,b in zip(target,back))
     return dict(style=style,lens=lens,target=target,location=location,distance=distance,

@@ -61,6 +61,11 @@ def choose(plan):
     return list(PALETTES)[int.from_bytes(hashlib.sha256(raw).digest()[:8],"big")%len(PALETTES)]
 def recolor(theme,name,rgb):
     role=ROLES.get(name)
+    if name.startswith(("Automotive painted","Adaptive teal","Cyan indicator")):
+        # Keep varying painted accents on physical objects, not skin or grass.
+        return tuple(.03+.52*v for v in PALETTES[theme][1])
+    if name.startswith("Story architectural charcoal"):
+        return tuple(.035+.25*v for v in PALETTES[theme][0])
     return rgb if role is None else PALETTES[theme][role]
 
 

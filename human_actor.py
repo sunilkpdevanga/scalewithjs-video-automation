@@ -196,6 +196,9 @@ def pose(rig,origin,frame,action,target):
     from mathutils import Matrix,Vector,Quaternion
     bones=rig.data.bones;poses={}
     amp=envelope(frame,action)
+    # Rig and skinned meshes share the same world yaw. Solve in local
+    # anatomical space so the wrist aims at the actual screen surface.
+    local_target=(Matrix.Rotation(-rig.rotation_euler.z,3,"Z")@(Vector(target)-Vector(origin))) if target is not None else None
     def reset(name,head=None,tail=None,twist=0):
         b=bones[name];a=b.head_local;z=b.tail_local
         hd=Vector(head) if head is not None else a
@@ -217,7 +220,7 @@ def pose(rig,origin,frame,action,target):
     idle=Vector((.002*math.sin(phase*1.5),-.003*(1+math.sin(phase*2.1)),0))
     tail+=idle
     if target is not None:
-        delta=Vector(target)-Vector(origin)-head
+        delta=local_target-head
         yaw=max(-.43,min(.43,math.atan2(delta.x,max(.15,-delta.y))))*amp
         tail=head+Matrix.Rotation(yaw,3,"Z")@(tail-head)+Vector((.018*amp*math.sin(yaw),-.018*amp,0))
         reset("head",head,tail,twist=yaw*.55)
@@ -231,11 +234,14 @@ def pose(rig,origin,frame,action,target):
         # Choose the nearer hand, never reach through the torso.
         dest=neutral
         if target is not None and amp:
-            goal=Vector(target)-Vector(origin)
+            goal=local_target
             use=goal.x*sign>=-.025
             if use:
-                if (goal-shoulder).length<=a+b and action["kind"] in {"tap","scan","verify","open","compare"}:
-                    dest=neutral.lerp(goal,amp)
+                if (goal-shoulder).length<=a+b+.065 and action["kind"] in {"tap","scan","verify","open","compare","close","install","remove","rotate","move","record","process","press"}:
+                    # Reserve the actual hand length so the hand approaches
+                    # the control instead of the wrist intersecting the device.
+                    hand_goal=goal-(goal-shoulder).normalized()*min(.07,bones[k+"hand"].length*.52)
+                    dest=neutral.lerp(hand_goal,amp)
                 else:
                     # A distant server is addressed with a gesture, not a false touch.
                     v=goal-shoulder
@@ -255,18 +261,21 @@ def pose(rig,origin,frame,action,target):
 def animate(world,frame,states):
     import bpy
     from mathutils import Vector
+    from narrative_world import position,contact_point
     actors={e["id"]:e for e in world["entities"]}
     for rig in (o for o in bpy.context.scene.objects if o.get("human_entity")):
         eid=rig["human_entity"];e=actors[eid];state=states[eid]
-        rig.location=e["position"]
+        origin=position(world,e,frame) if world.get("adaptive") else e["position"]
+        rig.location=origin;rig.rotation_euler.z=e.get("yaw",0.)
         a=next((a for a in reversed(world["actions"]) if a["frame"]<=frame<=a["end"] and eid in (a["actor"],a["target"])
-                 and a["kind"] in {"send","confirm","scan","open","verify","compare","tap","record"}),None)
+                 and a["kind"] in {"send","confirm","scan","open","verify","compare","tap","record","process","close","install","remove","rotate","move","press"}),None)
         target=None
         if a:
             other=a["target"] if a["actor"]==eid else a["actor"]
             if other!=eid:
-                other=actors[other];target=Vector(other["position"])+Vector((0,-.15,.70 if other["kind"] in {"phone","laptop","tablet"} else 1.05))
-        pose(rig,e["position"],frame,a,target)
+                other=actors[other]
+                target=contact_point(world,other,frame,a["kind"]) if a.get("contact") else Vector(other["position"])+Vector((0,-.15,.70 if other["kind"] in {"phone","laptop","tablet"} else 1.05))
+        pose(rig,origin,frame,a,target)
         if not state["visible"]:rig.location.z-=15
 
 

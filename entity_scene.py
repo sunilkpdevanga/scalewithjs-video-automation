@@ -109,7 +109,7 @@ def build(world, box, cylinder, paint):
         # Fixed supports are separate from removable equipment.
         if world.get("adaptive") and kind not in {"doorbell","thermostat"}:
             from cinematic_stage import build_zone
-            build_zone(e,box,cylinder,paint)
+            build_zone(e,box,cylinder,paint,world)
         elif kind in {"server","resolver","cache","queue"}:
             box(eid+" floor equipment base",(origin.x,origin.y,.03),(1.25,1.02,.06),graphite,.025)
             label("equipment identification",(0,-.535,.13),kind.upper().replace("_"," "),.085,paper)
@@ -304,6 +304,10 @@ def animate(world, shot, frame, base):
         if not eid: continue
         role=o["entity_role"]; state=states[eid]
         o.location=p
+        if world.get("adaptive") and entities[eid].get("physical_scale"):
+            if "story_rest_scale" not in o:
+                o["story_rest_scale"]=list(o.scale);o["story_rest_rotation"]=list(o.rotation_euler)
+            o.scale=o["story_rest_scale"];o.rotation_euler=o["story_rest_rotation"]
         if world.get("adaptive"):
             if eid not in visible_ids:
                 o.hide_render=True
@@ -427,6 +431,26 @@ def animate(world, shot, frame, base):
                 (role=="record" and state["records"]>0) or
                 (role=="active" and status!="idle" and not blocked))
             if not visible: o.location.z-=15
+    if world.get("adaptive"):
+        from narrative_world import displacement
+        for obj,rest in base:
+            eid=obj.get("entity_id")
+            if not eid:continue
+            e=entities[eid];state=states[eid];role=obj["entity_role"]
+            if not state["visible"] or eid not in visible_ids:
+                obj.hide_render=True;continue
+            if role=="rigged":
+                obj.rotation_euler.z=e.get("yaw",0.)
+                obj.location=rest+Vector(displacement(world,e,frame))
+                continue
+            # Absolute world-space packet routes are already transformed
+            # by the interaction code, not device-local geometry.
+            if role in {"packet","association"} or role.startswith("transfer_"):continue
+            scale=e.get("physical_scale",1.)
+            if obj.location.z>-8:
+                origin=Vector(e["position"])
+                obj.location=origin+(obj.location-origin)*scale+Vector(displacement(world,e,frame))
+                obj.scale*=scale
     from human_actor import animate as animate_humans
     animate_humans(world,frame,states)
     if world.get("adaptive"):
