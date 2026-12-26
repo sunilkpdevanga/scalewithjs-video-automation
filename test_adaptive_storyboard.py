@@ -31,6 +31,19 @@ def sample(lines):
     return events
 
 class AdaptiveTests(unittest.TestCase):
+    def test_native_alerts_without_design_budget(self):
+        for name,material in (("error message","red"),("warning notifications","amber")):
+            def infer(prompt,*args):
+                if prompt.startswith("Design"): self.fail("Unexpected model geometry")
+                if name.startswith("warning"): raise TimeoutError()
+                return {"entities":[{"name":name,"role":"custom"}]}
+            events=compile_episode(sample(["the browser shows an "+name,"the server sends a response"]),
+                                   {"title":name},infer,seconds=0)
+            validate_events(events)
+            entities=compile_world(assign_cuts(events),24)["episode"]["entities"]
+            alert=next(e for e in entities if e["id"]==name)
+            self.assertEqual(alert["recipe"][2]["material"],material)
+
     def test_100_distinct_scripts_all_catalog_domains(self):
         cases=[(domain,line) for domain,lines in CASES for line in lines][:100]
         self.assertEqual(len(cases),100)
