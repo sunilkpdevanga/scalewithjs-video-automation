@@ -130,7 +130,9 @@ def catalog_roles():
 # Legacy aliases intentionally collapsed app/screen to phones, sensors to
 # cameras, AI to processors and scheduling to server racks. Never use those
 # aliases in the adaptive compiler.
-OVERRIDES={"app":"semantic_interface","mobile app":"semantic_interface","screen":"semantic_interface",
+SPEAKER_NAMES={"smart speaker","smart speakers","bluetooth speaker","bluetooth speakers",
+               "wireless speaker","wireless speakers","speaker","speakers"}
+OVERRIDES={**dict.fromkeys(SPEAKER_NAMES,"semantic_media"),"app":"semantic_interface","mobile app":"semantic_interface","screen":"semantic_interface",
  "dashboard":"semantic_interface","web dashboard":"semantic_interface","sensor":"semantic_health",
  "queue":"semantic_queue","task":"semantic_queue","job":"semantic_queue","inventory":"semantic_commerce",
  "stock":"semantic_commerce","order":"semantic_commerce","product":"semantic_commerce","record":"semantic_record",
@@ -209,7 +211,7 @@ def occurrences(words,extra=()):
         add(m["index"],m["evidence"],m["role"])
     for i in range(len(tokens)):
         pair=" ".join(tokens[i:i+2])
-        if pair in ALERTS:add(i,pair)
+        if pair in ALERTS or pair in SPEAKER_NAMES:add(i,pair)
         for term in TERMS:
             p=term.split()
             if tokens[i:i+len(p)]==p:
