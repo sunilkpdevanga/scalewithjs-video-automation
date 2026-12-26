@@ -91,9 +91,19 @@ def build(e,b,c,label,paint):
         o=c(name,(a+z)/2,r,d.length,mat)
         o.rotation_euler=d.to_track_quat("Z","Y").to_euler();return o
     if kind=="custom":
+        components=[]
         for i,p in enumerate(e["recipe"]):
-            mesh("designed component "+str(i),p["shape"],p["center"],p["size"],mats[p["material"]],
+            obj=mesh("designed component "+str(i),p["shape"],p["center"],p["size"],mats[p["material"]],
                 tuple(math.radians(a) for a in p["angles"]),"adaptive_custom")
+            components.append(obj)
+            if "hinge" in p:
+                obj["component_index"]=i
+        # Measured support plane, including component rotations and nonuniform scales.
+        bottom=min((obj.matrix_basis@v.co).z for obj in components for v in obj.data.vertices)
+        correction=origin.z-bottom
+        for obj in components:
+            obj.location.z+=correction
+            obj["support_shift"]=correction
         return
     if kind=="semantic_interface":
         b("display cabinet",(0,.05,.66),(1.43,.19,1.03),dark,.055)
@@ -347,16 +357,27 @@ def animate(o,p,e,world,states,active,frame):
     elif role.startswith("adaptive_stock_") and kind in {"record","reorder","move","remove","send"} and int(role[-1])==count%6:o.location.y-=.35*q
     elif role=="adaptive_custom":
         # Compose settled actions from the original pose even when workers seek backwards.
+        opening=0.
         angle=0.;shift=Vector((0,0,0))
         for event in related:
             if event["target"]!=eid:continue
             u=min(1,(frame-event["frame"])/max(1,event["end"]-event["frame"]))
             ease=u*u*(3-2*u)
+            if event["kind"] in {"open","close","restore"}:
+                opening+=((1 if event["kind"]=="open" else 0)-opening)*ease
             if event["kind"]=="rotate":angle+=math.pi*.5*ease
             elif event["kind"]=="move":shift.x+=.18*ease;shift.z+=.065*math.sin(math.pi*u)
             elif event["kind"]=="restore":angle*=1-ease;shift*=1-ease
         rotation=Matrix.Rotation(angle,3,"Z")
-        o.location=origin+shift+rotation@(p-origin)
+        local=p-origin
+        if "component_index" in o:
+            h=e["recipe"][o["component_index"]]["hinge"]
+            pivot=Vector(h["pivot"])
+            pivot.z+=o.get("support_shift",0.)
+            swing=Matrix.Rotation(math.radians(h["angle"])*opening,3,h["axis"])
+            local=pivot+swing@(local-pivot)
+            o.rotation_euler=(swing@o.rotation_euler.to_matrix()).to_euler()
+        o.location=origin+shift+rotation@local
         o.rotation_euler=(rotation@o.rotation_euler.to_matrix()).to_euler()
     if not state["visible"]:o.location.z-=15
     return True

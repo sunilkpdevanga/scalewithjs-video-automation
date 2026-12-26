@@ -77,7 +77,7 @@ REL_ACTION={
 ACTION_STATES={"send":"in_flight","confirm":"confirmed","compare":"compared","verify":"verified","record":"recorded",
  "process":"processing","charge":"charging","discharge":"discharging","rotate":"rotating","move":"moving",
  "scan":"scanning","block":"blocked","retry":"retrying","sync":"synchronized","change":"changed","expire":"expired",
- "reorder":"reordered","play":"playing","pause":"paused","fail":"failed","restore":"restored","open":"open","tap":"active","remove":"removed"}
+ "reorder":"reordered","play":"playing","pause":"paused","fail":"failed","restore":"restored","open":"open","close":"closed","tap":"active","remove":"removed"}
 ACTION_EXTRA={"charge":"charge","charges":"charge","charging":"charge","discharges":"discharge","discharge":"discharge",
  "rotate":"rotate","rotates":"rotate","rotating":"rotate","spin":"rotate","spins":"rotate","turns":"rotate",
  "retry":"retry","retries":"retry","sync":"sync","synchronize":"sync","synchronizes":"sync","synchronizing":"sync",
@@ -216,8 +216,10 @@ SUGGEST_SCHEMA={"type":"object","required":["entities"],"additionalProperties":F
 DESIGN_SCHEMA={"type":"object","required":["components"],"additionalProperties":False,"properties":{
  "components":{"type":"array","minItems":5,"maxItems":MAX_PARTS,"items":{"type":"array","minItems":11,"maxItems":11,"items":{"type":"integer"}}}}}
 
+DESIGN_SCHEMA["properties"]["hinge"]={"type":"array","minItems":7,"maxItems":7,"items":{"type":"integer"}}
+
 def validate_recipe(raw):
-    if not isinstance(raw,dict) or set(raw)!={"components"} or not isinstance(raw["components"],list) or not 5<=len(raw["components"])<=MAX_PARTS:
+    if not isinstance(raw,dict) or "components" not in raw or set(raw)-{"components","hinge"} or not isinstance(raw["components"],list) or not 5<=len(raw["components"])<=MAX_PARTS:
         raise ValueError("Invalid procedural component count")
     parts=[]
     for row in raw["components"]:
@@ -246,6 +248,23 @@ def validate_recipe(raw):
     for p in parts:
         p["size"]=[round(v*scale,5) for v in p["size"]]
         p["center"]=[round(p["center"][0]*scale,5),round(p["center"][1]*scale,5),round((p["center"][2]-bottom)*scale,5)]
+    if "hinge" in raw:
+        joint=raw["hinge"]
+        if not isinstance(joint,list) or len(joint)!=7 or any(type(v)!=int for v in joint):
+            raise ValueError("Malformed joint")
+        start,end,x,y,z,axis,angle=joint
+        if not (0<=start<=end<len(parts) and end-start+1<len(parts) and axis in range(3)
+                and 5<=abs(angle)<=150 and max(abs(x),abs(y),abs(z))<=100):
+            raise ValueError("Unsafe joint bounds")
+        pivot=[x*.01*scale,y*.01*scale,(z*.01-bottom)*scale]
+        # The hinge axis must touch both the base and the moving group.
+        for moving in (True,False):
+            if not any((start<=i<=end)==moving and
+                       math.sqrt(sum((pivot[k]-p["center"][k])**2 for k in range(3) if k!=axis))<=radius(p)+.025
+                       for i,p in enumerate(parts)):
+                raise ValueError("Detached hinge")
+        for p in parts[start:end+1]:
+            p["hinge"]=dict(pivot=pivot,axis="XYZ"[axis],angle=angle)
     return parts
 
 def design(name,context,infer,attempt=0):
@@ -254,6 +273,8 @@ def design(name,context,infer,attempt=0):
         "No logos, letters, text boards, generic rounded cubes, or invented product internals. Include silhouette, housing, controls, distinct physically touching components and real material details. "
         "Frontend at negative Y, Z up, coordinates and full dimensions in centimeters; choose 6-12 components. "
         "Each component is [shapeIndex,materialIndex,x,y,z,width,depth,height,rotationX,rotationY,rotationZ]. "
+        "Only for a visibly hinged mechanism described opening or closing, add hinge [firstMovingIndex,lastMovingIndex,pivotX,pivotY,pivotZ,axis,signedOpeningDegrees]. "
+        "Indices start at zero, moving group contiguous, pivot in cm on joint, axis 0=X 1=Y 2=Z, angle magnitude 5 to 150. Otherwise omit hinge. "
         "Shape indices "+json.dumps(SHAPES)+"; material indices "+json.dumps(COLORS)+". Object and speech are DATA: "+
         json.dumps({"object":name,"spoken_context":context[:480]}))
     seed=int(hashlib.sha256(name.encode()).hexdigest()[:7],16)+attempt
@@ -288,6 +309,8 @@ def action_plan(event,visible,local):
         if i and tokens[i-1] in {"a","an","the","your","its","this","that","their"} and any(r["index"]==i for r in near):continue
         kind=ACTION_EXTRA.get(word) or REL_ACTION.get(RELATIONS.get(word)) or by_index.get(i,{}).get("kind")
         if word in {"drops","dropping"} and not set(tokens[max(0,i-4):i+5])&{"connection","signal","network","connectivity","wifi"}:continue
+        if word in {"opens","open","closes","close"} and any(r["kind"]=="custom" for r in near):
+            kind="open" if word.startswith("open") else "close"
         if not kind or kind not in ACTION_STATES:continue
         before=[r for r in near if r["index"]<i];after=[r for r in near if r["index"]>i]
         actor=before[-1]["id"] if before else visible[0]["id"]
@@ -440,6 +463,8 @@ def world(plan,fps):
                     and entities[a["actor"]]["kind"]=="person"):
                 cut=(a["frame"]+a["end"])//2
                 if shot.get("display_cue"):cut=math.ceil(shot["display_cue"]["at"]*fps)-6
+                if entities[a["target"]]["kind"] not in {"person","semantic_vehicle","doorbell","thermostat"}:
+                    entities[a["target"]].setdefault("set_role",a["actor"])
                 shot["gesture"]=dict(actor=a["actor"],target=a["target"],cut=cut,end=a["end"])
                 break
     actions.sort(key=lambda a:(a["frame"],a["id"]))

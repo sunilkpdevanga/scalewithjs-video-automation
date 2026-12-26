@@ -61,8 +61,8 @@ def world_camera(world,shot,frame,theme):
                 u=smooth((frame-first)/max(1,cut-first-1))
                 x,y,z=actor["position"]
                 direction=0 if not partner else max(-1,min(1,partner["position"][0]-x))
-                d=3.52-.08*u
-                return dict(style="portrait",target=(x+.23*direction,y-.065,z+1.24),
+                d=3.32-.06*u if partner else 2.56-.14*u
+                return dict(style="portrait",actor_portrait=True,target=(x+.19*direction,y-.065,z+(1.32 if partner else 1.47)),
                     location=(x+.36-.28*u,y-d,z+1.54),distance=d,lens=52,
                     aperture=4.5,entities=[actor["id"]])
     if shot.get("display_id") and shot.get("native_variant","auto")=="auto":

@@ -160,6 +160,28 @@ def build(eid,origin,paint):
             ff=[tuple(p.vertices) for p in temp.data.polygons]
             bpy.data.objects.remove(temp,do_unlink=True)
             mesh(side+"_"+name,vv,ff,[ma])
+    # Lightweight, head-weighted frames. Build the rims around anatomical eye anchors.
+    if eid in {"scientist","researcher","engineer","analyst"}:
+        metal=paint("Graphite eyewear metal",(.018,.032,.041),.24,.56)
+        def tube(points,r):
+            verts=[];faces=[]
+            for i,point in enumerate(points):
+                tangent=(points[min(i+1,len(points)-1)]-points[max(i-1,0)]).normalized()
+                normal=tangent.orthogonal().normalized() if not i else tangent.cross(binormal).normalized()
+                binormal=normal.cross(tangent).normalized()
+                for k in range(8):
+                    t=k*math.pi/4
+                    verts.append(tuple(point+r*(normal*math.cos(t)+binormal*math.sin(t))))
+                    if i:
+                        a=i*8+k;b=i*8+(k+1)%8
+                        faces.append((a-8,b-8,b,a))
+            mesh("spectacles",verts,faces,[metal])
+        for side,sign in (("l",1),("r",-1)):
+            center=j[side+"-eye"]+Vector((sign*.003,-.027,0))
+            tube([center+Vector((.031*math.cos(k*math.pi/24),0,.021*math.sin(k*math.pi/24))) for k in range(49)],.0022)
+            tube([center+Vector((sign*.031,0,.004)),center+Vector((sign*.045,.043,.004)),
+                  center+Vector((sign*.048,.125,.002))],.002)
+        tube([Vector((x,-.158,.004+j["l-eye"].z)) for x in (-.007,.007)],.002)
     # Apply a stable neutral rest pose immediately instead of exposing A-pose.
     pose(rig,origin,0,None,None)
     return rig

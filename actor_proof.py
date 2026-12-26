@@ -30,6 +30,8 @@ else:
     theme="midnight teal"
     cinematic_stage.lights(scene,theme,aim)
     entity_scene.build(world,box,cylinder,paint)
+    from environment_finish import refine_materials
+    refine_materials()
     base=[(o,o.location.copy()) for o in scene.objects if o.type=="MESH"]
     for frame in [0,20,23,40]:
         shot=shots[0]
@@ -37,6 +39,9 @@ else:
         d=world_camera(world,shot,frame,theme)
         cam.location=d["location"]
         cam.data.lens=d["lens"]
+        cam.data.dof.use_dof=True
+        cam.data.dof.focus_distance=d["distance"]
+        cam.data.dof.aperture_fstop=d["aperture"]
         aim(cam,d["target"])
         cinematic_stage.light_pose(scene,d,aim)
         cinematic_stage.visibility(base,set(d["entities"]))

@@ -61,14 +61,14 @@ def build_zone(e,box,cylinder,paint):
         B("asphalt road", (0,0,.015),(2.0,2.6,.03),black)
         for k in (-.72,.72):B("road edge",(k,0,.044),(.055,2.4,.013),ivory,.002)
         return
-    if kind=="person":
-        lab=eid in {"scientist","researcher","technician"}
+    if kind=="person" or e.get("set_role"):
+        lab=e.get("set_role",eid) in {"scientist","researcher","technician"}
         # Recessed window bay, shelving and practical lights behind the actor.
-        panel=paint("Frosted daylight",(.26,.46,.63),.52)
+        panel=paint("Frosted daylight",(.026,.074,.102),.52)
         node=panel.node_tree.nodes.get("Principled BSDF")
-        node.inputs["Emission Color"].default_value=(.22,.47,.68,1)
+        node.inputs["Emission Color"].default_value=(.062,.21,.31,1)
         node.inputs["Emission Strength"].default_value=1.3
-        oak=paint("Oak shelf",(.24,.10,.041),.46)
+        oak=paint("Oak wood shelf",(.24,.10,.041),.46)
         B("wall recess",(0,.94,1.55),(1.98,.08,3.1),steel if lab else oak)
         B("daylight diffuser",(-.4,.88,1.63),(1.04,.04,1.9),panel)
         for j in range(3):
@@ -85,7 +85,10 @@ def build_zone(e,box,cylinder,paint):
                     C("bottle cap",(xx,.67,h+.043+height),.037,.042,teal)
                 else:
                     B("reference volume",(xx,.67,h+.022+height/2),(.12,.21,height),[ivory,teal,black][(i+j)%3],.006)
-        return
+        for i in range(9):
+            slat=B("angled venetian blind",(-.4,.807,1.04+i*.17),(1.04,.07,.012),black,.004)
+            slat.rotation_euler.x=.44
+        if kind=="person":return
     if kind in FLOOR_KINDS:
         if kind!="person":
             B("floor mounting rails",(0,0,.035),(1.32,1.14,.07),steel)
@@ -164,4 +167,10 @@ def light_pose(scene,design,aim):
         "Adaptive top":target+Vector((0,0,2.5)),
     }.items():
         o=scene.objects.get(name)
-        if o:o.location=p;aim(o,target)
+        if o:
+            # Restore each lamp explicitly when crossing from portrait to product.
+            o.data.energy=({"Adaptive key":230,"Adaptive fill":35,"Adaptive rim":265,"Adaptive top":32}
+                if design.get("actor_portrait") else
+                {"Adaptive key":520,"Adaptive fill":120,"Adaptive rim":650,"Adaptive top":105})[name]
+            o.location=p
+            aim(o,target)
