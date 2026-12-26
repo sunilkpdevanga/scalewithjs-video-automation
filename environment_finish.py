@@ -33,10 +33,13 @@ def refine_materials():
         if "floor" in name:
             # A real floor grid in world coordinates, visible under grazing light.
             brick=nodes.new("ShaderNodeTexBrick")
-            brick.inputs["Scale"].default_value=1.8;brick.inputs["Brick Width"].default_value=.9
-            brick.inputs["Row Height"].default_value=.9;brick.inputs["Mortar Size"].default_value=.012
-            brick.inputs["Mortar Smooth"].default_value=.002
-            brick.offset=0
+            wood="wood" in name
+            brick.inputs["Scale"].default_value=1.0 if wood else 1.8
+            brick.inputs["Brick Width"].default_value=1.8 if wood else .9
+            brick.inputs["Row Height"].default_value=.20 if wood else .9
+            brick.inputs["Mortar Size"].default_value=.003 if wood else .012
+            brick.inputs["Mortar Smooth"].default_value=.001 if wood else .002
+            brick.offset=.5 if wood else 0
             brick.inputs["Mortar"].default_value=(*tuple(max(.008,v*.45) for v in rgb),1)
             brick.inputs["Color1"].default_value=(*tuple(min(1,v*1.13+.009) for v in rgb),1)
             brick.inputs["Color2"].default_value=(*tuple(max(.008,v*.86) for v in rgb),1)
@@ -44,6 +47,12 @@ def refine_materials():
             mix=nodes.new("ShaderNodeMixRGB");mix.blend_type="MULTIPLY";mix.inputs[0].default_value=.30
             links.new(brick.outputs["Color"],mix.inputs[1]);links.new(ramp.outputs["Color"],mix.inputs[2])
             links.new(mix.outputs[0],shader.inputs["Base Color"])
+            bump=nodes.new("ShaderNodeBump");bump.invert=True
+            bump.inputs["Strength"].default_value=.32;bump.inputs["Distance"].default_value=.006
+            links.new(brick.outputs["Fac"],bump.inputs["Height"])
+            previous=shader.inputs["Normal"]
+            if previous.is_linked:links.new(previous.links[0].from_socket,bump.inputs["Normal"])
+            links.new(bump.outputs["Normal"],previous)
         else:links.new(ramp.outputs["Color"],shader.inputs["Base Color"])
 
 

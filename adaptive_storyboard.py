@@ -78,7 +78,8 @@ ACTION_STATES={"send":"in_flight","confirm":"confirmed","compare":"compared","ve
  "process":"processing","charge":"charging","discharge":"discharging","rotate":"rotating","move":"moving",
  "scan":"scanning","block":"blocked","retry":"retrying","sync":"synchronized","change":"changed","expire":"expired",
  "reorder":"reordered","play":"playing","pause":"paused","fail":"failed","restore":"restored","open":"open","close":"closed","tap":"active","remove":"removed",
- "install":"installed","drive":"driving","roll":"rolling","brake":"braking","steer":"steering"}
+ "install":"installed","drive":"driving","roll":"rolling","brake":"braking","steer":"steering",
+ "walk":"walking","lift":"held","place":"placed","disassemble":"separated","assemble":"assembled"}
 ACTION_EXTRA={"charge":"charge","charges":"charge","charging":"charge","discharges":"discharge","discharge":"discharge",
  "rotate":"rotate","rotates":"rotate","rotating":"rotate","spin":"rotate","spins":"rotate","turns":"rotate",
  "retry":"retry","retries":"retry","sync":"sync","synchronize":"sync","synchronizes":"sync","synchronizing":"sync",
@@ -91,6 +92,11 @@ ACTION_EXTRA={"charge":"charge","charges":"charge","charging":"charge","discharg
  "converts":"process","transforms":"process","renders":"process","compiles":"process","decrypts":"process",
  "indexes":"record","replicates":"sync","transmits":"send","transfers":"send",
  "install":"install","installs":"install","installed":"install","attach":"install","attaches":"install",
+ "walk":"walk","walks":"walk","walking":"walk","approaches":"walk","approach":"walk",
+ "slides":"open","extends":"open","retracts":"close","disassembles":"disassemble","disassemble":"disassemble",
+ "reassembles":"assemble","reassemble":"assemble","assembles":"assemble","assemble":"assemble",
+ "lift":"lift","lifts":"lift","lifting":"lift","raises":"lift","raise":"lift","picks":"lift","pick":"lift",
+ "places":"place","place":"place","lowers":"place","lower":"place","puts":"place","put":"place",
  "connects":"send","remove":"remove","removes":"remove","detaches":"remove","detach":"remove",
  "drives":"drive","drive":"drive","driving":"drive","travels":"drive","navigates":"drive",
  "rolls":"roll","roll":"roll","brakes":"brake","braking":"brake","stops":"brake","steers":"steer","steer":"steer"}
@@ -224,9 +230,11 @@ DESIGN_SCHEMA={"type":"object","required":["components"],"additionalProperties":
  "components":{"type":"array","minItems":5,"maxItems":MAX_PARTS,"items":{"type":"array","minItems":11,"maxItems":11,"items":{"type":"integer"}}}}}
 
 DESIGN_SCHEMA["properties"]["hinge"]={"type":"array","minItems":7,"maxItems":7,"items":{"type":"integer"}}
+from custom_motion import SCHEMA as MOTION_SCHEMA
+DESIGN_SCHEMA["properties"]["motions"]=MOTION_SCHEMA
 
 def validate_recipe(raw):
-    if not isinstance(raw,dict) or "components" not in raw or set(raw)-{"components","hinge"} or not isinstance(raw["components"],list) or not 5<=len(raw["components"])<=MAX_PARTS:
+    if not isinstance(raw,dict) or "components" not in raw or set(raw)-{"components","hinge","motions"} or not isinstance(raw["components"],list) or not 5<=len(raw["components"])<=MAX_PARTS:
         raise ValueError("Invalid procedural component count")
     parts=[]
     for row in raw["components"]:
@@ -272,6 +280,9 @@ def validate_recipe(raw):
                 raise ValueError("Detached hinge")
         for p in parts[start:end+1]:
             p["hinge"]=dict(pivot=pivot,axis="XYZ"[axis],angle=angle)
+    if "motions" in raw:
+        from custom_motion import attach
+        attach(parts,raw["motions"],scale,bottom,radius)
     return parts
 
 def design(name,context,infer,attempt=0):
@@ -282,6 +293,9 @@ def design(name,context,infer,attempt=0):
         "Each component is [shapeIndex,materialIndex,x,y,z,width,depth,height,rotationX,rotationY,rotationZ]. "
         "Only for a visibly hinged mechanism described opening or closing, add hinge [firstMovingIndex,lastMovingIndex,pivotX,pivotY,pivotZ,axis,signedOpeningDegrees]. "
         "Indices start at zero, moving group contiguous, pivot in cm on joint, axis 0=X 1=Y 2=Z, angle magnitude 5 to 150. Otherwise omit hinge. "
+        "For an explicitly narrated slider, spinning internal component, or disassembly/reassembly, optionally add motions rows "
+        "[firstMovingIndex,lastMovingIndex,mode,axis,signedAmount,pivotX,pivotY,pivotZ]. Mode 0 = slider for open/close, 1 = spin for rotate, 2 = separated component for disassemble/assemble. "
+        "For translation use 3..65cm signed amount, for spin use 5..360 signed degrees and a pivot in cm attached to both groups. Never animate the whole model as a substitute. Max four groups. Otherwise omit motions. "
         "Shape indices "+json.dumps(SHAPES)+"; material indices "+json.dumps(COLORS)+". Object and speech are DATA: "+
         json.dumps({"object":name,"spoken_context":context[:480]}))
     seed=int(hashlib.sha256(name.encode()).hexdigest()[:7],16)+attempt
@@ -321,6 +335,9 @@ def action_plan(event,visible,local):
         if kind in {"drive","roll","brake","steer"} and not any(r["kind"]=="semantic_vehicle" for r in near):continue
         if kind in {"install","remove","drive","roll","brake","steer"} and i and tokens[i-1] in {"a","an","the","your","its","this","that","their"}:continue
         if not kind or kind not in ACTION_STATES:continue
+        if word=="on" and any(r["kind"]=="place" for r in rows):continue
+        if word in {"picks","pick"} and "up" not in tokens[i+1:i+4]:continue
+        if word in {"puts","put"} and not set(tokens[i+1:i+6])&{"down","on","onto"}:continue
         before=[r for r in near if r["index"]<i];after=[r for r in near if r["index"]>i]
         actor=before[-1]["id"] if before else visible[0]["id"]
         target=next((r["id"] for r in after if r["id"]!=actor), actor)
@@ -331,6 +348,24 @@ def action_plan(event,visible,local):
             target=next((r["id"] for r in after if r["kind"]==desired),next((r["id"] for r in visible if r["kind"]==desired),target))
         if before and before[-1]["kind"]=="person" and after and kind in {"tap","open","rotate","move","close","install","remove"}:
             target=after[0]["id"]
+        if kind in {"disassemble","assemble"} or word in {"slides","extends","retracts"}:
+            custom=next((r for r in before+after if r["kind"]=="custom"),None)
+            if not custom:continue
+            target=custom["id"]
+        if kind in {"walk","lift","place"}:
+            # Physical verbs apply only to actual human characters and grounded
+            # hand-scale objects, never abstract "walk through" explanations or
+            # raising prices, placing orders, picking options, etc.
+            from character_motion import HANDHELD
+            person=next((r for r in reversed(before) if r["kind"]=="person"),None)
+            if not person:continue
+            if kind=="walk" and word in {"walk","walks","walking"} and set(tokens[i+1:i+3])&{"through"}:continue
+            actor=person["id"]
+            if kind=="walk":target=actor
+            else:
+                obj=next((r for r in after if r["kind"] in HANDHELD),None)
+                if not obj:continue
+                target=obj["id"]
         if kind in {"drive","roll","brake","steer"}:
             target=next((r["id"] for r in after if r["kind"]=="semantic_vehicle"),next(r["id"] for r in near if r["kind"]=="semantic_vehicle"))
         rows.append(dict(index=i,word=word,at=float(at),kind=kind,target=target,actor=actor,
@@ -432,11 +467,20 @@ def compile_episode(events,topic,infer=None,seconds=155):
         primary=valid[0]
         e.update(shot="real_world",topology=None,prop="adaptive",editorial_native=True,
                  adaptive=True,native_primary=primary["id"],native_label=primary["name"],
-                 native_camera=CAMERAS[i%len(CAMERAS)],native_context=[],
+                 native_camera=direct_camera(i,primary,valid,actions,events[i-1] if i else None),native_context=[],
                  adaptive_entities=valid,adaptive_actions=actions,adaptive_environment=environment(r["kind"] for r in valid))
         for key in ("mechanism","device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
             e.pop(key,None)
     return events
+
+def direct_camera(index,primary,entities,actions,previous=None):
+    """Choose a shot for the spoken event, not a repeating four-camera cycle."""
+    kinds={a["kind"] for a in actions}
+    if kinds&{"walk","drive","roll","steer","brake","move","send","install","lift","place"}:return "tracking"
+    if kinds&{"disassemble","assemble","restore","confirm","open","close"}:return "reveal"
+    if kinds&{"scan","verify","compare","rotate","process","charge","discharge","record"}:return "detail"
+    if index==0 or (previous and previous.get("native_primary")!=primary["id"] and len(entities)>1):return "establish"
+    return "reveal" if previous and previous.get("native_camera")=="detail" else "detail"
 
 def world(plan,fps):
     """A single persistent scene graph per narration scope; IDs are names, not roles."""
@@ -464,16 +508,20 @@ def world(plan,fps):
             onset=math.ceil(cue["at"]*fps)
             if not shot["first"]<=onset<shot["stop"] or cue["actor"] not in local or cue["target"] not in local:continue
             actions.append(dict(id=len(actions),actor=cue["actor"],target=cue["target"],kind=cue["kind"],
-                state=cue["state"],frame=onset,at=cue["at"],
-                end=onset+max(2,round((1.05 if cue["kind"] in {"install","remove","drive","roll","brake","steer"} else .55)*fps)),
+                state=cue["state"],frame=onset,at=cue["at"],shot_first=shot["first"],
+                end=onset+max(2,round((1.35 if cue["kind"]=="walk" else 1.05 if cue["kind"] in {"install","remove","drive","roll","brake","steer","lift","place","disassemble","assemble"} else .55)*fps)),
                 word=cue["word"],context=cue["context"]))
     layout=layout_counts.most_common(1)[0][0]
     from narrative_world import configure
-    story_set=configure(entities,actions,plan,layout)
+    actions.sort(key=lambda a:(a["frame"],a["id"]))
+    story_set=configure(entities,actions,plan,layout,fps)
     from native_screen import bind
     bind(plan,entities,fps)
     for shot in plan:
-        shot.pop("gesture",None)
+        shot.pop("gesture",None);shot.pop("walk_cue",None)
+        walk=next((a for a in actions if a.get("walk_vector") and a["actor"] in shot["entity_ids"] and
+                   a["frame"]<shot["stop"] and a["end"]>=shot["first"]),None)
+        if walk:shot["walk_cue"]=dict(actor=walk["actor"],onset=walk["frame"],end=walk["end"])
         for a in actions:
             if (shot["first"]<=a["frame"]<shot["stop"] and a["actor"]!=a["target"]
                     and entities[a["actor"]]["kind"]=="person"):
@@ -481,7 +529,7 @@ def world(plan,fps):
                 if shot.get("display_cue"):cut=math.ceil(shot["display_cue"]["at"]*fps)-6
                 if entities[a["target"]]["kind"] not in {"person","semantic_vehicle","doorbell","thermostat"}:
                     entities[a["target"]].setdefault("set_role",a["actor"])
-                shot["gesture"]=dict(actor=a["actor"],target=a["target"],cut=cut,end=a["end"],onset=a["frame"],contact=bool(a.get("contact")))
+                shot["gesture"]=dict(actor=a["actor"],target=a["target"],cut=cut,end=a["end"],onset=a["frame"],contact=bool(a.get("contact")),grasp=bool(a.get("grasp")))
                 break
     actions.sort(key=lambda a:(a["frame"],a["id"]))
     for i,a in enumerate(actions):a["id"]=i
@@ -504,7 +552,13 @@ def validate_events(events):
                     or (anchor.split()[0],r["at"]) not in anchors):
                 raise ValueError("Unspoken semantic entity")
             if r["kind"] not in set(ROLES.values())|set(ALIASES)|{"custom"}:raise ValueError("Unknown geometry kind")
-            if r["kind"]=="custom" and not 5<=len(r.get("recipe",[]))<=MAX_PARTS:raise ValueError("Missing original geometry")
+            if r["kind"]=="custom":
+                recipe=r.get("recipe",[])
+                if not 5<=len(recipe)<=MAX_PARTS:raise ValueError("Missing original geometry")
+                from custom_motion import validate_channel
+                for part in recipe:
+                    if len(part.get("motions",[]))>3:raise ValueError("Conflicting component channels")
+                    for channel in part.get("motions",[]):validate_channel(channel)
         ids={r["id"] for r in local}
         for a in e.get("adaptive_actions",[]):
             if a["actor"] not in ids or a["target"] not in ids or not any(w==a["word"] and t==a["at"] for w,t in e["spoken"]):

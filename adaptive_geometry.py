@@ -96,7 +96,7 @@ def build(e,b,c,label,paint):
             obj=mesh("designed component "+str(i),p["shape"],p["center"],p["size"],mats[p["material"]],
                 tuple(math.radians(a) for a in p["angles"]),"adaptive_custom")
             components.append(obj)
-            if "hinge" in p:
+            if "hinge" in p or p.get("motions"):
                 obj["component_index"]=i
         # Measured support plane, including component rotations and nonuniform scales.
         bottom=min((obj.matrix_basis@v.co).z for obj in components for v in obj.data.vertices)
@@ -415,25 +415,37 @@ def animate(o,p,e,world,states,active,frame):
     elif role=="adaptive_custom":
         # Compose settled actions from the original pose even when workers seek backwards.
         opening=0.
-        angle=0.;shift=Vector((0,0,0))
+        angle=0.;shift=Vector((0,0,0));recipe=e["recipe"]
+        has_spin=any(c["mode"]=="spin" for part in recipe for c in part.get("motions",[]))
         for event in related:
             if event["target"]!=eid:continue
             u=min(1,(frame-event["frame"])/max(1,event["end"]-event["frame"]))
             ease=u*u*(3-2*u)
             if event["kind"] in {"open","close","restore"}:
                 opening+=((1 if event["kind"]=="open" else 0)-opening)*ease
-            if event["kind"]=="rotate":angle+=math.pi*.5*ease
+            if event["kind"]=="rotate" and not has_spin:angle+=math.pi*.5*ease
             elif event["kind"]=="move":shift.x+=.18*ease;shift.z+=.065*math.sin(math.pi*u)
             elif event["kind"]=="restore":angle*=1-ease;shift*=1-ease
         rotation=Matrix.Rotation(angle,3,"Z")
         local=p-origin
         if "component_index" in o:
-            h=e["recipe"][o["component_index"]]["hinge"]
-            pivot=Vector(h["pivot"])
-            pivot.z+=o.get("support_shift",0.)
-            swing=Matrix.Rotation(math.radians(h["angle"])*opening,3,h["axis"])
-            local=pivot+swing@(local-pivot)
-            o.rotation_euler=(swing@o.rotation_euler.to_matrix()).to_euler()
+            part=recipe[o["component_index"]]
+            if "hinge" in part:
+                h=part["hinge"];pivot=Vector(h["pivot"])
+                pivot.z+=o.get("support_shift",0.)
+                swing=Matrix.Rotation(math.radians(h["angle"])*opening,3,h["axis"])
+                local=pivot+swing@(local-pivot)
+                o.rotation_euler=(swing@o.rotation_euler.to_matrix()).to_euler()
+            from custom_motion import amount_at
+            for channel in part.get("motions",[]):
+                magnitude=amount_at(channel,[a for a in related if a["target"]==eid],frame)
+                if channel["mode"]=="spin":
+                    pivot=Vector(channel["pivot"]);pivot.z+=o.get("support_shift",0.)
+                    spin=Matrix.Rotation(math.radians(magnitude),3,channel["axis"])
+                    local=pivot+spin@(local-pivot);o.rotation_euler=(spin@o.rotation_euler.to_matrix()).to_euler()
+                else:
+                    shift_axis=Vector((0,0,0));shift_axis["XYZ".index(channel["axis"])]=magnitude
+                    local+=shift_axis
         o.location=origin+shift+rotation@local
         o.rotation_euler=(rotation@o.rotation_euler.to_matrix()).to_euler()
     if not state["visible"]:o.location.z-=15

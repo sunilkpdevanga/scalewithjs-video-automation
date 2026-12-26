@@ -73,17 +73,33 @@ def _distance(p,a,b):
     return math.sqrt(sum((x-q*y)**2 for x,y in zip(v,d)))
 
 
+def appearance(eid):
+    """Stable original character variation; no inferred demographic from names."""
+    seed=int.from_bytes(hashlib.sha256(eid.encode("utf8")).digest()[:8],"big")
+    skin=((.49,.29,.19),(.30,.16,.095),(.17,.087,.049),(.62,.40,.29),(.39,.225,.145),(.24,.13,.081))
+    cloth=((.065,.105,.155),(.22,.11,.075),(.055,.195,.16),(.17,.20,.235),(.26,.24,.16),(.12,.105,.185))
+    hair=((.022,.014,.011),(.085,.052,.025),(.035,.029,.024),(.13,.085,.043))
+    eyes=((.06,.033,.016),(.065,.11,.085),(.10,.068,.033),(.036,.077,.13))
+    return dict(skin=skin[seed%len(skin)],shirt=cloth[(seed>>7)%len(cloth)],hair=hair[(seed>>13)%len(hair)],
+                iris=eyes[(seed>>17)%len(eyes)],face_width=.965+.086*((seed>>22)%101)/100)
+
 def build(eid,origin,paint):
     import bpy
     from mathutils import Vector
-    data=load_asset();j={k:Vector(xyz(v)) for k,v in data["joints"].items()}
-    skin=paint("Human skin warm neutral",(.48,.265,.155),.55)
-    cloth=paint("Woven shirt fabric",(.095,.16,.225),.73)
+    data=load_asset();look=appearance(eid)
+    def face(p):
+        x,y,z=xyz(p)
+        # Preserve the neck seam; vary head geometry and eye anchors together.
+        width=1+(look["face_width"]-1)*max(0.,min(1.,(z-1.45)/.12))
+        return x*width,y,z
+    j={k:Vector(face(v) if k in {"head","neck","l-eye","r-eye"} else xyz(v)) for k,v in data["joints"].items()}
+    skin=paint("Human skin warm neutral",look["skin"],.51)
+    cloth=paint("Woven shirt fabric",look["shirt"],.73)
     pants=paint("Woven charcoal trousers fabric",(.044,.051,.063),.77)
     shoes=paint("Shoe leather",(.028,.024,.022),.52)
-    hair=paint("Hair dark natural",(.032,.020,.014),.59)
+    hair=paint("Hair dark natural",look["hair"],.53)
     eye=paint("Eye sclera",(.83,.81,.75),.24)
-    iris=paint("Eye iris",(.085,.045,.025),.25)
+    iris=paint("Eye iris",look["iris"],.25)
     pupil=paint("Eye pupil",(.006,.006,.006),.25)
     if eid in {"scientist","researcher","technician"}:
         cloth=paint("Laboratory cotton",(.29,.40,.46),.72)
@@ -91,8 +107,8 @@ def build(eid,origin,paint):
     s=skin.node_tree.nodes.get("Principled BSDF")
     n=skin.node_tree.nodes.new("ShaderNodeTexNoise");n.inputs["Scale"].default_value=19;n.inputs["Detail"].default_value=2
     ramp=skin.node_tree.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position=.18;ramp.color_ramp.elements[0].color=(.35,.165,.099,1)
-    ramp.color_ramp.elements[1].position=.82;ramp.color_ramp.elements[1].color=(.57,.315,.205,1)
+    ramp.color_ramp.elements[0].position=.18;ramp.color_ramp.elements[0].color=(*tuple(v*.82 for v in look["skin"]),1)
+    ramp.color_ramp.elements[1].position=.82;ramp.color_ramp.elements[1].color=(*tuple(min(1,v*1.16) for v in look["skin"]),1)
     skin.node_tree.links.new(n.outputs["Fac"],ramp.inputs[0]);skin.node_tree.links.new(ramp.outputs["Color"],s.inputs["Base Color"])
     if "Subsurface Weight" in s.inputs:
         s.inputs["Subsurface Weight"].default_value=.095
@@ -149,7 +165,7 @@ def build(eid,origin,paint):
         return o
     for part,m in data["meshes"].items():
         mats=[cloth,pants,shoes] if part=="garment" else [eye] if part.startswith("eye") else [hair] if part=="hair" or part.startswith("lashes") else [skin]
-        mesh(part,[xyz(p) for p in m["v"]],m["f"],mats)
+        mesh(part,[face(p) if part not in {"garment","hands"} else xyz(p) for p in m["v"]],m["f"],mats)
     # The actual eye spheres get iris/pupil geometry anchored to the head.
     for side in ("l","r"):
         center=j[side+"-eye"]
@@ -187,7 +203,7 @@ def build(eid,origin,paint):
     return rig
 
 
-def pose(rig,origin,frame,action,target):
+def pose(rig,origin,frame,action,target,*,walking=None,engagement=None):
     """Solve arms against an actual narrated target; hold feet on the floor.
 
     Native deformation is computed at absolute frames, independent of order.
@@ -195,7 +211,8 @@ def pose(rig,origin,frame,action,target):
     """
     from mathutils import Matrix,Vector,Quaternion
     bones=rig.data.bones;poses={}
-    amp=envelope(frame,action)
+    amp=envelope(frame,action) if engagement is None else engagement
+    shift=Vector((0,0,-walking["bob"])) if walking else Vector((0,0,.003*math.sin(frame/24*2.4)))
     # Rig and skinned meshes share the same world yaw. Solve in local
     # anatomical space so the wrist aims at the actual screen surface.
     local_target=(Matrix.Rotation(-rig.rotation_euler.z,3,"Z")@(Vector(target)-Vector(origin))) if target is not None else None
@@ -212,9 +229,9 @@ def pose(rig,origin,frame,action,target):
         else:basis=b.matrix_local.inverted()@desired
         rig.pose.bones[name].matrix_basis=basis
         poses[name]=desired
-    reset("torso")
+    torso=bones["torso"];reset("torso",torso.head_local+shift,torso.tail_local+shift)
     # Head follows the subject, with a restrained look toward the target.
-    b=bones["head"];head=b.head_local;tail=b.tail_local.copy()
+    b=bones["head"];head=b.head_local+shift;tail=b.tail_local+shift
     # Small neck adjustment between actions, evaluated from the absolute clock.
     phase=frame/24
     idle=Vector((.002*math.sin(phase*1.5),-.003*(1+math.sin(phase*2.1)),0))
@@ -222,26 +239,26 @@ def pose(rig,origin,frame,action,target):
     if target is not None:
         delta=local_target-head
         yaw=max(-.43,min(.43,math.atan2(delta.x,max(.15,-delta.y))))*amp
-        tail=head+Matrix.Rotation(yaw,3,"Z")@(tail-head)+Vector((.018*amp*math.sin(yaw),-.018*amp,0))
+        tail=head+Matrix.Rotation(yaw,3,"Z")@(tail-head)+Vector((.018*amp*math.sin(yaw),-.018*amp,-.005*amp))
         reset("head",head,tail,twist=yaw*.55)
     else:reset("head",head,tail,twist=.028*math.sin(phase*1.16))
     for side in ("l","r"):
         k=side+"-";sign=1 if side=="l" else -1
-        shoulder=bones[k+"upper"].head_local;elbow=bones[k+"fore"].head_local;wrist=bones[k+"hand"].head_local
+        shoulder=bones[k+"upper"].head_local+shift;elbow=bones[k+"fore"].head_local+shift;wrist=bones[k+"hand"].head_local+shift
         a=(elbow-shoulder).length;b=(wrist-elbow).length
         neutral=shoulder+Vector((sign*.055,-.07,-(a+b)*.96))
-        neutral.y+=.009*math.sin(phase*1.7+sign)
+        neutral.y+=.009*math.sin(phase*1.7+sign)+(sign*walking["arm"] if walking else 0.)
         # Choose the nearer hand, never reach through the torso.
-        dest=neutral
+        dest=neutral;aim_goal=None
         if target is not None and amp:
             goal=local_target
             use=goal.x*sign>=-.025
             if use:
-                if (goal-shoulder).length<=a+b+.065 and action["kind"] in {"tap","scan","verify","open","compare","close","install","remove","rotate","move","record","process","press"}:
+                if (goal-shoulder).length<=a+b+bones[k+"hand"].length+.012 and action["kind"] in {"tap","scan","verify","open","compare","close","install","remove","rotate","move","record","process","press","lift","place","hold"}:
                     # Reserve the actual hand length so the hand approaches
                     # the control instead of the wrist intersecting the device.
-                    hand_goal=goal-(goal-shoulder).normalized()*min(.07,bones[k+"hand"].length*.52)
-                    dest=neutral.lerp(hand_goal,amp)
+                    hand_goal=goal-(goal-shoulder).normalized()*bones[k+"hand"].length
+                    dest=neutral.lerp(hand_goal,amp);aim_goal=goal
                 else:
                     # A distant server is addressed with a gesture, not a false touch.
                     v=goal-shoulder
@@ -252,9 +269,22 @@ def pose(rig,origin,frame,action,target):
         elbow,wrist=Vector(elbow),Vector(wrist)
         reset(k+"upper",shoulder,elbow);reset(k+"fore",elbow,wrist)
         direction=(wrist-elbow).normalized()
+        if aim_goal is not None and (aim_goal-wrist).length>.001:
+            direction=direction.lerp((aim_goal-wrist).normalized(),amp).normalized()
         reset(k+"hand",wrist,wrist+direction*bones[k+"hand"].length)
-        # Standing feet are planted; do not animate legs for a digital action.
-        for name in ("thigh","shin","foot"):reset(k+name)
+        if walking and 0<walking["phase"]<1:
+            # Solve the two legs against a fixed stance foot and a lifted
+            # swing foot. Lower the pelvis through the weight-transfer phase.
+            h=bones[k+"thigh"].head_local+shift;kn=bones[k+"shin"].head_local;ank=bones[k+"foot"].head_local
+            hip0=bones[k+"thigh"].head_local
+            dest=ank+Vector(walking["feet"][side])
+            knee,foot,_=solve_two_bone(tuple(h),tuple(dest),(kn-hip0).length,(ank-kn).length,(0,-1,0))
+            knee,foot=Vector(knee),Vector(foot)
+            reset(k+"thigh",h,knee);reset(k+"shin",knee,foot)
+            reset(k+"foot",foot,foot+(bones[k+"foot"].tail_local-ank))
+        else:
+            # Non-locomotion digital gestures leave feet planted.
+            for name in ("thigh","shin","foot"):reset(k+name)
     return amp
 
 
@@ -262,20 +292,30 @@ def animate(world,frame,states):
     import bpy
     from mathutils import Vector
     from narrative_world import position,contact_point
+    from character_motion import gait,grasp
     actors={e["id"]:e for e in world["entities"]}
     for rig in (o for o in bpy.context.scene.objects if o.get("human_entity")):
         eid=rig["human_entity"];e=actors[eid];state=states[eid]
         origin=position(world,e,frame) if world.get("adaptive") else e["position"]
         rig.location=origin;rig.rotation_euler.z=e.get("yaw",0.)
         a=next((a for a in reversed(world["actions"]) if a["frame"]<=frame<=a["end"] and eid in (a["actor"],a["target"])
-                 and a["kind"] in {"send","confirm","scan","open","verify","compare","tap","record","process","close","install","remove","rotate","move","press"}),None)
+                 and a["kind"] in {"send","confirm","scan","open","verify","compare","tap","record","process","close","install","remove","rotate","move","press","lift","place"}),None)
         target=None
         if a:
             other=a["target"] if a["actor"]==eid else a["actor"]
             if other!=eid:
                 other=actors[other]
                 target=contact_point(world,other,frame,a["kind"]) if a.get("contact") else Vector(other["position"])+Vector((0,-.15,.70 if other["kind"] in {"phone","laptop","tablet"} else 1.05))
-        pose(rig,origin,frame,a,target)
+        engagement=None
+        # Keep the same hand on a held asset across clauses and camera cuts.
+        if world.get("adaptive"):
+            held=next(((obj,grasp(world,obj,frame)) for obj in actors.values() if obj.get("handled_by")==eid
+                       and obj.get("grasp_track") and grasp(world,obj,frame)["engagement"]>0),None)
+            if held:
+                obj,hold=held
+                target=contact_point(world,obj,frame,"hold");a={"kind":"hold","frame":frame,"end":frame+1}
+                engagement=hold["engagement"]
+        pose(rig,origin,frame,a,target,walking=gait(world,e,frame) if world.get("adaptive") else None,engagement=engagement)
         if not state["visible"]:rig.location.z-=15
 
 

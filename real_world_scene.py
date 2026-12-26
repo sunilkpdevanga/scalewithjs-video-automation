@@ -599,8 +599,11 @@ def bake(scene, camera, prop, track, output):
                 if world and track.get("entity_trace"):
                     # Record actual evaluated mesh transforms at meaningful boundaries.
                     for action in world["actions"]:
-                        if frame in {action["frame"]-1,action["frame"],
-                                     (action["frame"]+action["end"])//2,action["end"]}:
+                        span=action["end"]-action["frame"]
+                        checkpoints={action["frame"]-1,action["frame"],(action["frame"]+action["end"])//2,action["end"]}
+                        if action.get("walk_vector") or action.get("grasp"):
+                            checkpoints.update(action["frame"]+round(span*q) for q in (.125,.25,.375,.625,.75,.875))
+                        if frame in checkpoints:
                             entities={action["actor"],action["target"]}
                             humans=[]
                             for actor in scene.objects:
@@ -608,7 +611,9 @@ def bake(scene, camera, prop, track, output):
                                 if actor.type!="ARMATURE":continue
                                 joints={name:list(actor.matrix_world@actor.pose.bones[name].head)
                                         for name in ("l-upper","r-upper","l-fore","r-fore","l-hand","r-hand","l-foot","r-foot")}
-                                humans.append(dict(entity=actor["human_entity"],joints=joints))
+                                tips={name:list(actor.matrix_world@actor.pose.bones[name].tail)
+                                      for name in ("l-hand","r-hand","l-foot","r-foot")}
+                                humans.append(dict(entity=actor["human_entity"],joints=joints,tips=tips))
                             trace.append(dict(frame=frame,action_id=action["id"],human_joints=humans,
                                 transforms=[dict(entity=o["entity_id"],role=o["entity_role"],
                                     name=o.name,world_translation=list(o.matrix_world.translation),

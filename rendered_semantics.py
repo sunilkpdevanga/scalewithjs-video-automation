@@ -140,12 +140,15 @@ def score_prompts(shot,narration,action=None,frame=None):
                 ids={mentions_now[-1]["id"] if mentions_now and shot.get("native_variant")!="hero" else shot.get("native_primary")}
             gesture=shot.get("gesture")
             if gesture and frame is not None and shot.get("native_variant","auto")=="auto":
-                if gesture.get("contact") and gesture.get("onset",shot["first"])<frame<gesture["cut"]:
+                if gesture.get("contact") and gesture.get("onset",shot["first"])<frame<(gesture["end"]+1 if gesture.get("grasp") else gesture["cut"]):
                     ids={gesture["actor"],gesture["target"]}
                 elif gesture["cut"]-shot["first"]>=14 and frame<gesture["cut"]:
                     ids={gesture["actor"]}
                 elif gesture["cut"]<=frame<=gesture["end"]+2:
                     ids={gesture["target"]}
+            wc=shot.get("walk_cue")
+            if wc and frame is not None and shot.get("native_variant","auto")=="auto" and (not gesture or frame<gesture["onset"]):
+                ids={wc["actor"]}
             chosen=[r for r in entities if r["id"] in ids] or entities
             shapes=[DESCRIPTORS.get(r["kind"],r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)

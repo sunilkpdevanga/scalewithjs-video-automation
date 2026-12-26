@@ -9,12 +9,12 @@ same data with no external asset/model service.
 import math
 
 VERSION="physical-story-v1"
-CONTACT_KINDS={"tap","scan","verify","open","close","rotate","install","remove","record","process","move","press"}
+from character_motion import CONTACT as CONTACT_KINDS
 # Native assets were originally metre-scale exhibit models. Scale only
 # objects demonstrably manipulated by a human, and keep that scale across cuts.
 HAND_SCALE={"phone":.16,"tablet":.23,"laptop":.27,"watch":.14,"chip":.20,
             "semantic_payment":.26,"semantic_record":.22,"semantic_interface":.40,
-            "semantic_energy":.40,"semantic_mechanical":.42}
+            "semantic_energy":.40,"semantic_mechanical":.42,"custom":.22}
 ROOMS={"network lab":"data_center","operations center":"operations","domestic interior":"home",
        "clinical lab":"clinic","commerce studio":"retail","mechanical workshop":"workshop",
        "studio":"studio","workbench":"office"}
@@ -33,7 +33,7 @@ def choose_set(layout,entities,actions,plan):
     wet=road and bool(words&{"rain","rains","raining","wet"})
     return dict(policy=VERSION,kind=profile,wet=wet)
 
-def configure(entities,actions,plan,layout):
+def configure(entities,actions,plan,layout,fps=24):
     style=choose_set(layout,entities,actions,plan)
     used={}
     for e in entities.values():
@@ -42,7 +42,7 @@ def configure(entities,actions,plan,layout):
             e["position"][2]=.035
             # The road's centre is behind the explanatory lane.
             e["position"][1]=0.
-        if e["kind"]=="person":e["yaw"]=0.
+        if e["kind"]=="person":e["yaw"]=0.;e["position"][2]=0.
     for a in actions:
         actor=entities[a["actor"]];target=entities[a["target"]]
         if actor["kind"]!="person" or a["target"]==a["actor"] or a["kind"] not in CONTACT_KINDS:continue
@@ -61,7 +61,7 @@ def configure(entities,actions,plan,layout):
         target["handled_by"]=actor["id"]
         target["handled_slot"]=slots.index(target["id"])
         target["physical_scale"]=scale
-        target["position"]=[round(x+sign*.26,4),round(y+.50,4),.96]
+        target["position"]=[round(x+sign*.26,4),round(y+.40,4),.96]
         actor["yaw"]=math.pi
         a["contact"]=True
     for owner,slots in used.items():
@@ -77,6 +77,8 @@ def configure(entities,actions,plan,layout):
             previous=any(s["stop"]<=a["frame"] and s["first"]<e["first_frame"]+1 and
                          e["id"] in s.get("entity_ids",[]) for s in plan)
             if not previous:e.setdefault("install_frame",a["frame"])
+    from character_motion import configure_motion
+    configure_motion(entities,actions,fps)
     return style
 
 def progress(frame,a):
@@ -97,6 +99,11 @@ def displacement(world,e,frame):
                 x+=.50*(2*q-q*q)
         if a["kind"]=="install" and frame<=a["end"]:z+=.40*(1-q)
         if a["kind"]=="remove" and frame<=a["end"]:z+=.40*q
+    from character_motion import walk_offset,grasp
+    if e["kind"]=="person":
+        dx,dy=walk_offset(world,e,frame);x+=dx;y+=dy
+    elif e.get("grasp_track"):
+        held=grasp(world,e,frame);x+=held["offset"][0];y+=held["offset"][1];z+=held["lift"]
     return x,y,z
 
 def position(world,e,frame):
@@ -111,6 +118,10 @@ def contact_point(world,e,frame,kind):
             "semantic_record":(0,-.32,.30),"semantic_energy":(0,-.15,.66),
             "semantic_mechanical":(0,-.15,.50)}
     dx,dy,dz=coords.get(e["kind"],(0,-.15,.70))
+    if kind in {"lift","place","hold"} and e["kind"] in {"phone","tablet","watch"}:
+        # Hand approaches the nearer edge of the actual native device.
+        dx={"phone":.34,"tablet":.54,"watch":.22}[e["kind"]]*(-1 if e.get("handled_slot",0) else 1)
+        dy=-.09;dz=.61
     return x+s*dx,y+s*dy,z+s*dz
 
 def physical_bounds(e,base):

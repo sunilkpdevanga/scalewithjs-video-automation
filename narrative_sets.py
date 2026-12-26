@@ -36,24 +36,54 @@ def build(world,box,paint):
     def W(axis,limit,direction,name,loc,dim,mat=wall,bevel=.015):
         o=B(name,loc,dim,mat,bevel);o["wall_axis"]=axis;o["wall_limit"]=limit;o["wall_direction"]=direction
         return o
+    glazed=profile not in {"data_center","operations"}
+    sky=paint("Story exterior sky",(.40,.61,.83),.88)
+    sky_shader=sky.node_tree.nodes.get("Principled BSDF")
+    sky_shader.inputs["Emission Color"].default_value=(.32,.54,.83,1);sky_shader.inputs["Emission Strength"].default_value=.72
+    exterior=paint("Story exterior concrete",(.37,.43,.46),.85)
+    exterior_dark=paint("Story exterior shadow",(.13,.18,.21),.82)
     for end,direction in ((front,-1),(rear,1)):
         def E(name,x,z,width,thickness,height,mat=wall,offset=0,bevel=.015):
             return W(1,end,direction,name,(x,end-direction*offset,z),(width,thickness,height),mat,bevel)
-        E("end wall",0,2,side*2,.17,4)
         E("skirting board",0,.11,side*2,.06,.22,white,.11)
-        if profile not in {"data_center","operations"}:
-            for x in (-4.1,-1.37,1.37,4.1):
-                E("window frame",x,2.32,2.26,.13,1.80,trim,.105)
-                E("window daylight pane",x,2.32,2.12,.035,1.66,glass,.188)
-                for dx in (-1.05,0,1.05):E("window mullion",x+dx,2.32,.045,.055,1.72,white,.228)
-                E("window rail",x,2.32,2.16,.058,.045,white,.229)
-                E("window sill",x,1.42,2.33,.30,.08,white,.26)
-                if profile in {"home","office","clinic"}:
-                    for j in range(7):
-                        o=E("linen blind slat",x,2.99-j*.105,2.03,.09,.025,white,.26,.006)
-                        o.rotation_euler.x=.27
+        if not glazed:
+            E("end wall",0,2,side*2,.17,4)
+            continue
+        # Real openings/recesses, not a painted blue rectangle over a wall.
+        E("lower wall",0,.64,side*2,.22,1.28)
+        E("upper wall",0,3.62,side*2,.22,.76)
+        windows=(-4.1,-1.37,1.37,4.1)
+        last=-side
+        for x in windows:
+            lo,hi=x-1.10,x+1.10
+            E("window structural pier",(last+lo)/2,2.26,lo-last,.22,1.96);last=hi
+            for dx in (-1.10,1.10):E("window side reveal",x+dx,2.26,.095,.46,1.98,trim,.085)
+            for z in (1.30,3.22):E("window horizontal casing",x,z,2.30,.42,.085,white,.09)
+            E("window centre mullion",x,2.26,.064,.15,1.94,white,.17)
+            E("window lintel rail",x,2.24,2.16,.11,.046,white,.17)
+            E("extended window sill",x,1.28,2.34,.53,.11,white,.20)
+            # Retracted fabric blinds: still allow visible scenery and parallax.
+            if profile in {"office","home","clinic"}:
+                E("blind enclosure",x,3.18,2.24,.23,.13,trim,.21)
+                for j in range(3):
+                    o=E("retracted linen slat",x,3.10-j*.07,2.04,.09,.025,white,.25,.006)
+                    o.rotation_euler.x=.31
+        E("end structural pier",(last+side)/2,2.26,side-last,.22,1.96)
+        # Fixed original distant city geometry. Actual depth/parallax through
+        # window openings; fully excluded if this wall is a camera cutaway.
+        E("distant blue sky",0,5.0,31,.10,13,sky,-12,.0)
+        for j,x in enumerate((-8.0,-5.0,-1.6,2.2,5.8,8.9)):
+            height=(2.7,4.6,3.1,5.3,3.8,2.9)[j]
+            E("distant building mass",x,height/2,2.1,1.10,height,exterior,-7.5-.22*j,.04)
+            for k in range(min(4,int(height))):
+                E("distant facade glazing band",x,.64+k*.86,1.77,.04,.36,exterior_dark,-6.92-.22*j,.008)
+        E("exterior elevated parapet",0,.9,18,.32,1.8,exterior,-3.1,.04)
     for sign in (-1,1):
         W(0,sign*side,sign,"side wall",(sign*side,(front+rear)/2,2.),(.15,rear-front,4))
+        W(0,sign*side,sign,"side baseboard",(sign*(side-.10),(front+rear)/2,.105),(.08,rear-front,.19),white)
+        for j in range(min(n+4,10)):
+            yy=front+1.25+j*1.75
+            W(0,sign*side,sign,"wall detail seam",(sign*(side-.095),yy,2.2),(.025,.025,2.96),trim,.002)
     # Large architectural silhouettes, never cloned foreground hero assets.
     for j in range(min(n+1,6)):
         y=j*2.05+.85
@@ -69,6 +99,10 @@ def build(world,box,paint):
             else:
                 B("built in sideboard",(x,y,.48),(.7,1.55,.92),dark,.035)
                 B("sideboard surface",(x,y,.97),(.80,1.64,.09),white,.026)
+                for k in range(2):
+                    B("sideboard inset panel",(x-side*.36,y-.39+k*.78,.54),(.028,.72,.68),dark,.012)
+                    B("sideboard metal pull",(x-side*.387,y-.39+k*.78,.79),(.065,.28,.029),trim,.008)
+                B("sideboard recessed plinth",(x,y,.07),(.56,1.40,.10),trim,.008)
     for j in range(min(n+1,6)):
         for x in (-2.9,2.9):
             B("overhead practical housing",(x,j*2.05-.1,3.78),(1.75,.38,.12),dark,.022)

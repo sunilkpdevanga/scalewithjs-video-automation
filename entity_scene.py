@@ -297,6 +297,12 @@ def animate(world, shot, frame, base):
         if a["actor"] in visible_ids or a["target"] in visible_ids:
             visible_ids.update((a["actor"],a["target"]))
     if world.get("adaptive"):
+        from character_motion import grasp
+        for e in entities.values():
+            if e.get("grasp_track") and grasp(world,e,frame)["engagement"]>0:
+                # Held physical assets and their owner remain in the same world.
+                pair={e["id"],e["handled_by"]}
+                if visible_ids&pair:visible_ids.update(pair)
         from cinematic_stage import visibility
         visibility(base,visible_ids)
     for o,p in base:

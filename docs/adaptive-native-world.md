@@ -117,3 +117,71 @@ interface continuity, added to the production workflow test lists. Production se
 gait, photorealistic characters, arbitrary-script coverage and commercial
 quality parity have not been established by these samples. No hosted
 workflow or real upload was triggered for this change.
+
+## Articulated character and custom-mechanism choreography
+
+The native planner now distinguishes literal human walking, picking up/lifting
+and placing from metaphors and negated actions. A two-step inverse-kinematics
+solver holds the stance foot at a world-space point, lifts the swing foot, lowers
+the pelvis during weight transfer and swings the arms. A pre-interaction walk
+approaches the staged work surface; later movements stay beside the desk.
+The native mesh follows the held-state track from its original position to
+the physical hand target and back to the work surface; the same actor and
+object persist across cuts. Reach direction, wrist IK and hand-tail alignment
+use the actual object position. A first-introduced placement can start held;
+a previously visible object does not jump upward before its verb. The current
+rig supports one persistent grip per actor; conflicting grips fail closed.
+This is original procedural movement, not motion capture, a universal grasp
+solver, or a claim of validated finger-mesh contact. Stable appearance
+variation changes skin, hair, shirt and face width without changing identity.
+
+Native camera choices now follow the spoken action rather than repeating
+a fixed camera cycle. Walking has full-body tracking coverage and physical
+pickup/release preserves actor and object in the same composition. The
+semantic review derives its intended subject from the corresponding camera
+and spoken cue. Existing preview, retry and publication gates are unchanged.
+The room geometry now contains real window openings with recessed mullions
+and layered exterior geometry, floor plank shading and cabinet detail.
+These are procedurally modeled environments, not photographic sets.
+
+The local model's bounded procedural design schema now accepts up to four
+validated per-component motion channels: slide (open/close), spin (rotate),
+and spread (disassemble/assemble). Each channel specifies a contiguous
+component group, axis and bounded travel or angle. Spin axes must touch
+the base and moving group. A static base remains stationary while the
+specified component moves. Motions retain their state on the absolute
+frame clock and the camera accounts for the actual expanded bounds.
+No generated executable code or new online asset service is used. The
+model still has to propose a recognizable physical design and applicable
+motion channel; arbitrary physical geometry is not universally solved.
+
+### Measured no-publish validation
+
+- `python character_motion_regression.py --out /tmp/story-check --width 540 --samples 12 --engine EEVEE`:
+  12 native 540x960 frame samples, 177.0 s on the local CPU/software-rendering
+  environment, actual evaluated foot travel 0.58 m, stance drift below
+  0.0001 m at the measured checkpoints, actual chassis lift 0.23 m, return
+  error and hand bone-tail error below 0.0001 m at measured checkpoints.
+- `python character_motion_regression.py --out /tmp/story-motion --width 180 --samples 4 --full`:
+  actual consecutive 144 native Cycles frames, 24 fps, 6.0-second H.264 motion
+  test in 166.89 s. Low resolution and synthetic word times establish native
+  motion, not finished TTS/audio quality or photorealism.
+- `python custom_motion_regression.py --out /tmp/custom-check`: four native
+  frames from an original validated deterministic custom recipe. Evaluated
+  component travel 0.2996 m, stationary base and return error below 0.0001 m,
+  45.43 s. This proves the channel works in Blender; it is not a live model
+  generation test.
+- Focused suite includes action ownership, literal word timing, contact
+  continuity, bounded grip states, negative actions, deterministic replay,
+  bounded custom joint schema, scene repair, semantic checks, hosted
+  manifests, and the existing 100-script planning regression.
+- Broad local regression ran 295 tests: 291 passed, one skipped, three
+  blocked by missing Torch (independent semantic inference). The additional
+  placement regression was run in the focused suite after that broad run.
+  Full hosted audio/semantic review and retention analytics remain unverified.
+
+The CPU-hosted profile, four render workers, spend controls, scheduling,
+topic selection, narration and publication gates remain unchanged. No
+workflow run or public upload was triggered for these local demonstrations.
+The procedural renderer has not been established as equivalent to the
+uploaded professionally directed reference or any commercial video tool.

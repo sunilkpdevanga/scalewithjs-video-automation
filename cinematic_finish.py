@@ -50,6 +50,17 @@ def world_camera(world,shot,frame,theme):
     result_target=None
     from narrative_world import position,physical_bounds
     if world.get("adaptive") and shot.get("native_variant","auto")=="auto":
+        wc=shot.get("walk_cue")
+        walk=next((a for a in world["actions"] if a.get("walk_vector") and a["actor"] in shot.get("entity_ids",[])
+                   and (a["frame"]<=frame<=a["end"] or (wc and wc["actor"]==a["actor"] and wc["onset"]==a["frame"]
+                        and (not shot.get("gesture") or frame<shot["gesture"]["onset"])))),None)
+        if walk:
+            actor=next(e for e in world["entities"] if e["id"]==walk["actor"])
+            x,y,z=position(world,actor,frame)
+            yaw=actor.get("yaw",0.);f=(math.sin(yaw),-math.cos(yaw));side=(math.cos(yaw),math.sin(yaw))
+            return dict(style="walk_tracking",target=(x,y,z+.88),
+                location=(x+2.8*side[0]+2.45*f[0],y+2.8*side[1]+2.45*f[1],z+1.46),
+                distance=3.72,lens=44,aperture=6.3,entities=[actor["id"]])
         cue=shot.get("gesture")
         actor_id=cue["actor"] if cue else shot.get("primary_entity")
         actor=next((e for e in world["entities"] if e["kind"]=="person" and e["id"]==actor_id),None)
@@ -58,12 +69,18 @@ def world_camera(world,shot,frame,theme):
             cut=cue["cut"] if cue else shot["stop"]
             partner=next((e for e in world["entities"] if cue and e["id"]==cue["target"]),None)
             if partner and cut<=frame<=cue["end"]+2:result_target=partner["id"]
-            if partner and cue.get("contact") and cue["onset"]<frame<cut:
+            if partner and cue.get("contact") and cue["onset"]<frame<(cue["end"]+1 if cue.get("grasp") else cut):
                 # Cut on the actual gesture to an over-the-side two-shot;
                 # both actor and manipulated object stay visibly grounded.
                 x,y,z=position(world,actor,frame)
                 px,py,pz=position(world,partner,frame)
                 side=1 if px>=x else -1
+                if cue.get("grasp"):
+                    # Three-quarter medium framing exposes the face and hand
+                    # together, holding through the actual pickup/release.
+                    return dict(style="grasp_interaction",target=((x+px)*.5,(y+py)*.5,z+1.19),
+                        location=(x+side*1.62,y+1.57,z+1.63),distance=2.26,lens=42,
+                        aperture=7.1,entities=sorted([actor["id"],partner["id"]]))
                 return dict(style="interaction",target=((x+px)*.5,(y+py)*.5,z+1.00),
                     location=(x+side*2.50,y-1.35,z+1.48),distance=3.,lens=40,
                     aperture=8.,entities=sorted([actor["id"],partner["id"]]))
@@ -78,7 +95,8 @@ def world_camera(world,shot,frame,theme):
                     aperture=4.5,entities=[actor["id"]])
     if shot.get("display_id") and shot.get("native_variant","auto")=="auto":
         from native_screen import camera
-        return camera(next(e for e in world["entities"] if e["id"]==shot["display_id"]),frame,shot["display_cue"])
+        e=next(e for e in world["entities"] if e["id"]==shot["display_id"])
+        return camera(dict(e,position=position(world,e,frame)),frame,shot["display_cue"])
     ids=set(shot.get("entity_ids",[]))
     for a in world["actions"]:
         if a["frame"]<shot["stop"] and a["end"]>=shot["first"]:
@@ -147,7 +165,17 @@ def world_camera(world,shot,frame,theme):
     corners=[]
     for e in es:
         x,y,z=e["position"]
-        w,d,h=physical_bounds(e,BOUNDS.get(e["kind"],(.70,.62,1.18)))
+        base=BOUNDS.get(e["kind"],(.70,.62,1.18))
+        if e["kind"]=="custom" and e.get("recipe"):
+            expansion=[0.,0.,0.]
+            from custom_motion import amount_at
+            relevant=[a for a in world["actions"] if a["target"]==e["id"]]
+            for part in e["recipe"]:
+                for channel in part.get("motions",[]):
+                    if channel["mode"]!="spin":
+                        i="XYZ".index(channel["axis"]);expansion[i]=max(expansion[i],abs(amount_at(channel,relevant,frame)))
+            base=tuple(a+b for a,b in zip(base,expansion))
+        w,d,h=physical_bounds(e,base)
         for sx in (-1,1):
             for sy in (-1,1):
                 for zz in (z-.15*e.get("physical_scale",1.),z+h):
