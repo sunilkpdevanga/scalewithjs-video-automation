@@ -55,10 +55,29 @@ def _motion_plan(events, fps=24):
         if e.get("editorial_native"):
             first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
             if stop>first:
-                yield dict(subject=e["prop"],model=True,first=first,stop=stop,at=e["at"],
-                           words=e["spoken"],actions=action_cues,
-                           camera="detail" if e.get("cinematic_hero") else "tracking",
-                           illustrates=" and ".join(sorted(kinds)) or e["prop"])
+                base=dict(subject=e["prop"],model=True,first=first,stop=stop,at=e["at"],
+                          words=e["spoken"],actions=action_cues,
+                          camera=e.get("native_camera") or ("detail" if e.get("cinematic_hero") else "tracking"),
+                          native_primary=e.get("native_primary"),native_context=e.get("native_context",[]),
+                          illustrates=e.get("native_label") or " and ".join(sorted(kinds)) or e["prop"])
+                # Establish a recognizable product before its first real
+                # transfer, then reveal the destination ON the spoken verb.
+                # Never split inside the entity name or into a flash cut.
+                from cinematic_policy import PRODUCTS
+                transfer=next((a for a in action_cues if a["kind"] in {"send","confirm"}
+                    and first+18<=math.ceil(a["at"]*fps)<=stop-18),None)
+                if i==0 and e.get("native_primary") in PRODUCTS and transfer and len(kinds)>=2:
+                    split=math.ceil(transfer["at"]*fps)
+                    hero=dict(base,stop=split,camera="detail",native_context=[])
+                    hero["words"]=[w for w in e["spoken"] if math.ceil(w[1]*fps)<split]
+                    hero["actions"]=[a for a in action_cues if math.ceil(a["at"]*fps)<split]
+                    rest=dict(base,first=split,at=transfer["at"],camera="tracking")
+                    rest["words"]=[w for w in e["spoken"] if math.ceil(w[1]*fps)>=split]
+                    rest["actions"]=[a for a in action_cues if math.ceil(a["at"]*fps)>=split]
+                    yield hero
+                    yield rest
+                else:
+                    yield base
             previous=None
             continue
         if i in reaction_plan and not (kinds & infrastructure and len(kinds)>1):

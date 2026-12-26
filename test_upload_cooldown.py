@@ -131,7 +131,7 @@ class CooldownTests(unittest.TestCase):
                 os.chdir(root)
                 with (patch.object(sr,"FOLDER",root), patch.object(sr,"RECORD",root/"record.json"),
                       patch.object(sr,"validate_release",return_value=record),
-                      patch.object(sr,"verify_evidence"), patch.object(sr,"YouTube"),
+                      patch.object(sr,"verify_evidence"), patch("cinematic_policy.verify_folder"), patch.object(sr,"YouTube"),
                       patch.object(sr,"publish",side_effect=UploadLimitExceeded()) as publish):
                     self.assertIsNone(sr.publish_verified(env))
                     publish.assert_called_once()

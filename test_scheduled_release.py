@@ -41,6 +41,7 @@ class ScheduledRelease(unittest.TestCase):
             with (patch.object(sr, "FOLDER", folder), patch.object(sr, "RECORD", record_path),
                   patch.object(sr, "download", return_value=run) as download,
                   patch.object(sr, "verify_source") as verify,
+                  patch("cinematic_policy.verify_folder"),
                   patch.object(sr, "datetime", wraps=sr.datetime) as clock):
                 clock.now.return_value = sr.datetime(2026, 12, 24, 12, 30, tzinfo=sr.IST)
                 sr.prepare(env)

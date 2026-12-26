@@ -11,6 +11,9 @@ def audit(out):
     video=out/'short.mp4'
     review=json.loads((out/'review.json').read_text())
     events=json.loads((out/'direction.json').read_text())
+    if review.get("cinematic_policy"):
+        from cinematic_policy import verify_folder
+        print("Final native cinematic coverage:",json.dumps(verify_folder(out)),flush=True)
     from subject_media import audit_sources
     audit_sources(review["topic"],events)
     captions=(out/'captions.srt').read_text()

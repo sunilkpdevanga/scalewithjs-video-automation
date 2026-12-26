@@ -11,7 +11,7 @@ import re
 # Roles span all catalog categories. The catalog's own feature vocabulary
 # supplies additional open-ended concepts with a neutral information-card shape.
 VOCAB={
- "device":("mobile device","mobile phone","mobile data","smartphone","phone","tablet","laptop","computer","client","device"),
+ "device":("smart doorbell","video doorbell","doorbell","smart thermostat","thermostat","smartwatch","smart watch","fitness tracker","mobile device","mobile phone","mobile data","smartphone","phone","tablet","laptop","computer","client","device"),
  "interface":("app","application","software","dashboard","interface","menu","screen","browser","website","settings"),
  "media":("podcast","podcast app","podcast apps","episode","audio","playback","listening","listening experience","audio stream","video","stream","playlist","music","recording","speaker","microphone","headphones"),
  "state":("state transition","state transitions","state changes","state change","session state","transaction state","connection state","interrupted operation","operation state","recovery state","retry state","state","session","operation"),

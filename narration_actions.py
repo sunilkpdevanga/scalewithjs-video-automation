@@ -19,17 +19,20 @@ _ACTION_WORDS = {
                 "arrived"},
     "change": {"turn", "turns", "turned", "become", "becomes", "became", "change", "changes",
                "changed", "glow", "glows", "glowed"},
-    "fail": {"fail", "fails", "failed", "reject", "rejects", "rejected", "deny", "denies", "denied"},
+    "fail": {"disconnect", "disconnects", "disconnected", "fail", "fails", "failed", "reject", "rejects", "rejected", "deny", "denies", "denied"},
     "block": {"block", "blocks", "blocked", "blocking", "halt", "halts", "halted",
               "protect", "protects", "protected", "prevent", "prevents", "prevented"},
     "remove": {"delete", "deletes", "deleted", "deleting", "remove", "removes", "removed"},
-    "process": {"process", "processes", "processed", "processing", "compute", "computes"},
-    "restore": {"restore", "restores", "restored", "recover", "recovers", "recovered", "undo", "undoes",
+    "process": {"sync", "synchronizes", "synchronise", "synchronises", "process", "processes", "processed", "processing", "compute", "computes"},
+    "restore": {"reconnect", "reconnects", "reconnected", "restore", "restores", "restored", "recover", "recovers", "recovered", "undo", "undoes",
                 "undid", "revert", "reverts", "reverted", "repair", "repairs", "repaired"},
 }
 _WORD_ACTION = {word: action for action, words in _ACTION_WORDS.items() for word in words}
 ACTION_TYPES = set(_ACTION_WORDS)
 _TARGETS = {
+    "doorbell": {"doorbell", "doorbells"},
+    "thermostat": {"thermostat", "thermostats"},
+    "watch": {"smartwatch", "smartwatches"},
     "phone": {"phone", "smartphone", "mobile", "handset"},
     "app": {"app", "application", "instagram", "whatsapp"},
     "heart": {"heart", "like", "likes"},
@@ -85,6 +88,8 @@ def build(words):
             continue
 
         action = classify(token)
+        if token in {"drop","drops","dropping","dropped"} and set(normalized[max(0,index-4):index+5]) & {"connection","connectivity","signal","wifi","network"}:
+            action="fail"
         following = normalized[index + 1:index + 3]
         nearby_after = normalized[index + 1:index + 5]
         previous = normalized[max(0, index - 3):index]

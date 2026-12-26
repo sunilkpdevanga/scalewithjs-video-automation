@@ -87,6 +87,15 @@ def build(world, box, cylinder, paint):
         if kind in {"server","resolver","cache","queue"}:
             box(eid+" floor equipment base",(origin.x,origin.y,.03),(1.25,1.02,.06),graphite,.025)
             label("equipment identification",(0,-.535,.13),kind.upper().replace("_"," "),.085,paper)
+        elif kind in {"doorbell","thermostat"}:
+            # Wall-mounted domestic devices in a tangible interior, not a
+            # generic floating technical box. Keep wall and door static.
+            plaster=paint("Warm plaster",(.44,.38,.30),.82)
+            walnut=paint("Walnut door trim",(.22,.10,.046),.56)
+            box(eid+" mounting plaster",(origin.x,origin.y+.19,origin.z+.58),(1.62,.10,2.35),plaster,.015)
+            if kind=="doorbell":
+                box(eid+" door jamb",(origin.x+.76,origin.y+.15,origin.z+.59),(.15,.17,2.35),walnut,.018)
+                box(eid+" door panel",(origin.x+1.03,origin.y+.19,origin.z+.59),(.45,.13,2.28),walnut,.035)
         elif kind!="person":
             # Real work surface and legs rather than an identical solid exhibition pedestal.
             box(eid+" work surface",(origin.x,origin.y,.79),(1.60,1.42,.12),table,.05)
@@ -95,7 +104,48 @@ def build(world, box, cylinder, paint):
                     box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
             box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
             label("equipment identification",(0,-.734,-.055),kind.upper().replace("_"," "),.095,paper)
-        if kind in {"phone","tablet"}:
+        if kind=="doorbell":
+            # Original smart video doorbell: machined bezel, recessed lens,
+            # actual pushbutton and separate connected/offline emissive rings.
+            b("mount plate",(0,.04,.61),(.52,.11,1.28),titanium,.10)
+            b("weatherproof housing",(0,-.045,.61),(.48,.19,1.22),rubber,.095)
+            b("upper optical face",(0,-.154,.91),(.43,.047,.55),graphite,.077)
+            for j,(radius,mat) in enumerate(((.159,titanium),(.138,graphite),(.113,glass),(.077,graphite),(.055,glass))):
+                c("concentric camera lens",(0,-.181-j*.013,1.015),radius,.035,mat,(math.pi/2,0,0))
+            c("lens reflection",(-.026,-.251,1.045),.016,.009,paper,(math.pi/2,0,0))
+            for x in (-.126,.126):
+                c("infrared emitter",(x,-.189,.81),.018,.011,graphite,(math.pi/2,0,0))
+            # Ring geometry is not a solid disc blocking the physical button.
+            for status,mat in (("connected",teal),("offline",red)):
+                bpy.ops.mesh.primitive_torus_add(major_radius=.133,minor_radius=.012,
+                        major_segments=48,minor_segments=10,location=origin+Vector((0,-.162,.40)),rotation=(math.pi/2,0,0))
+                ring=bpy.context.object;ring.name=eid+" "+status+" button ring";ring.data.materials.append(mat)
+                ring["entity_id"]=eid;ring["entity_role"]="doorbell_"+status
+            c("physical push button",(0,-.158,.40),.115,.047,titanium,(math.pi/2,0,0),role="doorbell_button")
+            for j in range(7):
+                c("speaker perforation",(-.135+j*.045,-.151,.20),.012,.007,graphite,(math.pi/2,0,0))
+            c("microphone port",(0,-.173,.70),.016,.008,graphite,(math.pi/2,0,0))
+        elif kind=="thermostat":
+            c("wall mount",(0,.02,.45),.43,.12,titanium,(math.pi/2,0,0))
+            c("rounded control housing",(0,-.05,.45),.42,.18,rubber,(math.pi/2,0,0))
+            c("touch glass",(0,-.154,.45),.37,.036,glass,(math.pi/2,0,0))
+            label("temperature illustrative display",(0,-.179,.46),"21°",.23,paper)
+            for k in range(16):
+                a=k*math.pi/8
+                c("control dial marking",(.342*math.sin(a),-.176,.45+.342*math.cos(a)),.009,.006,teal,(math.pi/2,0,0))
+        elif kind=="watch":
+            # Strap and clasp are modeled in 3D; the body is not another handset.
+            b("upper flexible strap",(0,.055,.67),(.30,.105,.46),rubber,.065)
+            b("lower flexible strap",(0,.055,.16),(.30,.105,.32),rubber,.065)
+            for j in range(4):
+                c("strap perforation",(0,-.008,.055+j*.045),.018,.018,graphite,(math.pi/2,0,0))
+            b("rounded watch case",(0,0,.42),(.50,.17,.45),titanium,.088)
+            b("curved bezel",(0,-.09,.42),(.45,.045,.41),graphite,.075)
+            b("watch glass",(0,-.12,.42),(.39,.032,.36),glass,.069)
+            label("illustrative time",(0,-.141,.445),"10:08",.095,paper)
+            b("activity display",(0,-.142,.335),(.19,.01,.025),teal,.008)
+            c("rotary crown",(.266,0,.42),.05,.076,titanium,(0,math.pi/2,0))
+        elif kind in {"phone","tablet"}:
             w,h=(.72,1.22) if kind=="phone" else (1.18,1.37)
             b("machined chassis",(0,0,h/2),(w,.15,h),body,.075)
             b("bezel",(0,-.081,h/2),(w*.94,.025,h*.95),graphite,.04)
@@ -188,7 +238,7 @@ def build(world, box, cylinder, paint):
             for j in range(3):
                 b("surface detail",(0,-.23+j*.22,.46),(.78,.045,.012),graphite,.004)
         # Real mesh indicators for persistent states. Position off-screen before activation.
-        for role,mat in (("active",teal),("blocked",red),("record",amber)):
+        for role,mat in (() if kind=="doorbell" else (("active",teal),("blocked",red),("record",amber))):
             b(role+" state indicator",(0,-.72,.27),(1.03,.065,.11),mat,.02,role)
         for j in range(3):
             b("stored data layer "+str(j),(0,-.50,.15+j*.12),(.43,.15,.065),teal,.014,"data_"+str(j))
@@ -199,7 +249,8 @@ def build(world, box, cylinder, paint):
         for j in range(4):
             c("packet trail "+str(j),(0,0,.84),.052*(1-.13*j),.045,teal,role="trail_"+str(j))
         b("scan beam",(0,-.63,.48),(1.12,.035,.045),teal,.006,"scan")
-        b("access shutter",(0,-.67,.65),(1.10,.09,.85),red,.035,"barrier")
+        if kind!="doorbell":
+            b("access shutter",(0,-.67,.65),(1.10,.09,.85),red,.035,"barrier")
     # Retain actual material appearances rather than recoloring the whole graph per cut.
 
 
@@ -223,7 +274,16 @@ def animate(world, shot, frame, base):
                 body_lift+=.10*math.sin(math.pi*q)
                 if action["kind"]=="remove": body_lift-=q*.7
         status=state["status"]
-        if role=="body":
+        if role.startswith("doorbell_"):
+            blocked=status in {"blocked","failed","removed","red","closed","off"}
+            visible=state["visible"]
+            if role=="doorbell_button":
+                a=next((a for a in active if a["target"]==eid and a["kind"]=="tap"),None)
+                if a:o.location.y+=.035*math.sin(math.pi*(frame-a["frame"])/max(1,a["end"]-a["frame"]))
+            elif (role=="doorbell_offline")!=blocked:
+                visible=False
+            if not visible:o.location.z-=15
+        elif role=="body":
             if not state["visible"]: o.location.z-=15
             else:
                 for a in active:

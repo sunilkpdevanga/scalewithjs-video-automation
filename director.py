@@ -188,6 +188,9 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     if topic.get("slot"):
         from mechanism_visual import select as select_mechanisms
         select_mechanisms(events,topic)
+        if visual_backend=="native":
+            from cinematic_policy import promote
+            promote(events,topic)
     from visual_theme import select_episode_theme,ass_accent
     from episode_generator import history
     theme=select_episode_theme(history() if topic.get('slot') else (),topic.get('theme'))
@@ -231,6 +234,11 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
                     if "recipe" in records.get(cut["subject"],{}):
                         cut["model"]=True
         topic["description"]=topic.get("description","")+credits(plan)+attribution(records)
+    if topic.get("slot") and visual_backend=="native":
+        from cinematic_policy import require
+        (out/"preflight-plan.json").write_text(json.dumps(events,indent=2))
+        coverage=require(events)
+        print("Native cinematic coverage:",json.dumps(coverage),flush=True)
     if visual_backend=="hybrid" and not any(e["shot"]=="real_world" for e in events):
         raise ValueError("Hybrid profile has no eligible real-world scenes")
     # Qwen is only needed through visual planning/asset preparation. On a
@@ -239,7 +247,8 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
     if os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted" and shutil.which("ollama"):
         subprocess.run(["ollama","stop","qwen2.5:3b"],check=False,timeout=60)
     return dict(topic=topic,events=events,edges=edges,cues=cues,assets=assets,
-                records=records,short=short,visual_backend=visual_backend)
+                records=records,short=short,visual_backend=visual_backend,
+                cinematic_policy="native-first-v1" if topic.get("slot") and visual_backend=="native" else None)
 
 
 def finish_direct(out,state,*,pre_rendered=False):
@@ -274,7 +283,7 @@ def finish_direct(out,state,*,pre_rendered=False):
         duration=float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=duration","-of","csv=p=0",out/"short.mp4"]))
         apply_format(topic,duration)
-    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
+    (out/'review.json').write_text(json.dumps(dict(sha256=digest,proof=not short,topic=topic,edges=edges,semantic_policy=state.get("semantic_policy"),cinematic_policy=state.get("cinematic_policy"),editorial_policy="editorial-sync-v1" if events and all(e.get("editorial") for e in events) else None),indent=2))
 
 def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",prepare_only=False):
     import time

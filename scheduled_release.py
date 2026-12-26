@@ -35,6 +35,8 @@ def prepare(env):
     source, artifact, run_id = context(env)
     digest = env["RENDER_SHA256"]
     run = download(artifact, digest, FOLDER, scheduled=True, active_id=run_id)
+    from cinematic_policy import verify_folder
+    verify_folder(FOLDER)
     if run["event"] != env["GITHUB_EVENT_NAME"]:
         raise ValueError("Trigger mismatch")
     topic = json.loads((FOLDER / "review.json").read_text())["topic"]
@@ -56,6 +58,8 @@ def publish_verified(env):
             or record["sha256"] != env["RENDER_SHA256"]
             or record["slot"] != env["VIDEO_SLOT"]):
         raise ValueError("Artifact changed")
+    from cinematic_policy import verify_folder
+    verify_folder(FOLDER)
     evidence=json.loads((FOLDER/"trend-evidence.json").read_text())
     require_topic_source(record["episode"],evidence)
     verify_evidence(record["episode"],evidence,datetime.now(IST).timestamp())

@@ -11,6 +11,9 @@ from tech_scenes import GROUPS
 
 # Original asset families, never arbitrary model-generated Python or file paths.
 ALIASES = {
+    "doorbell": ("smart doorbell", "video doorbell", "doorbell", "smart video doorbell"),
+    "thermostat": ("smart thermostat", "thermostat"),
+    "watch": ("smartwatch", "smart watch", "fitness watch", "fitness tracker"),
     "phone": ("phone", "smartphone", "iphone", "mobile phone", "mobile device", "handset", "app", "mobile app", "screen"),
     "laptop": ("laptop", "macbook", "notebook", "notebook computer", "dashboard", "web dashboard"),
     "tablet": ("tablet", "ipad"),
@@ -32,7 +35,7 @@ ALIASES = {
     "queue": ("queue", "task", "job"),
     "product": ("product", "inventory", "stock"),
 }
-FALLBACK = dict(handset="phone",update="phone",notebook="laptop",tablet="tablet",silicon="chip",
+FALLBACK = dict(doorbell="doorbell",thermostat="thermostat",watch="watch",handset="phone",update="phone",notebook="laptop",tablet="tablet",silicon="chip",
                 storage="database",network="router",workspace="laptop",optics="camera",
                 wearable="glasses",rack="server",inference="model",privacy="lock",
                 legal="document",retail="product",intrusion="lock",advisor="person")
@@ -45,7 +48,7 @@ for kind, aliases in ALIASES.items():
 TERMS = sorted(TOKENS, key=lambda s: (-len(s.split()), -len(s), s))
 STYLES = {"metal", "glass", "polymer", "paper", "fabric"}
 LAYOUTS = {"workbench", "network lab", "operations center", "studio"}
-MATERIAL = dict(phone="glass",laptop="metal",tablet="glass",chip="metal",camera="metal",
+MATERIAL = dict(doorbell="polymer",thermostat="polymer",watch="metal",phone="glass",laptop="metal",tablet="glass",chip="metal",camera="metal",
                 document="paper",person="fabric",product="polymer",glasses="polymer")
 
 
@@ -92,9 +95,12 @@ def compile_world(plan, fps):
         for shot in shots:
             text=" ".join(w for w,_ in shot["words"])
             spoken_kinds=[kind for _,kind in mentions(text)]
-            primary=ensure(next((kind for kind in spoken_kinds if kind in {"resolver","address","hostname"}),FALLBACK[shot["subject"]])
-                           if shot["subject"]=="network" else FALLBACK[shot["subject"]])
+            primary=ensure(shot.get("native_primary") or (next((kind for kind in spoken_kinds if kind in {"resolver","address","hostname"}),FALLBACK[shot["subject"]])
+                           if shot["subject"]=="network" else FALLBACK[shot["subject"]]))
             local=[primary]
+            for kind in shot.get("native_context",[]):
+                if kind in ALIASES and kind not in local:
+                    ensure(kind);local.append(kind)
             for _,kind in mentions(text+" "+" ".join(shot.get("objects",[]))):
                 ensure(kind)
                 if kind not in local: local.append(kind)

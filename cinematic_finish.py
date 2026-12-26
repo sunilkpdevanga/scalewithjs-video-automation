@@ -13,7 +13,7 @@ def smooth(x):
 
 
 # Conservative local dimensions around each asset's persistent origin (metres).
-BOUNDS={"phone":(.43,.23,1.30),"tablet":(.65,.25,1.44),"laptop":(.77,.58,1.22),
+BOUNDS={"doorbell":(.36,.25,1.28),"thermostat":(.54,.25,.93),"watch":(.36,.33,.92),"phone":(.43,.23,1.30),"tablet":(.65,.25,1.44),"laptop":(.77,.58,1.22),
         "person":(.40,.35,1.77),"server":(.65,.62,1.54),"resolver":(.65,.62,1.54),
         "cache":(.65,.62,1.54),"queue":(.65,.62,1.54),"router":(.73,.43,1.15),
         "hostname":(.77,.27,1.40),"address":(.77,.27,1.40),"chip":(.76,.76,.36),

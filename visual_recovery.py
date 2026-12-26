@@ -44,7 +44,7 @@ def time_left(deadline):
     if left<=0:raise TimeoutError("Visual recovery time budget exhausted; publication blocked")
     return left
 
-def repair_plan(events,failed,attempt):
+def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
     """Replace only rejected scene IDs with grounded, distinct configurations."""
     from mechanism_visual import build,apply
     ids={r.get("event_id") for r in failed if r.get("review_required")}
@@ -52,6 +52,19 @@ def repair_plan(events,failed,attempt):
     for i,event in enumerate(revised):
         eid=event.get("scene_id",f"scene-{i:03d}")
         if eid not in ids:continue
+        # Never silently downgrade a native production scene to labeled
+        # boxes. Before the expensive pass, try an alternate real camera.
+        # After assembly, native failures cannot be fixed by a diagram.
+        if native_first and event.get("shot")=="real_world":
+            if not pre_render or not event.get("native_primary"):continue
+            camera=("establish","detail","tracking")[(attempt-1)%3]
+            if camera==event.get("native_camera"):
+                camera=("detail" if camera!="detail" else "tracking")
+            event["native_camera"]=camera
+            event["correction_attempt"]=attempt
+            changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
+                stop=math.ceil(event["end"]*24),reasons=["native_camera_reframe"],entities=[event["native_primary"]]))
+            continue
         # A replacement must not invalidate a verified licensed/recipe asset
         # inventory. Uncorrectable assets fail closed, not silently discarded.
         if any(c["subject"].startswith("media:") for c in event.get("cuts",[])):
@@ -164,6 +177,9 @@ def preflight(out,state,*,preview=preview_frames,seconds=300):
     while True:
         time_left(deadline)
         (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
+        if state.get("cinematic_policy"):
+            from cinematic_policy import require
+            require(state["events"])
         rows=preview(out,state,deadline)
         path=out/"semantic-preview.json";path.write_text(json.dumps(rows,indent=2))
         if not rejected(rows):
@@ -172,7 +188,7 @@ def preflight(out,state,*,preview=preview_frames,seconds=300):
             return state
         if len(log["attempts"])>=MAX_ATTEMPTS:break
         attempt=len(log["attempts"])+1
-        revised,changed=repair_plan(state["events"],rows,attempt)
+        revised,changed=repair_plan(state["events"],rows,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
         if not changed:break
         (out/f"semantic-preview-rejected-{attempt}.json").write_text(json.dumps(rows,indent=2))
         state["events"]=revised;assign_cuts(revised)
@@ -305,7 +321,7 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
                 log["failure_reason"]="correction_attempts_exhausted"
                 break
             attempt=len(log["attempts"])+1
-            revised,changed=repair_plan(events,rows,attempt)
+            revised,changed=repair_plan(events,rows,attempt,native_first=bool(state.get("cinematic_policy")))
             if not changed:
                 log["failure_reason"]="no_grounded_safe_replacement"
                 break
@@ -313,6 +329,9 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
             log["attempts"].append(dict(stage="master",attempt=attempt,scenes=changed))
             save_log(out,log)
             print(f"Master correction {attempt}/{MAX_ATTEMPTS}: regenerating {len(changed)} rejected scenes",flush=True)
+            if state.get("cinematic_policy"):
+                from cinematic_policy import require
+                require(revised)
             patch(out,state,revised,changed,deadline)
             events=revised
     log.update(result="rejected",final_sha256=sha(out/"short.mp4"));save_log(out,log)
