@@ -34,6 +34,15 @@ def action_samples(shot, offset, fps, include_after=False, include_before=False,
         if include_after:
             after=min(offset+length-1,frame+max(1,math.ceil(.28*fps)))
             if after!=frame:samples.append(dict(frame=after,action=action,phase="after"))
+    if shot.get("display_cue"):
+        from native_screen import checkpoints
+        covered={s["frame"] for s in samples}
+        for onset in checkpoints(shot):
+            for delta in (0,math.ceil(.20*fps)):
+                f=offset+min(length-1,onset-shot["first"]+delta)
+                if f not in covered:
+                    samples.append(dict(frame=f,action=None,phase="display"))
+                    covered.add(f)
     return samples
 
 def preview_samples(shot,fps=24):
@@ -149,6 +158,10 @@ def score_prompts(shot,narration,action=None,frame=None):
         if roles-{"device","person"} and (len(roles)>1 or not roles&{"device"}) and not any(r["kind"] in {"phone","tablet","laptop","semantic_interface"} for r in shot.get("adaptive_entities",[])):
             negative.append("an unrelated generic mobile phone displaying empty rectangles")
         else:negative.append("an unrelated empty room with no technology")
+    if shot.get("display_cue") and frame is not None and shot.get("native_variant","auto")=="auto":
+        from native_screen import prompt
+        intended=prompt(shot,frame)
+        negative[-1]="a device with a blank screen and no visible interaction"
     return [intended,relevant,*negative]
 
 def evaluate_image(image,shot,narration=None,action=None,*,model=None,frame=None):

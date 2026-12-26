@@ -47,6 +47,9 @@ def world_camera(world,shot,frame,theme):
     The lens, orbital path and focus plane are jointly selected. Bounding corners
     are projected analytically (including depth), not approximated by grid span.
     """
+    if shot.get("display_id") and shot.get("native_variant","auto")=="auto":
+        from native_screen import camera
+        return camera(next(e for e in world["entities"] if e["id"]==shot["display_id"]),frame,shot["display_cue"])
     ids=set(shot.get("entity_ids",[]))
     for a in world["actions"]:
         if a["frame"]<shot["stop"] and a["end"]>=shot["first"]:

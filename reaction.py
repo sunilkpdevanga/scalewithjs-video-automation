@@ -265,7 +265,7 @@ def animate(o,p,shot,t,pose):
         o.scale=(1,1,1)
         return device_actions.animate(o,p,shot,t,pose)
     action,u,dt,press,lit,saved,status,pulse=pose
-    n=o.name
+    n=o.get("part",o.name)
     laptop=shot["device"]=="laptop"
     scale=1.
     if n.startswith("UI"):

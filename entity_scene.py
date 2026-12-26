@@ -185,7 +185,7 @@ def build(world, box, cylinder, paint):
                 b("speaker perforation",(-.073+j*.05,-.115,h*.975),(.020,.010,.011),graphite,.003)
             b("side volume rocker",(-w/2-.007,0,h*.68),(.026,.075,.21),titanium,.01)
             b("side power button",(w/2+.007,0,h*.67),(.026,.075,.12),titanium,.01)
-            for j in range(4):
+            for j in range(0 if e.get("display_track") else 4):
                 b("interface row",(0,-.114,h*(.22+j*.15)),(w*.65,.013,.09),teal if j==0 else titanium,.01)
         elif kind=="laptop":
             b("keyboard deck",(0,0,.095),(1.42,.95,.15),body,.055)
@@ -196,7 +196,7 @@ def build(world, box, cylinder, paint):
                 for y in range(3):
                     b("key",(-.55+x*.155,-.26+y*.15,.176),(.12,.11,.022),graphite,.008)
             b("touchpad",(0,-.38,.178),(.42,.12,.014),titanium,.015)
-            for j in range(4):
+            for j in range(0 if e.get("display_track") else 4):
                 b("interface line",(-.25,.349,.37+j*.13),(.64,.013,.044),teal,.004)
         elif kind in {"server","cache","queue","resolver"}:
             b("equipment enclosure",(0,0,.74),(1.15,.90,1.48),graphite,.045)
@@ -266,6 +266,9 @@ def build(world, box, cylinder, paint):
             b("document stack" if kind=="document" else "package",(0,0,.24),(1.1,.85,.42),body,.045)
             for j in range(3):
                 b("surface detail",(0,-.23+j*.22,.46),(.78,.045,.012),graphite,.004)
+        if e.get("display_track"):
+            from native_screen import install
+            install(e,box,cylinder,paint)
         # Real mesh indicators for persistent states. Position off-screen before activation.
         for role,mat in (() if kind=="doorbell" or world.get("adaptive") else (("active",teal),("blocked",red),("record",amber))):
             b(role+" state indicator",(0,-.72,.27),(1.03,.065,.11),mat,.02,role)
@@ -284,7 +287,9 @@ def build(world, box, cylinder, paint):
 
 
 def animate(world, shot, frame, base):
+    from native_screen import evaluate,place
     states=snapshot(world,frame)
+    screens={e["id"]:evaluate(e,frame) for e in world["entities"] if e.get("display_track")}
     entities={e["id"]:e for e in world["entities"]}
     active=[a for a in world["actions"] if a["frame"]<=frame<=a["end"]]
     visible_ids=set(shot.get("entity_ids",[]))
@@ -304,6 +309,9 @@ def animate(world, shot, frame, base):
                 o.hide_render=True
                 continue
             o.hide_render=False
+            if role=="screen_art":
+                place(o,entities[eid],screens[eid])
+                continue
             if role.startswith("adaptive_"):
                 from adaptive_geometry import animate as animate_adaptive
                 if animate_adaptive(o,p,entities[eid],world,states,active,frame):

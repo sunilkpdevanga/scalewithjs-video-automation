@@ -427,6 +427,8 @@ def world(plan,fps):
             if not shot["first"]<=onset<shot["stop"] or cue["actor"] not in local or cue["target"] not in local:continue
             actions.append(dict(id=len(actions),actor=cue["actor"],target=cue["target"],kind=cue["kind"],
                 state=cue["state"],frame=onset,at=cue["at"],end=onset+max(2,round(.55*fps)),word=cue["word"],context=cue["context"]))
+    from native_screen import bind
+    bind(plan,entities,fps)
     actions.sort(key=lambda a:(a["frame"],a["id"]))
     for i,a in enumerate(actions):a["id"]=i
     return dict(version=2,scope=plan[0].get("continuity_id","episode"),layout=layout_counts.most_common(1)[0][0],

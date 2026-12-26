@@ -58,4 +58,9 @@ def cuts_for(events,fps=24):
                 first=first,stop=stop,words=words,actions=actions,
                 event_id=eid,semantic_kind=kind,concepts=concepts,context_words=context,
                 concept_roles={n["id"]:n["role"] for n in e.get("mechanism",{}).get("nodes",[])}))
+    # Stored cuts precede Blender world compilation. Restore the same interaction clock for the encoded master.
+    adaptive=[s for s in result if s.get("adaptive")]
+    if adaptive:
+        from entity_world import compile_world
+        compile_world(adaptive,fps)
     return result

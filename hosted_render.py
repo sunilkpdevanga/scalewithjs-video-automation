@@ -20,8 +20,10 @@ def sample_offsets(shots, world, stride=2):
     for shot in shots:
         first,stop=shot["first"],shot["stop"]
         if stop<=first: raise ValueError("Empty shot")
+        from native_screen import checkpoints
+        beats=checkpoints(shot)
         for frame in range(first,stop):
-            critical=(frame in {first,stop-1} or not world or stride==1 or
+            critical=(any(f-2<=frame<=f+8 for f in beats) or frame in {first,stop-1} or not world or stride==1 or
                 any(a["frame"]-1<=frame<=a["end"]+(4 if world and world.get("adaptive") else 1) for a in actions) or
                 any(abs(frame-f)<=1 for f in appearances))
             if critical or (frame-first)%stride==0:

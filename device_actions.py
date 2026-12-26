@@ -120,7 +120,7 @@ def build(box,paint,label):
 
 def animate(o,p,shot,t,info):
     family,action,dt,tap=info
-    n=o.name
+    n=o.get("part",o.name)
     laptop=shot["device"]=="laptop"
     chat=family=="chat"
     show=n.startswith(("Backdrop","Studio","UIpanel","UIinput"))
