@@ -61,6 +61,31 @@ def build_zone(e,box,cylinder,paint):
         B("asphalt road", (0,0,.015),(2.0,2.6,.03),black)
         for k in (-.72,.72):B("road edge",(k,0,.044),(.055,2.4,.013),ivory,.002)
         return
+    if kind=="person":
+        lab=eid in {"scientist","researcher","technician"}
+        # Recessed window bay, shelving and practical lights behind the actor.
+        panel=paint("Frosted daylight",(.26,.46,.63),.52)
+        node=panel.node_tree.nodes.get("Principled BSDF")
+        node.inputs["Emission Color"].default_value=(.22,.47,.68,1)
+        node.inputs["Emission Strength"].default_value=1.3
+        oak=paint("Oak shelf",(.24,.10,.041),.46)
+        B("wall recess",(0,.94,1.55),(1.98,.08,3.1),steel if lab else oak)
+        B("daylight diffuser",(-.4,.88,1.63),(1.04,.04,1.9),panel)
+        for j in range(3):
+            B("window jamb",(-.92+.52*j,.84,1.63),(.035,.08,1.95),black)
+        for j in range(4):
+            h=.69+.54*j
+            B("shelf",(.56,.72,h),(.82,.36,.043),ivory if lab else oak)
+            if j==3:continue
+            for i in range(4):
+                xx=.3+.155*i
+                height=.2+.045*((i+j)%4)
+                if lab:
+                    C("reagent bottle",(xx,.67,h+.022+height/2),.058,height,ivory)
+                    C("bottle cap",(xx,.67,h+.043+height),.037,.042,teal)
+                else:
+                    B("reference volume",(xx,.67,h+.022+height/2),(.12,.21,height),[ivory,teal,black][(i+j)%3],.006)
+        return
     if kind in FLOOR_KINDS:
         if kind!="person":
             B("floor mounting rails",(0,0,.035),(1.32,1.14,.07),steel)

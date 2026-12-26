@@ -380,7 +380,12 @@ def animate(world, shot, frame, base):
             a=next((a for a in reversed(active) if a["target"]==eid and a["kind"] in {"scan","verify","compare"}),None)
             if a:
                 q=(frame-a["frame"])/max(1,a["end"]-a["frame"])
-                o.location.z+=.78*q
+                e=entities[eid]
+                if e["kind"] in {"chip","model"}:
+                    o.location=Vector(e["position"])+Vector((0,-.56+1.12*q,.343))
+                    o.scale=(1.13,1,.42)
+                else:
+                    o.location.z+=.78*q
             else: o.location.z-=15
         elif role=="barrier":
             if status not in {"blocked","failed","closed"} or not state["visible"]:

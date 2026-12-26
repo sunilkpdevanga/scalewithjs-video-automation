@@ -47,6 +47,24 @@ def world_camera(world,shot,frame,theme):
     The lens, orbital path and focus plane are jointly selected. Bounding corners
     are projected analytically (including depth), not approximated by grid span.
     """
+    result_target=None
+    if world.get("adaptive") and shot.get("native_variant","auto")=="auto":
+        cue=shot.get("gesture")
+        actor_id=cue["actor"] if cue else shot.get("primary_entity")
+        actor=next((e for e in world["entities"] if e["kind"]=="person" and e["id"]==actor_id),None)
+        if actor:
+            first=shot["first"]
+            cut=cue["cut"] if cue else shot["stop"]
+            partner=next((e for e in world["entities"] if cue and e["id"]==cue["target"]),None)
+            if partner and cut<=frame<=cue["end"]+2:result_target=partner["id"]
+            if cut-first>=14 and frame<cut:
+                u=smooth((frame-first)/max(1,cut-first-1))
+                x,y,z=actor["position"]
+                direction=0 if not partner else max(-1,min(1,partner["position"][0]-x))
+                d=3.52-.08*u
+                return dict(style="portrait",target=(x+.23*direction,y-.065,z+1.24),
+                    location=(x+.36-.28*u,y-d,z+1.54),distance=d,lens=52,
+                    aperture=4.5,entities=[actor["id"]])
     if shot.get("display_id") and shot.get("native_variant","auto")=="auto":
         from native_screen import camera
         return camera(next(e for e in world["entities"] if e["id"]==shot["display_id"]),frame,shot["display_cue"])
@@ -62,7 +80,9 @@ def world_camera(world,shot,frame,theme):
         related=[a for a in world["actions"] if shot["first"]<=a["frame"]<shot["stop"] and a["target"] in ids]
         ongoing=next((a for a in reversed(related) if a["frame"]<=frame<=a["end"]+2),None)
         variant=shot.get("native_variant","auto")
-        if variant=="hero" and not ongoing:
+        if result_target:
+            focus={result_target}
+        elif variant=="hero" and not ongoing:
             focus={shot["primary_entity"]}
         elif variant=="relationship" and len(es)<=3:
             focus={e["id"] for e in es}

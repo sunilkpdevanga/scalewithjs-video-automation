@@ -138,6 +138,12 @@ def score_prompts(shot,narration,action=None,frame=None):
             else:
                 mentions_now=[r for r in entities if frame is not None and shot["first"]+12<=math.ceil(r["at"]*24)<=frame]
                 ids={mentions_now[-1]["id"] if mentions_now and shot.get("native_variant")!="hero" else shot.get("native_primary")}
+            gesture=shot.get("gesture")
+            if gesture and frame is not None and shot.get("native_variant","auto")=="auto":
+                if gesture["cut"]-shot["first"]>=14 and frame<gesture["cut"]:
+                    ids={gesture["actor"]}
+                elif gesture["cut"]<=frame<=gesture["end"]+2:
+                    ids={gesture["target"]}
             chosen=[r for r in entities if r["id"] in ids] or entities
             shapes=[DESCRIPTORS.get(r["kind"],r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
@@ -160,7 +166,9 @@ def score_prompts(shot,narration,action=None,frame=None):
         else:negative.append("an unrelated empty room with no technology")
     if shot.get("display_cue") and frame is not None and shot.get("native_variant","auto")=="auto":
         from native_screen import prompt
-        intended=prompt(shot,frame)
+        g=shot.get("gesture")
+        if not g or frame>=g["cut"] or g["cut"]-shot["first"]<14:
+            intended=prompt(shot,frame)
         negative[-1]="a device with a blank screen and no visible interaction"
     return [intended,relevant,*negative]
 

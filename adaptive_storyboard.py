@@ -132,6 +132,8 @@ OVERRIDES={"app":"semantic_interface","mobile app":"semantic_interface","screen"
 def lexical_kind(phrase,role=None):
     if phrase in {"aircraft","airplane","drone","helicopter","train","bus","truck","ship","satellite","microscope","telescope","wind turbine"}:
         return "custom"
+    if phrase.rstrip("s") in {"scientist","developer","programmer","engineer","technician","researcher","cashier","shopper","designer","analyst"}:
+        return "person"
     if phrase in OVERRIDES:return OVERRIDES[phrase]
     if phrase.endswith("s") and phrase[:-1] in OVERRIDES:return OVERRIDES[phrase[:-1]]
     # Built-in exact geometry remains preferred, but arbitrary names are not
@@ -295,6 +297,8 @@ def action_plan(event,visible,local):
         if kind in {"charge","discharge","rotate","reorder","expire","play","pause"}:
             desired={"charge":"semantic_energy","discharge":"semantic_energy","rotate":"semantic_mechanical","reorder":"semantic_queue","expire":"semantic_clock","play":"semantic_media","pause":"semantic_media"}[kind]
             target=next((r["id"] for r in after if r["kind"]==desired),next((r["id"] for r in visible if r["kind"]==desired),target))
+        if before and before[-1]["kind"]=="person" and after and kind in {"tap","open","rotate","move","close","install","remove"}:
+            target=after[0]["id"]
         rows.append(dict(index=i,word=word,at=float(at),kind=kind,target=target,actor=actor,
              object_id=target,state=ACTION_STATES[kind],context=" ".join(tokens[max(0,i-4):i+5])))
     return rows
@@ -429,6 +433,15 @@ def world(plan,fps):
                 state=cue["state"],frame=onset,at=cue["at"],end=onset+max(2,round(.55*fps)),word=cue["word"],context=cue["context"]))
     from native_screen import bind
     bind(plan,entities,fps)
+    for shot in plan:
+        shot.pop("gesture",None)
+        for a in actions:
+            if (shot["first"]<=a["frame"]<shot["stop"] and a["actor"]!=a["target"]
+                    and entities[a["actor"]]["kind"]=="person"):
+                cut=(a["frame"]+a["end"])//2
+                if shot.get("display_cue"):cut=math.ceil(shot["display_cue"]["at"]*fps)-6
+                shot["gesture"]=dict(actor=a["actor"],target=a["target"],cut=cut,end=a["end"])
+                break
     actions.sort(key=lambda a:(a["frame"],a["id"]))
     for i,a in enumerate(actions):a["id"]=i
     return dict(version=2,scope=plan[0].get("continuity_id","episode"),layout=layout_counts.most_common(1)[0][0],

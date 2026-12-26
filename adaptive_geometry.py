@@ -345,10 +345,18 @@ def animate(o,p,e,world,states,active,frame):
     elif role=="adaptive_pulse" and kind in {"scan","process","record","compare"}:o.location.x+=1.04*q;o.location.z+=.12*math.sin(q*math.tau*2)
     elif role=="adaptive_vehicle" and kind in {"move","rotate","restore"}:o.location.y+=.40*q
     elif role.startswith("adaptive_stock_") and kind in {"record","reorder","move","remove","send"} and int(role[-1])==count%6:o.location.y-=.35*q
-    elif role=="adaptive_custom" and kind in {"rotate","move","open","restore"}:
-        # Rotate actual geometry around its shared origin; never invent internals.
-        angle=q*.45 if kind=="rotate" else 0
-        o.location=origin+Matrix.Rotation(angle,3,"Z")@(p-origin)
-        o.rotation_euler.z+=angle;o.location.z+=.09*effect
+    elif role=="adaptive_custom":
+        # Compose settled actions from the original pose even when workers seek backwards.
+        angle=0.;shift=Vector((0,0,0))
+        for event in related:
+            if event["target"]!=eid:continue
+            u=min(1,(frame-event["frame"])/max(1,event["end"]-event["frame"]))
+            ease=u*u*(3-2*u)
+            if event["kind"]=="rotate":angle+=math.pi*.5*ease
+            elif event["kind"]=="move":shift.x+=.18*ease;shift.z+=.065*math.sin(math.pi*u)
+            elif event["kind"]=="restore":angle*=1-ease;shift*=1-ease
+        rotation=Matrix.Rotation(angle,3,"Z")
+        o.location=origin+shift+rotation@(p-origin)
+        o.rotation_euler=(rotation@o.rotation_euler.to_matrix()).to_euler()
     if not state["visible"]:o.location.z-=15
     return True

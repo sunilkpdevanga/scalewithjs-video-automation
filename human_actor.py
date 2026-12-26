@@ -85,6 +85,8 @@ def build(eid,origin,paint):
     eye=paint("Eye sclera",(.83,.81,.75),.24)
     iris=paint("Eye iris",(.085,.045,.025),.25)
     pupil=paint("Eye pupil",(.006,.006,.006),.25)
+    if eid in {"scientist","researcher","technician"}:
+        cloth=paint("Laboratory cotton",(.29,.40,.46),.72)
     # Skin mottling and cloth fibers are physically shaded, not a painted flat face.
     s=skin.node_tree.nodes.get("Principled BSDF")
     n=skin.node_tree.nodes.new("ShaderNodeTexNoise");n.inputs["Scale"].default_value=19;n.inputs["Detail"].default_value=2
@@ -92,6 +94,9 @@ def build(eid,origin,paint):
     ramp.color_ramp.elements[0].position=.18;ramp.color_ramp.elements[0].color=(.35,.165,.099,1)
     ramp.color_ramp.elements[1].position=.82;ramp.color_ramp.elements[1].color=(.57,.315,.205,1)
     skin.node_tree.links.new(n.outputs["Fac"],ramp.inputs[0]);skin.node_tree.links.new(ramp.outputs["Color"],s.inputs["Base Color"])
+    if "Subsurface Weight" in s.inputs:
+        s.inputs["Subsurface Weight"].default_value=.095
+        s.inputs["Subsurface Scale"].default_value=.003
     arm=bpy.data.armatures.new(eid+" anatomy")
     rig=bpy.data.objects.new(eid+" anatomy",arm);bpy.context.collection.objects.link(rig)
     rig.location=origin;rig["human_entity"]=eid
@@ -116,6 +121,7 @@ def build(eid,origin,paint):
         if part not in {"garment","hands"}:return [("head",1.)]
         x,y,z=p;side="l-" if x>=0 else "r-"
         if part=="hands":return [(side+"hand",1.)]
+        if .94<z<1.24 and abs(x)<.215:return [("torso",1.)]
         if z<.12:
             names=[side+"foot",side+"shin"]
         elif z<.88:
@@ -184,29 +190,36 @@ def pose(rig,origin,frame,action,target):
     reset("torso")
     # Head follows the subject, with a restrained look toward the target.
     b=bones["head"];head=b.head_local;tail=b.tail_local.copy()
+    # Small neck adjustment between actions, evaluated from the absolute clock.
+    phase=frame/24
+    idle=Vector((.002*math.sin(phase*1.5),-.003*(1+math.sin(phase*2.1)),0))
+    tail+=idle
     if target is not None:
         delta=Vector(target)-Vector(origin)-head
         yaw=max(-.43,min(.43,math.atan2(delta.x,max(.15,-delta.y))))*amp
         tail=head+Matrix.Rotation(yaw,3,"Z")@(tail-head)+Vector((.018*amp*math.sin(yaw),-.018*amp,0))
         reset("head",head,tail,twist=yaw*.55)
-    else:reset("head")
+    else:reset("head",head,tail,twist=.028*math.sin(phase*1.16))
     for side in ("l","r"):
         k=side+"-";sign=1 if side=="l" else -1
         shoulder=bones[k+"upper"].head_local;elbow=bones[k+"fore"].head_local;wrist=bones[k+"hand"].head_local
         a=(elbow-shoulder).length;b=(wrist-elbow).length
         neutral=shoulder+Vector((sign*.055,-.07,-(a+b)*.96))
+        neutral.y+=.009*math.sin(phase*1.7+sign)
         # Choose the nearer hand, never reach through the torso.
         dest=neutral
         if target is not None and amp:
             goal=Vector(target)-Vector(origin)
             use=goal.x*sign>=-.025
             if use:
-                if action["kind"] in {"tap","scan","verify","open","compare"}:
+                if (goal-shoulder).length<=a+b and action["kind"] in {"tap","scan","verify","open","compare"}:
                     dest=neutral.lerp(goal,amp)
                 else:
                     # A distant server is addressed with a gesture, not a false touch.
                     v=goal-shoulder
-                    dest=neutral.lerp(shoulder+v.normalized()*min(.42,v.length),amp*.78) if v.length>.001 else neutral
+                    if v.length>.001:
+                        gesture=shoulder+v.normalized()*.30+Vector((0,-.23,-.09))
+                        dest=neutral.lerp(gesture,amp)
         elbow,wrist,_=solve_two_bone(tuple(shoulder),tuple(dest),a,b,(sign*.48,.25,-.9))
         elbow,wrist=Vector(elbow),Vector(wrist)
         reset(k+"upper",shoulder,elbow);reset(k+"fore",elbow,wrist)
