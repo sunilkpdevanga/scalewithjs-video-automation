@@ -103,7 +103,7 @@ class CooldownTests(unittest.TestCase):
                     json.dumps([{"artifacts":[self.marker()]}])]) as api:
                 self.assertEqual(uc.check(env, NOW), NOW + timedelta(hours=22))
                 self.assertIn("allowed=false", (root/"output").read_text())
-                self.assertIn("Skipping generation", (root/"summary").read_text())
+                self.assertIn("Skipping publication", (root/"summary").read_text())
                 self.assertIsNone(uc.check(env, NOW + timedelta(hours=23)))
                 self.assertTrue((root/"output").read_text().endswith("allowed=true\n"))
                 self.assertIn("--slurp", api.call_args_list[0].args[0])
@@ -153,8 +153,15 @@ class CooldownTests(unittest.TestCase):
         root = Path(__file__).parent / ".github/workflows"
         generate = (root/"cinematic-attempt.yml").read_text()
         publish = (root/"autonomous.yml").read_text()
-        self.assertLess(generate.index("id: upload_cooldown"), generate.index("id: capacity"))
-        self.assertIn("steps.upload_cooldown.outputs.allowed == 'true'", generate)
+        self.assertNotIn("steps.upload_cooldown",generate)
+        self.assertNotIn("python upload_cooldown.py",generate)
+        self.assertIn("steps.artifact.outputs.artifact-url",generate)
+        self.assertIn("output/short.mp4",generate)
+        self.assertIn("default: false",publish.split("validate_only:",1)[1].split("schedule:",1)[0])
+        self.assertIn("!(github.event_name == 'workflow_dispatch' && inputs.validate_only)",publish)
+        self.assertLess(publish.index("id: upload_cooldown"),publish.index("id: release"))
+        self.assertIn("steps.upload_cooldown.outputs.allowed == 'true'",publish.split("Publish the audited video on ScaleWithJS",1)[1].split("id: release",1)[0])
+        self.assertIn("artifacts/$ARTIFACT_ID",publish)
         self.assertIn("steps.release.outputs.upload_deferred == 'true'", publish)
         self.assertIn("name: " + uc.MARKER, publish)
         # Existing receipt and email still require an actual confirmed ID.

@@ -1,4 +1,4 @@
-"""Avoid CPU renders while YouTube has explicitly rejected channel uploads.
+"""Defer publication while YouTube has explicitly rejected channel uploads.
 
 Only an authenticated production run may supply a cooldown marker. Its
 GitHub-recorded creation time is the clock; never trust a timestamp from
@@ -53,11 +53,7 @@ def active_until(now, artifacts, repo, get_run, initial=INITIAL_REJECTION):
 
 
 def check(env, now=None):
-    """Read production markers before dependency setup/inference.
-
-    If the GitHub API fails, fail closed rather than spend CPU on a video
-    whose upload eligibility is not known.
-    """
+    """Check after rendering. A GitHub API error blocks only publication."""
     now = now or datetime.now(timezone.utc)
     repo = env["GITHUB_REPOSITORY"]
     base = f"repos/{repo}/actions"
@@ -76,7 +72,7 @@ def check(env, now=None):
         until = active_until(now, artifacts, repo, lambda i: api(f"{base}/runs/{i}"))
     if until:
         message = ("YouTube channel upload limit cooldown until "
-                   f"{until.isoformat()} (UTC). Skipping generation; no video uploaded.")
+                   f"{until.isoformat()} (UTC). Skipping publication. The audited video remains available.")
         print(f"::notice::{message}")
         with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write(f"### Upload cooldown\n{message}\n")
@@ -95,7 +91,7 @@ def defer(env, record, now=None):
                   rejected_at=now.isoformat(), retry_after=deadline.isoformat())
     Path("youtube-upload-limit.json").write_text(json.dumps(marker, indent=2))
     message = ("YouTube declined the upload: channel daily upload limit. No video ID "
-               f"was issued. Generation resumes on an eligible slot after {deadline.isoformat()} (UTC).")
+               f"was issued. Automatic publication resumes on an eligible slot after {deadline.isoformat()} (UTC).")
     print(f"::warning::{message}")
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
         summary.write(f"### Publication deferred\n{message}\n"

@@ -77,22 +77,9 @@ jobs:
             output/regression-100.json
             output/catalog-integrity.json
           retention-days: 1
-      - name: Check YouTube upload cooldown before generating
-        id: upload_cooldown
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VALIDATE_ONLY: ${{ inputs.validate_only }}
-        run: |
-          if [[ "$VALIDATE_ONLY" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            echo "allowed=true" >> "$GITHUB_OUTPUT"
-            echo "Explicit validation-only run: upload cooldown unchanged; publication disabled." >> "$GITHUB_STEP_SUMMARY"
-          else
-            python upload_cooldown.py
-          fi
-      - name: Enforce optional daily publishing ceiling
+      - name: Enforce daily render budget
         id: capacity
-        if: github.event_name != 'pull_request' && steps.upload_cooldown.outputs.allowed == 'true'
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           DAILY_LIMIT: ${{ vars.SCALE_DAILY_RUN_LIMIT || '12' }}
@@ -416,6 +403,13 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
           done
 
+      - name: Link the verified video package
+        if: steps.artifact.outputs.artifact-id != ''
+        env:
+          DOWNLOAD: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          echo "[Download verified MP4 package]($DOWNLOAD) within 24 hours. Extract **short.mp4**. Check YouTube Studio before manual upload to avoid duplicates." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Email render receipt
         if: steps.artifact.outputs.artifact-id != ''
         continue-on-error: true
@@ -423,4 +417,3 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.artifact.outputs.artifact-id }}
         run: python notify_stage.py render
-

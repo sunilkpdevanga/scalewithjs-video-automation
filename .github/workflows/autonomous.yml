@@ -94,17 +94,23 @@ jobs:
         run: |
           test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
           python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release test_upload_cooldown -v
-      - uses: actions/download-artifact@v4
+      - name: Check YouTube cooldown after saving the verified video
+        id: upload_cooldown
         if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python upload_cooldown.py
+      - uses: actions/download-artifact@v4
+        if: steps.upload_cooldown.outputs.allowed == 'true'
         with:
           name: media-runtime-${{ env.MEDIA_RUNTIME_MODE }}-${{ github.run_id }}
           path: media-runtime
       - name: Activate and verify the prepared FFmpeg runtime (no apt)
-        if: github.event_name != 'pull_request'
+        if: steps.upload_cooldown.outputs.allowed == 'true'
         timeout-minutes: 3
         run: python -u progress_runner.py media_runtime.py activate media-runtime
       - name: Install dependencies
-        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.upload_cooldown.outputs.allowed == 'true'
         timeout-minutes: 12
         run: |
           # The public handoff re-audits actual master frames, using the same
@@ -112,12 +118,12 @@ jobs:
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Publish and audit Python packages' --attempt-seconds 120 --total-seconds 300 -- python -m pip install --timeout 30 --retries 2 pillow 'transformers<5' 'numpy<2' 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
       - name: Validate audited render from this run
-        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.upload_cooldown.outputs.allowed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scheduled_release.py check
       - name: Publish the audited video on ScaleWithJS
-        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: steps.upload_cooldown.outputs.allowed == 'true'
         env:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         id: release
@@ -133,6 +139,15 @@ jobs:
           path: youtube-upload-limit.json
           if-no-files-found: error
           retention-days: 2
+
+      - name: Link saved video if publication is deferred or unconfirmed
+        if: always() && github.event_name != 'pull_request' && env.ARTIFACT_ID != '' && steps.release.outputs.video_id == ''
+        run: |
+          {
+            echo "### Public upload unconfirmed"
+            echo "[Download verified video](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID) within 24 hours and extract **short.mp4**."
+            echo "Check YouTube Studio for an existing upload before uploading manually. A channel upload limit may also apply in Studio."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record verified production receipt
         if: steps.release.outputs.video_id != ''
