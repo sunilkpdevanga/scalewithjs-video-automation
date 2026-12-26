@@ -188,7 +188,11 @@ def preview_frames(out,state,deadline):
     finally:
         shutil.rmtree(work,ignore_errors=True)
 
-def preflight(out,state,*,preview=preview_frames,seconds=300):
+# One initial pass and up to three full scene corrections. Pool the
+# allowance so long shots can borrow time, without resetting on retries.
+PREFLIGHT_SECONDS = 300 * (1 + MAX_ATTEMPTS)
+
+def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     deadline=time.monotonic()+seconds;log=load_log(out)
     while True:
         time_left(deadline)
@@ -196,7 +200,9 @@ def preflight(out,state,*,preview=preview_frames,seconds=300):
         if state.get("cinematic_policy"):
             from cinematic_policy import require
             require(state["events"])
+        print(f"Preflight pass {len(log['attempts'])+1}: {time_left(deadline):.0f}s remaining",flush=True)
         rows=preview(out,state,deadline)
+        time_left(deadline)
         path=out/"semantic-preview.json";path.write_text(json.dumps(rows,indent=2))
         if not rejected(rows):
             log["preflight"]="passed";save_log(out,log)
