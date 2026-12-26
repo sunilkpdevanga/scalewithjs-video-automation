@@ -45,8 +45,13 @@ def identify(now, env):
         except ValueError as error:
             if str(error)!="Missed slot":
                 raise
-            print("Skipping expired IST schedule",env["CRON"],now.astimezone(IST).isoformat())
-            return ""
+            # GitHub may deliver a cron several hours late. Claim only the
+            # currently open two-hour slot; never render a backlog. The
+            # serialized workflow checks the channel for this slot before
+            # inference/rendering and checks it again before publication.
+            slot=current_slot(now)
+            print(f"::notice::Delayed GitHub schedule {env['CRON']} at "
+                  f"{now.astimezone(IST).isoformat()}; using current IST slot {slot}")
     elif event == "push":
         try:
             slot=current_slot(now)

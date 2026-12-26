@@ -18,6 +18,16 @@ class GuardTests(unittest.TestCase):
             env=dict(GITHUB_EVENT_NAME=trigger,CRON="30 14 * * *")
             self.assertEqual(identify(now,env),"2026-12-24-20")
 
+    def test_actual_delayed_cron_uses_current_slot(self):
+        env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 22 * * *")
+        self.assertEqual(identify(datetime(2026,12,26,8,4,tzinfo=IST),env),"2026-12-26-08")
+        # A second delayed trigger targets the same slot, so the existing
+        # channel duplicate protection prevents a second publication.
+        self.assertEqual(identify(datetime(2026,12,26,8,59,tzinfo=IST),dict(env,CRON="30 20 * * *")),"2026-12-26-08")
+        self.assertEqual(identify(datetime(2026,12,26,0,4,tzinfo=IST),env),"2026-12-26-00")
+        with self.assertRaisesRegex(ValueError,"Unknown schedule"):
+            identify(datetime(2026,12,26,8,4,tzinfo=IST),dict(env,CRON="bad"))
+
     @patch("slot_guard.git")
     @patch("slot_guard.Path.read_text")
     def test_only_one_new_request(self,read,git):

@@ -46,7 +46,7 @@ class Delivery(unittest.TestCase):
     @patch("slot_guard.subprocess.check_output")
     def test_delayed_and_backup(self,api):
         env=dict(GITHUB_EVENT_NAME="schedule",GITHUB_RUN_ID="12",GITHUB_REPOSITORY="example/repo",CRON="30 14 * * *")
-        self.assertEqual(identify(datetime(2026,12,25,1,39,tzinfo=IST),env),"")
+        self.assertEqual(identify(datetime(2026,12,25,1,39,tzinfo=IST),env),"2026-12-25-00")
         api.assert_not_called()
         for utc in range(0,24,2):
             h=(utc+6)%24
