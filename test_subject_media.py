@@ -123,7 +123,7 @@ class LocalTechnologyTests(unittest.TestCase):
         self.assertNotIn("actions/cache", workflow)
         prepare_upload=workflow.index("uses: actions/upload-artifact",render)
         self.assertLess(render,prepare_upload)
-        finish=workflow.index("python -u progress_runner.py parallel_render.py finish --count 4")
+        finish=workflow.index('python -u progress_runner.py parallel_render.py finish --count "${{ needs.prepare.outputs.worker_count }}"')
         upload=workflow.index("uses: actions/upload-artifact",finish)
         self.assertIn("steps.render.outputs.sha256 != ''",workflow[upload:upload+180])
         self.assertLess(prepare_upload,finish)

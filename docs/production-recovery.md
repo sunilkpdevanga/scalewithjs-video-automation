@@ -21,7 +21,7 @@ Production changes:
   to safe native shot presentation changes; a fundamentally invalid world must
   be rejected and another candidate attempted.
 - Preflight and final semantic thresholds are unchanged. The 3-recovery cap,
-  four CPU workers, upload gate, and zero-spend workflow configuration remain.
+  configurable native CPU workers (up to 20), upload gate, and zero-spend workflow configuration remain.
 - Candidate selection and preparation now have their own step timeout as well
   as the outer preparation job timeout. They are caps, not expected runtimes.
 

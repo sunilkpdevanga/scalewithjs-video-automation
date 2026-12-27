@@ -195,7 +195,7 @@ class TrendingTests(unittest.TestCase):
         self.assertIn("topic_source=record['episode']['topic_source']",parent)
         self.assertIn("prepared-${{ inputs.mode }}-${{ github.run_id }}",attempt)
         self.assertIn("world-shard-${{ inputs.mode }}-${{ github.run_id }}",attempt)
-        self.assertIn("worker: [0, 1, 2, 3]",attempt)
+        self.assertIn("fromJSON(needs.prepare.outputs.worker_matrix",attempt)
         self.assertIn("visual_recovery.py --seconds 480",attempt)
         self.assertIn("steps.render.outcome == 'success'",attempt)
 

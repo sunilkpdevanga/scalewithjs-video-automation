@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import time
+from frame_partition import DEFAULT_RENDER_WORKERS,worker_count,partition_offsets,matrix_outputs
 
 
 def digest(path):
@@ -63,8 +64,7 @@ def worker_seconds(slot,now):
 
 def render_partition(out,index,count):
     from world_plates import motion_plan,_render_groups
-    if not 0<=index<count<=16:
-        raise ValueError("Invalid worker index")
+    partition_offsets([],index,count)
     state=state_for(out)
     if not has_world(state) or state["visual_backend"]!="native":
         raise ValueError("No native scene partition to render")
@@ -111,6 +111,7 @@ def stage_partition(out,report,artifact):
 
 def merge(out,shards,count):
     """Require every worker, exact plan/settings, disjoint offsets and file hashes."""
+    count=worker_count(count)
     expected=configuration(out)
     reports={}
     files={}
@@ -184,15 +185,17 @@ def finish(out,shards,count):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("operation",choices=["has-world","shard","finish"])
+    p.add_argument("operation",choices=["has-world","matrix","shard","finish"])
     p.add_argument("--out",type=Path,default=Path("output"))
     p.add_argument("--worker",type=int,default=0)
-    p.add_argument("--count",type=int,default=4)
+    p.add_argument("--count",type=worker_count,default=DEFAULT_RENDER_WORKERS)
     p.add_argument("--shards",type=Path,default=Path("shards"))
     p.add_argument("--artifact",type=Path)
     a=p.parse_args()
     if a.operation=="has-world":
         print(str(has_world(state_for(a.out))).lower())
+    elif a.operation=="matrix":
+        print(matrix_outputs(a.count))
     elif a.operation=="shard":
         report=render_partition(a.out,a.worker,a.count)
         if a.artifact:

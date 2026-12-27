@@ -20,7 +20,7 @@ to YouTube and uses no channel credentials.
 
 ## CPU cinematic profile
 
-`SCALEWORLD_RENDER_PROFILE=hosted` uses native 1080×1920 EEVEE at 16 samples
+`SCALEWORLD_RENDER_PROFILE=hosted` uses native 1080×1920 EEVEE at a minimum of 12 samples
 and 24 FPS for every frame. Previously the hosted profile upscaled 540×960
 and blended quiet frames; those practices are no longer permitted in a
 production master. Each actual image is dimension-checked before assembly.
@@ -28,7 +28,7 @@ Cycles is optional only with a Blender build providing OpenImageDenoise.
 The local diagnostic override cannot be used in GitHub Actions and cannot
 pass the publication quality contract.
 
-The four CPU workers enforce a 47-minute worker deadline. After initial
+The native CPU workers enforce a slot-aware deadline of at most 100 minutes, reserving time for final validation. After initial
 shader compilation, a conservative frame-time projection rejects a clearly
 unfinishable workload early instead of falling back to blurred previews.
 This is a quality-first choice: some or many topics may exceed the CPU
@@ -79,11 +79,11 @@ slots are intentional, and twelve daily uploads are not guaranteed. Monitor run
 summaries and YouTube Studio for confirmed public videos. The normal public
 workflow and schedules consume GitHub Actions compute minutes.
 
-## Four-way CPU rendering for lower elapsed time
+## Configurable parallel CPU rendering for lower elapsed time
 
 The public workflow now prepares one narration, aligned word timeline,
-storyboard and verified asset set. Four independent standard GitHub-hosted
-CPU jobs render disjoint native frame offsets from that same timeline.
+storyboard and verified asset set. Up to 20 independent standard GitHub-hosted
+CPU jobs (20 by default, the standard GitHub Free concurrency limit) render disjoint native frame offsets from that same timeline.
 Each worker replays the same persistent object state and uses the same
 camera and lighting settings. The assembler checks worker identity, shared
 plan/settings, file digests and exact non-overlapping native frame coverage,
@@ -92,20 +92,25 @@ The master and publication audits additionally decode the speech track and
 compare local waveform windows against actual pre-mix narration at scene
 and action anchors, and verify delivered caption text/timestamps. Non-world videos skip the matrix.
 
-The four workers keep the same native resolution, sample count and
-word-level action rendering policy. They do not create four independent
-videos. Worker times and rendered frame counts appear in the workflow run
+All workers keep the same native resolution, sample count and
+word-level action rendering policy. They do not create independent
+videos. Adaptive worlds evaluate assigned absolute frame poses plus cut boundaries; worker zero also preserves every required action and human-joint checkpoint. Worker times and rendered frame counts appear in the workflow run
 summary; the full episode is only published if the complete handoff passes.
 The full CI suite runs in the PR path, while production runs the focused
 artifact/publishing and distributed-render contract tests.
 
-Four-way rendering can reduce the *rendering* critical path, not eliminate
+Parallel rendering can reduce the *rendering* critical path, not eliminate
 script inference, narration, model and runner setup, asset downloads,
 encoding, semantic audits, GitHub queuing or YouTube processing. A
 10-minute end-to-end SLA has not been established. Private standard Linux
 runners have two CPUs each and Actions charges compute time across all jobs
 after included allowances. Multiple workers and intermediate artifacts may
-consume more compute/storage than a serial run. No GPU or paid video API
+consume more compute/storage than a serial run. Set repository variable
+`SCALEWORLD_RENDER_WORKERS` to an integer from 1 to 20 to reduce fan-out when
+allowances are tight (invalid values fail before generation). The same
+resolved count controls partitioning and exact merge validation. The
+account-level spend guard is unchanged; the workflow cannot verify remaining
+included minutes. No GPU or paid video API
 is used. Do not start additional workflows while an older run is still
 rendering unless you intend the extra consumption.
 

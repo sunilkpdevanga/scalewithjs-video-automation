@@ -358,10 +358,19 @@ def bake(scene, camera, prop, track, output):
     schedule=track.get("preview_schedule")
     if schedule is not None and (not world or not track.get("native_preview") or track.get("native_render") or len(schedule)!=len(shots)):
         raise ValueError("Sparse evaluation is only valid for entity previews")
+    native_schedule=track.get("native_pose_schedule")
+    if native_schedule is not None:
+        native=track.get("native_render")
+        from frame_partition import native_pose_schedule
+        if (schedule is not None or not native or not world or not world.get("adaptive")
+                or native_schedule!=native_pose_schedule(shots,world,native["sample_indices"],
+                                                         include_trace=bool(track.get("entity_trace")))):
+            raise ValueError("Invalid sparse native partition pose schedule")
+    pose_schedule=native_schedule if native_schedule is not None else schedule
     with open(output,"wb") as stream:
         def floats(values):
             array("f",values).tofile(stream)
-        stream.write(struct.pack("ii",len(objects),sum(map(len,schedule)) if schedule is not None else sum(s["stop"]-s["first"] for s in shots)))
+        stream.write(struct.pack("ii",len(objects),sum(map(len,pose_schedule)) if pose_schedule is not None else sum(s["stop"]-s["first"] for s in shots)))
         for obj in objects:
             shader=obj.data.materials[0].node_tree.nodes.get("Principled BSDF")
             floats([255*c**.46 for c in shader.inputs["Base Color"].default_value[:3]])
@@ -373,7 +382,11 @@ def bake(scene, camera, prop, track, output):
         camera_ends={}
         for segment in reversed(shots):
             camera_ends.setdefault(segment.get("camera_start",segment["first"]),segment["stop"])
-        native_index=0
+        shot_offsets=[]
+        offset=0
+        for shot in shots:
+            shot_offsets.append(offset)
+            offset+=shot["stop"]-shot["first"]
         sample_durations=[]
         sample_indices=(track.get("native_render") or {}).get("sample_indices")
         sample_indices=set(sample_indices) if sample_indices is not None else None
@@ -394,6 +407,8 @@ def bake(scene, camera, prop, track, output):
                 frames=schedule[index]
                 if not preview_frames.issubset(frames) or frames!=sorted(set(frames)) or frames[0]!=shot["first"] or frames[-1]!=shot["stop"]-1:
                     raise ValueError("Incomplete preview frame schedule")
+            if native_schedule is not None:
+                frames=native_schedule[index]
             for frame in frames:
                 t=frame/fps
                 u=(frame-shot["first"])/(shot["stop"]-shot["first"])
@@ -608,10 +623,8 @@ def bake(scene, camera, prop, track, output):
                 if world and track.get("entity_trace"):
                     # Record actual evaluated mesh transforms at meaningful boundaries.
                     for action in world["actions"]:
-                        span=action["end"]-action["frame"]
-                        checkpoints={action["frame"]-1,action["frame"],(action["frame"]+action["end"])//2,action["end"]}
-                        if action.get("walk_vector") or action.get("grasp"):
-                            checkpoints.update(action["frame"]+round(span*q) for q in (.125,.25,.375,.625,.75,.875))
+                        from frame_partition import action_checkpoints
+                        checkpoints=action_checkpoints(action)
                         if frame in checkpoints:
                             entities={action["actor"],action["target"]}
                             humans=[]
@@ -631,6 +644,7 @@ def bake(scene, camera, prop, track, output):
                 # Optional bounded native preview of the actual animated scene.
                 native=track.get("native_render")
                 if native:
+                    native_index=shot_offsets[index]+frame-shot["first"]
                     if sample_indices is None or native_index in sample_indices:
                         scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
                         import time
@@ -646,7 +660,6 @@ def bake(scene, camera, prop, track, output):
                             projected=check_projection(sample_durations,remaining,left)
                             if projected is not None and len(sample_durations)%30==4:
                                 print(f"HD native progress {len(sample_durations)}/{total}; projected remaining {projected/60:.1f}min",flush=True)
-                    native_index+=1
                 # Always evaluate poses and trace joints. Only skip the pixel
                 # render for an identical in-process preview, never the master.
                 if frame in preview_frames and not (schedule is not None and frame in track.get("reused_previews",())):

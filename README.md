@@ -14,7 +14,7 @@ All workflows run on standard GitHub-hosted Linux CPU runners. See
 [GitHub-hosted video](docs/github-hosted-video.md) for the private preview,
 CPU rendering settings, local AI storyboard and narration, and the complete
 100-script hosted regression. No personal GPU or paid video API is required. The active daily workflow automatically
-uses four parallel native-frame CPU workers before automatically posting an audited
+uses up to 20 parallel native-frame CPU workers (20 by default) before automatically posting an audited
 new public video to @scalewithjs at completion of an eligible
 scheduled or manual run; previews and regressions never publish.
 The hosted publication profile requires native Full HD at every output
@@ -68,7 +68,7 @@ release conditions remain unchanged; the regression does not publish videos.
 ### Phase 13: semantic preview and recovery
 
 Scheduled CPU episodes now validate actual small Blender/diagram frames before
-launching the four full-render workers. Both diagram and native cuts are
+launching the configured full-render workers. Both diagram and native cuts are
 represented in the final semantic report. The shared three-attempt correction
 budget covers preparation and assembly. Rejected native or diagram scene ranges
 can be replaced by compositional, narration-grounded diagrams; verified external

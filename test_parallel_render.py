@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from parallel_render import configuration,digest,frame_paths,merge,has_world
+from frame_partition import worker_count,worker_matrix,matrix_outputs,partition_offsets,native_pose_schedule,action_checkpoints
 
 
 class DistributedRenderTests(unittest.TestCase):
@@ -24,17 +25,17 @@ class DistributedRenderTests(unittest.TestCase):
         self.config=configuration(self.out)
         self.offsets=[0,1,2,4,6,8,9,10,11]
 
-    def worker(self,index,offsets=None):
+    def worker(self,index,offsets=None,count=4):
         folder=self.shards/f"worker-{index}"
         folder.mkdir(exist_ok=True)
-        rows=[dict(group=0,offsets=self.offsets[index::4] if offsets is None else offsets)]
+        rows=[dict(group=0,offsets=self.offsets[index::count] if offsets is None else offsets)]
         files={}
         for name in frame_paths(rows):
             path=folder/name
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(name.encode())
             files[name]=digest(path)
-        report=dict(index=index,count=4,groups=rows,frames=files,traces={},seconds=1.2,**self.config)
+        report=dict(index=index,count=count,groups=rows,frames=files,traces={},seconds=1.2,**self.config)
         path=folder/f"shard-{index}.json"
         path.write_text(json.dumps(report))
         return path
@@ -47,6 +48,38 @@ class DistributedRenderTests(unittest.TestCase):
         self.assertEqual(stats["native_frames"],len(self.offsets))
         folder=self.out/"world-plates"/"native-group-0000"
         self.assertEqual([int(p.stem.split("-")[-1]) for p in sorted(folder.glob("*.png"))],self.offsets)
+
+    def test_twenty_workers_including_empty_partitions_merge(self):
+        for i in range(20):
+            self.worker(i,count=20)
+        stats=merge(self.out,self.shards,20)
+        self.assertEqual(stats["workers"],20)
+        self.assertEqual(stats["native_frames"],len(self.offsets))
+
+    def test_worker_matrix_and_exact_partition(self):
+        self.assertEqual(worker_matrix(20),{"worker":list(range(20))})
+        self.assertEqual(json.loads(matrix_outputs("20").splitlines()[1].split("=",1)[1]),worker_matrix(20))
+        offsets=list(range(1061))
+        partitions=[partition_offsets(offsets,i,20) for i in range(20)]
+        self.assertEqual(sorted(sum(partitions,[])),offsets)
+        self.assertLessEqual(max(map(len,partitions)),54)
+        for value in (0,21,"0","21","01","20.0",True,None):
+            with self.assertRaises(ValueError):worker_count(value)
+        with self.assertRaises(ValueError):partition_offsets(offsets,20,20)
+
+    def test_sparse_absolute_poses_keep_pixels_boundaries_and_trace(self):
+        shots=[dict(first=10,stop=30),dict(first=40,stop=70)]
+        action=dict(frame=18,end=27,walk_vector=[1,0,0])
+        world=dict(adaptive=True,actions=[action])
+        for worker in range(20):
+            indices=partition_offsets(list(range(50)),worker,20)
+            rows=native_pose_schedule(shots,world,indices,include_trace=worker==0)
+            assigned=[10+i if i<20 else 40+i-20 for i in indices]
+            expected=set(assigned)|{10,29,40,69}
+            if worker==0:expected|=action_checkpoints(action)
+            self.assertEqual(set(sum(rows,[])),expected)
+        with self.assertRaises(ValueError):native_pose_schedule(shots,world,[50])
+        with self.assertRaises(ValueError):native_pose_schedule(shots,world,[0,0])
 
     def test_worker_reserves_time_for_audit(self):
         from datetime import datetime,timezone,timedelta
@@ -92,11 +125,13 @@ class DistributedRenderTests(unittest.TestCase):
             frame_paths([dict(group="../escape",offsets=[0])])
         self.assertFalse(has_world(dict(events=[dict(shot="architecture")])))
 
-    def test_workflow_uses_four_cpu_workers_and_gates_publication(self):
+    def test_workflow_uses_configurable_cpu_workers_and_gates_publication(self):
         workflow=Path(".github/workflows/cinematic-attempt.yml").read_text()
         caller=Path(".github/workflows/autonomous.yml").read_text()
-        self.assertIn("worker: [0, 1, 2, 3]",workflow)
-        self.assertIn("max-parallel: 4",workflow)
+        self.assertIn("fromJSON(needs.prepare.outputs.worker_matrix",workflow)
+        self.assertIn("max-parallel: 20",workflow)
+        self.assertIn("SCALEWORLD_RENDER_WORKERS",workflow)
+        self.assertEqual(workflow.count('--count "${{ needs.prepare.outputs.worker_count }}"'),2)
         self.assertIn("parallel_render.py shard",workflow)
         self.assertIn("parallel_render.py finish",workflow)
         self.assertIn("needs.world.result == 'success'",workflow)

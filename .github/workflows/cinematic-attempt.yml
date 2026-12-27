@@ -42,6 +42,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     outputs:
+      worker_count: ${{ steps.partition.outputs.worker_count }}
+      worker_matrix: ${{ steps.partition.outputs.worker_matrix }}
       ready: ${{ steps.plan.outputs.ready }}
       world: ${{ steps.plan.outputs.world }}
       slot: ${{ steps.slot.outputs.slot }}
@@ -120,6 +122,12 @@ jobs:
           else
             python slot_guard.py
           fi
+      - name: Resolve native CPU worker matrix
+        id: partition
+        if: steps.slot.outputs.slot != ''
+        env:
+          RENDER_WORKERS: ${{ vars.SCALEWORLD_RENDER_WORKERS || '20' }}
+        run: python parallel_render.py matrix --count "$RENDER_WORKERS" >> "$GITHUB_OUTPUT"
       - name: Test candidate validation
         if: steps.slot.outputs.slot != ''
         run: |
@@ -164,12 +172,25 @@ jobs:
       - name: Install rendering dependencies
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
-          python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++
-          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -u retry_setup.py run --label 'Narration and visual Python packages' --attempt-seconds 150 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' 'spacy>=3.8,<3.9'
-          # Misaki requires en_core_web_sm. Install the compatible wheel directly,
-          # avoiding spaCy's runtime compatibility-table request.
-          python -u retry_setup.py run --label 'Narration language model' --attempt-seconds 70 --total-seconds 180 -- python -m pip install --timeout 30 --retries 2 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+          set -euo pipefail
+          python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++ &
+          system_pid=$!
+          (
+            set -euo pipefail
+            python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+            python -u retry_setup.py run --label 'Narration and visual Python packages' --attempt-seconds 150 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' 'spacy>=3.8,<3.9'
+            # Misaki requires en_core_web_sm. Install the compatible wheel directly,
+            # avoiding spaCy's runtime compatibility-table request.
+            python -u retry_setup.py run --label 'Narration language model' --attempt-seconds 70 --total-seconds 180 -- python -m pip install --timeout 30 --retries 2 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+          ) &
+          python_pid=$!
+          system_status=0; python_status=0
+          wait "$system_pid" || system_status=$?
+          wait "$python_pid" || python_status=$?
+          if (( system_status != 0 || python_status != 0 )); then
+            echo "::error::Dependency setup failed: system=$system_status Python=$python_status"
+            exit 1
+          fi
           python -c "import spacy; spacy.load('en_core_web_sm'); print('Narration language model ready')"
           blender --version
           timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
@@ -259,9 +280,8 @@ jobs:
     timeout-minutes: 118
     strategy:
       fail-fast: false
-      max-parallel: 4
-      matrix:
-        worker: [0, 1, 2, 3]
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.prepare.outputs.worker_matrix || '{"worker":[0]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -282,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           start=$SECONDS
-          timeout --kill-after=30s 103m python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+          timeout --kill-after=30s 103m python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count "${{ needs.prepare.outputs.worker_count }}" --artifact shard-output
           echo "Worker ${{ matrix.worker }} completed in $((SECONDS-start)) seconds (including staging)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -348,7 +368,7 @@ jobs:
           SCALEWORLD_REQUIRE_PHOTO_SKIN: "1"
         id: render
         run: |
-          python -u progress_runner.py parallel_render.py finish --count 4
+          python -u progress_runner.py parallel_render.py finish --count "${{ needs.prepare.outputs.worker_count }}"
           status=0
           python -u progress_runner.py visual_recovery.py --probe || status=$?
           if [[ "$status" == 75 ]]; then
