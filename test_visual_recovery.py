@@ -20,6 +20,33 @@ def row(e,fail=True,reason="narration_mismatch"):
     return dict(event_id=e["scene_id"],review_required=fail,reason=reason)
 
 class RecoveryTests(unittest.TestCase):
+    def test_minimal_repairs_keep_global_limit(self):
+        from visual_recovery import repair_targets
+        rows=[dict(event_id=i,review_required=j==0) for i in range(6) for j in range(4)]
+        self.assertEqual(repair_targets(rows),set())
+        rows[1]["review_required"]=True
+        self.assertEqual(repair_targets(rows),{0})
+        rows[2]["review_required"]=True
+        rows[4]["reason"]="blank_visual_region"
+        rows[8]["visual_backend"]="wan"
+        rows[12].update(reason="blank_visual_region",diagnostic_only=True)
+        self.assertEqual(repair_targets(rows),{0,1,2})
+
+    def test_classifier_cache_requires_identical_inputs(self):
+        from visual_recovery import preview_verdict
+        image=Image.new("RGB",(4,4))
+        cache={}
+        with patch("rendered_semantics.evaluate_image",return_value={"review_required":True}) as score:
+            def check(text="tap",f=3):
+                return preview_verdict(image,{"spoken":text},None,f,cache)
+            check()["review_required"]=False
+            self.assertTrue(check()["review_required"])
+            check("swipe")
+            check(f=4)
+            image.putpixel((0,0),(255,0,0))
+            check()
+            self.assertEqual(score.call_count,4)
+
     def test_reported_dns_failure_is_not_generic_phone(self):
         samples=["local dns in mobile data can resolve this issue by ensuring",
           "that each ip address points to a single unique host name",
@@ -317,6 +344,14 @@ class NativeRetryTests(unittest.TestCase):
         fixed,_=repair_plan([e],[dict(row(e),frame=15)],1,native_first=True,pre_render=True)
         self.assertEqual(fixed[0]["native_primary"],"camera")
         self.assertEqual(fixed[0]["adaptive_actions"],e["adaptive_actions"])
+
+    def test_single_subject_last_retry_avoids_repeat_macro(self):
+        e=event("the phone lights up")
+        e.update(adaptive=True,native_primary="phone",native_camera="detail",
+                 adaptive_entities=[dict(id="phone",kind="phone",name="phone",at=.1)])
+        fixed,_=repair_plan([e],[dict(row(e),frame=15)],3,native_first=True,pre_render=True)
+        self.assertEqual(fixed[0]["native_variant"],"action")
+        self.assertEqual(fixed[0]["native_camera"],"tracking")
 
     def test_preview_cache_invalidates_camera_and_world(self):
         from world_plates import preview_keys
