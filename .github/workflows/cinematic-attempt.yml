@@ -94,6 +94,12 @@ jobs:
           else
             echo "Daily run ceiling reached; skipping generation" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Recover original identity if failed workflow outputs are missing
+        if: steps.capacity.outputs.allowed == 'true' && inputs.mode == 'random' && (inputs.video_slot == '' || inputs.excluded_id == '')
+        uses: actions/download-artifact@v4
+        with:
+          name: rejected-preflight-auto-${{ github.run_id }}
+          path: retry-input
       - name: Identify IST slot
         if: steps.capacity.outputs.allowed == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
@@ -101,6 +107,7 @@ jobs:
           CRON: ${{ github.event.schedule }}
           GH_TOKEN: ${{ github.token }}
           SELECTION_MODE: ${{ inputs.mode }}
+          EXCLUDED_ID: ${{ inputs.excluded_id }}
           ORIGINAL_SLOT: ${{ inputs.video_slot }}
         run: |
           if [[ "$SELECTION_MODE" == random ]]; then
@@ -139,7 +146,7 @@ jobs:
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           CATALOG_SELECTION_MODE: ${{ inputs.mode }}
-          EXCLUDED_ID: ${{ inputs.excluded_id }}
+          EXCLUDED_ID: ${{ steps.slot.outputs.excluded_id || inputs.excluded_id }}
         run: |
           export CHANNEL_UPLOADS=channel-uploads.json
           export FAILED_VISUAL_TOPICS="$(python -c 'import json,os; print(json.dumps([os.environ["EXCLUDED_ID"]] if os.environ["EXCLUDED_ID"] else []))')"
@@ -162,7 +169,7 @@ jobs:
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         env:
           CATALOG_WORKFLOW_ATTEMPT: 'true'
-          EXCLUDED_ID: ${{ inputs.excluded_id }}
+          EXCLUDED_ID: ${{ steps.slot.outputs.excluded_id || inputs.excluded_id }}
         run: |
           export FAILED_VISUAL_TOPICS="$(python -c 'import json,os; print(json.dumps([os.environ["EXCLUDED_ID"]] if os.environ["EXCLUDED_ID"] else []))')"
           status=0
@@ -180,6 +187,19 @@ jobs:
           if [[ -f engagement-experiment.json ]]; then cp engagement-experiment.json output/; fi
           echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Bind failed preflight to its run and topic
+        if: failure() && inputs.mode == 'auto' && steps.plan.outcome == 'failure' && steps.candidate.outputs.ready == 'true'
+        env:
+          ORIGINAL_SLOT: ${{ steps.slot.outputs.slot }}
+          ORIGINAL_ID: ${{ steps.candidate.outputs.catalog_id }}
+        run: |
+          mkdir -p output
+          python - <<'PYTHON'
+          import json,os,pathlib
+          e=os.environ
+          data=dict(run=e["GITHUB_RUN_ID"],sha=e["GITHUB_SHA"],slot=e["ORIGINAL_SLOT"],id=e["ORIGINAL_ID"])
+          pathlib.Path("output/retry.json").write_text(json.dumps(data))
+          PYTHON
       - name: Preserve rejected preflight evidence
         if: (failure() || steps.plan.outcome == 'failure' || steps.plan.outputs.ready != 'true') && steps.candidate.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
@@ -188,6 +208,7 @@ jobs:
           path: |
             output/semantic-preview*.json
             output/preflight-plan.json
+            output/retry.json
             output/semantic-previews/
             output/visual-recovery.json
             output/editorial-sync.json
