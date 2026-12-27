@@ -167,6 +167,7 @@ def dashboard_cues(plan,device,fps):
             view=next((v for v,terms in (
                 ("Storage",{"storage","cache","space","files","cleanup"}),
                 ("Recent calls",{"calls","logs"}),
+                ("Notifications",{"notifications","notification"}),
                 ("History",{"history","browsing"}),
                 ("Apps",{"apps","applications","multitasking"}),
                 ("Privacy",{"privacy","permissions","permission"}),
