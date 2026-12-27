@@ -79,6 +79,24 @@ def visual_crop(image):
     w,h=image.size
     return image.crop((0,round(h*.20),w,round(h*.67)))
 
+def spoken_scene(words,narration,at,mentions):
+    """Ground the narration check independently of the planned mesh and camera."""
+    local=[(word,t) for word,t in words if at is None or abs(t-at)<=1.15]
+    terms=mentions(local) or mentions(words)
+    if at is not None:
+        terms.sort(key=lambda m:abs(m["at"]-at))
+    # Describe visible referents of spoken words. Never import nouns from
+    # neighboring scenes, which can refer to unrelated actors or devices.
+    labels={"user":"person using technology", "users":"people using technology",
+            "server":"computer server rack","api server":"computer server rack",
+            "security camera":"surveillance camera","security cameras":"surveillance cameras",
+            "audio":"sound waveform","audio codec":"encoded audio waveform"}
+    evidence=list(dict.fromkeys(labels.get(m["evidence"],m["evidence"]) for m in terms))
+    clause=" ".join(w for w,_ in words) or narration
+    anchor=", ".join(evidence[:3])
+    return "3D animation of "+(anchor+" illustrating " if anchor else "")+clause[:180]
+
+
 def score_prompts(shot,narration,action=None,frame=None):
     from mechanism_visual import mentions,GENERIC
     subject=shot.get("ai_subject",shot.get("illustrates",shot["subject"])).replace("_"," ")
@@ -150,16 +168,14 @@ def score_prompts(shot,narration,action=None,frame=None):
             if wc and frame is not None and shot.get("native_variant","auto")=="auto" and (not gesture or frame<gesture["onset"]):
                 ids={wc["actor"]}
             chosen=[r for r in entities if r["id"] in ids] or entities
-            shapes=[DESCRIPTORS.get(r["kind"],r["name"]) for r in chosen]
+            physical={"person":"a human figure","server":"computer server rack",
+                      "camera":"camera with a lens"}
+            shapes=[DESCRIPTORS.get(r["kind"],physical.get(r["kind"],r["name"])) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
             # Exact literal spoken evidence, not a proposed asset label or
             # planned geometry, must support the second independent positive.
             at=frame/24 if frame is not None else None
-            clock_words=[(w,t) for w,t in shot.get("words",[]) if at is None or abs(t-at)<=1.15]
-            evidence=[m["evidence"] for m in mentions(clock_words)]
-            if not evidence:evidence=local_terms or spoken_terms
-            context=" ".join(w for w,_ in clock_words) or narration
-            relevant="A technical visual explanation of "+(", ".join(evidence[:4])+"; " if evidence else "")+context[:120]
+            relevant=spoken_scene(shot.get("words",[]),narration,at,mentions)
         negative=["a completely blank screen or uniform background without any visible objects",
                   "an unrelated photograph of outdoor scenery"]
         # An empty phone is a genuinely competing wrong interpretation when
