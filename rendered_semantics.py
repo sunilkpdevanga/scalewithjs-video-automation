@@ -183,7 +183,9 @@ def score_prompts(shot,narration,action=None,frame=None):
                 focal=next((a for a in reversed(shot.get("actions",[]))
                     if math.ceil(a["at"]*24)<=frame<=math.ceil(a["at"]*24)+15),None)
             ids=set()
-            if focal:
+            if shot.get("native_variant")=="relationship" and any(service_descriptor(r) for r in entities):
+                ids={r["id"] for r in entities}
+            elif focal:
                 if focal["kind"] in {"send","confirm","compare","sync"}:
                     ids={focal.get("actor"),focal.get("target")}
                 else:
