@@ -31,6 +31,19 @@ class Screens(unittest.TestCase):
         self.assertEqual(dashboard_state(cues,11),("Apps",1))
 
 
+    def test_notifications_use_existing_handset(self):
+        from adaptive_storyboard import bind_device_views
+        from native_screen import dashboard_cues
+        phone=dict(id="p",name="iphone",kind="phone")
+        event=dict(adaptive_entities=[dict(kind="semantic_layer",name="notifications",
+            anchor="notifications",at=2,index=0)],spoken=[("notifications",2)])
+        bind_device_views([event])
+        self.assertEqual(event["adaptive_entities"][0]["kind"],"semantic_layer")
+        bind_device_views([dict(adaptive_entities=[phone]),event])
+        self.assertEqual(event["native_primary"],"p")
+        self.assertEqual(dashboard_cues([dict(entity_ids=["p"],words=event["spoken"])],"p",24),
+                         [(48,"Notifications")])
+
     def test_results(self):
         for lines,expected in cases():
             with self.subTest(lines=lines):
