@@ -510,6 +510,16 @@ def compile_episode(events,topic,infer=None,seconds=155):
                 item["kind"]="semantic_queue"
     bind_device_views(events)
     bind_packet_views(events)
+    for event in events:
+        # DNS exchanges are relational beats: the browser and its resolver
+        # or destination address must stay in view across the entire clause.
+        # Only enable this for actual local spoken entities.
+        kinds={r["kind"] for r in event["adaptive_entities"]}
+        local=set(words_for(event))
+        if "browser" in local and "semantic_interface" in kinds and kinds&{"resolver","address"}:
+            if any(a["actor"]!=a["target"] and a["kind"] in {"send","confirm","compare","sync"}
+                   for a in event["adaptive_actions"]):
+                event["native_variant"]="relationship"
     return events
 
 def bind_packet_views(events):
