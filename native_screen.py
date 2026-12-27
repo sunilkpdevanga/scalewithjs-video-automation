@@ -45,6 +45,11 @@ def bind(plan, entities, fps):
         shot["display_cue"]=cue
 
 
+    for e in entities.values():
+        if e["kind"] in {"phone","tablet"} and not e.get("display_track"):
+            e["dashboard"]=dashboard_cues(plan,e["id"],fps)
+
+
 def install(e,box,cylinder,paint):
     import bpy
     from mathutils import Vector
@@ -151,3 +156,25 @@ def camera(e,frame,cue):
     return dict(style="macro",lens=51,target=(x,y,z),
         location=(x+distance*math.sin(yaw),y-distance*math.cos(yaw),z+.21*scale),
         distance=distance,aperture=7.1,entities=[e["id"]])
+
+# Absolute speech cues for devices without a more specific interaction recipe.
+def dashboard_cues(plan,device,fps):
+    cues=[]
+    for shot in plan:
+        if device not in shot["entity_ids"]:continue
+        for word,t in shot.get("words",[]):
+            word=word.lower()
+            view=next((v for v,terms in (
+                ("Storage",{"storage","cache","space","files","cleanup"}),
+                ("Recent calls",{"calls","logs"}),
+                ("History",{"history","browsing"}),
+                ("Apps",{"apps","applications","multitasking"}),
+                ("Privacy",{"privacy","permissions","permission"}),
+                ("Settings",{"settings","preferences"})) if word in terms),None)
+            if view:cues.append((math.ceil(t*fps),view))
+    return sorted(cues)
+
+def dashboard_state(cues,frame):
+    onset,view=next(((t,v) for t,v in reversed(cues) if t<=frame),(None,"Apps"))
+    progress=1 if onset is None else min(1,(frame-onset)/9)
+    return view,progress*progress*(3-2*progress)
