@@ -241,6 +241,26 @@ def build(world, box, cylinder, paint):
             for x in (-.59,.59):
                 for y in (-.58,.58):
                     c("mounting screw",(x,y,.207),.055,.018,titanium)
+        elif kind=="camera" and any(term in e.get("name","").lower() for term in ("security","surveillance","cctv")):
+            # Pan/tilt camera with a recessed IR array and a recording tally
+            # driven by the existing persistent record state.
+            front=(math.pi/2,0,0)
+            c("weighted base",(0,0,.075),.42,.15,paper)
+            c("pan bearing",(0,0,.17),.34,.055,rubber)
+            c("pan turret",(0,0,.22),.35,.07,paper)
+            for side in (-1,1):
+                b("tilt fork",(.34*side,0,.46),(.09,.25,.57),paper,.04)
+                c("tilt pivot",(.34*side,0,.65),.09,.15,titanium,(0,math.pi/2,0))
+            c("weather shell",(0,0,.65),.31,.73,paper,front)
+            c("front seal",(0,-.37,.65),.285,.035,graphite,front)
+            c("lens bezel",(0,-.395,.65),.165,.045,titanium,front)
+            c("lens",(0,-.424,.65),.14,.035,glass,front)
+            c("aperture",(0,-.445,.65),.078,.01,graphite,front)
+            c("lens glint",(-.045,-.454,.70),.018,.01,paper,front)
+            for j in range(12):
+                angle=j*math.tau/12
+                c("infrared emitter",(.22*math.sin(angle),-.396,.65+.22*math.cos(angle)),.022,.022,titanium,front)
+            c("recording tally",(0,-.419,.87),.025,.024,red,front,"record_tally")
         elif kind=="camera":
             b("camera housing",(0,0,.55),(1.15,.62,.72),body,.08)
             c("lens barrel",(0,-.43,.55),.32,.35,graphite,(math.pi/2,0,0))
@@ -346,6 +366,12 @@ def animate(world, shot, frame, base):
             elif (role=="doorbell_offline")!=blocked:
                 visible=False
             if not visible:o.location.z-=15
+        elif role=="record_tally":
+            # The camera acts on the recorded medium, so its own record count
+            # may still be zero. Absolute timing keeps shard playback consistent.
+            if not any(a["kind"]=="record" and a["actor"]==eid and
+                       a["frame"]<=frame<=a["end"] for a in world["actions"]):
+                o.location.z-=15
         elif role=="body":
             if not state["visible"]: o.location.z-=15
             else:
