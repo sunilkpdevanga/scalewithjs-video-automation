@@ -43,6 +43,9 @@ def overlapping_run(current,runs):
                 or run.get("event") not in {"schedule","push","workflow_dispatch"}
                 or not run.get("run_started_at") or stamp(run["created_at"])>=trigger):
             continue
+        # Regression pushes have a separate concurrency group and cannot publish.
+        if run["event"]=="push" and (run.get("display_title") or "").lower().startswith("[render-check]"):
+            continue
         # Concurrency serializes the two runs. A prior run may now be completed,
         # but if it was active at the new trigger time, don't render a backlog.
         if stamp(run["run_started_at"])<=trigger and (

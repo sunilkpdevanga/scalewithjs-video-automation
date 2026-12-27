@@ -33,6 +33,10 @@ class GuardTests(unittest.TestCase):
         prior=dict(id=1,head_branch="main",event="schedule",created_at="2026-12-26T08:00:00Z",
                    run_started_at="2026-12-26T08:02:00Z",updated_at="2026-12-26T10:15:00Z",status="completed")
         self.assertEqual(overlapping_run(current,[prior]),1)
+        check=dict(prior,event="push",display_title="[render-check] Native scene verification")
+        self.assertIsNone(overlapping_run(current,[check]))
+        self.assertEqual(overlapping_run(current,[check,prior]),1)
+        self.assertEqual(overlapping_run(current,[dict(check,event="schedule")]),1)
         self.assertIsNone(overlapping_run(current,[dict(prior,updated_at="2026-12-26T09:59:00Z")]))
         self.assertIsNone(overlapping_run(current,[dict(prior,run_started_at="2026-12-26T10:01:00Z")]))
         self.assertIsNone(overlapping_run(current,[dict(prior,event="pull_request")]))
