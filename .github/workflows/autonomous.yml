@@ -42,7 +42,7 @@ jobs:
   fallback:
     name: Random catalog cinematic fallback
     needs: primary
-    if: always() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && needs.primary.outputs.fallback_eligible == 'true' && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
+    if: always() && (!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full '))) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && needs.primary.outputs.fallback_eligible == 'true' && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
     permissions:
       contents: read
       actions: write
@@ -185,7 +185,7 @@ jobs:
   exhausted:
     name: No publishable fallback
     needs: [primary, fallback]
-    if: always() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !cancelled() && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == ''
+    if: always() && !cancelled() && ((!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) || (github.event_name == 'workflow_dispatch' && inputs.validate_only)) && needs.primary.result != 'skipped' && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:

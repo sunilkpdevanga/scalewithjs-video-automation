@@ -17,6 +17,14 @@ class GuardTests(unittest.TestCase):
         for line in gates:
             self.assertIn("!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]'))",line)
 
+        fallback,publish,exhausted=gates
+        for gate in (fallback,exhausted):
+            self.assertIn("'[render-check] full '",gate)
+            self.assertIn("needs.primary.outputs.artifact == ''",gate)
+        self.assertNotIn("'[render-check] full '",publish)
+        self.assertIn("needs.fallback.outputs.artifact == ''",exhausted)
+        self.assertIn("inputs.validate_only",exhausted)
+
     def test_windows(self):
         for hour in range(24):
             now=datetime(2026,12,24,hour,15,tzinfo=IST)
