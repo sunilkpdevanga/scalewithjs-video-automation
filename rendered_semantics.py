@@ -255,7 +255,7 @@ def audit(video,plan,fps,report,*,absolute_frames=False,include_after=True,multi
             action=sample["action"];narration=action["context"] if action else words
             pos=sample["frame"]/fps
             image=images[sample["frame"]]
-            absolute=shot["first"]+sample["frame"]-source_offset
+            absolute=shot.get("original_midpoint",shot["first"]+sample["frame"]-source_offset)
             verdict=evaluate_image(image,shot,narration,action,frame=absolute)
             phase=sample.get("phase","onset" if action else "midpoint")
             key=(action["at"],action["kind"],action["object_id"]) if action else None

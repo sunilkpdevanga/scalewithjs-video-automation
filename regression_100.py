@@ -134,13 +134,22 @@ def full_events(cases):
         offset+=.1
 
 
-def run_regression(out, *, full=False):
+def representative_events(cases):
+    # Each independent episode takes the production adaptive storyboard path.
+    # Never allow reaction state from a previous script to select its subject.
+    from adaptive_storyboard import compile_episode as direct,validate_events
+    for case in cases:
+        events=direct([case["event"]],case["episode"])
+        validate_events(events)
+        yield events[0]
+
+def run_regression(out, *, full=False, report_path=None):
     cases = [build_case(i) for i in range(SCRIPT_COUNT)]
     scripts = {case["script"] for case in cases}
     if len(scripts) != SCRIPT_COUNT:
         raise ValueError(f"Expected {SCRIPT_COUNT} distinct scripts, got {len(scripts)}")
 
-    events = [case["event"] for case in cases] if not full else list(full_events(cases))
+    events = list(representative_events(cases)) if not full else list(full_events(cases))
     plan = list(motion_plan(events, FPS))
     for case in cases:
         phrase = " " + case["narration"].casefold() + " "
@@ -162,6 +171,12 @@ def run_regression(out, *, full=False):
     if not full and len(comparisons) != len(plan):
         raise ValueError(f"Expected {len(plan)} rendered-frame comparisons, got {len(comparisons)}")
     flagged = sum(row["review_required"] for row in comparisons)
+    if report_path:
+        import shutil
+        report_path.parent.mkdir(parents=True,exist_ok=True)
+        report_path.write_text(json.dumps(dict(scripts=len(scripts),rendered=len(plan),review_required=flagged,cases=comparisons),indent=2))
+        if not full:
+            shutil.copyfile(out/"world-plates"/"native-preview.mp4",report_path.with_suffix(".mp4"))
     if flagged > max(1,len(comparisons)//10):
         raise ValueError(f"{flagged} rendered frames failed narration-semantic checks")
     return dict(scripts=len(scripts), mode="full-script" if full else "representative-midpoint",
@@ -176,7 +191,7 @@ def main():
     parser.add_argument("--full", action="store_true", help="Render every sentence of all 100 scripts (expensive)")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="video-regression-100-") as folder:
-        report = run_regression(Path(folder),full=args.full)
+        report = run_regression(Path(folder),full=args.full,report_path=args.report)
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(report, indent=2))

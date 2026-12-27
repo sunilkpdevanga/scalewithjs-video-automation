@@ -206,7 +206,7 @@ def preview_schedule(shots,world,fps):
     result=[]
     for shot in shots:
         first,stop=shot["first"],shot["stop"]
-        frames={first,stop-1,first+(stop-first)//2}
+        frames={first,stop-1,first+(stop-first)//2,(first+stop-1)//2}
         frames.update(f for f,_,_ in preview_samples(shot,fps))
         frames.update(f for f in checkpoints if first<=f<stop)
         result.append(sorted(frames))
@@ -329,7 +329,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 continue
         if not pre_rendered:
             schedule=None
-            if prop=="entity_world" and native_preview is True and not encoder and not native_config and worlds[scope].get("adaptive"):
+            if prop=="entity_world" and native_preview in (True,"midpoint") and not encoder and not native_config and worlds[scope].get("adaptive"):
                 schedule=preview_schedule(shots,worlds[scope],fps)
                 print(f"Blender preview: evaluating {sum(map(len,schedule))} absolute poses including action checkpoints",flush=True)
             keys={}
@@ -504,7 +504,7 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
         subprocess.run(["ffmpeg","-y","-v","error","-framerate","1","-i",
             preview_dir/"%05d.png","-vf","scale=224:398:flags=lanczos","-c:v","libx264",
             "-pix_fmt","yuv420p",audit_video],check=True)
-        audit_plan=[dict(shot,first=i,stop=i+1,actions=[]) for i,shot in enumerate(plan)]
+        audit_plan=[dict(shot,first=i,stop=i+1,actions=[],original_midpoint=(shot["first"]+shot["stop"]-(1 if native_preview=="midpoint" else 0))//2) for i,shot in enumerate(plan)]
         audit_fps=1
     # Audit the actual encoded stream, not merely the storyboard or source mesh.
     from rendered_semantics import audit

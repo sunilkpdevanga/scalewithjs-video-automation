@@ -71,13 +71,14 @@ jobs:
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request' || inputs.regression_only
+        if: always() && (github.event_name == 'pull_request' || inputs.regression_only)
         id: fixture
         with:
           name: test-only
           path: |
             contract.txt
             output/regression-100.json
+            output/regression-100.mp4
             output/catalog-integrity.json
           retention-days: 1
       - name: Enforce daily render budget
