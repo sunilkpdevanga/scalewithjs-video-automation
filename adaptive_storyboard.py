@@ -355,6 +355,11 @@ def action_plan(event,visible,local):
         if any(r["index"]<=i<r["index"]+len(r["name"].split()) and len(r["name"].split())>1 for r in near):continue
         if i and tokens[i-1] in {"a","an","the","your","its","this","that","their"} and any(r["index"]==i for r in near):continue
         kind=ACTION_EXTRA.get(word) or REL_ACTION.get(RELATIONS.get(word)) or by_index.get(i,{}).get("kind")
+        if any(r["kind"]=="semantic_queue" for r in visible):
+            if word=="backs" and tokens[i+1:i+2]==["up"]:kind="fail"
+            elif word=="delayed":kind="fail"
+            elif word in {"manage","manages","processes"}:kind="process"
+            elif word in {"prioritize","prioritizes"}:kind="reorder"
         if word in {"drops","dropping"} and not set(tokens[max(0,i-4):i+5])&{"connection","signal","network","connectivity","wifi"}:continue
         if word in {"opens","open","closes","close"} and any(r["kind"]=="custom" for r in near):
             kind="open" if word.startswith("open") else "close"
@@ -372,6 +377,9 @@ def action_plan(event,visible,local):
         if kind in {"charge","discharge","rotate","reorder","expire","play","pause"}:
             desired={"charge":"semantic_energy","discharge":"semantic_energy","rotate":"semantic_mechanical","reorder":"semantic_queue","expire":"semantic_clock","play":"semantic_media","pause":"semantic_media"}[kind]
             target=next((r["id"] for r in after if r["kind"]==desired),next((r["id"] for r in visible if r["kind"]==desired),target))
+        if kind in {"fail","process","reorder"} and word in {"backs","delayed","manage","manages","prioritize","prioritizes"}:
+            queue=next((r for r in after+before if r["kind"]=="semantic_queue"),None)
+            if queue:target=queue["id"]
         if before and before[-1]["kind"]=="person" and after and kind in {"tap","open","rotate","move","close","install","remove"}:
             target=after[0]["id"]
         if kind in {"disassemble","assemble"} or word in {"slides","extends","retracts"}:
@@ -523,7 +531,7 @@ def compile_episode(events,topic,infer=None,seconds=155):
                 event["native_variant"]="relationship"
     return events
 
-def bind_service_views(events):
+def bind_service_views(events,repair_ids=None):
     """Use request queues and response streams for spoken service workloads.
 
     Keep persistent identities consistent across cuts. Only convert request
@@ -537,6 +545,7 @@ def bind_service_views(events):
         for r in items:
             if r["name"] in {"request","requests","response","responses"} and r["kind"]=="semantic_record":
                 r["kind"]="semantic_queue"
+        if repair_ids is not None and e["scene_id"] not in repair_ids:continue
         local=occurrences(e["spoken"])
         by_id={r["id"]:r for r in items}
         local=[dict(r,kind=by_id[r["id"]]["kind"]) if r["id"] in by_id else r for r in local]
