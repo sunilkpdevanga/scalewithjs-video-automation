@@ -112,7 +112,10 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     distance=min((abs(at-t) for t in frames),default=0)
                     return (item["id"] in actors, local, concrete, -distance)
                 if frames and entities and eid not in content_changes:
-                    focus=max(entities,key=priority)
+                    ranked=sorted(entities,key=priority,reverse=True)
+                    # Explore a different grounded focal entity on each retry.
+                    # Keep the first repair focused on the highest-ranked actor.
+                    focus=ranked[(attempt-1)%len(ranked)]
                     event["native_primary"]=focus["id"]
                     event["native_label"]=focus["name"]
                 # Before rendering, the grounded scene compiler may rebuild
@@ -266,6 +269,10 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
             raise
         path=out/"semantic-preview.json";path.write_text(json.dumps(rows,indent=2))
         targets=repair_targets(rows)
+        for r in rows:
+            if r.get("event_id") in targets and r.get("review_required") and not r.get("diagnostic_only"):
+                print("Preflight rejected:",json.dumps({k:r.get(k) for k in
+                    ("event_id","frame","subject","reason","phase")}),flush=True)
         if not targets:
             log["preflight"]="passed";save_log(out,log)
             print(f"Preflight: accepted {len(rows)} actual frame comparisons",flush=True)
