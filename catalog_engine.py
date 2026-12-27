@@ -410,7 +410,7 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
     for phase,seconds,attempts in phases:
         reserve=phase=="reserve"
         source="catalog_random" if reserve else phase
-        candidates=(list(reserve_candidates(previous,excluded)) if reserve else trend_shortlist(previous,signals,excluded=failed) if source=="trending"
+        candidates=(list(reserve_candidates(previous,failed)) if reserve else trend_shortlist(previous,signals,excluded=failed) if source=="trending"
                     else shortlist(previous,limit=24,pool=320,excluded=failed))
         print(f"Topic selection: {source}, {len(candidates)} eligible candidates",flush=True)
         for ranked in candidates[:attempts]:
