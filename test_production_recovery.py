@@ -69,6 +69,54 @@ class ProductionRecovery(unittest.TestCase):
         self.assertTrue(any(w=="corrupted" for t,w in packets["data"]["packet_cues"]))
         self.assertEqual(sum(e["id"]=="network isolation" for e in world["entities"]),1)
 
+    def test_dns_packet_routing_incident_uses_network_geometry(self):
+        from adaptive_storyboard import bind_packet_views
+        from rendered_semantics import score_prompts
+        e=event("but the network routes packets using ip addresses")
+        rows=[]
+        for name,kind,eid in (("network","semantic_signal","network"),
+                              ("packets","semantic_record","packets"),
+                              ("ip addresses","address","address")):
+            index=next(i for i,(w,t) in enumerate(e["spoken"]) if w==name.split()[0])
+            rows.append(dict(id=eid,name=name,kind=kind,anchor=name,
+                             index=index,at=e["spoken"][index][1]))
+        e.update(adaptive_entities=rows,native_primary="network",native_label="network",
+                 adaptive=True,prop="adaptive",adaptive_actions=[],
+                 adaptive_environment="network lab",native_camera="detail")
+        bind_packet_views([e])
+        self.assertEqual(rows[0]["kind"],"semantic_graph")
+        self.assertEqual(rows[1]["packet_view"],"transport")
+        self.assertEqual(rows[1]["kind"],"semantic_graph")
+        self.assertEqual(rows[2]["kind"],"address")
+        validate_events([e])
+        fixed,_=repair_plan([e],[row(e)],3,native_first=True,pre_render=True)
+        self.assertIn("address",{r["id"] for r in fixed[0]["adaptive_entities"]})
+        validate_events(fixed)
+        shot=dict(subject="adaptive",first=0,words=e["spoken"],
+                  adaptive_entities=rows,native_primary="packets")
+        prompts=score_prompts(shot,"but the network routes packets using ip addresses")
+        self.assertIn("data packets travelling",prompts[0])
+        self.assertIn("data packets travelling along links",prompts[1])
+        self.assertIn("but the network routes packets using ip addresses",prompts[1])
+        self.assertIn("blank",prompts[2])
+        # Wireless network language must not be silently converted into wired racks.
+        w=event("the wireless network routes packets")
+        w["adaptive_entities"]=[dict(name="network",kind="semantic_signal")]
+        bind_packet_views([w])
+        self.assertEqual(w["adaptive_entities"][0]["kind"],"semantic_signal")
+
+    def test_dns_response_prompt_is_independent_of_planned_assets(self):
+        from rendered_semantics import score_prompts
+        e=event("the resolver sends the answer to the browser")
+        shot=dict(subject="adaptive",first=0,words=e["spoken"],
+                  adaptive_entities=[dict(id="wrong",name="motor",kind="semantic_mechanical",at=0)],
+                  native_primary="wrong")
+        prompts=score_prompts(shot,"the resolver sends the answer to the browser")
+        self.assertIn("DNS lookup",prompts[1])
+        self.assertIn("the resolver sends the answer to the browser",prompts[1])
+        self.assertNotIn("motor",prompts[1])
+        self.assertIn("blank",prompts[2])
+
     def test_role_repair_updates_shared_identity_not_accepted_camera(self):
         events=compile_episode([event("the motor rotates a gear",0,0),
                                 event("the motor rotates",1,4)],{})
