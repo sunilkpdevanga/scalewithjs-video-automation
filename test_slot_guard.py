@@ -6,6 +6,17 @@ from slot_guard import current_slot, identify, IST, validate_request, overlappin
 
 
 class GuardTests(unittest.TestCase):
+    def test_full_check_never_claims_a_public_slot(self):
+        now=datetime(2026,12,24,13,15,tzinfo=IST)
+        env=dict(GITHUB_EVENT_NAME="push",GITHUB_RUN_ID="93",CHECK_ONLY="true")
+        self.assertEqual(identify(now,env),"2026-12-24-13-manual-93")
+        from pathlib import Path
+        workflow=Path(".github/workflows/autonomous.yml").read_text()
+        gates=[line for line in workflow.splitlines() if "if: always()" in line and "needs.primary" in line]
+        self.assertGreaterEqual(len(gates),3)
+        for line in gates:
+            self.assertIn("!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]'))",line)
+
     def test_windows(self):
         for hour in range(24):
             now=datetime(2026,12,24,hour,15,tzinfo=IST)

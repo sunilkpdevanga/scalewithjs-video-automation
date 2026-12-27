@@ -112,6 +112,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SELECTION_MODE: ${{ inputs.mode }}
           EXCLUDED_ID: ${{ inputs.excluded_id }}
+          CHECK_ONLY: ${{ inputs.validate_only }}
           ORIGINAL_SLOT: ${{ inputs.video_slot }}
         run: |
           if [[ "$SELECTION_MODE" == random ]]; then
@@ -194,6 +195,7 @@ jobs:
       - name: Bind failed preflight to its run and topic
         if: failure() && inputs.mode == 'auto' && steps.plan.outcome == 'failure' && steps.candidate.outputs.ready == 'true'
         env:
+          CHECK_ONLY: ${{ inputs.validate_only }}
           ORIGINAL_SLOT: ${{ steps.slot.outputs.slot }}
           ORIGINAL_ID: ${{ steps.candidate.outputs.catalog_id }}
         run: |

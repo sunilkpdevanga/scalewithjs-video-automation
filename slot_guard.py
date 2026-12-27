@@ -65,6 +65,9 @@ def queued_while_busy(env):
 
 def identify(now, env):
     event = env["GITHUB_EVENT_NAME"]
+    if event=="push" and env.get("CHECK_ONLY")=="true":
+        # This is a test artifact. The publish job blocks all render-check pushes.
+        return run_slot(now,dict(env,GITHUB_EVENT_NAME="workflow_dispatch"))
     if event == "workflow_dispatch":
         return run_slot(now,env)
     if event == "schedule":

@@ -36,8 +36,8 @@ jobs:
     uses: ./.github/workflows/cinematic-attempt.yml
     with:
       mode: auto
-      regression_only: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]') }}
-      validate_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_only }}
+      regression_only: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]') && !startsWith(github.event.head_commit.message, '[render-check] full ') }}
+      validate_only: ${{ (github.event_name == 'workflow_dispatch' && inputs.validate_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) }}
     secrets: inherit
   fallback:
     name: Random catalog cinematic fallback
@@ -49,7 +49,7 @@ jobs:
     uses: ./.github/workflows/cinematic-attempt.yml
     with:
       mode: random
-      validate_only: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_only }}
+      validate_only: ${{ (github.event_name == 'workflow_dispatch' && inputs.validate_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) }}
       video_slot: ${{ needs.primary.outputs.slot }}
       excluded_id: ${{ needs.primary.outputs.catalog_id }}
     secrets: inherit
