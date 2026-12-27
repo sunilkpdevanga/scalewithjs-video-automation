@@ -62,11 +62,21 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                 camera=("detail" if camera!="detail" else "tracking")
             event["native_camera"]=camera
             if event.get("adaptive"):
-                # Reframe the scene around a different *spoken* entity; keep
-                # the same persistent assets and every action endpoint.
+                # Anchor repairs to the failed spoken instant. A verb like
+                # "record" must not displace the camera that performs it.
                 entities=event["adaptive_entities"]
-                if len(entities)>1:
-                    focus=entities[attempt%len(entities)]
+                frames=[r["frame"]/24 for r in failed if r.get("event_id")==eid
+                        and r.get("review_required") and "frame" in r]
+                actors={a["actor"] for a in event.get("adaptive_actions",[])
+                        if a["kind"] in {"record","verify","scan","process"}}
+                def priority(item):
+                    at=item.get("at",event["start"])
+                    local=event["start"]<=at<event["end"]
+                    concrete=not item["kind"].startswith("semantic_")
+                    distance=min((abs(at-t) for t in frames),default=0)
+                    return (item["id"] in actors, local, concrete, -distance)
+                if frames and entities:
+                    focus=max(entities,key=priority)
                     event["native_primary"]=focus["id"]
                     event["native_label"]=focus["name"]
                 # Identity/placement and action endpoints MUST NOT change;
@@ -106,7 +116,7 @@ def assign_cuts(events):
             event["cuts"]=[c for c in plan if math.ceil(event["start"]*24)<=c["first"]<math.ceil(event["end"]*24)]
     return plan
 
-def preview_frames(out,state,deadline):
+def preview_frames(out,state,deadline,*,cache=None):
     """Render three representative actual frames per scene; use same assets and theme."""
     from PIL import Image,ImageChops,ImageStat
     from architecture import event_frame
@@ -127,7 +137,7 @@ def preview_frames(out,state,deadline):
             os.link(source,target)
         if plan:
             print(f"Preflight: rendering native preview frames for {len(plan)} cuts",flush=True)
-            _render_groups(plan,work,src,work/"world",24,records,None,True,deadline=deadline)
+            _render_groups(plan,work,src,work/"world",24,records,None,True,deadline=deadline,preview_cache=cache)
         # Native evaluated joint coordinates, not inferred animation intent.
         traces=[]
         for path in sorted(work.glob("entity-trace-*.json")):
@@ -194,6 +204,7 @@ PREFLIGHT_SECONDS = 300 * (1 + MAX_ATTEMPTS)
 
 def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     deadline=time.monotonic()+seconds;log=load_log(out)
+    cache={}
     while True:
         time_left(deadline)
         (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
@@ -201,8 +212,16 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
             from cinematic_policy import require
             require(state["events"])
         print(f"Preflight pass {len(log['attempts'])+1}: {time_left(deadline):.0f}s remaining",flush=True)
-        rows=preview(out,state,deadline)
-        time_left(deadline)
+        try:
+            options={"cache":cache} if preview is preview_frames else {}
+            rows=preview(out,state,deadline,**options)
+            time_left(deadline)
+        except (TimeoutError,subprocess.SubprocessError,ValueError,OSError) as error:
+            log["preflight"]="failed"
+            log["failure"]=dict(type=type(error).__name__,attempt=len(log["attempts"])+1,
+                                remaining_seconds=max(0,round(deadline-time.monotonic())))
+            save_log(out,log)
+            raise
         path=out/"semantic-preview.json";path.write_text(json.dumps(rows,indent=2))
         if not rejected(rows):
             log["preflight"]="passed";save_log(out,log)
