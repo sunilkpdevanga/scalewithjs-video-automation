@@ -296,4 +296,48 @@ class RecoveryTests(unittest.TestCase):
                 recover_and_audit(out,audit=lambda _: (_ for _ in ()).throw(ValueError("invalid digest")),
                                   patch=lambda *a: self.fail("technical audit must never be bypassed"))
 
+
+
+class NativeRetryTests(unittest.TestCase):
+    def test_local_narration_does_not_borrow_server(self):
+        words=[["energy",3],["usage",3.3]]
+        shot=dict(subject="adaptive",first=72,words=words,context_words=[["api",0],["server",.2]]+words,
+                  adaptive_entities=[dict(id="x",name="battery",kind="semantic_energy",at=3)],native_primary="x")
+        prompts=score_prompts(shot,"energy usage",frame=77)
+        self.assertIn("energy usage",prompts[1])
+        self.assertNotIn("server",prompts[1])
+        self.assertNotIn("battery",prompts[1])
+        self.assertIn("blank",prompts[2])
+
+    def test_recording_camera_keeps_actor_during_repair(self):
+        e=event("security cameras can record")
+        e.update(adaptive=True,native_primary="camera",adaptive_actions=[dict(kind="record",actor="camera")],
+                 adaptive_entities=[dict(id="camera",kind="camera",name="security cameras",at=.1),
+                                    dict(id="record",kind="semantic_record",name="record",at=.6)])
+        fixed,_=repair_plan([e],[dict(row(e),frame=15)],1,native_first=True,pre_render=True)
+        self.assertEqual(fixed[0]["native_primary"],"camera")
+        self.assertEqual(fixed[0]["adaptive_actions"],e["adaptive_actions"])
+
+    def test_preview_cache_invalidates_camera_and_world(self):
+        from world_plates import preview_keys
+        shots=[dict(first=i,stop=i+24,camera="tracking",actions=[]) for i in (0,24)]
+        def keys(world):
+            return preview_keys(shots,world,24,dict(samples=12),[])
+        old=keys({"layout":"studio"})
+        shots[1]["camera"]="detail"
+        new=keys({"layout":"studio"})
+        self.assertEqual(new[12],old[12])
+        self.assertNotEqual(new[36],old[36])
+        self.assertNotEqual(new[12],keys({"layout":"office"})[12])
+
+    def test_timeout_records_failed_pass_without_publishing(self):
+        def timed_out(out,state,deadline):
+            raise __import__("subprocess").TimeoutExpired(["blender"],90)
+        with tempfile.TemporaryDirectory() as path:
+            with self.assertRaises(__import__("subprocess").TimeoutExpired):
+                preflight(Path(path),dict(events=[]),preview=timed_out)
+            report=json.loads((Path(path)/"visual-recovery.json").read_text())
+            self.assertEqual(report["preflight"],"failed")
+            self.assertEqual(report["failure"]["type"],"TimeoutExpired")
+
 if __name__=="__main__":unittest.main()
