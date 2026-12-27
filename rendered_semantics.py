@@ -117,6 +117,19 @@ def spoken_scene(words,narration,at,mentions):
         return "3D illustration of a web browser display exchanging a DNS lookup with a computer server. "+clause[:140]
     if "browser" in tokens and tokens & {"address","addresses"}:
         return "3D illustration of a web browser connecting to a computer network address. "+clause[:140]
+    # Request processing is an observable application interaction, not an
+    # illustration of a neural net's internal architecture. Derive these
+    # descriptions from the spoken clause alone, not the rendered assets.
+    if tokens & {"queue","queues"} and tokens & {"backs","processing","overwhelmed","saturated","bottleneck"}:
+        return "3D animation of a computer processing queue with pending work accumulating. "+clause[:140]
+    if tokens & {"requests","request"} and tokens & {"surge","prioritize","prioritizes","manage","more","concurrent"}:
+        return "3D animation of multiple pending computer requests being queued and processed. "+clause[:140]
+    if tokens & {"responses","response"} and "delayed" in tokens:
+        return "3D animation of pending computer responses waiting to be processed. "+clause[:140]
+    if "streaming" in tokens and tokens & {"response","responses"}:
+        return "3D animation of a computer chat interface displaying a streamed response. "+clause[:140]
+    if tokens & {"chatbot","chatbots"}:
+        return "3D animation of an AI chat application with conversational messages. "+clause[:140]
     anchor=", ".join(evidence[:3])
     return "3D animation of "+(anchor+" illustrating " if anchor else "")+clause[:180]
 
@@ -160,7 +173,7 @@ def score_prompts(shot,narration,action=None,frame=None):
                   else f"3D technical illustration of {noun}; {narration[:100]}")
         intended=f"a photograph or detailed 3D model of {subject}"
         if shot.get("adaptive_entities"):
-            from adaptive_geometry import DESCRIPTORS
+            from adaptive_geometry import DESCRIPTORS,service_descriptor
             entities=shot["adaptive_entities"]
             # The camera follows the spoken subject rather than showing all
             # episode nouns throughout each cut. Evaluate the expected current
@@ -170,7 +183,9 @@ def score_prompts(shot,narration,action=None,frame=None):
                 focal=next((a for a in reversed(shot.get("actions",[]))
                     if math.ceil(a["at"]*24)<=frame<=math.ceil(a["at"]*24)+15),None)
             ids=set()
-            if focal:
+            if shot.get("native_variant")=="relationship" and any(service_descriptor(r) for r in entities):
+                ids={r["id"] for r in entities}
+            elif focal:
                 if focal["kind"] in {"send","confirm","compare","sync"}:
                     ids={focal.get("actor"),focal.get("target")}
                 else:
@@ -200,7 +215,7 @@ def score_prompts(shot,narration,action=None,frame=None):
                       "address":"network address record","hostname":"host name record"}
             packet_shapes={"isolation":"two network server racks divided by a firewall with blocked data packets",
                            "transport":"data packets travelling on links between two server racks"}
-            shapes=[packet_shapes.get(r.get("packet_view")) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
+            shapes=[packet_shapes.get(r.get("packet_view")) or service_descriptor(r) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
             # Exact literal spoken evidence, not a proposed asset label or
             # planned geometry, must support the second independent positive.

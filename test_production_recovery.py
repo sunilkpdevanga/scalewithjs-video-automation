@@ -145,6 +145,37 @@ class ProductionRecovery(unittest.TestCase):
                             for r in e["adaptive_entities"] if r["id"]=="motor"))
         self.assertIn("shared_entity_regeneration",changes[1]["reasons"])
 
+    def test_chatbot_incident_workloads_are_not_documents_or_neural_models(self):
+        from adaptive_geometry import service_descriptor
+        from adaptive_storyboard import lexical_kind
+        from rendered_semantics import score_prompts
+        scenes=compile_episode([
+            event("chatbots can struggle",0,0),
+            event("suddenly the ai processing queue backs up",1,4),
+            event("the chatbot responses become delayed",2,8),
+            event("the restarted browser sends a surge of requests",3,12),
+            event("chatbots need to prioritize requests better",4,16),
+            event("optimize their response streaming algorithm",5,20)],{})
+        validate_events(scenes)
+        self.assertEqual(lexical_kind("chatbot"),"semantic_interface")
+        self.assertEqual(lexical_kind("neural network"),"semantic_neural")
+        for i in (1,2,3,4):
+            with self.subTest(scene=i):
+                queue=next(r for r in scenes[i]["adaptive_entities"] if r["kind"]=="semantic_queue")
+                self.assertIn("pending request cards",service_descriptor(queue))
+        prioritize=next(a for a in scenes[4]["adaptive_actions"] if a["word"]=="prioritize")
+        target=next(r for r in scenes[4]["adaptive_entities"] if r["id"]==prioritize["target"])
+        self.assertEqual(target["kind"],"semantic_queue")
+        self.assertEqual(prioritize["kind"],"reorder")
+        wrong=dict(subject="adaptive",first=0,words=scenes[4]["spoken"],
+                   adaptive_entities=[dict(id="wrong",name="motor",kind="semantic_mechanical",at=0)],
+                   native_primary="wrong")
+        prompts=score_prompts(wrong,"chatbots need to prioritize requests better")
+        self.assertIn("pending computer requests",prompts[1])
+        self.assertIn("prioritize requests",prompts[1])
+        self.assertNotIn("motor",prompts[1])
+        self.assertIn("blank",prompts[2])
+
     def test_unsupported_vague_script_is_rejected_before_tts(self):
         with self.assertRaises(ValueError):
             plan_beats(["The experience becomes much better for everyone."]*10,{})

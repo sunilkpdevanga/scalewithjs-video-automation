@@ -47,8 +47,8 @@ jobs:
       ready: ${{ steps.plan.outputs.ready }}
       world: ${{ steps.plan.outputs.world }}
       slot: ${{ steps.slot.outputs.slot }}
-      topic_source: ${{ steps.candidate.outputs.topic_source }}
-      catalog_id: ${{ steps.candidate.outputs.catalog_id }}
+      topic_source: ${{ steps.plan.outputs.topic_source || steps.candidate.outputs.topic_source }}
+      catalog_id: ${{ steps.plan.outputs.catalog_id || steps.candidate.outputs.catalog_id }}
       media_runtime_sha: ${{ steps.media_runtime.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint -v
+          python -m unittest test_preflight_reserve test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -205,14 +205,26 @@ jobs:
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         env:
           CATALOG_WORKFLOW_ATTEMPT: 'true'
+          CATALOG_SELECTION_MODE: ${{ inputs.mode }}
+          VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           EXCLUDED_ID: ${{ steps.slot.outputs.excluded_id || inputs.excluded_id }}
         run: |
           export FAILED_VISUAL_TOPICS="$(python -c 'import json,os; print(json.dumps([os.environ["EXCLUDED_ID"]] if os.environ["EXCLUDED_ID"] else []))')"
           status=0
-          CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py --topic candidate.json --prepare-only || status=$?
+          export CHANNEL_UPLOADS=channel-uploads.json
+          if [[ "$CATALOG_SELECTION_MODE" == random ]]; then
+            python -u progress_runner.py preflight_reserve.py || status=$?
+          else
+            python -u progress_runner.py director.py --topic candidate.json --prepare-only || status=$?
+          fi
           ollama stop qwen2.5:3b || true
           if [[ "$status" == 78 ]]; then
-            echo "No verified visual alternative. Rendering blocked." >> "$GITHUB_STEP_SUMMARY"
+            echo "No verified visual candidate in this attempt. Rendering blocked." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$CATALOG_SELECTION_MODE" == auto ]]; then
+              echo "Primary content rejected; authored fallback is eligible." >> "$GITHUB_STEP_SUMMARY"
+              echo "rejected=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             exit 78
           fi
           if [[ "$status" != 0 ]]; then
@@ -224,7 +236,7 @@ jobs:
           echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Bind failed preflight to its run and topic
-        if: failure() && inputs.mode == 'auto' && steps.plan.outcome == 'failure' && steps.candidate.outputs.ready == 'true'
+        if: (failure() || steps.plan.outputs.rejected == 'true') && inputs.mode == 'auto' && (steps.plan.outcome == 'failure' || steps.plan.outputs.rejected == 'true') && steps.candidate.outputs.ready == 'true'
         env:
           CHECK_ONLY: ${{ inputs.validate_only }}
           ORIGINAL_SLOT: ${{ steps.slot.outputs.slot }}
@@ -252,7 +264,22 @@ jobs:
             output/narration-clock.json
             output/human-motion.json
             output/engagement-experiment.json
+            rejected-preflights/attempts.json
+            rejected-preflights/*/semantic-preview*.json
+            rejected-preflights/*/preflight*plan.json
+            rejected-preflights/*/visual-recovery.json
           if-no-files-found: warn
+          retention-days: 1
+      - name: Preserve rejected reserve audit reports
+        if: steps.plan.outputs.ready == 'true' && inputs.mode == 'random'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reserve-search-${{ github.run_id }}
+          path: |
+            rejected-preflights/attempts.json
+            rejected-preflights/*/semantic-preview*.json
+            rejected-preflights/*/visual-recovery.json
+          if-no-files-found: error
           retention-days: 1
       - name: Package and smoke-test the installed FFmpeg runtime
         id: media_runtime
