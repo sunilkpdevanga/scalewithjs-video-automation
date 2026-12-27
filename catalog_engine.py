@@ -85,11 +85,23 @@ def validated_narration(row, prompt, schema, infer, keys, deadline=None):
     for attempt in range(3):
         if deadline is not None and time.monotonic() >= deadline:
             raise ValueError("Catalog narration deadline exceeded")
-        raw = infer(prompt+feedback,43,schema)
+        from episode_generator import model_json
+        options={}
+        if deadline is not None and infer is model_json:
+            remaining=deadline-time.monotonic()
+            if remaining<15:raise ValueError("Insufficient time for another narration")
+            options["timeout"]=min(90,remaining)
+        raw = infer(prompt+feedback,43+attempt,schema,**options)
+        if deadline is not None and time.monotonic()>deadline:
+            raise ValueError("Catalog narration deadline exceeded")
         original = " ".join(raw[k] for k in keys)
         normalized = {k:speak(raw[k]) if k!="title" else raw[k] for k in ["title",*keys]}
         spoken = " ".join(normalized[k] for k in keys)
-        if not terms(row["product"]) & terms(original):
+        if ("network isolation" in original.lower() and
+                re.search(r"latency|corrupt|without errors|data integrity|packet loss",original,re.I) and
+                not re.search(r"(?:cannot|does not|doesn't|won't|will not) (?:fix|prevent|guarantee|reduce|eliminate)",original,re.I)):
+            reason="Network isolation limits reachability. Do not promise delivery, integrity or latency improvements"
+        elif not terms(row["product"]) & terms(original):
             reason = "Narration omits catalog product or usage context"
         elif not feature_covered(row["feature"],original) or not feature_covered(row["feature"],spoken):
             reason = "Narration does not cover catalog feature"
@@ -251,6 +263,70 @@ def draft(row,proof,slot,infer,deadline=None):
     check_local_scenes(episode)
     return episode
 
+# Hand-authored demonstrations keyed to real catalog entries. Same validation
+# and channel exclusions as generated scripts. Never label these as trending.
+DEMONSTRATIONS={
+"cat-0751739": [
+"Your phone freezes just after you tap pay.",
+"The shop sees no confirmation, so should you tap again?",
+"A timed out request can hide a completed payment.",
+"Consider how UPI apps could handle payment retries.",
+"An idempotency key identifies one payment across several requests.",
+"The phone sends that key with the original payment.",
+"The server reserves the key before processing the transfer.",
+"Another request with that key finds the existing payment record.",
+"The screen shows its current status while confirmation arrives.",
+"Reusing the payment identity helps prevent a duplicate charge."],
+"cat-0490616": [
+"You switch phones and your work chat shows a missing checkmark.",
+"Did your message disappear during the device migration?",
+"The new phone may still be downloading delivery receipts.",
+"Imagine a chat service that saves receipts alongside messages.",
+"Each receipt points to one specific message identifier.",
+"The receiving phone acknowledges that identifier when the message arrives.",
+"The server links the acknowledgment to the original message.",
+"Your new phone requests the latest conversation state.",
+"The delivery checkmark appears when the matching receipt arrives.",
+"That mark confirms delivery without proving anyone read the message."],
+"cat-0120864": [
+"Two phones show the same last seat as available.",
+"Both customers tap the booking button at once.",
+"Each screen is showing an earlier snapshot of booking inventory.",
+"Ticketing apps can reserve a seat with a conditional database update.",
+"The database must check availability and change it together.",
+"Both requests carry the same seat number to the server.",
+"The first successful update changes the seat from available to held.",
+"The competing update finds no available seat to claim.",
+"The second phone refreshes its map and offers another seat.",
+"One atomic change prevents both customers from claiming the same seat."],
+"cat-0178566": [
+"Your laptop slows down halfway through exporting a video.",
+"The progress bar crawls while the cooling fan gets louder.",
+"Several busy processor cores can generate heat faster than cooling removes it.",
+"Laptops use thermal management to control the temperature.",
+"Lower processor power can reduce the heat being generated.",
+"A sensor reports the chip temperature to a controller.",
+"As the temperature rises the controller can increase fan speed.",
+"Near a thermal limit the processor can also reduce clock speed.",
+"The export continues with fewer calculations completed each second.",
+"That slower progress can be a visible sign of thermal throttling."]}
+
+def reserve_candidates(previous,excluded):
+    import random
+    from catalog_index import eligible,exclusion_sets
+    filters=exclusion_sets(previous,excluded)
+    ids=list(DEMONSTRATIONS)
+    random.SystemRandom().shuffle(ids)
+    for key in ids:
+        row=by_id(key)
+        if eligible(row,filters,set()):
+            yield dict(row,rank=dict(method="uniform_random",pool="authored_catalog",score=0))
+
+def authored_model(row):
+    from episode_generator import KEYS
+    beats=dict(zip(KEYS,DEMONSTRATIONS[row["id"]],strict=True),title=row["topic"])
+    return lambda *_:dict(beats)
+
 def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
     from episode_generator import history,validate,NoFreshStory,model_json
     if mode not in {"auto","random"}:raise ValueError("Invalid topic selection mode")
@@ -266,8 +342,13 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
     failed=list(excluded)
     # Separate bounded budgets so exhausted trend/script attempts cannot consume
     # the entire random fallback budget. Only three trend scripts are attempted.
-    for source,seconds,attempts in ([("trending",120,3)] if mode=="auto" else [])+[("catalog_random",300,12)]:
-        candidates=(trend_shortlist(previous,signals,excluded=failed) if source=="trending"
+    phases=([("trending",120,3)] if mode=="auto" else [])+[("catalog_random",210,12),("reserve",30,len(DEMONSTRATIONS))]
+    attempted=False
+    for phase,seconds,attempts in phases:
+        reserve=phase=="reserve"
+        if reserve and not attempted:continue
+        source="catalog_random" if reserve else phase
+        candidates=(list(reserve_candidates(previous,excluded)) if reserve else trend_shortlist(previous,signals,excluded=failed) if source=="trending"
                     else shortlist(previous,limit=24,pool=320,excluded=failed))
         deadline=time.monotonic()+seconds
         print(f"Topic selection: {source}, {len(candidates)} eligible candidates",flush=True)
@@ -275,8 +356,10 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
             if time.monotonic()>deadline:break
             row=canonical(ranked)
             try:
-                proof=reference_context(row,fetch)
-                episode=draft(row,proof,slot,infer,deadline)
+                attempted=True
+                candidate_end=min(deadline,time.monotonic()+100)
+                proof=reference_context(row,(lambda _:[]) if reserve else fetch)
+                episode=draft(row,proof,slot,authored_model(row) if reserve else infer,candidate_end)
                 episode["topic_source"]=source
                 history_duplicate(episode,previous)
                 digest=validate(episode,previous)

@@ -405,12 +405,12 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None, *, catalog
                 title=title,description=lines[0]+" "+lines[3]+" AI narration. #SystemDesign #ScaleWithJS #Shorts",
                 scenes=scenes,rules=rules)
 
-def model_json(prompt, seed, schema):
+def model_json(prompt, seed, schema, *, timeout=None):
     compact_storyboard="scenes" in schema.get("properties",{}) and prompt.startswith("Choose one grounded opening cue")
     body = json.dumps(dict(model="qwen2.5:3b",prompt=prompt,stream=False,format=schema,
                            options=dict(temperature=.65,seed=seed,num_predict=512 if compact_storyboard else 1400 if {"hook","components"} & schema.get("properties",{}).keys() else 780))).encode()
     req = urllib.request.Request("http://127.0.0.1:11434/api/generate",data=body,headers={"Content-Type":"application/json"})
-    with urllib.request.urlopen(req,timeout=45 if compact_storyboard or "entities" in schema.get("properties",{}) else 65 if "components" in schema.get("properties",{}) else 180 if "parts" in schema.get("properties",{}) else 120) as response:
+    with urllib.request.urlopen(req,timeout=timeout if timeout is not None else 45 if compact_storyboard or "entities" in schema.get("properties",{}) else 65 if "components" in schema.get("properties",{}) else 180 if "parts" in schema.get("properties",{}) else 120) as response:
         return json.loads(json.load(response)["response"])
 
 

@@ -105,6 +105,28 @@ def build(e,b,c,label,paint):
             obj.location.z+=correction
             obj["support_shift"]=correction
         return
+    if e.get("packet_view"):
+        # Two routed zones with switches, lit status ports and an access boundary.
+        for side in (-1,1):
+            x=.56*side
+            b("network rack",(x,0,.56),(.34,.38,1.02),dark,.032)
+            for j in range(5):
+                z=.20+j*.18
+                b("switch",(x,-.202,z),(.30,.04,.143),metal,.012)
+                b("port bank",(x,-.23,z),(.26,.018,.088),glass,.005)
+                for k in range(3):
+                    b("link light",(x-.085+k*.06,-.244,z),(.035,.012,.025),teal,.004)
+        for j in range(3):
+            z=.31+.25*j
+            rod("packet rail",(-.41,0,z),(.41,0,z),.016,metal)
+            for mode,mat in (("flow",teal),("error",red)):
+                b("datagram",(-.38,-.065,z),(.122,.128,.088),mat,.014,"adaptive_datagram_"+mode+"_"+str(j))
+        if e["packet_view"]=="isolation":
+            for j in range(7):
+                b("firewall",(0,-.13,.16+j*.127),(.118,.14,.10),amber if j%2 else copper,.014,
+                  "adaptive_boundary")
+        label("route name",(0,-.27,1.18),"NETWORK ISOLATION" if e["packet_view"]=="isolation" else "DATA PACKETS",.09,white)
+        return
     if kind=="semantic_interface":
         b("display cabinet",(0,.05,.66),(1.43,.19,1.03),dark,.055)
         b("panel",(0,-.057,.66),(1.33,.02,.92),glass,.02)
@@ -341,6 +363,16 @@ def build(e,b,c,label,paint):
     # Small semantic name label is supplementary to the actual shape.
     label("subject identifier",(0,-.42,.035),e["name"].upper()[:24],.065,white)
 
+def packet_pose(e,frame,lane):
+    start,word=next(((t,w) for t,w in reversed(e["packet_cues"]) if t<=frame),(frame,"flow"))
+    elapsed=frame-start
+    blocked=e["packet_view"]=="isolation" or word in {"blocked","stuck","delayed"}
+    phase=(frame+lane*10)%32/32
+    if blocked:
+        phase=min(.32,elapsed/32+lane*.08)
+    lost=word=="lost" and elapsed>=3
+    return -.38+.76*phase,blocked and phase>=.32 or word in {"corruption","corrupted"},lost
+
 def animate(o,p,e,world,states,active,frame):
     from mathutils import Vector,Matrix
     role=o["entity_role"]
@@ -355,7 +387,14 @@ def animate(o,p,e,world,states,active,frame):
     q=min(1,max(0,(frame-a["frame"])/max(1,a["end"]-a["frame"]))) if a else 0
     effect=math.sin(math.pi*q);kind=a["kind"] if a else ""
     count=sum(1 for x in related if x["kind"] in {"change","sync","retry","record","process","confirm","reorder"})
-    if role=="adaptive_graph_motion" and kind in {"move","process","send","compare"}:
+    if role.startswith("adaptive_datagram_"):
+        x,error,lost=packet_pose(e,frame,int(role[-1]))
+        o.location.x=origin.x+x
+        o.hide_render=lost or (error!=("_error_" in role))
+    elif role=="adaptive_boundary":
+        onset=next((t for t,w in reversed(e["packet_cues"]) if t<=frame and w in {"isolation","segmentation"}),None)
+        if onset is not None:o.location.z+=.21*max(0,1-(frame-onset)/8)
+    elif role=="adaptive_graph_motion" and kind in {"move","process","send","compare"}:
         pts=[(-.53,0,.2),(0,0,.22),(.33,0,.68),(0,0,1.08)]
         pos=q*3;j=min(2,int(pos));o.location=origin+Vector(pts[j]).lerp(Vector(pts[j+1]),pos-j)
     elif role.startswith("adaptive_graph_") and role!="adaptive_graph_motion" and kind in {"move","process","send","compare"}:

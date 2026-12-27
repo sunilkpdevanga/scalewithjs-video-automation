@@ -17,6 +17,29 @@ def sample():
     raise AssertionError("Missing catalog payments domain")
 
 class CatalogTests(unittest.TestCase):
+    def test_authored_reserve_preserves_checks(self):
+        from catalog_engine import reserve_candidates,authored_model,DEMONSTRATIONS
+        from episode_generator import validate
+        rows=list(reserve_candidates([],[]))
+        self.assertEqual(len(rows),len(DEMONSTRATIONS))
+        for row in rows:
+            proof=reference_context(row,lambda _:[])
+            with patch("episode_generator.history",return_value=[]):
+                video=draft(row,proof,"test",authored_model(row))
+            validate(video,[])
+            self.assertNotIn(row["id"],[x["id"] for x in reserve_candidates([video],[])])
+            self.assertNotIn(row["id"],[x["id"] for x in reserve_candidates([],[row["id"]])])
+
+    def test_incorrect_network_claim_and_seed_rotation(self):
+        from catalog_engine import validated_narration
+        seeds=[]
+        def infer(prompt,seed,schema):
+            seeds.append(seed)
+            return dict(title="Networks",beat="Online stores use network isolation to prevent packet loss.")
+        with self.assertRaisesRegex(ValueError,"reachability"):
+            validated_narration(by_id("cat-0744276"),"prompt",{},infer,["beat"])
+        self.assertEqual(seeds,[43,44,45])
+
     def test_feature_coverage_speech_and_aliases(self):
         from catalog_engine import feature_covered
         self.assertTrue(feature_covered("IPv6", "IPv six"))

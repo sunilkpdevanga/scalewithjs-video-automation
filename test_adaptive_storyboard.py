@@ -31,6 +31,19 @@ def sample(lines):
     return events
 
 class AdaptiveTests(unittest.TestCase):
+    def test_isolation_and_packet_corruption_are_distinct(self):
+        from adaptive_storyboard import bind_packet_views
+        from adaptive_geometry import packet_pose
+        items=[dict(kind="semantic_signal",name="network isolation"),dict(kind="semantic_layer",name="data")]
+        bind_packet_views([dict(spoken=[("network",0)],adaptive_entities=items)])
+        self.assertEqual([i["packet_view"] for i in items],["isolation","transport"])
+        node=dict(packet_view="transport",packet_cues=[(0,"flow"),(24,"lost"),(40,"corrupted")])
+        self.assertTrue(packet_pose(node,41,0)[1])
+        self.assertTrue(packet_pose(node,30,0)[2])
+        self.assertFalse(packet_pose(node,23,0)[2])
+        node.update(packet_view="isolation",packet_cues=[(0,"flow")])
+        self.assertTrue(all(packet_pose(node,f,0)[0]<0 for f in range(90)))
+
     def test_speaker_uses_native_animated_cones_without_model_design(self):
         for name in ("smart speakers","bluetooth speaker","wireless speakers"):
             def infer(prompt,*args):

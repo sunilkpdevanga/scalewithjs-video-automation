@@ -500,7 +500,23 @@ def compile_episode(events,topic,infer=None,seconds=155):
         for key in ("mechanism","device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
             e.pop(key,None)
     bind_device_views(events)
+    bind_packet_views(events)
     return events
+
+def bind_packet_views(events):
+    """Give a recurring data entity a single physical network and absolute cues."""
+    words={w.lower() for event in events for w,_ in event.get("spoken",[])}
+    if not words.intersection({"network","networks","packets","packet","latency","router","firewall"}):return
+    for event in events:
+        for item in event.get("adaptive_entities",[]):
+            if item["kind"] not in {"semantic_signal","semantic_layer","semantic_graph","semantic_state"}:continue
+            name=item["name"].lower()
+            if name in {"network isolation","network segmentation","isolated network"}:
+                item["packet_view"]="isolation"
+            elif name in {"data","data packet","packets","packet","data packets"}:
+                item["packet_view"]="transport"
+            else:continue
+            item["kind"]="semantic_graph"
 
 def bind_device_views(events):
     """Keep a spoken interface on its established handset across split clauses."""
@@ -547,6 +563,14 @@ def world(plan,fps):
                 if "recipe" in item:entity["recipe"]=item["recipe"]
                 entities[eid]=entity
             elif entities[eid]["kind"]!=item["kind"]:raise ValueError("Native entity identity changed")
+            if item.get("packet_view"):
+                node=entities[eid]
+                node["packet_view"]=item["packet_view"]
+                cues=node.setdefault("packet_cues",[])
+                cues.append((shot["first"],"flow"))
+                for word,t in shot["words"]:
+                    if word in {"isolation","segmentation","blocked","stuck","delayed","lost","corrupted","corruption","duplicate","twice"}:
+                        cues.append((math.ceil(t*fps),word))
             local.append(eid)
         shot["entity_ids"]=local
         shot["primary_entity"]=shot["native_primary"]
