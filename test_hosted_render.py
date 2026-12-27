@@ -10,6 +10,18 @@ from world_plates import native_settings
 
 
 class HostedRenderTests(unittest.TestCase):
+    def test_dashboard_json_roundtrip_and_tamper_detection(self):
+        from hosted_render import verify_worlds
+        world={"episode":{"adaptive":True,"entities":[{"dashboard":[(12,"Sending"),(36,"Received")]}]}}
+        stored=json.loads(json.dumps(world))
+        verify_worlds(world,stored)
+        for changed in (13,True,"12"):
+            stored["episode"]["entities"][0]["dashboard"][0][0]=changed
+            with self.assertRaisesRegex(ValueError,"manifest differs"):
+                verify_worlds(world,stored)
+        with self.assertRaises(ValueError):
+            verify_worlds(world,{})
+
     def setUp(self):
         self.shots=[dict(first=0,stop=15),dict(first=15,stop=30)]
         self.world=dict(actions=[dict(frame=5,end=9)],entities=[dict(first_frame=0),dict(first_frame=15)])
