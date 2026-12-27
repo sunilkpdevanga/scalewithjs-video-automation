@@ -213,8 +213,19 @@ def preview_schedule(shots,world,fps):
     return result
 
 
+def preview_keys(shots,world,fps,settings,actions):
+    """Run-local reuse only. Changes to the shared scene invalidate every shot."""
+    from hashlib import sha256
+    from rendered_semantics import preview_samples
+    def digest(data):
+        return sha256(json.dumps(data,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    shared=digest([world,fps,settings,actions,shots[0].get("theme")])
+    return {frame:(shared,index,digest(shot),frame) for index,shot in enumerate(shots)
+            for frame,_,_ in preview_samples(shot,fps)}
+
+
 def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview, native_config=None, ai_session=None,
-                   *, partition=None, pre_rendered=False, deadline=None):
+                   *, partition=None, pre_rendered=False, deadline=None, preview_cache=None):
     if partition is not None and (not native_config or encoder or ai_session or native_preview or pre_rendered):
         raise ValueError("Frame partitions require native CPU rendering only")
     if pre_rendered and (not native_config or not encoder or ai_session or native_preview):
@@ -321,7 +332,16 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
             if prop=="entity_world" and native_preview is True and not encoder and not native_config and worlds[scope].get("adaptive"):
                 schedule=preview_schedule(shots,worlds[scope],fps)
                 print(f"Blender preview: evaluating {sum(map(len,schedule))} absolute poses including action checkpoints",flush=True)
-            track.write_text(json.dumps(dict(shots=shots, fps=fps, plan=plan, actions=actions,preview_schedule=schedule,
+            keys={}
+            reused=[]
+            if schedule is not None and preview_cache is not None:
+                keys=preview_keys(shots,worlds[scope],fps,preview_settings(),actions)
+                for frame,key in keys.items():
+                    if key in preview_cache:
+                        (folder/f"preview-{frame:06d}.png").write_bytes(preview_cache[key])
+                        reused.append(frame)
+                print(f"Preflight: rechecking {len(reused)} unchanged PNGs, rendering {len(keys)-len(reused)}",flush=True)
+            track.write_text(json.dumps(dict(reused_previews=reused,shots=shots, fps=fps, plan=plan, actions=actions,preview_schedule=schedule,
                                          theme=shots[0].get("theme"),
                                          native_preview=native_preview,recipe=recipe,
                                          preview_render=preview_settings() if native_preview else None,
@@ -343,6 +363,10 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                            timeout=max(1,deadline-__import__("time").monotonic()) if deadline else None)
             manifest=shots if schedule is None else [dict(first=0,stop=len(frames)) for frames in schedule]
             verify_motion(bake,manifest,entity_world=prop=="entity_world")
+            if keys:
+                preview_cache.clear()
+                for frame,key in keys.items():
+                    preview_cache[key]=(folder/f"preview-{frame:06d}.png").read_bytes()
         if partition is not None or pre_rendered:
             wanted=set(sample_indices if partition is not None else expected)
             actual={int(p.stem.split("-")[-1]) for p in native_dir.glob("frame-*.png")}
