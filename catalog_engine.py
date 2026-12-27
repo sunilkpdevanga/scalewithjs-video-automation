@@ -79,7 +79,7 @@ def feature_covered(feature, narration):
         return True
     return bool(concepts(feature_text) & concepts(narration_text))
 
-def validated_narration(row, prompt, schema, infer, keys, deadline=None):
+def validated_narration(row, prompt, schema, infer, keys, deadline=None, *, check=None):
     from spoken_tech import speak
     feedback = ""
     for attempt in range(3):
@@ -90,7 +90,7 @@ def validated_narration(row, prompt, schema, infer, keys, deadline=None):
         if deadline is not None and infer is model_json:
             remaining=deadline-time.monotonic()
             if remaining<15:raise ValueError("Insufficient time for another narration")
-            options["timeout"]=min(90,remaining)
+            options["timeout"]=min(65,remaining)
         raw = infer(prompt+feedback,43+attempt,schema,**options)
         if deadline is not None and time.monotonic()>deadline:
             raise ValueError("Catalog narration deadline exceeded")
@@ -107,7 +107,12 @@ def validated_narration(row, prompt, schema, infer, keys, deadline=None):
             reason = "Narration does not cover catalog feature"
         else:
             normalized["hook_options"]=[speak(v) for v in raw.get("hook_options",[]) if isinstance(v,str)]
-            return normalized
+            try:
+                if check is not None:check(normalized)
+            except ValueError as exc:
+                reason=str(exc)
+            else:
+                return normalized
         feedback = ("\nPrevious draft rejected: "+reason+". Regenerate all beats. "
                     "Explicitly name the exact product and feature in spoken narration, "
                     "explain the mechanism and learning objective, and retain all factual constraints.")
@@ -244,8 +249,17 @@ def draft(row,proof,slot,infer,deadline=None):
     if os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted":
         # Bound new inferences only. Existing long-form masters remain valid.
         for key in KEYS:
-            schema["properties"][key]["maxLength"]=55
-    raw=validated_narration(row,prompt,schema,infer,KEYS,deadline)
+            schema["properties"][key]["maxLength"]=105
+    from animation_contract import plan_beats,check_editorial_cuts
+    def check(raw):
+        return plan_beats([raw[k] for k in KEYS],{"title":row["topic"]})
+    prompt+=(" Every beat should name a visible subject, not an abstract benefit alone. "
+             "Use literal actor-action-target sentences: the browser sends a request to a server; "
+             "the database writes a record; a motor rotates a gear. "
+             "Use these only as grammatical examples, not as facts for unrelated topics. "
+             "At least half the beats must name concrete supported mechanisms and several must depict a real change. "
+             "Avoid unsupported novel objects, vague pronouns and abstract fragments.")
+    raw=validated_narration(row,prompt,schema,infer,KEYS,deadline,check=check)
     raw["hook"]=choose_hook(raw["hook"],raw.pop("hook_options",[]),row,history())
     # Preserve the catalog's actual subject in the YouTube metadata. Use the
     # shorter canonical form only when the complete topic exceeds the cap.
@@ -265,6 +279,7 @@ def draft(row,proof,slot,infer,deadline=None):
     episode["story_arm"]=arm
     episode["hook_style"]="question" if raw["hook"].endswith("?") else "problem"
     check_local_scenes(episode)
+    episode["animation_contract"]=dict(check(raw),editorial_cuts=check_editorial_cuts(episode))
     return episode
 
 # Hand-authored demonstrations keyed to real catalog entries. Same validation
@@ -305,15 +320,59 @@ DEMONSTRATIONS={
 "One atomic change prevents both customers from claiming the same seat."],
 "cat-0178566": [
 "Your laptop slows down halfway through exporting a video.",
-"The progress bar crawls while the cooling fan gets louder.",
+"The screen displays slower progress as the cooling fan rotates.",
 "Several busy processor cores can generate heat faster than cooling removes it.",
 "Laptops use thermal management to control the temperature.",
 "Lower processor power can reduce the heat being generated.",
-"A sensor reports the chip temperature to a controller.",
-"As the temperature rises the controller can increase fan speed.",
+"A temperature sensor sends a reading to the controller.",
+"The controller increases fan speed as the temperature rises.",
 "Near a thermal limit the processor can also reduce clock speed.",
-"The export continues with fewer calculations completed each second.",
-"That slower progress can be a visible sign of thermal throttling."]}
+"The processor processes fewer calculations every second.",
+"That slower progress can be a visible sign of thermal throttling."],
+"cat-0555026": [
+"Your browser opens a website using its hostname.",
+"But the network routes packets using IP addresses.",
+"Home routers can forward DNS resolution requests.",
+"The browser asks a resolver for the hostname address.",
+"The resolver first checks its stored DNS records.",
+"If necessary the resolver queries other DNS servers.",
+"A DNS server returns an address record.",
+"The resolver sends the answer to the browser.",
+"The browser connects to the returned network address.",
+"DNS resolves names before the browser establishes a connection."],
+"cat-0050001": [
+"YouTube video starts buffering when the network slows.",
+"Your phone displays a spinning loading indicator.",
+"The connection cannot deliver video data quickly enough.",
+"Adaptive bitrate streaming offers video at different qualities.",
+"The player measures network throughput and its video buffer.",
+"The video server stores segments at multiple bitrates.",
+"The player requests a segment at a lower bitrate.",
+"The server sends that smaller segment to the player.",
+"The player decodes the video and resumes playback.",
+"Lower video bitrate can help playback on intermittent connectivity."],
+"cat-0400126": [
+"Someone borrows your Android phone to use an app.",
+"The app requests permission to access the camera.",
+"Android phones expose app permissions through system controls.",
+"The operating system checks the requested camera permission.",
+"The screen displays a permission prompt for the user.",
+"The user can deny access to the camera.",
+"The operating system blocks unauthorized camera access.",
+"The app receives a denied permission result.",
+"The user opens the settings screen to review permissions.",
+"App permissions limit what applications can access on shared devices."],
+"cat-0552001": [
+"Your web browser requests the same image again.",
+"A slow connection delays downloading the image from a server.",
+"Web applications can use HTTP caching for reusable responses.",
+"Fresh responses can be reused without another network request.",
+"The browser sends the initial request to the server.",
+"The server returns an image with cache instructions.",
+"The browser stores the response in its local cache.",
+"A later request checks the cached response freshness.",
+"The browser displays the cached image when reuse is permitted.",
+"HTTP caching can reduce repeated network transfers during intermittent connectivity."]}
 
 def reserve_candidates(previous,excluded):
     import random
@@ -337,6 +396,7 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
     previous=history()
     if any(x.get("slot")==slot for x in previous):raise NoFreshStory("Slot already published")
     infer=infer or model_json
+    authored_only=os.getenv("CATALOG_AUTHORED_ONLY","false").lower()=="true"
     signal_path=Path("youtube-interest.json")
     try:
         signals=json.loads(signal_path.read_text()) if signal_path.exists() else []
@@ -345,31 +405,38 @@ def generate(slot,excluded=(),*,infer=None,fetch=fetch_doc,mode="auto"):
         signals=[]
     failed=list(excluded)
     # Separate bounded budgets so exhausted trend/script attempts cannot consume
-    # the entire random fallback budget. Only three trend scripts are attempted.
-    phases=([("trending",120,3)] if mode=="auto" else [])+[("catalog_random",210,12),("reserve",30,len(DEMONSTRATIONS))]
-    attempted=False
+    # the entire random fallback budget. Each live candidate gets its own 90 seconds; the reserve has independent time.
+    phases=([] if authored_only else ([("trending",90,2)] if mode=="auto" else [])+[("catalog_random",90,2)])+[("reserve",15,len(DEMONSTRATIONS))]
     for phase,seconds,attempts in phases:
         reserve=phase=="reserve"
-        if reserve and not attempted:continue
         source="catalog_random" if reserve else phase
         candidates=(list(reserve_candidates(previous,excluded)) if reserve else trend_shortlist(previous,signals,excluded=failed) if source=="trending"
                     else shortlist(previous,limit=24,pool=320,excluded=failed))
-        deadline=time.monotonic()+seconds
         print(f"Topic selection: {source}, {len(candidates)} eligible candidates",flush=True)
         for ranked in candidates[:attempts]:
-            if time.monotonic()>deadline:break
             row=canonical(ranked)
             try:
-                attempted=True
-                candidate_end=min(deadline,time.monotonic()+100)
-                proof=reference_context(row,(lambda _:[]) if reserve else fetch)
+                candidate_end=time.monotonic()+seconds
+                # Research is optional. Fetch at most one document for production
+                # inference so failed HTTP requests cannot consume the script window.
+                if reserve:
+                    candidate_fetch=lambda _:[]
+                elif fetch is fetch_doc:
+                    urls=iter(source_urls(row)[:1])
+                    permitted=next(urls,None)
+                    candidate_fetch=lambda url:fetch(url) if url==permitted else []
+                else:
+                    candidate_fetch=fetch
+                proof=reference_context(row,candidate_fetch)
                 episode=draft(row,proof,slot,authored_model(row) if reserve else infer,candidate_end)
+                if time.monotonic()>candidate_end:raise TimeoutError("Candidate budget exhausted before validation")
                 episode["topic_source"]=source
+                episode["narration_source"]="authored_catalog" if reserve else "local_model"
                 history_duplicate(episode,previous)
                 digest=validate(episode,previous)
                 evidence=dict(selected=row,technical=proof,ranking=ranked["rank"],script_sha256=digest,topic_source=source)
                 verify_catalog_episode(episode,evidence)
-            except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:
+            except (ValueError,OSError,KeyError,TypeError,AttributeError,StopIteration) as exc:
                 print("Catalog candidate rejected",row["id"],str(exc)[:200],flush=True)
                 failed.append(row["id"])
                 continue

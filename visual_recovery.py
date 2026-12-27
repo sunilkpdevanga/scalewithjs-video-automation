@@ -67,9 +67,27 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
     from mechanism_visual import build,apply
     ids={r.get("event_id") for r in failed if r.get("review_required")}
     revised=copy.deepcopy(events); changed=[]
+    initial_ids=set(ids)
+    content_changes=set()
+    if native_first and pre_render and all(e.get("adaptive") and e.get("prop")=="adaptive" for e in revised):
+        from grounded_recovery import revise
+        try:
+            content_changes=revise(revised,ids,attempt)
+        except ValueError as exc:
+            print("Grounded scene rebuild invalid; retaining last valid scene graph:",str(exc)[:160],flush=True)
+            revised=copy.deepcopy(events)
+        ids|=content_changes
     for i,event in enumerate(revised):
         eid=event.get("scene_id",f"scene-{i:03d}")
         if eid not in ids:continue
+        if eid not in initial_ids and eid in content_changes:
+            # A global entity correction may affect a previously accepted cut,
+            # but it does not authorize changing that cut's camera or speech.
+            event["correction_attempt"]=attempt
+            changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
+                stop=math.ceil(event["end"]*24),reasons=["shared_entity_regeneration"],
+                entities=[r["id"] for r in event["adaptive_entities"]]))
+            continue
         # Never silently downgrade a native production scene to labeled
         # boxes. Before the expensive pass, try an alternate real camera.
         # After assembly, native failures are corrected by native frames, not diagrams.
@@ -93,12 +111,13 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     concrete=not item["kind"].startswith("semantic_")
                     distance=min((abs(at-t) for t in frames),default=0)
                     return (item["id"] in actors, local, concrete, -distance)
-                if frames and entities:
+                if frames and entities and eid not in content_changes:
                     focus=max(entities,key=priority)
                     event["native_primary"]=focus["id"]
                     event["native_label"]=focus["name"]
-                # Identity/placement and action endpoints MUST NOT change;
-                # order of the scene graph is immutable across native retries.
+                # Before rendering, the grounded scene compiler may rebuild
+                # endpoints. After workers render, the frozen persistent world
+                # is immutable and only shot presentation may change.
                 reason={r.get("reason") for r in failed if r.get("event_id")==eid and r.get("review_required")}
                 if "no_visible_action_change" in reason:
                     event["native_variant"]="action"
@@ -110,7 +129,7 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     event["native_variant"]=("hero","relationship","inspection")[(attempt-1)%3]
             event["correction_attempt"]=attempt
             changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
-                stop=math.ceil(event["end"]*24),reasons=["native_scene_regeneration"] if event.get("adaptive") else ["native_camera_reframe"],entities=[event["native_primary"]]))
+                stop=math.ceil(event["end"]*24),reasons=["grounded_entity_action_regeneration"] if eid in content_changes else ["native_scene_reframe"] if event.get("adaptive") else ["native_camera_reframe"],entities=[r["id"] for r in event.get("adaptive_entities",[])] or [event["native_primary"]]))
             continue
         # A replacement must not invalidate a verified licensed/recipe asset
         # inventory. Uncorrectable assets fail closed, not silently discarded.

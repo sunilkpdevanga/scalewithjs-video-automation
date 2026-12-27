@@ -40,7 +40,7 @@ jobs:
     name: 1. Catalog selection, script, narration and storyboard
     if: vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     outputs:
       ready: ${{ steps.plan.outputs.ready }}
       world: ${{ steps.plan.outputs.world }}
@@ -63,7 +63,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -134,6 +134,9 @@ jobs:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         run: python -I youtube_interest.py
       - name: Install local inference engine
+        id: inference
+        continue-on-error: true
+        timeout-minutes: 6
         if: steps.channel.outputs.available == 'true'
         run: |
           python -u retry_setup.py run --label 'Ollama installer download' --attempt-seconds 60 --total-seconds 150 -- curl -fsSL --connect-timeout 15 --max-time 50 https://ollama.com/install.sh -o /tmp/install-ollama.sh
@@ -147,10 +150,12 @@ jobs:
           python -u retry_setup.py run --label 'Qwen model download' --attempt-seconds 240 --total-seconds 540 -- ollama pull qwen2.5:3b
       - name: Prefer recent trending technology; otherwise choose random catalog topic
         id: candidate
+        timeout-minutes: 9
         if: steps.channel.outputs.available == 'true'
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           CATALOG_SELECTION_MODE: ${{ inputs.mode }}
+          CATALOG_AUTHORED_ONLY: ${{ steps.inference.outcome != 'success' }}
           EXCLUDED_ID: ${{ steps.slot.outputs.excluded_id || inputs.excluded_id }}
         run: |
           export CHANNEL_UPLOADS=channel-uploads.json
@@ -170,6 +175,7 @@ jobs:
           timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
           python -m unittest test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair -v
       - name: Prepare single narrated timeline
+        timeout-minutes: 24
         id: plan
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         env:

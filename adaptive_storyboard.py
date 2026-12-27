@@ -132,7 +132,7 @@ def catalog_roles():
 # aliases in the adaptive compiler.
 SPEAKER_NAMES={"smart speaker","smart speakers","bluetooth speaker","bluetooth speakers",
                "wireless speaker","wireless speakers","speaker","speakers"}
-OVERRIDES={**dict.fromkeys(SPEAKER_NAMES,"semantic_media"),"app":"semantic_interface","mobile app":"semantic_interface","screen":"semantic_interface",
+OVERRIDES={**dict.fromkeys(SPEAKER_NAMES,"semantic_media"),**dict.fromkeys(("android phone","android phones","iphone","iphones","budget phone","budget phones","business phone","business phones","travel phone","travel phones"),"phone"),"address":"address","home router":"router","home routers":"router","web application":"semantic_interface","web applications":"semantic_interface","app":"semantic_interface","mobile app":"semantic_interface","screen":"semantic_interface",
  "dashboard":"semantic_interface","web dashboard":"semantic_interface","sensor":"semantic_health",
  "queue":"semantic_queue","task":"semantic_queue","job":"semantic_queue","inventory":"semantic_commerce",
  "stock":"semantic_commerce","order":"semantic_commerce","product":"semantic_commerce","record":"semantic_record",
@@ -577,8 +577,8 @@ def world(plan,fps):
                 node["packet_view"]=item["packet_view"]
                 cues=node.setdefault("packet_cues",[])
                 cues.append((shot["first"],"flow"))
-                for word,t in shot["words"]:
-                    if word in {"isolation","segmentation","blocked","stuck","delayed","lost","corrupted","corruption","duplicate","twice"}:
+                for j,(word,t) in enumerate(shot["words"]):
+                    if word in {"isolation","segmentation","blocked","stuck","delayed","lost","corrupted","corruption","duplicate","twice"} and not any(w in NEGATION for w,_ in shot["words"][max(0,j-3):j]):
                         cues.append((math.ceil(t*fps),word))
             local.append(eid)
         shot["entity_ids"]=local

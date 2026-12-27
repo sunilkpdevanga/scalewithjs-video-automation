@@ -1,0 +1,76 @@
+"""Repair native scene content before the persistent Blender world is frozen.
+
+Recovery never changes narration or timing. New entities are literal mentions
+with known geometry; opaque/custom assets are retained rather than guessed.
+Rebuild actions only from the original spoken words and grounded endpoints.
+"""
+import copy
+
+def revise(events, ids, attempt):
+    from adaptive_storyboard import (occurrences, action_plan, environment,
+        bind_packet_views, validate_events, GENERIC, MAX_ENTITIES, lexical_kind)
+    original=copy.deepcopy(events)
+    # All instances of an entity must agree; packet/segmentation specialization
+    # is applied to the whole narration, not just the failing camera.
+    bind_packet_views(events)
+    registry={r["id"]:r for e in events for r in e["adaptive_entities"]}
+    # Repair an incorrect illustrative kind when the *exact* spoken phrase
+    # names a supported, more specific native mechanism. Apply to every
+    # occurrence so a single persistent entity never changes kind mid-video.
+    updates={}
+    for e in events:
+        if e["scene_id"] not in ids:continue
+        for r in occurrences(e["spoken"]):
+            prior=registry.get(r["id"])
+            if (prior and prior["kind"].startswith("semantic_") and not prior.get("packet_view")
+                    and prior["name"]==r["name"] and r["name"] not in GENERIC
+                    and r["kind"]!="custom" and r["kind"]!=prior["kind"]
+                    and lexical_kind(r["name"])==r["kind"]):
+                updates[r["id"]]=r["kind"]
+    for e in events:
+        for r in e["adaptive_entities"]:
+            if r["id"] in updates:r["kind"]=updates[r["id"]]
+    for e in events:
+        if e["scene_id"] not in ids:continue
+        old=e["adaptive_entities"]
+        local=occurrences(e["spoken"])
+        exact=[]
+        for r in local:
+            if r["kind"]=="custom" or r["name"] in GENERIC:continue
+            prior=registry.get(r["id"])
+            if not prior:
+                if len(registry)>=MAX_ENTITIES:continue
+                prior=dict(r)
+                registry[r["id"]]=prior
+            # Preserve identity, type, and any original recipe. Anchor and
+            # timestamp come from the current literal occurrence.
+            current={**prior,"anchor":r["name"],"at":r["at"],"index":r["index"]}
+            if current["id"] not in {x["id"] for x in exact}:exact.append(current)
+        if not exact:continue
+        # Re-evaluate the spoken relationship over all grounded endpoints,
+        # including subjects discarded by the former three-entity cap.
+        candidates=exact[:]
+        for r in old:
+            if r["id"] not in {x["id"] for x in candidates}:candidates.append(r)
+        actions=action_plan(e,candidates,local)
+        action=next((a for a in actions if a["actor"]!=a["target"]),None)
+        if action is None:action=next(iter(actions),None)
+        wanted=[]
+        if action:
+            wanted=[action["actor"],action["target"]]
+        # A later attempt prefers a newly introduced literal relationship; do
+        # not invent objects just to make an image look more varied.
+        missing=[r["id"] for r in exact if r["id"] not in {x["id"] for x in old}]
+        order=list(dict.fromkeys(wanted+missing+[r["id"] for r in exact]+[r["id"] for r in old]))
+        if attempt>1 and missing and not wanted:order=missing+order
+        selected=[next(r for r in candidates if r["id"]==key) for key in dict.fromkeys(order[:4])]
+        if not selected:continue
+        e["adaptive_entities"]=selected
+        e["adaptive_actions"]=action_plan(e,selected,local)
+        e["native_primary"]=selected[0]["id"]
+        e["native_label"]=selected[0]["name"]
+        e["adaptive_environment"]=environment(r["kind"] for r in selected)
+    # Bind any newly restored packet entity consistently across all its scenes.
+    bind_packet_views(events)
+    validate_events(events)
+    return {e["scene_id"] for old,e in zip(original,events) if old!=e}

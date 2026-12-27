@@ -190,7 +190,16 @@ def prepare_direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="
             from adaptive_storyboard import compile_episode
             from episode_generator import model_json
             print("Compiling narration-grounded native world",flush=True)
-            events=compile_episode(events,topic,model_json)
+            # New catalog scripts already passed this deterministic native
+            # compiler with simulated speech. First keep that validated path;
+            # use optional inference only if the actual word cuts reveal a gap.
+            if topic.get("animation_contract",{}).get("policy")=="native-beat-contract-v1":
+                try:events=compile_episode(events,topic,None)
+                except ValueError:
+                    if topic.get("narration_source")=="authored_catalog":raise
+                    events=compile_episode(events,topic,model_json)
+            else:
+                events=compile_episode(events,topic,model_json)
         else:
             from mechanism_visual import select as select_mechanisms
             select_mechanisms(events,topic)

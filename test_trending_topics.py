@@ -120,7 +120,7 @@ class TrendingTests(unittest.TestCase):
 
     def test_random_mode_never_tries_trend(self):
         with patch("episode_generator.history",return_value=[]),patch("catalog_engine.trend_shortlist") as trends,\
-             patch("catalog_engine.shortlist",return_value=[]) as fallback:
+             patch("catalog_engine.shortlist",return_value=[]) as fallback,patch("catalog_engine.reserve_candidates",return_value=[]):
             with self.assertRaises(NoFreshStory):
                 generate("slot",["cat-0000001"],mode="random")
             trends.assert_not_called()

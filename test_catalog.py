@@ -199,7 +199,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_exclusive_generation_no_uncataloged_fallback(self):
         from episode_generator import NoFreshStory
-        with patch("episode_generator.history",return_value=[]),patch("catalog_engine.shortlist",return_value=[]):
+        with patch("episode_generator.history",return_value=[]),patch("catalog_engine.shortlist",return_value=[]),patch("catalog_engine.reserve_candidates",return_value=[]):
             with self.assertRaises(NoFreshStory):generate("2026-12-26-02",infer=lambda *_:None)
         import episode_generator
         with patch("catalog_engine.generate") as run:
