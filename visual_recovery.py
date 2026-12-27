@@ -19,18 +19,36 @@ from rendered_semantics import SemanticFailure
 MAX_ATTEMPTS=3
 POLICY="phase13-v1"
 
-def rejected(rows):
-    """Retain the existing global gate and additionally reject bad individual scenes."""
+def repair_targets(rows):
+    """Choose blocking scenes first. Every pass still checks the full timeline."""
+    from collections import Counter
     checked=[r for r in rows if not r.get("diagnostic_only")]
-    failures=[r for r in checked if r.get("review_required")]
-    by_event={}
-    for r in checked:by_event.setdefault(r.get("event_id"),[]).append(r)
     if not checked:raise ValueError("No independent semantic evidence")
-    severe=any(r.get("reason")=="blank_visual_region" for r in failures)
-    bad_scene=any(sum(bool(r["review_required"]) for r in group)*2>len(group)
-                  for group in by_event.values() if len(group)>=2)
-    return bool(severe or bad_scene or len(failures)>max(2,len(checked)//4) or
-                any(r.get("visual_backend")=="wan" for r in failures))
+    failures=[r for r in checked if r.get("review_required")]
+    total=Counter(r.get("event_id") for r in checked)
+    counts=Counter(r.get("event_id") for r in failures)
+    targets={r.get("event_id") for r in failures
+             if r.get("reason")=="blank_visual_region" or r.get("visual_backend")=="wan"}
+    targets.update(k for k,n in counts.items() if total[k]>=2 and n*2>total[k])
+    excess=len(failures)-max(2,len(checked)//4)-sum(counts[k] for k in targets)
+    for k in sorted(counts,key=lambda k:(counts[k],counts[k]/total[k]),reverse=True):
+        if excess<=0:break
+        if k not in targets:
+            targets.add(k)
+            excess-=counts[k]
+    return targets
+
+def rejected(rows):
+    return bool(repair_targets(rows))
+
+def preview_verdict(image,shot,action,frame,cache):
+    from rendered_semantics import evaluate_image
+    # Cache only the raw classifier result. Motion comparisons run every pass.
+    key=(image.mode,image.size,hashlib.sha256(image.tobytes()).digest(),
+         json.dumps([shot,action,frame],sort_keys=True))
+    if key not in cache:
+        cache[key]=evaluate_image(image,shot,action.get("context") if action else None,action,frame=frame)
+    return copy.deepcopy(cache[key])
 
 def load_log(out):
     path=out/"visual-recovery.json"
@@ -84,6 +102,10 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                 reason={r.get("reason") for r in failed if r.get("event_id")==eid and r.get("review_required")}
                 if "no_visible_action_change" in reason:
                     event["native_variant"]="action"
+                elif len(entities)==1 and attempt==3:
+                    # A detail shot already used the macro lens on pass two.
+                    event["native_camera"]="tracking"
+                    event["native_variant"]="action"
                 else:
                     event["native_variant"]=("hero","relationship","inspection")[(attempt-1)%3]
             event["correction_attempt"]=attempt
@@ -116,12 +138,13 @@ def assign_cuts(events):
             event["cuts"]=[c for c in plan if math.ceil(event["start"]*24)<=c["first"]<math.ceil(event["end"]*24)]
     return plan
 
-def preview_frames(out,state,deadline,*,cache=None):
+def preview_frames(out,state,deadline,*,cache=None,verdicts=None):
     """Render three representative actual frames per scene; use same assets and theme."""
     from PIL import Image,ImageChops,ImageStat
     from architecture import event_frame
     from semantic_plan import cuts_for
-    from rendered_semantics import evaluate_image,visual_crop,preview_samples
+    from rendered_semantics import visual_crop,preview_samples
+    if verdicts is None:verdicts={}
     from world_plates import _render_groups,motion_plan
     from subject_media import PREFIX,render_insert
     from documentary import SOURCES,film
@@ -178,7 +201,7 @@ def preview_frames(out,state,deadline,*,cache=None):
                     image=event_frame(event,f/24,(224,398))
                 else:
                     raise ValueError(f"No preflight renderer for {event['shot']}")
-                verdict=evaluate_image(image,shot,action.get("context") if action else None,action,frame=f)
+                verdict=preview_verdict(image,shot,action,f,verdicts)
                 key=(action["at"],action["kind"],action["object_id"]) if action else None
                 if phase=="before":
                     prior[key]=visual_crop(image)
@@ -204,7 +227,7 @@ PREFLIGHT_SECONDS = 300 * (1 + MAX_ATTEMPTS)
 
 def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     deadline=time.monotonic()+seconds;log=load_log(out)
-    cache={}
+    cache={};verdicts={}
     while True:
         time_left(deadline)
         (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
@@ -213,7 +236,7 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
             require(state["events"])
         print(f"Preflight pass {len(log['attempts'])+1}: {time_left(deadline):.0f}s remaining",flush=True)
         try:
-            options={"cache":cache} if preview is preview_frames else {}
+            options={"cache":cache,"verdicts":verdicts} if preview is preview_frames else {}
             rows=preview(out,state,deadline,**options)
             time_left(deadline)
         except (TimeoutError,subprocess.SubprocessError,ValueError,OSError) as error:
@@ -223,13 +246,15 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
             save_log(out,log)
             raise
         path=out/"semantic-preview.json";path.write_text(json.dumps(rows,indent=2))
-        if not rejected(rows):
+        targets=repair_targets(rows)
+        if not targets:
             log["preflight"]="passed";save_log(out,log)
             print(f"Preflight: accepted {len(rows)} actual frame comparisons",flush=True)
             return state
         if len(log["attempts"])>=MAX_ATTEMPTS:break
         attempt=len(log["attempts"])+1
-        revised,changed=repair_plan(state["events"],rows,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
+        failed=[r for r in rows if not r.get("diagnostic_only") and r.get("event_id") in targets]
+        revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
         if not changed:break
         (out/f"semantic-preview-rejected-{attempt}.json").write_text(json.dumps(rows,indent=2))
         state["events"]=revised;assign_cuts(revised)
