@@ -150,6 +150,25 @@ class DistributedRenderTests(unittest.TestCase):
             frame_paths([dict(group="../escape",offsets=[0])])
         self.assertFalse(has_world(dict(events=[dict(shot="architecture")])))
 
+    def test_fallback_requires_prepared_or_rejected_candidate_identity(self):
+        workflow=Path(".github/workflows/cinematic-attempt.yml").read_text()
+        caller=Path(".github/workflows/autonomous.yml").read_text()
+        fallback=caller.split("  fallback:\n",1)[1].split("  publish:\n",1)[0]
+        condition=next(line for line in fallback.splitlines() if line.strip().startswith("if:"))
+        for guard in ("needs.primary.outputs.fallback_eligible == 'true'",
+                      "needs.primary.outputs.slot != ''",
+                      "needs.primary.outputs.catalog_id != ''",
+                      "needs.primary.outputs.artifact == ''"):
+            self.assertIn(guard,condition)
+        self.assertNotIn("needs.primary.result == 'failure'",condition)
+        self.assertNotIn("Recover original identity if failed workflow outputs are missing",workflow)
+        plan=workflow.split("      - name: Prepare single narrated timeline",1)[1].split("      - name: Bind failed preflight",1)[0]
+        self.assertEqual(plan.count('echo "fallback_eligible=true"'),2)
+        self.assertLess(plan.index('echo "rejected=true"'),plan.index('echo "fallback_eligible=true"'))
+        self.assertLess(plan.index('echo "ready=true"'),plan.rindex('echo "fallback_eligible=true"'))
+        self.assertIn("value: ${{ jobs.prepare.outputs.fallback_eligible }}",workflow)
+        self.assertIn("fallback_eligible: ${{ steps.plan.outputs.fallback_eligible }}",workflow)
+
     def test_workflow_uses_configurable_cpu_workers_and_gates_publication(self):
         workflow=Path(".github/workflows/cinematic-attempt.yml").read_text()
         caller=Path(".github/workflows/autonomous.yml").read_text()

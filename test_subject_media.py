@@ -119,9 +119,17 @@ class LocalTechnologyTests(unittest.TestCase):
     def test_replacement_reads_channel_only(self):
         from pathlib import Path
         workflow=(Path(__file__).parent/".github/workflows/cinematic-attempt.yml").read_text()
-        render=workflow.index("CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py director.py")
+        # Verify the actual preparation contract, not whether the environment
+        # is assigned inline on one particular shell command.
+        start=workflow.index("      - name: Prepare single narrated timeline")
+        stop=workflow.index("      - name: Bind failed preflight",start)
+        plan=workflow[start:stop]
+        export=plan.index("export CHANNEL_UPLOADS=channel-uploads.json")
+        for command in ("progress_runner.py director.py --topic candidate.json --prepare-only",
+                        "progress_runner.py preflight_reserve.py"):
+            self.assertLess(export,plan.index(command))
         self.assertNotIn("actions/cache", workflow)
-        prepare_upload=workflow.index("uses: actions/upload-artifact",render)
+        prepare_upload=workflow.index("uses: actions/upload-artifact",stop)
         self.assertLess(render,prepare_upload)
         finish=workflow.index('python -u progress_runner.py parallel_render.py finish --count "${{ needs.prepare.outputs.worker_count }}"')
         upload=workflow.index("uses: actions/upload-artifact",finish)

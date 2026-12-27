@@ -30,6 +30,8 @@ on:
         value: ${{ jobs.prepare.outputs.catalog_id }}
       media_runtime_sha:
         value: ${{ jobs.prepare.outputs.media_runtime_sha }}
+      fallback_eligible:
+        value: ${{ jobs.prepare.outputs.fallback_eligible }}
 env:
   SCALEWORLD_RENDER_PROFILE: hosted
   SCALEWORLD_CYCLES_DEVICE: CPU
@@ -45,6 +47,7 @@ jobs:
       worker_count: ${{ steps.partition.outputs.worker_count }}
       worker_matrix: ${{ steps.partition.outputs.worker_matrix }}
       ready: ${{ steps.plan.outputs.ready }}
+      fallback_eligible: ${{ steps.plan.outputs.fallback_eligible }}
       world: ${{ steps.plan.outputs.world }}
       slot: ${{ steps.slot.outputs.slot }}
       topic_source: ${{ steps.plan.outputs.topic_source || steps.candidate.outputs.topic_source }}
@@ -104,12 +107,6 @@ jobs:
           else
             echo "Daily run ceiling reached; skipping generation" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Recover original identity if failed workflow outputs are missing
-        if: steps.capacity.outputs.allowed == 'true' && inputs.mode == 'random' && (inputs.video_slot == '' || inputs.excluded_id == '')
-        uses: actions/download-artifact@v4
-        with:
-          name: rejected-preflight-auto-${{ github.run_id }}
-          path: retry-input
       - name: Identify IST slot
         if: steps.capacity.outputs.allowed == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         id: slot
@@ -136,7 +133,7 @@ jobs:
         if: steps.slot.outputs.slot != ''
         run: |
           python -u retry_setup.py run --label 'Candidate Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 pillow 'numpy<2'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_parallel_render test_runner_resources test_native_checkpoint -v
+          python -m unittest test_preflight_reserve test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_parallel_render test_runner_resources test_native_checkpoint -v
       - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -223,6 +220,7 @@ jobs:
             if [[ "$CATALOG_SELECTION_MODE" == auto ]]; then
               echo "Primary content rejected; authored fallback is eligible." >> "$GITHUB_STEP_SUMMARY"
               echo "rejected=true" >> "$GITHUB_OUTPUT"
+              echo "fallback_eligible=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             exit 78
@@ -235,6 +233,7 @@ jobs:
           if [[ -f engagement-experiment.json ]]; then cp engagement-experiment.json output/; fi
           echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "fallback_eligible=true" >> "$GITHUB_OUTPUT"
       - name: Bind failed preflight to its run and topic
         if: (failure() || steps.plan.outputs.rejected == 'true') && inputs.mode == 'auto' && (steps.plan.outcome == 'failure' || steps.plan.outputs.rejected == 'true') && steps.candidate.outputs.ready == 'true'
         env:

@@ -42,7 +42,7 @@ jobs:
   fallback:
     name: Random catalog cinematic fallback
     needs: primary
-    if: always() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && (((needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != '') || (needs.primary.result == 'failure' && (needs.primary.outputs.slot == '' || needs.primary.outputs.catalog_id == '')))
+    if: always() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && needs.primary.outputs.fallback_eligible == 'true' && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
     permissions:
       contents: read
       actions: write
