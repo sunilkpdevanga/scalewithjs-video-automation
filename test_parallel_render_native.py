@@ -22,7 +22,8 @@ class NativePartitionTests(unittest.TestCase):
         from test_visual_recovery import event
         from adaptive_storyboard import compile_episode
         from visual_recovery import assign_cuts
-        from world_plates import motion_plan,_render_groups,native_settings
+        from world_plates import native_settings
+        from parallel_render import render_partition
         src=Path(__file__).resolve().parent
         env=dict(SCALEWORLD_LOCAL_DIAGNOSTIC="1",SCALEWORLD_RENDER_PROFILE="hosted",
                  SCALEWORLD_NATIVE_WIDTH="180",SCALEWORLD_NATIVE_SAMPLES="2",
@@ -37,19 +38,27 @@ class NativePartitionTests(unittest.TestCase):
                 events.append(e)
             events=compile_episode(events,{"title":"Technician and device"})
             assign_cuts(events)
-            plan=list(motion_plan(events))
             config=native_settings()
             config["quiet_stride"]=1
-            folder=Path(temp);sparse=folder/"sparse";sparse.mkdir()
-            rows=_render_groups(plan,sparse,src,sparse/"world",24,{},None,False,config,partition=(0,20))
+            folder=Path(temp);worker=folder/"worker";worker.mkdir()
+            (worker/"prepared-state.json").write_text(json.dumps(dict(events=events,records={},visual_backend="native")))
+            with patch("world_plates.native_settings",return_value=config):
+                report=render_partition(worker,0,20)
+            rows=report["groups"]
+            self.assertEqual(report["retried_groups"],0)
+            self.assertEqual(report["reused_native_frames"],0)
             self.assertEqual(len(rows),1)
-            track=json.loads((sparse/"track.json").read_text())
+            sparse=worker/"world-plates"
+            self.assertEqual(rows[0]["recovery"],dict(attempts=1,process_attempts=1,reused_frames=0,native_frames=4))
+            sparse_path=sparse/"track.json"
+            track=json.loads(sparse_path.read_text())
             self.assertIsNotNone(track["native_pose_schedule"])
             trace=Path(track["entity_trace"])
             pixels=Path(track["native_render"]["directory"])
             dense=folder/"dense";dense.mkdir()
             track["native_pose_schedule"]=None
             track["native_render"]["directory"]=str(dense)
+            track["native_render"]["checkpoint"]=False
             track["entity_trace"]=str(folder/"dense-trace.json")
             path=folder/"dense.json";path.write_text(json.dumps(track))
             subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
@@ -64,7 +73,34 @@ class NativePartitionTests(unittest.TestCase):
             a,b=json.loads(trace.read_text()),json.loads((folder/"dense-trace.json").read_text())
             self.assertTrue(a)
             self.assertEqual(a,b)
-            print(f"Native equivalence: {len(files)} identical pixel frames, {len(a)} matching action/joint trace entries",flush=True)
+            # Simulate interruption before the final frame was committed. The
+            # first three are actual Blender PNGs with their original ledger
+            # entries. The retry must regenerate the last and recompute traces.
+            from native_checkpoint import FrameCheckpoint
+            from parallel_render import digest
+            sparse_track=json.loads(sparse_path.read_text())
+            checkpoint=FrameCheckpoint(sparse_track)
+            first_hashes={p.name:digest(p) for p in files}
+            last=files[-1]
+            checkpoint.data["frames"].pop(str(int(last.stem.split("-")[-1])))
+            checkpoint.save()
+            last.write_bytes(b"interrupted")
+            subprocess.run(["blender","-b","-t","2","--python-exit-code","1","--python",
+                            str(src/"real_world_scene.py"),"--","entity_world",str(sparse_path),
+                            str(sparse/"recovered.bin")],check=True,timeout=180)
+            self.assertEqual(FrameCheckpoint(sparse_track).complete(),
+                             dict(attempts=2,reused_frames=3,native_frames=4))
+            # The reused files must be byte-identical. A newly rendered PNG
+            # can carry different Blender metadata, so compare its decoded
+            # pixels to the clean dense reference and verify the new digest.
+            for p in files[:-1]:
+                self.assertEqual(digest(p),first_hashes[p.name],p.name)
+            with Image.open(last) as x,Image.open(dense/last.name) as y:
+                self.assertIsNone(ImageChops.difference(x.convert("RGB"),y.convert("RGB")).getbbox())
+            self.assertEqual(FrameCheckpoint(sparse_track).data["frames"][str(int(last.stem.split("-")[-1]))],digest(last))
+            self.assertEqual(json.loads(trace.read_text()),a)
+            print(f"Native equivalence: {len(files)} identical pixel frames, {len(a)} matching action/joint trace entries; "
+                  "3 verified frames reused and interrupted frame regenerated",flush=True)
 
 
 if __name__=="__main__":unittest.main()

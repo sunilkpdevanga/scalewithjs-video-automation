@@ -51,6 +51,29 @@ def frame_paths(rows):
     return names
 
 
+def recovery_summary(rows):
+    """Reject missing/fabricated recovery counts before a shard can merge."""
+    from native_checkpoint import MAX_ATTEMPTS
+    attempts=0
+    reused=0
+    for row in rows:
+        frames=len(row["offsets"])
+        recovery=row.get("recovery")
+        if not frames:
+            if recovery is not None:raise ValueError("Unexpected empty native checkpoint")
+            continue
+        if (not isinstance(recovery,dict) or type(recovery.get("attempts")) is not int
+                or type(recovery.get("process_attempts")) is not int
+                or not 1<=recovery["attempts"]<=recovery["process_attempts"]<=MAX_ATTEMPTS
+                or type(recovery.get("native_frames")) is not int or recovery["native_frames"]!=frames
+                or type(recovery.get("reused_frames")) is not int or not 0<=recovery["reused_frames"]<=frames
+                or recovery["attempts"]==1 and recovery["reused_frames"]!=0):
+            raise ValueError("Invalid native checkpoint recovery manifest")
+        attempts+=recovery["process_attempts"]-1
+        reused+=recovery["reused_frames"]
+    return dict(retried_groups=attempts,reused_native_frames=reused)
+
+
 def worker_seconds(slot,now):
     """Reserve 45 minutes for merge, final audit and publication in the original slot."""
     from datetime import datetime,timezone,timedelta
@@ -86,16 +109,28 @@ def render_partition(out,index,count):
     files={name:digest(folder/name) for name in paths}
     if set(files)!={str(p.relative_to(folder)) for p in folder.glob("native-group-*/frame-*.png")}:
         raise ValueError("Unexpected worker frame inventory")
+    # Bind the worker's final frame digest to the digest committed by
+    # Blender immediately after the successful render. No post-checkpoint
+    # substitution is accepted even if the file is a valid PNG.
+    from native_checkpoint import LEDGER
+    for row in rows:
+        if not row["offsets"]:continue
+        directory=f"native-group-{row['group']:04d}"
+        saved=json.loads((folder/directory/LEDGER).read_text())["frames"]
+        actual={str(i):files[f"{directory}/frame-{i:06d}.png"] for i in row["offsets"]}
+        if saved!=actual:raise ValueError("Native frame changed after checkpoint")
     traces={}
     if index==0:
         traces={p.name:digest(p) for p in folder.glob("entity-trace-*.json")}
     else:
         for p in folder.glob("entity-trace-*.json"):
             p.unlink()
+    recovery=recovery_summary(rows)
     report=dict(index=index,count=count,groups=rows,frames=files,traces=traces,
-                seconds=round(time.monotonic()-start,2),**config)
+                seconds=round(time.monotonic()-start,2),**recovery,**config)
     (folder/f"shard-{index}.json").write_text(json.dumps(report,indent=2))
-    print(f"Worker {index+1}/{count}: {len(files)} native frames in {report['seconds']}s",flush=True)
+    print(f"Worker {index+1}/{count}: {len(files)} native frames in {report['seconds']}s; "
+          f"{recovery['retried_groups']} retried groups, {recovery['reused_native_frames']} recovered pixels",flush=True)
     return report
 
 
@@ -125,6 +160,9 @@ def merge(out,shards,count):
                 or any(report.get(k)!=v for k,v in expected.items())):
             raise ValueError("Inconsistent distributed render manifest")
         names=set(frame_paths(report["groups"]))
+        recovery=recovery_summary(report["groups"])
+        if any(report.get(k)!=v for k,v in recovery.items()):
+            raise ValueError("Native checkpoint recovery totals are inconsistent")
         if names!=set(report["frames"]):
             raise ValueError("Incomplete distributed frame inventory")
         reports[i]=report
@@ -154,10 +192,11 @@ def merge(out,shards,count):
             raise ValueError("Incorrect native frame partition")
     folder=out/"world-plates"
     folder.mkdir(exist_ok=True)
-    for name,source in {**files,**traces}.items():
+    sources={**files,**traces}
+    if any((folder/name).exists() for name in sources):
+        raise ValueError("Unsafe duplicate merge target")
+    for name,source in sources.items():
         target=folder/name
-        if target.exists():
-            raise ValueError("Unsafe duplicate merge target")
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.move(str(source),target)
     stats=dict(workers=count,native_frames=len(files),worker_seconds=
@@ -165,6 +204,8 @@ def merge(out,shards,count):
     stats["worker_compute_minutes"]=round(sum(stats["worker_seconds"])/60,3)
     stats["slowest_worker_seconds"]=max(stats["worker_seconds"])
     stats["worker_frames"]=[len(reports[i]["frames"]) for i in range(count)]
+    stats["retried_groups"]=sum(r["retried_groups"] for r in reports.values())
+    stats["reused_native_frames"]=sum(r["reused_native_frames"] for r in reports.values())
     stats["verified_disjoint_frames"]=True
     (out/"parallel-performance.json").write_text(json.dumps(stats,indent=2))
     print(f"Merged {stats['native_frames']} native frames from {count} CPU workers",flush=True)

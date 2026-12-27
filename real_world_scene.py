@@ -390,6 +390,12 @@ def bake(scene, camera, prop, track, output):
         sample_durations=[]
         sample_indices=(track.get("native_render") or {}).get("sample_indices")
         sample_indices=set(sample_indices) if sample_indices is not None else None
+        checkpoint=None
+        reused_native=set()
+        if (track.get("native_render") or {}).get("checkpoint"):
+            from native_checkpoint import FrameCheckpoint
+            checkpoint=FrameCheckpoint(track)
+            reused_native=checkpoint.start()
         for index,shot in enumerate(shots):
             text={w for w,t in shot["words"]}
             reverse=bool(text & {"drop","drops","lost","down","empty","drain","fall","decrease","spent","paid"})
@@ -645,21 +651,24 @@ def bake(scene, camera, prop, track, output):
                 native=track.get("native_render")
                 if native:
                     native_index=shot_offsets[index]+frame-shot["first"]
-                    if sample_indices is None or native_index in sample_indices:
+                    if (sample_indices is None or native_index in sample_indices) and native_index not in reused_native:
                         scene.render.filepath=str(Path(native["directory"])/("frame-%06d.png"%native_index))
                         import time
                         started=time.monotonic()
-                        bpy.ops.render.render(write_still=True)
+                        result=bpy.ops.render.render(write_still=True)
+                        if "FINISHED" not in result:
+                            raise RuntimeError("Native Blender frame did not finish")
+                        if checkpoint:checkpoint.commit(native_index)
                         sample_durations.append(time.monotonic()-started)
                         if native.get("deadline") and native.get("quality_contract")=="native-hd-v1":
                             from hosted_render import check_projection
                             left=native["deadline"]-time.monotonic()
                             if left<=0:raise RuntimeError("Native render worker deadline reached")
                             total=len(sample_indices) if sample_indices is not None else sum(s["stop"]-s["first"] for s in shots)
-                            remaining=total-len(sample_durations)
+                            remaining=total-len(reused_native)-len(sample_durations)
                             projected=check_projection(sample_durations,remaining,left)
                             if projected is not None and len(sample_durations)%30==4:
-                                print(f"HD native progress {len(sample_durations)}/{total}; projected remaining {projected/60:.1f}min",flush=True)
+                                print(f"HD native progress {len(reused_native)+len(sample_durations)}/{total}; projected remaining {projected/60:.1f}min",flush=True)
                 # Always evaluate poses and trace joints. Only skip the pixel
                 # render for an identical in-process preview, never the master.
                 if frame in preview_frames and not (schedule is not None and frame in track.get("reused_previews",())):
@@ -680,6 +689,7 @@ def bake(scene, camera, prop, track, output):
                     floats(matrix(obj))
     if world and track.get("entity_trace"):
         Path(track["entity_trace"]).write_text(json.dumps(trace,indent=2))
+    if checkpoint:checkpoint.complete()
 
 
 def render(prop, track, output):

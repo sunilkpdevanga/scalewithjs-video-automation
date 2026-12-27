@@ -29,13 +29,16 @@ class DistributedRenderTests(unittest.TestCase):
         folder=self.shards/f"worker-{index}"
         folder.mkdir(exist_ok=True)
         rows=[dict(group=0,offsets=self.offsets[index::count] if offsets is None else offsets)]
+        if rows[0]["offsets"]:
+            rows[0]["recovery"]=dict(attempts=1,process_attempts=1,reused_frames=0,native_frames=len(rows[0]["offsets"]))
         files={}
         for name in frame_paths(rows):
             path=folder/name
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(name.encode())
             files[name]=digest(path)
-        report=dict(index=index,count=count,groups=rows,frames=files,traces={},seconds=1.2,**self.config)
+        report=dict(index=index,count=count,groups=rows,frames=files,traces={},seconds=1.2,
+                    retried_groups=0,reused_native_frames=0,**self.config)
         path=folder/f"shard-{index}.json"
         path.write_text(json.dumps(report))
         return path
@@ -112,6 +115,28 @@ class DistributedRenderTests(unittest.TestCase):
         (self.shards/"worker-0"/"native-group-0000"/"frame-000000.png").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError,"changed"):
             merge(self.out,self.shards,4)
+
+    def test_checkpoint_tampered_summary_blocks_merge(self):
+        for i in range(4):
+            path=self.worker(i)
+            if i==0:
+                report=json.loads(path.read_text())
+                report["groups"][0]["recovery"]["reused_frames"]=1
+                path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError,"checkpoint recovery"):
+            merge(self.out,self.shards,4)
+
+    def test_valid_recovered_frames_counted_in_parallel_performance(self):
+        for i in range(4):
+            path=self.worker(i)
+            if i==0:
+                report=json.loads(path.read_text())
+                report["groups"][0]["recovery"].update(attempts=2,process_attempts=2,reused_frames=1)
+                report.update(retried_groups=1,reused_native_frames=1)
+                path.write_text(json.dumps(report))
+        stats=merge(self.out,self.shards,4)
+        self.assertEqual(stats["retried_groups"],1)
+        self.assertEqual(stats["reused_native_frames"],1)
 
     def test_wrong_state_fails(self):
         for i in range(4):

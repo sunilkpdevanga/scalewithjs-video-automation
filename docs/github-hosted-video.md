@@ -99,6 +99,20 @@ summary; the full episode is only published if the complete handoff passes.
 The full CI suite runs in the PR path, while production runs the focused
 artifact/publishing and distributed-render contract tests.
 
+Each shard commits a lossless PNG checksum and dimensions after Blender
+actually finishes the frame. If the Blender process crashes (SIGABRT,
+SIGBUS or SIGSEGV), it may restart once within the original worker deadline.
+The retry rechecks the immutable track identity and every saved frame hash,
+renders only missing or corrupted assigned pixels, and recomputes motion
+and joint evidence. Timed-out jobs, cancellation, ordinary Python errors
+and semantic failures are not blindly replayed. A failed shard still blocks
+assembly, with a small checkpoint/track diagnostic artifact retained for
+one day. The performance report includes real process retries and verified
+reused frame counts. Run the opt-in local native equivalence/recovery proof:
+```sh
+SCALEWORLD_TEST_NATIVE_PARTITION=1 python -m unittest test_parallel_render_native
+```
+
 Parallel rendering can reduce the *rendering* critical path, not eliminate
 script inference, narration, model and runner setup, asset downloads,
 encoding, semantic audits, GitHub queuing or YouTube processing. A

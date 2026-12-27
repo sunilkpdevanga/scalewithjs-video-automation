@@ -65,7 +65,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render -v
+          python -m unittest test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_native_checkpoint -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -132,7 +132,7 @@ jobs:
         if: steps.slot.outputs.slot != ''
         run: |
           python -u retry_setup.py run --label 'Candidate Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 pillow 'numpy<2'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_parallel_render test_native_checkpoint -v
       - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -297,6 +297,7 @@ jobs:
         run: |
           python -u retry_setup.py apt --total-seconds 720 -- blender libgl1-mesa-dri libegl1 libgl1 ffmpeg
       - name: Render disjoint slice of native frames
+        id: native_shard
         env:
           SCALEWORLD_REQUIRE_PHOTO_SKIN: "1"
         run: |
@@ -310,6 +311,17 @@ jobs:
           path: shard-output/
           compression-level: 0
           if-no-files-found: error
+          retention-days: 1
+      - name: Preserve failed native shard diagnostics
+        if: failure() && steps.native_shard.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-native-shard-${{ inputs.mode }}-${{ github.run_id }}-${{ matrix.worker }}
+          path: |
+            output/world-plates/native-group-*/native-checkpoint.json
+            output/world-plates/track.json
+            output/world-plates/entity-trace-*.json
+          if-no-files-found: warn
           retention-days: 1
 
   generate:
@@ -378,7 +390,7 @@ jobs:
           elif [[ "$status" != 0 ]]; then
             exit "$status"
           fi
-          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_catalog test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_native_checkpoint test_catalog test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"

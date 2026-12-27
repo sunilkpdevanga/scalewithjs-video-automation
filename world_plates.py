@@ -351,7 +351,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                                          entity_world=worlds.get(scope) if prop=="entity_world" else None,
                                          entity_trace=str(folder/("entity-trace-%04d.json"%group_index)) if trace_owner else None,
                                          native_render=dict(native_config, directory=str(native_dir), sample_indices=sample_indices,
-                                                            deadline=deadline)
+                                                            deadline=deadline,checkpoint=partition is not None)
                                          if native_dir else None)))
             bake = folder/"world.bin"
             threads=max(1,min(4,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else os.cpu_count() or 2))
@@ -361,9 +361,16 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                 threads=min(threads,4)
             else:
                 threads=min(threads,2)
-            subprocess.run(["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
-                            src/"real_world_scene.py","--",render_prop,track,bake],check=True,
-                           timeout=max(1,deadline-__import__("time").monotonic()) if deadline else None)
+            command=["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
+                     src/"real_world_scene.py","--",render_prop,track,bake]
+            if partition is not None:
+                from native_checkpoint import run_native_group,FrameCheckpoint
+                process_attempts=run_native_group(command,deadline)
+                checkpoint=FrameCheckpoint(json.loads(track.read_text())).complete()
+                partition_rows[-1]["recovery"]=dict(checkpoint,process_attempts=process_attempts)
+            else:
+                subprocess.run(command,check=True,
+                               timeout=max(1,deadline-__import__("time").monotonic()) if deadline else None)
             pose_schedule=native_schedule if native_schedule is not None else schedule
             manifest=shots if pose_schedule is None else [dict(first=0,stop=len(frames)) for frames in pose_schedule]
             verify_motion(bake,manifest,entity_world=prop=="entity_world")
