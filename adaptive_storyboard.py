@@ -138,7 +138,7 @@ OVERRIDES={**dict.fromkeys(SPEAKER_NAMES,"semantic_media"),**dict.fromkeys(("and
  "stock":"semantic_commerce","order":"semantic_commerce","product":"semantic_commerce","record":"semantic_record",
  "row":"semantic_record","entry":"semantic_record","document":"semantic_record","ai":"semantic_neural",
  "ai model":"semantic_neural","neural network":"semantic_neural","language model":"semantic_neural",
- "chatbot":"semantic_neural","ai agent":"semantic_neural","llm":"semantic_neural","client":"semantic_interface",
+ "chatbot":"semantic_interface","ai chatbot":"semantic_interface","response streaming":"semantic_interface","ai agent":"semantic_neural","llm":"semantic_neural","client":"semantic_interface",
  "wifi":"semantic_signal","wi fi":"semantic_signal","wireless network":"semantic_signal",
  "balancer":"semantic_queue","rate limiter":"semantic_queue","vehicle":"semantic_vehicle","car":"semantic_vehicle",
  "motor":"semantic_mechanical","generator":"semantic_mechanical","optical fiber":"semantic_optics","fiber optic":"semantic_optics","neural network":"semantic_neural"}
@@ -509,6 +509,7 @@ def compile_episode(events,topic,infer=None,seconds=155):
             if item["name"]=="message queue" and item["kind"]=="semantic_record":
                 item["kind"]="semantic_queue"
     bind_device_views(events)
+    bind_service_views(events)
     bind_packet_views(events)
     for event in events:
         # DNS exchanges are relational beats: the browser and its resolver
@@ -521,6 +522,37 @@ def compile_episode(events,topic,infer=None,seconds=155):
                    for a in event["adaptive_actions"]):
                 event["native_variant"]="relationship"
     return events
+
+def bind_service_views(events):
+    """Use request queues and response streams for spoken service workloads.
+
+    Keep persistent identities consistent across cuts. Only convert request
+    records in an explicitly queued/concurrent request-processing episode.
+    """
+    words={w for e in events for w in words_for(e)}
+    if not words & {"request","requests","response","responses"}:return
+    if not words & {"queue","queues","prioritize","prioritizes","bottleneck","concurrency","capacity","overwhelmed","saturated","surge","delayed"}:return
+    for e in events:
+        items=e.get("adaptive_entities",[])
+        for r in items:
+            if r["name"] in {"request","requests","response","responses"} and r["kind"]=="semantic_record":
+                r["kind"]="semantic_queue"
+        local=occurrences(e["spoken"])
+        by_id={r["id"]:r for r in items}
+        local=[dict(r,kind=by_id[r["id"]]["kind"]) if r["id"] in by_id else r for r in local]
+        if not items or not any(r["kind"]=="semantic_queue" for r in items):continue
+        actions=action_plan(e,items,local)
+        e["adaptive_actions"]=actions
+        # A queue operation must show the actual queue, not the AI model
+        # which happens to be mentioned first.
+        queue=next(r for r in items if r["kind"]=="semantic_queue")
+        local_words=set(words_for(e))
+        if local_words & {"queue","queues","prioritize","prioritizes","delayed","surge","manage","backs","requests"}:
+            e["native_primary"]=queue["id"]
+            e["native_label"]=queue["name"]
+            e["adaptive_environment"]=environment(r["kind"] for r in items)
+            if len(items)>1 and len(items)<=3:
+                e["native_variant"]="relationship"
 
 def bind_packet_views(events):
     """Give a recurring data entity a single physical network and absolute cues."""
