@@ -32,6 +32,21 @@ class RecoveryTests(unittest.TestCase):
         rows[12].update(reason="blank_visual_region",diagnostic_only=True)
         self.assertEqual(repair_targets(rows),{0,1,2})
 
+    def test_native_recovery_rotates_grounded_focus(self):
+        e=event("phone sends data to server")
+        e.update(adaptive=True,prop="adaptive",native_primary="phone",
+                 native_camera="establish",adaptive_actions=[],
+                 adaptive_entities=[
+                     dict(id="phone",name="phone",kind="phone",at=.1),
+                     dict(id="server",name="server",kind="server",at=.6)])
+        failed=[dict(row(e),frame=3)]
+        with patch("grounded_recovery.revise",return_value=set()):
+            first,_=repair_plan([e],failed,1,native_first=True,pre_render=True)
+            second,_=repair_plan(first,failed,2,native_first=True,pre_render=True)
+        self.assertEqual(first[0]["native_primary"],"phone")
+        self.assertEqual(second[0]["native_primary"],"server")
+        self.assertEqual(second[0]["spoken"],e["spoken"])
+
     def test_classifier_cache_requires_identical_inputs(self):
         from visual_recovery import preview_verdict
         image=Image.new("RGB",(4,4))
