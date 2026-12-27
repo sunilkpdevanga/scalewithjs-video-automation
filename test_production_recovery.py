@@ -105,6 +105,21 @@ class ProductionRecovery(unittest.TestCase):
         bind_packet_views([w])
         self.assertEqual(w["adaptive_entities"][0]["kind"],"semantic_signal")
 
+    def test_dns_response_and_returned_address_stay_in_camera(self):
+        from cinematic_finish import world_camera
+        events=compile_episode([
+            event("the resolver sends the answer to the browser",0,0),
+            event("the browser connects to the returned network address",1,4)],{})
+        self.assertEqual([e["native_variant"] for e in events],["relationship","relationship"])
+        self.assertIn("address",{r["kind"] for r in events[1]["adaptive_entities"]})
+        plan=assign_cuts(events)
+        world=compile_world(plan,24)["episode"]
+        for shot in plan:
+            ids={r["id"] for r in shot["adaptive_entities"]}
+            for frame in (shot["first"],(shot["first"]+shot["stop"])//2,shot["stop"]-1):
+                design=world_camera(world,shot,frame,shot["theme"])
+                self.assertTrue(ids<=set(design["entities"]))
+
     def test_dns_response_prompt_is_independent_of_planned_assets(self):
         from rendered_semantics import score_prompts
         e=event("the resolver sends the answer to the browser")
