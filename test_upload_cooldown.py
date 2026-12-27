@@ -166,7 +166,7 @@ class CooldownTests(unittest.TestCase):
         self.assertIn("name: " + uc.MARKER, publish)
         # Existing receipt and email still require an actual confirmed ID.
         self.assertGreaterEqual(publish.count("if: steps.release.outputs.video_id != ''"), 3)
-        self.assertEqual(publish.count("- cron: '30 "), 12)
+        self.assertEqual(publish.count("- cron: '30 "), 3)
 
 
 if __name__ == "__main__":

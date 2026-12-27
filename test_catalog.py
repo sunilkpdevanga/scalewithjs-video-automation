@@ -212,7 +212,7 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('generate(topic["slot"],excluded,mode="random")',s)
         self.assertNotIn("everyday_episode",s)
         w=Path(".github/workflows/autonomous.yml").read_text()
-        self.assertEqual(w.count("- cron:"),12)
+        self.assertEqual(w.count("- cron:"),3)
         self.assertIn("vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true'",w)
         self.assertNotIn("discover_verified",w)
         self.assertNotIn("from everyday import",w)

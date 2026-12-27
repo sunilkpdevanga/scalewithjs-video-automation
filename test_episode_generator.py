@@ -41,13 +41,13 @@ class CandidateTests(unittest.TestCase):
 
 
 class ScheduledTests(unittest.TestCase):
-    def test_twelve_daily_slots(self):
+    def test_three_daily_slots(self):
         from datetime import datetime,timezone,timedelta
         from episode_generator import scheduled_slot
         from pathlib import Path
         import re
         crons=re.findall("cron: '([^']+)'",Path(".github/workflows/autonomous.yml").read_text())
-        self.assertEqual(len(crons),12)
+        self.assertEqual(crons,["30 2 * * *","30 7 * * *","30 14 * * *"])
         for cron in crons:
             utc=int(cron.split()[1])
             now=datetime(2026,12,24,utc,48,tzinfo=timezone.utc)
