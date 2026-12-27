@@ -131,6 +131,14 @@ def world_camera(world,shot,frame,theme):
         variant=shot.get("native_variant","auto")
         if result_target:
             focus={result_target}
+        elif (ongoing and ongoing["kind"]=="send" and ongoing["actor"]==shot["primary_entity"]
+              and variant!="relationship" and any(e["id"]==ongoing["actor"] and
+              e["kind"] in {"phone","tablet","laptop","chip","camera","wearable"} for e in es)
+              and not any(c["entity"]==ongoing["target"] and c["frame"]<=frame and c["entity"] not in {"request","requests","response","responses"}
+                          for c in shot.get("entity_focus",[]))):
+            # A diagonal two-shot turns a portrait display edge-on. Keep its
+            # animated UI legible until the named recipient enters narration.
+            focus={ongoing["actor"]}
         elif variant=="hero" and not ongoing:
             focus={shot["primary_entity"]}
         elif variant=="relationship" and len(es)<=3:

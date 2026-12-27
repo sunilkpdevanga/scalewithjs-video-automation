@@ -211,13 +211,26 @@ def build(world, box, cylinder, paint):
                     title["dashboard_view"]=view
                 for view in ("Sending","Received"):
                     if view not in views:continue
-                    for i in range(3):
-                        packet=b("payload segment",(0,-.14,h*.33),(.19,.012,.052),colors[2 if view=="Received" else 0],.005)
-                        packet["dashboard_view"]=view
-                        packet["segment"]=i
-                    for z in (.26,.73):
-                        port=b("transfer endpoint",(0,-.13,h*z),(.36,.012,.054),white,.005)
-                        port["dashboard_view"]=view
+                    # Preserve the application dock beneath a live transfer sheet.
+                    for i,material in enumerate(colors):
+                        x=(i-1.5)*w*.176
+                        tile=b("dock icon",(x,-.134,h*.205),(.104,.014,.104),material,.009)
+                        tile["dashboard_view"]=view
+                        glyph=label("dock glyph",(x,-.15,h*.205),("M","@","+","S")[i],.067,white)
+                        glyph["dashboard_view"]=view
+                    for radius,depth,material in ((.189,-.13,colors[0]),(.165,-.144,dim)):
+                        disk=c("transfer badge",(0,depth,h*.59),radius,.009,material,(math.pi/2,0,0))
+                        disk["dashboard_view"]=view
+                    direction=1 if view=="Sending" else -1
+                    for x,z,width,height,angle in ((0,-.01,.034,.16,0),(-.036,.047,.11,.034,-.78),(.036,.047,.11,.034,.78)):
+                        arrow=b("transfer arrow",(x,-.16,h*.59+direction*z),(width,.01,height),white,.004)
+                        arrow.rotation_euler.y=angle*direction
+                        arrow["dashboard_view"]=view
+                        arrow["transfer_arrow"]=direction
+                    for depth,material in ((-.13,dim),(-.15,colors[2])):
+                        bar=b("transfer progress",(0,depth,h*.36),(w*.62,.009,.038),material,.004)
+                        bar["dashboard_view"]=view
+                        if depth<-.14:bar["progress_width"]=w*.62
                 for j in range(4):
                     z=h*(.71-.15*j)
                     for k in range(3):
@@ -398,10 +411,11 @@ def animate(world, shot, frame, base):
             view,progress=dashboard_state(entities[eid].get("dashboard",[]),frame)
             if "dashboard_view" in o:
                 o.hide_render=o["dashboard_view"]!=view or not state["visible"]
-                if "segment" in o and not o.hide_render:
-                    height=1.22 if entities[eid]["kind"]=="phone" else 1.37
-                    q=progress if view=="Sending" else 1-progress
-                    o.location.z+=height*(.27*q+.064*o["segment"])
+                if "transfer_arrow" in o:
+                    o.location.z+=o["transfer_arrow"]*.042*math.sin(2*math.pi*progress)
+                if "progress_width" in o:
+                    o.scale.x=max(.001,progress)
+                    o.location.x-=o["progress_width"]*(1-progress)/2
             else:
                 o.hide_render=view in {"Apps","Sending","Received"} or not state["visible"]
                 if "dashboard_row" in o:

@@ -56,11 +56,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Verify workflow contract before dependency setup
+        run: python -m unittest test_workflow_contract -v
       - name: Configure actual runner CPU allocation
         run: |
           python runner_resources.py | tee -a "$GITHUB_ENV"
@@ -386,7 +388,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:

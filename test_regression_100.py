@@ -56,6 +56,18 @@ class Regression100Tests(unittest.TestCase):
         self.assertIn("semantic_queue",[r["kind"] for r in plan[0]["adaptive_entities"]])
         self.assertIn("processor",score_prompts(plan[2],cases[2]["narration"])[1])
 
+    def test_phone_transfer_keeps_screen_in_view_before_receiver(self):
+        from regression_100 import representative_events
+        from entity_world import compile_world
+        from cinematic_finish import world_camera
+        for i in (0,3,5,21,23,80,87):
+            plan=list(motion_plan(list(representative_events([build_case(i)]))))
+            world=next(iter(compile_world(plan,24).values()))
+            shot=plan[0]
+            frame=(shot["first"]+shot["stop"])//2
+            self.assertEqual(world_camera(world,shot,frame,"warm copper")["entities"],
+                             [shot["primary_entity"]],i)
+
     def test_generated_visual_starts_on_its_spoken_trigger(self):
         case = build_case(0)
         event = case["event"]
