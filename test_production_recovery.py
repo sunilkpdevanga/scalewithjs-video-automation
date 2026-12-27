@@ -36,6 +36,19 @@ class ProductionRecovery(unittest.TestCase):
                 world=compile_world(assign_cuts(fixed),24)["episode"]
                 self.assertTrue(world["actions"])
 
+    def test_later_native_recovery_removes_unrelated_carried_entity(self):
+        events=compile_episode([event("the phone displays a notification",0,0),
+                                event("the motor rotates a gear",1,4)],{})
+        carried=next(r for r in events[0]["adaptive_entities"] if r["name"]=="phone")
+        events[1]["adaptive_entities"].append(copy.deepcopy(carried))
+        before=copy.deepcopy(events)
+        fixed,changes=repair_plan(events,[row(events[1])],2,native_first=True,pre_render=True)
+        self.assertEqual(fixed[0],before[0])
+        self.assertNotIn(carried["id"],{r["id"] for r in fixed[1]["adaptive_entities"]})
+        self.assertEqual(fixed[1]["spoken"],before[1]["spoken"])
+        self.assertIn("grounded_entity_action_regeneration",changes[0]["reasons"])
+        validate_events(fixed)
+
     def test_incident_visuals_are_routed_packets_not_antenna_or_layers(self):
         events=[event("data getting stuck lost or corrupted",0,0),
                 event("implement network isolation to ensure",1,4),
