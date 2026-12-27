@@ -164,6 +164,19 @@ class TrendingTests(unittest.TestCase):
         self.assertEqual(retry_slot("2026-12-26-10",start+timedelta(hours=2,minutes=30)),"")
         with self.assertRaises(ValueError):retry_slot("not-a-slot",start)
 
+    def test_failed_call_identity(self):
+        from fallback_slot import retry_identity
+        env=dict(ORIGINAL_SLOT="",EXCLUDED_ID="",GITHUB_RUN_ID="13",GITHUB_SHA="abc")
+        with TemporaryDirectory() as d:
+            path=Path(d)/"retry.json"
+            data=dict(slot="2026-12-26-10",id="cat-0000001",run="13",sha="abc")
+            path.write_text(json.dumps(data))
+            self.assertEqual(retry_identity(env,path),(data["slot"],data["id"]))
+            for change in [dict(GITHUB_SHA="other"),dict(GITHUB_RUN_ID="14"),dict(EXCLUDED_ID="cat-0000002")]:
+                with self.assertRaises(ValueError):retry_identity(dict(env,**change),path)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):retry_identity(env,path)
+
     def test_fallback_workflow_single_publication_and_artifact_isolation(self):
         parent=Path(".github/workflows/autonomous.yml").read_text()
         attempt=Path(".github/workflows/cinematic-attempt.yml").read_text()
@@ -174,6 +187,8 @@ class TrendingTests(unittest.TestCase):
         self.assertEqual(parent.count("uses: ./.github/workflows/cinematic-attempt.yml"),2)
         self.assertIn("needs.primary.outputs.topic_source == 'trending'",parent)
         self.assertIn("needs.primary.outputs.artifact == ''",parent)
+        guard=parent.split("  fallback:",1)[1].split("    permissions:",1)[0]
+        self.assertIn("needs.primary.outputs.topic_source == 'catalog_random')",guard)
         self.assertIn("mode: random",parent)
         self.assertIn("excluded_id: ${{ needs.primary.outputs.catalog_id }}",parent)
         self.assertEqual(parent.count("scheduled_release.py publish"),1)
