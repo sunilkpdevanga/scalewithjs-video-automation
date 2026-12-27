@@ -518,6 +518,10 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
                 rows0=initial_rows;initial_rows=None
                 raise SemanticFailure(rows0)
             audit(out)
+            if native and accepted:
+                report=json.loads((out/"semantic-master.json").read_text())
+                if not accepted<=clean_scenes(report):
+                    raise SemanticFailure(report)
             log.update(result="passed",final_sha256=sha(out/"short.mp4"))
             save_log(out,log)
             print(f"Final semantic and technical gates passed after {len(log['attempts'])} correction attempts",flush=True)
