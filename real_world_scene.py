@@ -647,7 +647,9 @@ def bake(scene, camera, prop, track, output):
                             if projected is not None and len(sample_durations)%30==4:
                                 print(f"HD native progress {len(sample_durations)}/{total}; projected remaining {projected/60:.1f}min",flush=True)
                     native_index+=1
-                if frame in preview_frames:
+                # Always evaluate poses and trace joints. Only skip the pixel
+                # render for an identical in-process preview, never the master.
+                if frame in preview_frames and not (schedule is not None and frame in track.get("reused_previews",())):
                     scene.render.filepath=str(Path(output).parent / ("preview-%06d.png"%frame))
                     try:
                         bpy.ops.render.render(write_still=True)
