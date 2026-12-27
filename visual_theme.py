@@ -61,6 +61,9 @@ def choose(plan):
     return list(PALETTES)[int.from_bytes(hashlib.sha256(raw).digest()[:8],"big")%len(PALETTES)]
 def recolor(theme,name,rgb):
     role=ROLES.get(name)
+    # Bound the reflected light of hardware independently of set decoration.
+    if name in {"Graphite body","Satin titanium","Deep display glass","Soft matte polymer"}:
+        return tuple(.88*v+.12*min(1,2*v)*tone for v,tone in zip(rgb,PALETTES[theme][role]))
     if name.startswith(("Automotive painted","Adaptive teal","Cyan indicator")):
         # Keep varying painted accents on physical objects, not skin or grass.
         return tuple(.03+.52*v for v in PALETTES[theme][1])

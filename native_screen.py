@@ -169,6 +169,8 @@ def dashboard_cues(plan,device,fps):
         for word,t in shot.get("words",[]):
             word=word.lower()
             view=next((v for v,terms in (
+                ("Sending",{"sends","send","sending","uploads","uploading"}),
+                ("Received",{"receives","received","arrives"}),
                 ("Storage",{"storage","cache","space","files","cleanup"}),
                 ("Recent calls",{"calls","logs"}),
                 ("Notifications",{"notifications","notification"}),
@@ -181,5 +183,5 @@ def dashboard_cues(plan,device,fps):
 
 def dashboard_state(cues,frame):
     onset,view=next(((t,v) for t,v in reversed(cues) if t<=frame),(None,"Apps"))
-    progress=1 if onset is None else min(1,(frame-onset)/9)
+    progress=1 if onset is None else min(1,(frame-onset)/(32 if view=="Sending" else 9))
     return view,progress*progress*(3-2*progress)

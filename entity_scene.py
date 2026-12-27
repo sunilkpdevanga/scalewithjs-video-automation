@@ -209,6 +209,15 @@ def build(world, box, cylinder, paint):
                 for view in sorted(views):
                     title=label("screen section",(0,-.128,h*.83),view,.058,white)
                     title["dashboard_view"]=view
+                for view in ("Sending","Received"):
+                    if view not in views:continue
+                    for i in range(3):
+                        packet=b("payload segment",(0,-.14,h*.33),(.19,.012,.052),colors[2 if view=="Received" else 0],.005)
+                        packet["dashboard_view"]=view
+                        packet["segment"]=i
+                    for z in (.26,.73):
+                        port=b("transfer endpoint",(0,-.13,h*z),(.36,.012,.054),white,.005)
+                        port["dashboard_view"]=view
                 for j in range(4):
                     z=h*(.71-.15*j)
                     for k in range(3):
@@ -389,8 +398,12 @@ def animate(world, shot, frame, base):
             view,progress=dashboard_state(entities[eid].get("dashboard",[]),frame)
             if "dashboard_view" in o:
                 o.hide_render=o["dashboard_view"]!=view or not state["visible"]
+                if "segment" in o and not o.hide_render:
+                    height=1.22 if entities[eid]["kind"]=="phone" else 1.37
+                    q=progress if view=="Sending" else 1-progress
+                    o.location.z+=height*(.27*q+.064*o["segment"])
             else:
-                o.hide_render=view=="Apps" or not state["visible"]
+                o.hide_render=view in {"Apps","Sending","Received"} or not state["visible"]
                 if "dashboard_row" in o:
                     fraction=(.92,.57,.73,.32)[o["dashboard_row"]]*progress
                     o.scale.x=max(.001,fraction)

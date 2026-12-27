@@ -8,6 +8,18 @@ from world_plates import motion_plan
 
 
 class Regression100Tests(unittest.TestCase):
+    def test_device_transfer_timing_and_palette_contrast(self):
+        from native_screen import dashboard_cues,dashboard_state
+        from visual_theme import PALETTES,recolor
+        cues=dashboard_cues([dict(entity_ids=["p"],words=[("sends",1),("receives",3)])],"p",24)
+        self.assertEqual(dashboard_state(cues,23),("Apps",1))
+        self.assertEqual(dashboard_state(cues,40),("Sending",.5))
+        self.assertEqual(dashboard_state(cues,72),("Received",0))
+        for theme in PALETTES:
+            graphite=recolor(theme,"Graphite body",(.025,.035,.05))
+            titanium=recolor(theme,"Satin titanium",(.33,.4,.48))
+            self.assertLess(max(graphite)*4,min(titanium))
+
     def test_one_hundred_distinct_compiled_and_directed_scripts(self):
         scripts = set()
         topologies = set()

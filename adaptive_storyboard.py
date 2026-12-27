@@ -589,7 +589,7 @@ def world(plan,fps):
             if not shot["first"]<=onset<shot["stop"] or cue["actor"] not in local or cue["target"] not in local:continue
             actions.append(dict(id=len(actions),actor=cue["actor"],target=cue["target"],kind=cue["kind"],
                 state=cue["state"],frame=onset,at=cue["at"],shot_first=shot["first"],
-                end=onset+max(2,round((1.35 if cue["kind"]=="walk" else 1.05 if cue["kind"] in {"install","remove","drive","roll","brake","steer","lift","place","disassemble","assemble"} else .55)*fps)),
+                end=onset+max(2,round((1.35 if cue["kind"] in {"walk","send"} else 1.05 if cue["kind"] in {"install","remove","drive","roll","brake","steer","lift","place","disassemble","assemble"} else .55)*fps)),
                 word=cue["word"],context=cue["context"]))
     layout=layout_counts.most_common(1)[0][0]
     from narrative_world import configure
