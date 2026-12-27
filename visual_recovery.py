@@ -17,6 +17,26 @@ import time
 from rendered_semantics import SemanticFailure
 
 MAX_ATTEMPTS=3
+PREFLIGHT_ATTEMPTS=MAX_ATTEMPTS
+MASTER_ATTEMPTS=MAX_ATTEMPTS
+
+def stage_attempts(log,stage):
+    return sum(a.get("stage")==stage for a in log["attempts"])
+
+def plan_signature(events):
+    # Exclude retry metadata and derived cuts; count actual scene configurations.
+    return hashlib.sha256(json.dumps([
+        {k:v for k,v in e.items() if k not in {"correction_attempt","cuts"}}
+        for e in events],sort_keys=True).encode()).hexdigest()
+
+def clean_scenes(rows):
+    checked=[r for r in rows if not r.get("diagnostic_only")]
+    return {r.get("event_id") for r in checked}-{r.get("event_id") for r in checked if r.get("review_required")}
+
+def failure_rank(rows):
+    checked=[r for r in rows if not r.get("diagnostic_only")]
+    return len(repair_targets(rows)),sum(bool(r.get("review_required")) for r in checked)
+
 POLICY="phase13-v1"
 
 def repair_targets(rows):
@@ -245,11 +265,13 @@ def preview_frames(out,state,deadline,*,cache=None,verdicts=None):
 
 # One initial pass and up to three full scene corrections. Pool the
 # allowance so long shots can borrow time, without resetting on retries.
-PREFLIGHT_SECONDS = 300 * (1 + MAX_ATTEMPTS)
+PREFLIGHT_SECONDS = 300 * (1 + PREFLIGHT_ATTEMPTS)
 
 def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     deadline=time.monotonic()+seconds;log=load_log(out)
     cache={};verdicts={}
+    seen={plan_signature(state["events"])}
+    best_events=None;best_rows=None
     while True:
         time_left(deadline)
         (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
@@ -273,14 +295,32 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
             if r.get("event_id") in targets and r.get("review_required") and not r.get("diagnostic_only"):
                 print("Preflight rejected:",json.dumps({k:r.get(k) for k in
                     ("event_id","frame","subject","reason","phase")}),flush=True)
-        if not targets:
+        if not targets and (best_rows is None or clean_scenes(best_rows)<=clean_scenes(rows)):
             log["preflight"]="passed";save_log(out,log)
             print(f"Preflight: accepted {len(rows)} actual frame comparisons",flush=True)
             return state
-        if len(log["attempts"])>=MAX_ATTEMPTS:break
-        attempt=len(log["attempts"])+1
+        # Keep the best independently evaluated scene graph. Shared native
+        # world changes must not regress a previously clean scene.
+        if best_rows is None or (clean_scenes(best_rows)<=clean_scenes(rows)
+                                 and failure_rank(rows)<=failure_rank(best_rows)):
+            best_events=copy.deepcopy(state["events"]);best_rows=rows
+        else:
+            print("Preflight correction regressed accepted scenes or failure count; restoring best plan",flush=True)
+            state["events"]=copy.deepcopy(best_events)
+            rows=best_rows;targets=repair_targets(rows)
+        if stage_attempts(log,"preflight")>=PREFLIGHT_ATTEMPTS:break
         failed=[r for r in rows if not r.get("diagnostic_only") and r.get("event_id") in targets]
-        revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
+        changed=[]
+        while stage_attempts(log,"preflight")<PREFLIGHT_ATTEMPTS:
+            attempt=stage_attempts(log,"preflight")+1
+            revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
+            signature=plan_signature(revised)
+            if changed and signature not in seen:
+                seen.add(signature)
+                break
+            log["attempts"].append(dict(stage="preflight",attempt=attempt,scenes=[],skipped="repeated_or_unchanged_plan"))
+            save_log(out,log)
+            changed=[]
         if not changed:break
         (out/f"semantic-preview-rejected-{attempt}.json").write_text(json.dumps(rows,indent=2))
         state["events"]=revised;assign_cuts(revised)
@@ -430,8 +470,10 @@ def probe(out):
         audit(out)
     except SemanticFailure as error:
         events=json.loads((out/"direction.json").read_text())
-        _,changed=repair_plan(events,error.rows,len(log["attempts"])+1,native_first=bool(state.get("cinematic_policy")))
-        if len(log["attempts"])>=MAX_ATTEMPTS or not changed:
+        targets=repair_targets(error.rows)
+        failed=[r for r in error.rows if r.get("event_id") in targets and not r.get("diagnostic_only")]
+        _,changed=repair_plan(events,failed,stage_attempts(log,"master")+1,native_first=bool(state.get("cinematic_policy")))
+        if stage_attempts(log,"master")>=MASTER_ATTEMPTS or not changed:
             log.update(result="rejected",failure_reason="no_remaining_safe_repair")
             save_log(out,log);raise
         log["pending_master_sha256"]=sha(out/"short.mp4")
@@ -468,18 +510,20 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
             return log
         except SemanticFailure as error:
             rows=error.rows
-            if len(log["attempts"])>=MAX_ATTEMPTS:
+            if stage_attempts(log,"master")>=MASTER_ATTEMPTS:
                 log["failure_reason"]="correction_attempts_exhausted"
                 break
-            attempt=len(log["attempts"])+1
-            revised,changed=repair_plan(events,rows,attempt,native_first=bool(state.get("cinematic_policy")))
+            attempt=stage_attempts(log,"master")+1
+            targets=repair_targets(rows)
+            failed=[r for r in rows if r.get("event_id") in targets and not r.get("diagnostic_only")]
+            revised,changed=repair_plan(events,failed,attempt,native_first=bool(state.get("cinematic_policy")))
             if not changed:
                 log["failure_reason"]="no_grounded_safe_replacement"
                 break
             (out/f"semantic-master-rejected-{attempt}.json").write_text(json.dumps(rows,indent=2))
             log["attempts"].append(dict(stage="master",attempt=attempt,scenes=changed))
             save_log(out,log)
-            print(f"Master correction {attempt}/{MAX_ATTEMPTS}: regenerating {len(changed)} rejected scenes",flush=True)
+            print(f"Master correction {attempt}/{MASTER_ATTEMPTS}: regenerating {len(changed)} rejected scenes",flush=True)
             if state.get("cinematic_policy"):
                 from cinematic_policy import require
                 assign_cuts(revised)
