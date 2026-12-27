@@ -127,14 +127,38 @@ def edit(out,plans,assets):
     from contextlib import ExitStack
     import subprocess
     from render import EXPORT_RATE, VOICE_BITRATE
+    from runner_resources import pipeline_threads
+    decode,encode=pipeline_threads()
     video=['-f','rawvideo','-pix_fmt','yuv420p','-s','1080x1920','-r','24']
+    geometry='fps=24,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'
+    captions=f'ass={out}/master.ass,fade=t=out:st={len(plans)/24-.27}:d=0.25'
+    settings=['-c:v','libx264','-threads',str(encode),'-preset','veryfast','-crf','15',
+              '-c:a','aac','-ar',str(EXPORT_RATE),'-b:a',VOICE_BITRATE,'-movflags','+faststart']
+    if plans and set(plans)=={'real_world'}:
+        # The world stream is already in the exact narration order. A single
+        # FFmpeg graph removes the multi-gigabyte Python raw-frame round trip.
+        # Keep the original crop, pixel format, subtitle, fade and AAC settings.
+        source=out/'real-world.mp4'
+        def frames(path):
+            return int(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0',
+                '-show_entries','stream=nb_frames','-of','csv=p=0',path]))
+        if frames(source)!=len(plans):
+            raise ValueError('Incomplete world stream for direct encode')
+        print(f'Encoding {len(plans)} ordered world frames directly',flush=True)
+        subprocess.run(['ffmpeg','-v','error','-y','-threads',str(decode),'-i',source,
+            '-i',out/'mix.wav','-map','0:v:0','-map','1:a:0',
+            '-vf',geometry+',format=yuv420p,'+captions,
+            *settings,'-pix_fmt','yuv420p',out/'short.mp4'],check=True)
+        if frames(out/'short.mp4')!=len(plans):
+            raise ValueError('Direct encode lost timeline frames')
+        return
     with ExitStack() as stack:
         from collections import Counter
         counts=Counter('servers' if name in hardware else name for name in plans)
         def reader(path,name):
             path=Path(path).resolve(strict=True)
-            return stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-threads','2','-i',path,
-                '-vf','fps=24,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920',
+            return stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-threads','1','-i',path,
+                '-vf',geometry,
                 '-frames:v',str(counts[name]),*video,'pipe:1'],stdout=subprocess.PIPE))
         readers={}
         if 'commerce' in plans:
@@ -148,9 +172,7 @@ def edit(out,plans,assets):
         for name in set(plans)-set(hardware)-{'commerce','architecture','real_world'}:
             readers[name]=reader(assets[name],name)
         encoder=stack.enter_context(subprocess.Popen(['ffmpeg','-v','error','-y',*video,'-i','pipe:0',
-            '-i',out/'mix.wav','-vf',f'ass={out}/master.ass,fade=t=out:st={len(plans)/24-.27}:d=0.25',
-            '-c:v','libx264','-preset','veryfast','-crf','15','-c:a','aac','-ar',str(EXPORT_RATE),
-            '-b:a',VOICE_BITRATE,'-movflags','+faststart',out/'short.mp4'],stdin=subprocess.PIPE))
+            '-i',out/'mix.wav','-vf',captions,*settings,out/'short.mp4'],stdin=subprocess.PIPE))
         size=1080*1920*3//2
         for i,name in enumerate(plans,1):
             if i==1 or i%120==0 or i==len(plans):

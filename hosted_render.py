@@ -39,30 +39,37 @@ def expand_sequence(directory, shots, world, stride, report, size=None):
     from the same shot. Native action frame samples are never fabricated.
     """
     from PIL import Image
+    from concurrent.futures import ThreadPoolExecutor
+    from runner_resources import cpu_threads
     directory=Path(directory)
     expected=set(sample_offsets(shots,world,stride))
     total=sum(s["stop"]-s["first"] for s in shots)
     native={int(p.stem.split("-")[-1]) for p in directory.glob("frame-*.png")}
     if native!=expected:
         raise ValueError("CPU-native sampled frame manifest mismatch")
-    if size:
-        for i in sorted(native):
-            with Image.open(directory/f"frame-{i:06d}.png") as im:
-                if im.size!=tuple(size):
-                    raise ValueError("Native frame dimensions differ from render contract")
-                im.verify()
-    synthesized=[]
-    for i in range(total):
-        if i in expected: continue
-        if i-1 not in expected or i+1 not in expected:
-            raise ValueError("Unsafe noncritical frame interpolation gap")
+    def validate_frame(i):
+        with Image.open(directory/f"frame-{i:06d}.png") as im:
+            if im.size!=tuple(size):
+                raise ValueError("Native frame dimensions differ from render contract")
+            im.verify()
+
+    def interpolate(i):
         left=directory/f"frame-{i-1:06d}.png"
         right=directory/f"frame-{i+1:06d}.png"
         with Image.open(left) as a,Image.open(right) as b:
             if a.size!=b.size: raise ValueError("Native rendered frame dimensions differ")
             frame=Image.blend(a.convert("RGB"),b.convert("RGB"),.5)
             frame.save(directory/f"frame-{i:06d}.png",compress_level=1)
-        synthesized.append(i)
+
+    synthesized=[i for i in range(total) if i not in expected]
+    if any(i-1 not in expected or i+1 not in expected for i in synthesized):
+        raise ValueError("Unsafe noncritical frame interpolation gap")
+    # Each task reads immutable native neighbors and writes a distinct path.
+    # Finish all verification before allowing even a single interpolation.
+    with ThreadPoolExecutor(max_workers=cpu_threads()) as pool:
+        if size:
+            for _ in pool.map(validate_frame,sorted(native)): pass
+        for _ in pool.map(interpolate,synthesized): pass
     record=dict(total_frames=total,native_frames=len(native),interpolated_frames=len(synthesized),
                 native_offsets=sorted(native),interpolated_offsets=synthesized,
                 policy="native-all-frames" if stride==1 else "native-on-actions-and-cuts; one-frame blend only on quiet motion")

@@ -119,7 +119,8 @@ def candidate(row,term):
 def classifier():
     import torch
     from transformers import CLIPModel,CLIPProcessor
-    torch.set_num_threads(2)
+    from runner_resources import cpu_threads
+    torch.set_num_threads(cpu_threads())
     name="openai/clip-vit-base-patch32"
     return CLIPModel.from_pretrained(name).eval(),CLIPProcessor.from_pretrained(name,use_fast=False)
 

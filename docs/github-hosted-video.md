@@ -45,8 +45,7 @@ capabilities for suitable hardware only.
 ## Automatic public YouTube publishing
 
 The active **ScaleWithJS daily Short** workflow
-(`.github/workflows/autonomous.yml`) starts every two hours at even IST
-hours (00:00, 02:00, …, 22:00). These are generation start times,
+(`.github/workflows/autonomous.yml`) is currently scheduled at 08:00, 13:00 and 20:00 IST. These are generation start times,
 not exact upload times. GitHub may delay scheduled runs; expired slots,
 duplicate topics/uploads, failed visual audits and other validation failures
 are deliberately skipped. A successful audited video is uploaded automatically
@@ -74,18 +73,19 @@ All workflows require `ZERO_SPEND_BUDGET_CONFIRMED=true` after the repository ow
 has set an account-level zero-dollar GitHub Actions budget with **Stop usage
 when budget limit is reached** enabled, covering compute and artifact storage.
 The workflow cannot inspect account billing. Do not enable it without the
-budget. Free allowances will eventually be exhausted at this cadence; missed
-slots are intentional, and twelve daily uploads are not guaranteed. Monitor run
-summaries and YouTube Studio for confirmed public videos. The normal public
-workflow and schedules consume GitHub Actions compute minutes.
+budget. Standard compute on a public repository is free, but storage and
+account restrictions still apply; neither a run nor an upload is guaranteed.
+Monitor run summaries and YouTube Studio for confirmed public videos.
 
 ## Configurable parallel CPU rendering for lower elapsed time
 
 The public workflow now prepares one narration, aligned word timeline,
 storyboard and verified asset set. Up to 20 independent standard GitHub-hosted
 CPU jobs (20 by default, the standard GitHub Free concurrency limit) render disjoint native frame offsets from that same timeline.
-Each worker replays the same persistent object state and uses the same
-camera and lighting settings. The assembler checks worker identity, shared
+Each worker downloads only the original prepared-state bytes and referenced
+checksum-verified native assets, rather than the complete narration, preview
+and analysis artifact (which the assembler still receives). Each worker replays
+the same persistent object state and uses the same camera and lighting settings. The assembler checks worker identity, shared
 plan/settings, file digests and exact non-overlapping native frame coverage,
 then validates the native dimensions and exact complete frame inventory.
 The master and publication audits additionally decode the speech track and
@@ -117,14 +117,19 @@ Parallel rendering can reduce the *rendering* critical path, not eliminate
 script inference, narration, model and runner setup, asset downloads,
 encoding, semantic audits, GitHub queuing or YouTube processing. A
 10-minute end-to-end SLA has not been established. Private standard Linux
-runners have two CPUs each and Actions charges compute time across all jobs
-after included allowances. Multiple workers and intermediate artifacts may
-consume more compute/storage than a serial run. Set repository variable
+runners have two CPUs each and metered compute after included allowances.
+Standard public Ubuntu runners have four CPUs and 16 GB RAM, with free
+standard compute. The workflow discovers actual CPU allocation, caps native
+Blender/Kokoro/CLIP work at four threads, allocates concurrent decoding and
+encoding separately, and parallelizes independent PNG verification. Native-only
+assembly encodes directly from the ordered world clip rather than transferring
+raw frames through Python. Intermediate artifacts may still consume storage
+and public workflow artifacts/logs can be accessible to others. Set repository variable
 `SCALEWORLD_RENDER_WORKERS` to an integer from 1 to 20 to reduce fan-out when
 allowances are tight (invalid values fail before generation). The same
 resolved count controls partitioning and exact merge validation. The
-account-level spend guard is unchanged; the workflow cannot verify remaining
-included minutes. No GPU or paid video API
+account-level spend guard is unchanged; the workflow cannot verify remaining artifact
+storage or account billing restrictions. No GPU or paid video API
 is used. Do not start additional workflows while an older run is still
 rendering unless you intend the extra consumption.
 
@@ -139,9 +144,9 @@ failed, or altered evidence is rejected. The aggregate report explicitly
 distinguishes a hosted regression pass from a full-HD native premium or
 hybrid neural regression pass.
 
-The full regression can require substantial included Actions compute minutes
-and artifact storage. Standard GitHub-hosted compute is subject to your
-account's allowance and billing settings; it is not unlimited free compute.
+The full regression can require substantial runner time and artifact storage.
+Public standard runner compute is free; private runner compute and artifact
+storage remain subject to account allowances and billing settings.
 No full 100-video run is automatically started. Do not dispatch it if you
 cannot accommodate that usage. A successful offline routing or pixel preview
 does not certify commercial animation quality.
