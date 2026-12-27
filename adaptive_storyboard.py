@@ -561,6 +561,15 @@ def bind_service_views(events,repair_ids=None):
         # A queue operation must show the actual queue, not the AI model
         # which happens to be mentioned first.
         queue=next(r for r in items if r["kind"]=="semantic_queue")
+        # Keep the actor at the start of a transfer. The destination remains
+        # in the action graph and the camera can track it on its own cue.
+        sender=next((by_id[a["actor"]] for a in actions
+                     if a["kind"]=="send" and a["target"]==queue["id"]
+                     and a["actor"] in by_id and a["actor"]!=a["target"]
+                     and by_id[a["actor"]]["index"] < a["index"] < queue["index"]),None)
+        if sender:
+            e.update(native_primary=sender["id"],native_label=sender["name"])
+            continue
         local_words=set(words_for(e))
         if local_words & {"queue","queues","prioritize","prioritizes","delayed","surge","manage","backs","requests"}:
             e["native_primary"]=queue["id"]
