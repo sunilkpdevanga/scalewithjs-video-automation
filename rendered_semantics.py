@@ -107,6 +107,16 @@ def spoken_scene(words,narration,at,mentions):
                   "smart glasses":"smart eyeglasses"}
         if subject in physical:
             return f"3D close up of a {physical[subject]} sending a network request. {clause[:140]}"
+    # Describe independently observable referents of the actual spoken
+    # networking relationship, not the chosen scene's proposed geometry.
+    # Preserve the full clause and existing negative comparisons.
+    tokens=set(clause.lower().split())
+    if tokens & {"packet","packets"} and tokens & {"routes","route","routing","addresses","address","network"}:
+        return "3D illustration of connected computer network nodes with data packets travelling along links. "+clause[:140]
+    if "browser" in tokens and tokens & {"resolver","dns"}:
+        return "3D illustration of a web browser display exchanging a DNS lookup with a computer server. "+clause[:140]
+    if "browser" in tokens and tokens & {"address","addresses"}:
+        return "3D illustration of a web browser connecting to a computer network address. "+clause[:140]
     anchor=", ".join(evidence[:3])
     return "3D animation of "+(anchor+" illustrating " if anchor else "")+clause[:180]
 
@@ -186,7 +196,8 @@ def score_prompts(shot,narration,action=None,frame=None):
                       "chip":"computer processor chip on a circuit board","router":"wireless internet router with antennas",
                       "database":"stack of database storage disks","cache":"cache server hardware",
                       "laptop":"open laptop with keyboard","tablet":"touchscreen tablet","phone":"smartphone with app icons",
-                      "camera":"camera with a lens"}
+                      "camera":"camera with a lens","resolver":"computer DNS server rack",
+                      "address":"network address record","hostname":"host name record"}
             packet_shapes={"isolation":"two network server racks divided by a firewall with blocked data packets",
                            "transport":"data packets travelling on links between two server racks"}
             shapes=[packet_shapes.get(r.get("packet_view")) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
