@@ -11,6 +11,9 @@ on:
       excluded_id:
         type: string
         default: ''
+      regression_only:
+        type: boolean
+        default: false
       validate_only:
         type: boolean
         default: false
@@ -54,7 +57,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Verify generation and prepare test artifact
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.regression_only
         run: |
           python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
@@ -68,7 +71,7 @@ jobs:
           GH_TOKEN="${{ github.token }}" gh api "repos/$GITHUB_REPOSITORY/actions/workflows/autonomous.yml/runs?event=schedule&per_page=5" --jq '[.total_count, (.workflow_runs[] | [.id,.created_at,.conclusion])]'
           echo "$GITHUB_SHA" > contract.txt
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.regression_only
         id: fixture
         with:
           name: test-only
@@ -79,7 +82,7 @@ jobs:
           retention-days: 1
       - name: Enforce daily render budget
         id: capacity
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && !inputs.regression_only
         env:
           GH_TOKEN: ${{ github.token }}
           DAILY_LIMIT: ${{ vars.SCALE_DAILY_RUN_LIMIT || '12' }}
