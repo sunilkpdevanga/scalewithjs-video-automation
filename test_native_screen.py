@@ -19,6 +19,18 @@ def prepare(lines):
 
 
 class Screens(unittest.TestCase):
+    def test_dashboard_respects_spoken_clock_and_device(self):
+        from native_screen import dashboard_state,dashboard_cues
+        plan=[dict(entity_ids=["handset"],words=[("privacy",.5),("storage",1.01)]),
+              dict(entity_ids=["other"],words=[("apps",2)])]
+        cues=dashboard_cues(plan,"handset",24)
+        self.assertEqual(cues,[(12,"Privacy"),(25,"Storage")])
+        self.assertEqual(dashboard_state(cues,50),("Storage",1))
+        self.assertEqual(dashboard_state(cues,24),("Privacy",1))
+        self.assertEqual(dashboard_state(cues,25),("Storage",0))
+        self.assertEqual(dashboard_state(cues,11),("Apps",1))
+
+
     def test_results(self):
         for lines,expected in cases():
             with self.subTest(lines=lines):
