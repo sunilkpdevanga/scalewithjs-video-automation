@@ -43,6 +43,34 @@ class DistributedRenderTests(unittest.TestCase):
         path.write_text(json.dumps(report))
         return path
 
+    def test_offline_worker_materials_are_verified_before_fanout(self):
+        from parallel_render import pack_worker_input
+        import hashlib
+        state={"records":{},"events":[]}
+        (self.out/"prepared-state.json").write_text(json.dumps(state))
+        target=self.root/"native-input"
+        with self.assertRaises(ValueError):
+            pack_worker_input(self.out,target,require_skin=True)
+        self.assertFalse(target.exists())
+        skins=self.out/"skin-textures"
+        skins.mkdir()
+        sample=skins/"actor.jpg"
+        sample.write_bytes(b"verified")
+        (skins/"unrelated.txt").write_text("excluded")
+        item=dict(file=sample.name,sha256=hashlib.sha256(sample.read_bytes()).hexdigest(),bytes=8)
+        with patch("skin_texture.manifest",return_value=[item]):
+            pack_worker_input(self.out,target,require_skin=True)
+            copies=list((target/"skin-textures").iterdir())
+            self.assertEqual([p.name for p in copies],[sample.name])
+            self.assertEqual(copies[0].read_bytes(),sample.read_bytes())
+            sample.write_bytes(b"tampered")
+            with self.assertRaises(ValueError):
+                pack_worker_input(self.out,self.root/"bad",require_skin=True)
+            sample.unlink()
+            sample.symlink_to(copies[0])
+            with self.assertRaises(ValueError):
+                pack_worker_input(self.out,self.root/"link",require_skin=True)
+
     def test_four_disjoint_worker_outputs_merge_in_original_order(self):
         for i in range(4):
             self.worker(i)
