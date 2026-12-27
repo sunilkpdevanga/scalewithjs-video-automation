@@ -8,6 +8,7 @@ import math
 # Independent descriptions for the rendered-frame evaluator.
 DESCRIPTORS={
  "semantic_interface":"interactive display with distinct controls and content",
+ "semantic_membership":"digital membership roster with profile avatars and a raised card",
  "semantic_media":"audio equipment with speaker cones and a waveform",
  "semantic_state":"connected three dimensional checkpoints with a highlighted state",
  "semantic_queue":"conveyor and ordered moving packages",
@@ -140,6 +141,48 @@ def build(e,b,c,label,paint):
         b("selected control",(-.13,-.111,.39),(.20,.018,.09),teal,.014,"adaptive_select")
         b("stand",(0,.12,.1),(.54,.48,.17),metal)
         b("stand upright",(0,.14,.31),(.15,.14,.35),metal)
+    elif kind=="semantic_membership":
+        # A freestanding, branded-neutral collaboration display. Raised profile
+        # icons and a separate card make the subject visible even without text.
+        from mechanism_visual import membership_description
+        request="request card" in (membership_description(e["name"]) or "")
+        b("collaboration display stand",(0,.06,.09),(.74,.54,.14),metal,.035)
+        b("membership display frame",(0,0,.69),(1.45,.19,1.11),dark,.05)
+        b("membership panel",(0,-.108,.69),(1.36,.025,1.00),glass,.025)
+        title=e["name"].upper()
+        label("roster heading",(0,-.143,1.12),title[:30],.079,white)
+        for j,x in enumerate((-.43,0,.43)):
+            b("participant profile tile",(x,-.153,.87),(.35,.055,.30),dark,.025)
+            ball("participant profile head",(x,-.198,.91),.067,[teal,copper,white][j])
+            mesh("participant profile shoulders","capsule",(x,-.197,.80),(.18,.065,.105),[teal,copper,white][j])
+        b("separate membership card",(0,-.185,.49),(1.16,.095,.39),white,.035)
+        if request:
+            # A visible envelope glyph and separate response controls;
+            # the invitation's state changes only at a spoken action.
+            b("invitation envelope",(-.34,-.247,.52),(.34,.035,.22),teal,.008,"adaptive_membership_pending")
+            rod("envelope left fold",(-.50,-.274,.615),(-.34,-.274,.49),.013,white)["entity_role"]="adaptive_membership_pending"
+            rod("envelope right fold",(-.34,-.274,.49),(-.18,-.274,.615),.013,white)["entity_role"]="adaptive_membership_pending"
+            for outcome,material in (("confirmed",teal),("declined",red)):
+                role="adaptive_membership_"+outcome
+                c("decision badge",(-.34,-.25,.52),.106,.04,material,(math.pi/2,0,0),role)
+                if outcome=="confirmed":
+                    points=[(-.40,-.283,.52),(-.35,-.283,.475),(-.27,-.283,.57)]
+                    pairs=zip(points,points[1:])
+                else:
+                    pairs=[((-.39,-.283,.47),(-.29,-.283,.57)),((-.39,-.283,.57),(-.29,-.283,.47))]
+                for a,z in pairs:rod("decision glyph",a,z,.012,white)["entity_role"]=role
+            label("invitation heading",(.16,-.247,.59),"INVITATION" if "request" not in title.lower() else "REQUEST",.082,dark)
+            b("accept control",(.10,-.248,.43),(.29,.035,.10),teal,.012,"adaptive_membership_accept")
+            b("decline control",(.39,-.248,.43),(.23,.035,.10),red,.012,"adaptive_membership_decline")
+            label("accept label",(.10,-.272,.43),"ACCEPT",.05,white)
+            label("decline label",(.39,-.272,.43),"DECLINE",.048,white)
+        else:
+            ball("roster profile head",(-.34,-.255,.55),.074,teal)
+            mesh("roster profile shoulders","capsule",(-.34,-.255,.43),(.20,.065,.11),teal)
+            label("membership heading",(.20,-.25,.54),"MEMBERS",.09,dark)
+            for j in range(3):
+                b("membership entry",(.20,-.25,.43-j*.047),(.50,.035,.025),metal,.003)
+        b("display support",(0,.10,.27),(.21,.20,.30),metal,.02)
     elif kind=="semantic_media":
         b("speaker enclosure",(-.40,0,.53),(.51,.48,1.02),dark,.05)
         for z,r in ((.33,.20),(.79,.115)):
@@ -436,6 +479,20 @@ def animate(o,p,e,world,states,active,frame):
     elif role.startswith("adaptive_node_") and kind in {"process","send","record","compare"}:o.scale*=1+.35*max(0,math.sin(math.pi*q*2-int(role[-1])*.8))
     elif role=="adaptive_card" and kind in {"send","verify","confirm","move","tap","process"}:o.location.x-=.30*q;o.location.z+=.16*effect
     elif role=="adaptive_verified" and kind in {"verify","confirm","process"}:o.scale.x*=1+2*q
+    elif role.startswith("adaptive_membership_"):
+        # Receiving a request is not accepting it; only the exact spoken
+        # acceptance/decline verb can replace the pending envelope glyph.
+        accepted={"accept","accepts","accepted","approve","approves","approved","join","joins"}
+        declined={"decline","declines","declined","reject","rejects","rejected"}
+        decision=next((x for x in reversed(related) if x["target"]==eid
+                       and x["word"] in accepted|declined and x["kind"] in {"confirm","block"}),None)
+        t=min(1,max(0,(frame-decision["frame"])/max(1,decision["end"]-decision["frame"]))) if decision else 0
+        outcome=("confirmed" if decision["word"] in accepted else "declined") if decision and t>=.25 else "pending"
+        if role in {"adaptive_membership_confirmed","adaptive_membership_declined","adaptive_membership_pending"}:
+            o.hide_render=not role.endswith(outcome)
+        elif decision and ((role.endswith("accept") and decision["word"] in accepted) or
+                          (role.endswith("decline") and decision["word"] in declined)):
+            o.scale.x*=1+.10*t
     elif role=="adaptive_select" and kind in {"tap","change","open","process"}:o.location.z+=.27*(count%3)*q
     elif role=="adaptive_pulse" and kind in {"scan","process","record","compare"}:o.location.x+=1.04*q;o.location.z+=.12*math.sin(q*math.tau*2)
     elif role.startswith("adaptive_vehicle"):

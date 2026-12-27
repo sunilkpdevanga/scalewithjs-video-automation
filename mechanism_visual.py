@@ -8,6 +8,28 @@ from functools import lru_cache
 import math
 import re
 
+# Collaboration and access workflows share a visible participant roster and
+# invitation/request card. Match complete phrases, not a brand or a topic ID.
+# The same vocabulary is consumed independently by the narration evaluator.
+MEMBERSHIP_BASE=(
+    "invitation","invite","group invitation","group invite","team invitation","team invite",
+    "workspace invitation","workspace invite","channel invitation","channel invite",
+    "project invitation","collaboration invitation","calendar invitation","meeting invitation",
+    "friend request","contact request","join request","membership request","access request",
+    "group membership","team membership","workspace membership","channel membership",
+    "project membership","group member","team member","workspace member","channel member",
+    "member list","participant list","group roster","team roster",
+)
+MEMBERSHIP_TERMS=frozenset(MEMBERSHIP_BASE)|frozenset(
+    term+"s" for term in MEMBERSHIP_BASE)
+
+def membership_description(phrase):
+    """A speech-derived, brand-neutral visual description, not a scored result."""
+    if phrase not in MEMBERSHIP_TERMS:return None
+    if set(phrase.split()) & {"invitation","invitations","invite","invites","request","requests"}:
+        return "digital invitation or request card with participant profile avatars and response controls"
+    return "digital membership roster with participant profile avatars"
+
 # Roles span all catalog categories. The catalog's own feature vocabulary
 # supplies additional open-ended concepts with a neutral information-card shape.
 VOCAB={
@@ -61,6 +83,7 @@ def norm(text):
 def terms():
     from catalog_index import blocks
     table={norm(v):k for k,vs in VOCAB.items() for v in vs}
+    table.update({term:"interface" for term in MEMBERSHIP_TERMS})
     # Only catalog feature phrases, not arbitrary stopwords or model output.
     for _,_,products,features,_ in blocks():
         for v in (*products,*features):

@@ -56,6 +56,33 @@ class ProductionRecovery(unittest.TestCase):
         self.assertTrue(any(w=="corrupted" for t,w in packets["data"]["packet_cues"]))
         self.assertEqual(sum(e["id"]=="network isolation" for e in world["entities"]),1)
 
+    def test_incident_group_invitation_recovery_restores_repeated_interaction(self):
+        # Replay the actual rejected speech segmentation (run 52157411332).
+        # The old compiler reused a person for "group invitations" and did
+        # not compile the later acceptance action.
+        lines=["users see a delay in receiving new","group invitations",
+               "fixing the bottleneck ensures","users can accept group invitations promptly"]
+        events=compile_episode([event(line,i,i*4) for i,line in enumerate(lines)],{})
+        person=next(r for r in events[0]["adaptive_entities"] if r["kind"]=="person")
+        events[1].update(adaptive_entities=[copy.deepcopy(person)],native_primary=person["id"],
+                         native_label=person["name"],adaptive_actions=[])
+        events[3]["adaptive_entities"]=[r for r in events[3]["adaptive_entities"] if r["kind"]=="person"]
+        events[3].update(native_primary=person["id"],native_label=person["name"],adaptive_actions=[])
+        camera=events[3]["native_camera"]
+        fixed,changes=repair_plan(events,[row(events[1])],1,native_first=True,pre_render=True)
+        self.assertEqual({c["event_id"] for c in changes},{events[1]["scene_id"],events[3]["scene_id"]})
+        self.assertEqual(fixed[1]["native_primary"],"group invitation")
+        self.assertEqual(fixed[3]["native_camera"],camera)
+        self.assertEqual(fixed[2],events[2])
+        self.assertTrue(all(a["spoken"]==b["spoken"] and a["start"]==b["start"] and a["end"]==b["end"]
+                            for a,b in zip(events,fixed)))
+        validate_events(fixed)
+        world=compile_world(assign_cuts(fixed),24)["episode"]
+        self.assertEqual(len([e for e in world["entities"] if e["id"]=="group invitation"]),1)
+        decision=next(a for a in world["actions"] if a["word"]=="accept")
+        self.assertEqual((decision["target"],decision["kind"],decision["at"]),
+                         ("group invitation","confirm",next(t for w,t in events[3]["spoken"] if w=="accept")))
+
     def test_role_repair_updates_shared_identity_not_accepted_camera(self):
         events=compile_episode([event("the motor rotates a gear",0,0),
                                 event("the motor rotates",1,4)],{})

@@ -19,7 +19,7 @@ BOUNDS={"doorbell":(.36,.25,1.28),"thermostat":(.54,.25,.93),"watch":(.36,.33,.9
         "hostname":(.77,.27,1.40),"address":(.77,.27,1.40),"chip":(.76,.76,.36),
         "model":(.76,.76,.36),"database":(.62,.62,1.10),"replica":(.62,.62,1.10)}
 
-BOUNDS.update({k:(.79,.54,1.32) for k in ("semantic_interface","semantic_media","semantic_clock","semantic_signal","semantic_health","semantic_neural","semantic_commerce","custom")})
+BOUNDS.update({k:(.79,.54,1.32) for k in ("semantic_membership","semantic_interface","semantic_media","semantic_clock","semantic_signal","semantic_health","semantic_neural","semantic_commerce","custom")})
 BOUNDS.update({k:(.75,.45,.86) for k in ("semantic_state","semantic_queue","semantic_record","semantic_energy","semantic_mechanical","semantic_payment","semantic_vehicle")})
 BOUNDS.update(semantic_record=(.65,.49,.38),semantic_state=(.76,.49,.63),semantic_queue=(.76,.48,.76),semantic_energy=(.74,.48,.91),semantic_mechanical=(.76,.44,1.02),semantic_vehicle=(.75,.43,.84))
 

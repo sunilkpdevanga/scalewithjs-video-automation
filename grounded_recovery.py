@@ -14,6 +14,23 @@ def revise(events, ids, attempt):
     # is applied to the whole narration, not just the failing camera.
     bind_packet_views(events)
     registry={r["id"]:r for e in events for r in e["adaptive_entities"]}
+    # If the failed cut omitted a literal mechanism, restore that same
+    # missing entity wherever the narration repeats it. A previously accepted
+    # cut may therefore gain its missing interaction, but an unrelated cut
+    # is never rebuilt and the caller retains accepted camera choices.
+    omitted=set()
+    for e in events:
+        if e["scene_id"] not in ids:continue
+        present={r["id"] for r in e["adaptive_entities"]}
+        omitted.update(r["id"] for r in occurrences(e["spoken"])
+                       if r["id"] not in present and r["name"] not in GENERIC
+                       and r["kind"]!="custom" and r["kind"]!="person")
+    if omitted:
+        ids=set(ids)
+        for e in events:
+            present={r["id"] for r in e["adaptive_entities"]}
+            if any(r["id"] in omitted-present for r in occurrences(e["spoken"])):
+                ids.add(e["scene_id"])
     # Repair an incorrect illustrative kind when the *exact* spoken phrase
     # names a supported, more specific native mechanism. Apply to every
     # occurrence so a single persistent entity never changes kind mid-video.

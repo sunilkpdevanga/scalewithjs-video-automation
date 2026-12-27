@@ -91,7 +91,8 @@ def spoken_scene(words,narration,at,mentions):
             "server":"computer server rack","api server":"computer server rack",
             "security camera":"surveillance camera","security cameras":"surveillance cameras",
             "audio":"sound waveform","audio codec":"encoded audio waveform"}
-    evidence=list(dict.fromkeys(labels.get(m["evidence"],m["evidence"]) for m in terms))
+    from mechanism_visual import membership_description
+    evidence=list(dict.fromkeys(membership_description(m["evidence"]) or labels.get(m["evidence"],m["evidence"]) for m in terms))
     clause=" ".join(w for w,_ in words) or narration
     # A concrete subject can precede a multi-word request by more than the
     # local 1.15 second window. Derive it exclusively from spoken words.
@@ -112,7 +113,7 @@ def spoken_scene(words,narration,at,mentions):
 
 
 def score_prompts(shot,narration,action=None,frame=None):
-    from mechanism_visual import mentions,GENERIC
+    from mechanism_visual import mentions,GENERIC,membership_description
     subject=shot.get("ai_subject",shot.get("illustrates",shot["subject"])).replace("_"," ")
     # Concept evidence must come from speech, not a model's guessed visual.
     spoken=shot.get("context_words",shot.get("words",[]))
@@ -189,7 +190,7 @@ def score_prompts(shot,narration,action=None,frame=None):
                       "camera":"camera with a lens"}
             packet_shapes={"isolation":"two network server racks divided by a firewall with blocked data packets",
                            "transport":"data packets travelling on links between two server racks"}
-            shapes=[packet_shapes.get(r.get("packet_view")) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
+            shapes=[packet_shapes.get(r.get("packet_view")) or (membership_description(r["name"]) if r["kind"]=="semantic_membership" else None) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
             # Exact literal spoken evidence, not a proposed asset label or
             # planned geometry, must support the second independent positive.

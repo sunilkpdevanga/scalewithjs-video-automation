@@ -14,13 +14,13 @@ import re
 import time
 from collections import Counter
 from functools import lru_cache
-from mechanism_visual import mentions as mechanism_mentions, RELATIONS, norm, NEGATION, GENERIC
+from mechanism_visual import mentions as mechanism_mentions, RELATIONS, norm, NEGATION, GENERIC, MEMBERSHIP_TERMS
 from entity_world import TOKENS, TERMS, MATERIAL, ALIASES
 from narration_actions import build as action_cues
 
 VERSION="adaptive-world-v2"
 ROLES={
- "interface":"semantic_interface", "media":"semantic_media", "state":"semantic_state",
+ "interface":"semantic_interface", "membership":"semantic_membership", "media":"semantic_media", "state":"semantic_state",
  "sequence":"semantic_queue", "time":"semantic_clock", "transfer":"semantic_signal",
  "server":"server", "record":"semantic_record", "storage":"database",
  "processor":"chip", "security":"lock", "energy":"semantic_energy",
@@ -102,7 +102,7 @@ ACTION_EXTRA={"charge":"charge","charges":"charge","charging":"charge","discharg
  "rolls":"roll","roll":"roll","brakes":"brake","braking":"brake","stops":"brake","steers":"steer","steer":"steer"}
 # A unit of content is a role-specific physical or illustrative representation,
 # not proof of a branded product's internal hardware.
-ILLUSTRATIVE={"semantic_interface","semantic_media","semantic_state","semantic_queue","semantic_clock","semantic_signal",
+ILLUSTRATIVE={"semantic_membership","semantic_interface","semantic_media","semantic_state","semantic_queue","semantic_clock","semantic_signal",
  "semantic_record","semantic_energy","semantic_mechanical","semantic_health","semantic_payment","semantic_neural",
  "semantic_vehicle","semantic_commerce","semantic_graph","semantic_layer","semantic_filter","semantic_wave","semantic_optics","semantic_transform"}
 
@@ -132,7 +132,7 @@ def catalog_roles():
 # aliases in the adaptive compiler.
 SPEAKER_NAMES={"smart speaker","smart speakers","bluetooth speaker","bluetooth speakers",
                "wireless speaker","wireless speakers","speaker","speakers"}
-OVERRIDES={**dict.fromkeys(SPEAKER_NAMES,"semantic_media"),**dict.fromkeys(("android phone","android phones","iphone","iphones","budget phone","budget phones","business phone","business phones","travel phone","travel phones"),"phone"),"address":"address","home router":"router","home routers":"router","web application":"semantic_interface","web applications":"semantic_interface","app":"semantic_interface","mobile app":"semantic_interface","screen":"semantic_interface",
+OVERRIDES={**dict.fromkeys(MEMBERSHIP_TERMS,"semantic_membership"),**dict.fromkeys(SPEAKER_NAMES,"semantic_media"),**dict.fromkeys(("android phone","android phones","iphone","iphones","budget phone","budget phones","business phone","business phones","travel phone","travel phones"),"phone"),"address":"address","home router":"router","home routers":"router","web application":"semantic_interface","web applications":"semantic_interface","app":"semantic_interface","mobile app":"semantic_interface","screen":"semantic_interface",
  "dashboard":"semantic_interface","web dashboard":"semantic_interface","sensor":"semantic_health",
  "queue":"semantic_queue","task":"semantic_queue","job":"semantic_queue","inventory":"semantic_commerce",
  "stock":"semantic_commerce","order":"semantic_commerce","product":"semantic_commerce","record":"semantic_record",
@@ -206,6 +206,8 @@ def occurrences(words,extra=()):
         # Known physical aliases share the same persistent identity. Model
         # objects use their exact phrase; distinct records don't share a slot.
         eid=kind if kind in ALIASES and phrase in TOKENS and kind not in {"document","product","person"} else phrase
+        if kind=="semantic_membership" and phrase.endswith("s") and phrase[:-1] in MEMBERSHIP_TERMS:
+            eid=phrase[:-1]
         rows[(index,phrase)]=dict(id=eid,name=phrase,kind=kind,index=index,at=float(words[index][1]))
     for m in mechanism_mentions(words):
         add(m["index"],m["evidence"],m["role"])
@@ -355,6 +357,13 @@ def action_plan(event,visible,local):
         if any(r["index"]<=i<r["index"]+len(r["name"].split()) and len(r["name"].split())>1 for r in near):continue
         if i and tokens[i-1] in {"a","an","the","your","its","this","that","their"} and any(r["index"]==i for r in near):continue
         kind=ACTION_EXTRA.get(word) or REL_ACTION.get(RELATIONS.get(word)) or by_index.get(i,{}).get("kind")
+        membership=next((r for r in near if r["kind"]=="semantic_membership" and r["index"]>i),None)
+        membership_action={"accept":"confirm","accepts":"confirm","accepted":"confirm",
+                           "approve":"confirm","approves":"confirm","approved":"confirm",
+                           "decline":"block","declines":"block","declined":"block",
+                           "reject":"block","rejects":"block","rejected":"block",
+                           "join":"confirm","joins":"confirm","invite":"send","invites":"send"}.get(word) if membership else None
+        if membership_action:kind=membership_action
         if word in {"drops","dropping"} and not set(tokens[max(0,i-4):i+5])&{"connection","signal","network","connectivity","wifi"}:continue
         if word in {"opens","open","closes","close"} and any(r["kind"]=="custom" for r in near):
             kind="open" if word.startswith("open") else "close"
@@ -394,6 +403,8 @@ def action_plan(event,visible,local):
                 target=obj["id"]
         if kind in {"drive","roll","brake","steer"}:
             target=next((r["id"] for r in after if r["kind"]=="semantic_vehicle"),next(r["id"] for r in near if r["kind"]=="semantic_vehicle"))
+        if membership_action:
+            target=membership["id"]
         rows.append(dict(index=i,word=word,at=float(at),kind=kind,target=target,actor=actor,
              object_id=target,state=ACTION_STATES[kind],context=" ".join(tokens[max(0,i-4):i+5])))
     return rows

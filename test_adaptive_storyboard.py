@@ -68,6 +68,35 @@ class AdaptiveTests(unittest.TestCase):
             alert=next(e for e in entities if e["id"]==name)
             self.assertEqual(alert["recipe"][2]["material"],material)
 
+    def test_collaboration_and_membership_have_native_semantic_geometry(self):
+        from rendered_semantics import score_prompts,flags
+        from mechanism_visual import membership_description
+        for phrase in ("group invitations","workspace invitations","friend requests","join requests",
+                       "team membership","project membership","channel invite","access request"):
+            with self.subTest(phrase=phrase):
+                events=compile_episode(sample(["users wait",phrase,"users accept "+phrase]),{})
+                validate_events(events)
+                shot=assign_cuts(events)[1]
+                self.assertEqual(events[1]["adaptive_entities"][0]["kind"],"semantic_membership")
+                self.assertEqual(len(events[1]["adaptive_entities"]),1)
+                prompt=score_prompts(shot,phrase,frame=shot["first"]+8)
+                self.assertIn("profile avatars",prompt[1])
+                self.assertIn(phrase,prompt[1])
+                self.assertIn(membership_description(phrase)," ".join(prompt[:2]))
+                # An unrelated person still fails if narration loses to the
+                # negative comparison; no score or threshold modification.
+                self.assertTrue(flags([29,21,25,19,22])["review_required"])
+                a=next(a for a in events[2]["adaptive_actions"] if a["word"]=="accept")
+                self.assertEqual(a["kind"],"confirm")
+                self.assertEqual(a["target"],events[1]["native_primary"])
+        e=compile_episode(sample(["users do not accept group invitations"]),{})[0]
+        self.assertFalse(any(a["word"]=="accept" for a in e["adaptive_actions"]))
+        e=compile_episode(sample(["users accept payment"]),{})[0]
+        self.assertFalse(any(r["kind"]=="semantic_membership" for r in e["adaptive_entities"]))
+        # Singular/plural surface forms preserve one persistent membership ID.
+        e=compile_episode(sample(["group invitations","a group invitation"]),{})
+        self.assertEqual(e[0]["native_primary"],e[1]["native_primary"])
+
     def test_100_distinct_scripts_all_catalog_domains(self):
         cases=[(domain,line) for domain,lines in CASES for line in lines][:100]
         self.assertEqual(len(cases),100)
