@@ -36,7 +36,21 @@ def check_world_roundtrip(state):
     verify_worlds(compile_world(persisted,24),worlds)
 
 
-def pack_worker_input(out,artifact):
+def verify_skin_bundle(folder):
+    """Workers are offline. All pinned human material variants must travel together."""
+    from skin_texture import manifest,valid
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Missing or unsafe skin texture directory")
+    files=[]
+    for item in manifest():
+        path=folder/item["file"]
+        if path.is_symlink() or not valid(path,item):
+            raise ValueError("Missing or changed native skin texture: "+path.name)
+        files.append(path)
+    return files
+
+
+def pack_worker_input(out,artifact,*,require_skin=False):
     """Copy only the immutable narrated plan and verified native asset records.
 
     Assembler retains the complete prepared artifact (audio, captions, previews
@@ -63,7 +77,15 @@ def pack_worker_input(out,artifact):
         if folder.is_symlink() or path.is_symlink() or not path.is_file() or digest(path)!=sha:
             raise ValueError("Native asset is missing or changed")
         files[name]=sha
+    skins=out/"skin-textures"
+    textures=verify_skin_bundle(skins) if require_skin or skins.exists() else []
     artifact.mkdir(exist_ok=False)
+    if textures:
+        target=artifact/"skin-textures"
+        target.mkdir()
+        for path in textures:
+            shutil.copyfile(path,target/path.name)
+        verify_skin_bundle(target)
     shutil.copyfile(state_path,artifact/state_path.name)
     if digest(artifact/state_path.name)!=digest(state_path):
         raise ValueError("Prepared state changed during packaging")
@@ -157,6 +179,7 @@ def render_partition(out,index,count):
     deadline=None
     if os.environ.get("GITHUB_ACTIONS")=="true":
         from datetime import datetime,timezone
+        verify_skin_bundle(out/"skin-textures")
         seconds=worker_seconds(state["topic"]["slot"],datetime.now(timezone.utc))
         print(f"Native render ceiling {seconds}s including scene setup, retaining merge and audit time",flush=True)
         deadline=start+seconds
@@ -299,7 +322,7 @@ if __name__=="__main__":
         print(matrix_outputs(a.count))
     elif a.operation=="pack-input":
         if not a.artifact:p.error("pack-input requires --artifact")
-        pack_worker_input(a.out,a.artifact)
+        pack_worker_input(a.out,a.artifact,require_skin=True)
     elif a.operation=="shard":
         report=render_partition(a.out,a.worker,a.count)
         if a.artifact:
