@@ -499,7 +499,26 @@ def compile_episode(events,topic,infer=None,seconds=155):
                  adaptive_entities=valid,adaptive_actions=actions,adaptive_environment=environment(r["kind"] for r in valid))
         for key in ("mechanism","device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
             e.pop(key,None)
+    bind_device_views(events)
     return events
+
+def bind_device_views(events):
+    """Keep a spoken interface on its established handset across split clauses."""
+    device=None
+    for event in events:
+        local=event.get("adaptive_entities",[])
+        devices=[r for r in local if r["kind"] in {"phone","tablet","laptop","watch"}]
+        if devices:
+            device=devices[0] if len(devices)==1 and devices[0]["kind"] in {"phone","tablet"} else None
+            continue
+        if not device or len(local)!=1 or event.get("adaptive_actions"):continue
+        item=local[0]
+        if item["kind"] not in {"semantic_layer","semantic_interface"}:continue
+        if item["name"].lower() not in {"notification","notifications","call logs","browsing history","app permissions","storage settings"}:continue
+        if not {w.lower() for w,t in event["spoken"]}.intersection(item["name"].lower().split()):continue
+        bound=dict(device,anchor=item["anchor"],at=item["at"],index=item["index"])
+        event.update(adaptive_entities=[bound],native_primary=device["id"],native_label=device["name"],
+                     native_camera="detail",adaptive_environment=environment([device["kind"]]))
 
 def direct_camera(index,primary,entities,actions,previous=None):
     """Choose a shot for the spoken event, not a repeating four-camera cycle."""
