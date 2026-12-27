@@ -413,7 +413,10 @@ if __name__=='__main__':
         # Hosted retries must preserve the original slot/catalog identity in
         # workflow outputs. Never recursively replace candidate.json here.
         if os.getenv("CATALOG_WORKFLOW_ATTEMPT")=="true":
-            raise
+            # A known content rejection is distinct from infrastructure,
+            # authentication, or code failure. The hosted caller owns retries.
+            print("::notice::Candidate rejected by visual gate: "+str(exc),flush=True)
+            sys.exit(78)
         if args.reference or args.audio or args.words:
             raise
         excluded=json.loads(os.environ.get("FAILED_VISUAL_TOPICS","[]"))
