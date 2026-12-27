@@ -112,6 +112,14 @@ def camera_direction(composition, subject, index, progress, multiple):
                 distance=1-.1*ease,height=.32)
 
 
+def verify_worlds(compiled,stored):
+    """Compare persisted JSON types strictly, including all timestamps and IDs."""
+    def canonical(value):
+        return json.dumps(value,sort_keys=True,allow_nan=False,separators=(",",":"))
+    if canonical(compiled)!=canonical(stored):
+        raise ValueError("Adaptive native world manifest differs from narration")
+
+
 def verify_evidence(folder):
     """Recompute the native-sampling contract from the retained scene graph."""
     from itertools import groupby
@@ -140,9 +148,7 @@ def verify_evidence(folder):
         # exact focus frames for the independent merge/release verification.
         from entity_world import compile_world
         compiled=compile_world(plan,24)
-        for scope,world in compiled.items():
-            if world.get("adaptive") and world!=worlds.get(scope):
-                raise ValueError("Adaptive native world manifest differs from narration")
+        verify_worlds(compiled,worlds)
     reports=[]
     def key(shot):
         prop=shot["subject"]

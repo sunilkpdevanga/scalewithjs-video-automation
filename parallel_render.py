@@ -23,6 +23,19 @@ def state_for(out):
     return json.loads((out/"prepared-state.json").read_text())
 
 
+def check_world_roundtrip(state):
+    """Reject a non-replayable plan before launching any Blender workers."""
+    from world_plates import motion_plan
+    from entity_world import compile_world
+    from hosted_render import verify_worlds
+    plan=list(motion_plan(state["events"],24))
+    if not any(s.get("adaptive") for s in plan):
+        return
+    persisted=json.loads(json.dumps(plan,allow_nan=False))
+    worlds=json.loads(json.dumps(compile_world(plan,24),allow_nan=False))
+    verify_worlds(compile_world(persisted,24),worlds)
+
+
 def pack_worker_input(out,artifact):
     """Copy only the immutable narrated plan and verified native asset records.
 
@@ -278,7 +291,10 @@ if __name__=="__main__":
     p.add_argument("--artifact",type=Path)
     a=p.parse_args()
     if a.operation=="has-world":
-        print(str(has_world(state_for(a.out))).lower())
+        state=state_for(a.out)
+        if has_world(state):
+            check_world_roundtrip(state)
+        print(str(has_world(state)).lower())
     elif a.operation=="matrix":
         print(matrix_outputs(a.count))
     elif a.operation=="pack-input":
