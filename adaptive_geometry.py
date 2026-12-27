@@ -29,6 +29,16 @@ DESCRIPTORS={
  "semantic_transform":"distinct input and output solid geometry connected through a transformation",
 }
 
+SERVICE_QUEUE_NAMES={"request","requests","response","responses","queue","queues","request queue","processing queue","response queue"}
+CHAT_NAMES={"chatbot","chatbots","ai chatbot","ai chatbots","response streaming"}
+
+def service_descriptor(e):
+    if e["kind"]=="semantic_queue" and e["name"] in SERVICE_QUEUE_NAMES:
+        return "computer display with a vertical queue of pending request cards and status indicators"
+    if e["kind"]=="semantic_interface" and e["name"] in CHAT_NAMES:
+        return "computer chat interface with alternating message bubbles and a streaming response"
+    return None
+
 def build(e,b,c,label,paint):
     import bpy
     from mathutils import Vector
@@ -126,6 +136,29 @@ def build(e,b,c,label,paint):
                 b("firewall",(0,-.13,.16+j*.127),(.118,.14,.10),amber if j%2 else copper,.014,
                   "adaptive_boundary")
         label("route name",(0,-.27,1.18),"NETWORK ISOLATION" if e["packet_view"]=="isolation" else "DATA PACKETS",.09,white)
+        return
+    if kind=="semantic_queue" and e["name"] in SERVICE_QUEUE_NAMES:
+        b("queue console",(0,.04,.64),(1.42,.22,1.10),dark,.045)
+        b("queue screen",(0,-.085,.64),(1.30,.035,.98),glass,.025)
+        for j in range(5):
+            z=1.0-j*.175
+            b("pending request card",(-.07,-.12,z),(1.02,.035,.14),metal,.018,"adaptive_service_card_"+str(j))
+            b("request status",(-.48,-.15,z),(.075,.024,.075),amber if j<3 else teal,.01,"adaptive_service_card_"+str(j))
+            b("request text",(-.04,-.15,z),(.61,.016,.031),white,.004,"adaptive_service_card_"+str(j))
+        b("queue console base",(0,.10,.065),(.72,.57,.10),metal,.02)
+        return
+    if kind=="semantic_interface" and e["name"] in CHAT_NAMES:
+        b("chat display",(0,.03,.65),(1.42,.22,1.10),dark,.045)
+        b("chat screen",(0,-.09,.65),(1.32,.035,1.0),glass,.018)
+        for j in range(4):
+            x=.19 if j%2==0 else -.19
+            z=1.01-j*.205
+            b("conversation bubble",(x,-.13,z),(.83,.036,.15),teal if j%2==0 else metal,.035)
+            for k in range(2):
+                b("message text",(x,-.16,z+.025-k*.052),(.65-k*.17,.016,.025),white,.004)
+        for j in range(3):
+            ball("streaming indicator",(-.18+j*.13,-.15,.19),.037,amber,"adaptive_stream_dot_"+str(j))
+        b("chat display base",(0,.10,.065),(.72,.57,.10),metal,.02)
         return
     if kind=="semantic_interface":
         b("display cabinet",(0,.05,.66),(1.43,.19,1.03),dark,.055)
@@ -425,6 +458,17 @@ def animate(o,p,e,world,states,active,frame):
     elif role=="adaptive_speaker" and kind in {"play","process","send"}:o.location.y-=.025*math.sin((frame-a["frame"])*1.2)
     elif role=="adaptive_token" and count:
         o.location.x+=(min(3,count-1)+q)*.27;o.location.z+=.12*effect
+    elif role.startswith("adaptive_service_card_") and kind in {"reorder","move","record","process","send","confirm","change","fail","restore"}:
+        j=int(role[-1])
+        if kind=="reorder":
+            o.location.z+=(-.35 if j==0 else .175 if j in (1,2) else 0)*q
+        elif kind in {"send","record","process","confirm","restore"}:
+            o.location.z+=.12*effect if j==0 else 0
+        else:
+            o.location.x+=.08*effect if j<3 else 0
+    elif role.startswith("adaptive_stream_dot_"):
+        j=int(role[-1])
+        o.scale*=.75+.35*(1+math.sin(frame*.28-j*1.5))
     elif role.startswith("adaptive_queue_") and kind in {"reorder","move","record","process","send"}:
         j=int(role[-1]);o.location.x+=(-.42 if j==2 else .21)*q;o.location.z+=(.09 if j==2 else 0)*effect
     elif role.startswith("adaptive_radio_") and kind in {"send","sync","confirm","retry","restore"}:
