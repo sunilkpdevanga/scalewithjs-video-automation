@@ -515,15 +515,22 @@ def compile_episode(events,topic,infer=None,seconds=155):
 def bind_packet_views(events):
     """Give a recurring data entity a single physical network and absolute cues."""
     words={w.lower() for event in events for w,_ in event.get("spoken",[])}
-    if not words.intersection({"network","networks","packets","packet","latency","router","firewall"}):return
+    if not words.intersection({"network","networks","packets","packet","latency","router","firewall","dns"}):return
+    wired=bool(words & {"packet","packets","dns","routing","routes","router","routers"})
+    wireless=bool(words & {"wifi","wireless","bluetooth","antenna","antennas"} or
+                  any("wi fi" in " ".join(words_for(e)) for e in events))
     for event in events:
         for item in event.get("adaptive_entities",[]):
-            if item["kind"] not in {"semantic_signal","semantic_layer","semantic_graph","semantic_state"}:continue
+            if item["kind"] not in {"semantic_signal","semantic_layer","semantic_graph","semantic_state","semantic_record"}:continue
             name=item["name"].lower()
             if name in {"network isolation","network segmentation","isolated network"}:
                 item["packet_view"]="isolation"
             elif name in {"data","data packet","packets","packet","data packets"}:
                 item["packet_view"]="transport"
+            elif name in {"network","networks","network routing"} and wired and not wireless:
+                # Packet routing and DNS are logical networks, not radio antennas.
+                item["kind"]="semantic_graph"
+                continue
             else:continue
             item["kind"]="semantic_graph"
 
