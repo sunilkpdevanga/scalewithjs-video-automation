@@ -405,12 +405,16 @@ if __name__=='__main__':
     except ValueError as exc:
         if args.visual_backend=="hybrid":
             raise
-        if not (topic.get("slot") and topic.get("catalog_id") and str(exc).startswith("No eligible verified visual for ")):
+        from rendered_semantics import SemanticFailure
+        if not (topic.get("slot") and topic.get("catalog_id") and
+                (isinstance(exc,SemanticFailure) or str(exc).startswith("No eligible verified visual for "))):
             raise
         import os,sys,subprocess,shutil
-        # Hosted attempts are orchestrated by the workflow so a trend failure
-        # can rerun all four workers on a different, explicitly random topic.
-        if os.getenv("CATALOG_WORKFLOW_ATTEMPT")=="true" and topic.get("topic_source")=="trending":
+        # Hosted retries must preserve the original slot/catalog identity in
+        # workflow outputs. Never recursively replace candidate.json here.
+        if os.getenv("CATALOG_WORKFLOW_ATTEMPT")=="true":
+            raise
+        if args.reference or args.audio or args.words:
             raise
         excluded=json.loads(os.environ.get("FAILED_VISUAL_TOPICS","[]"))
         excluded.append(topic["catalog_id"])
@@ -425,8 +429,6 @@ if __name__=='__main__':
             print(f"::notice::{reason}. No publishable visual alternative.")
             sys.exit(78)
         # Only remove the output created by this invocation, never arbitrary existing data.
-        if args.reference or args.audio or args.words:
-            raise
         shutil.rmtree(args.out)
         env=dict(os.environ,FAILED_VISUAL_TOPICS=json.dumps(excluded))
         flags=["--prepare-only"] if args.prepare_only else []

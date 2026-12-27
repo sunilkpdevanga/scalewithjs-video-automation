@@ -149,7 +149,7 @@ jobs:
         id: inference
         continue-on-error: true
         timeout-minutes: 6
-        if: steps.channel.outputs.available == 'true'
+        if: steps.channel.outputs.available == 'true' && inputs.mode != 'random'
         run: |
           python -u retry_setup.py run --label 'Ollama installer download' --attempt-seconds 60 --total-seconds 150 -- curl -fsSL --connect-timeout 15 --max-time 50 https://ollama.com/install.sh -o /tmp/install-ollama.sh
           python -u retry_setup.py run --label 'Ollama installation' --attempt-seconds 180 --total-seconds 400 -- sh /tmp/install-ollama.sh
@@ -167,7 +167,7 @@ jobs:
         env:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           CATALOG_SELECTION_MODE: ${{ inputs.mode }}
-          CATALOG_AUTHORED_ONLY: ${{ steps.inference.outcome != 'success' }}
+          CATALOG_AUTHORED_ONLY: ${{ inputs.mode == 'random' || steps.inference.outcome != 'success' }}
           EXCLUDED_ID: ${{ steps.slot.outputs.excluded_id || inputs.excluded_id }}
         run: |
           export CHANNEL_UPLOADS=channel-uploads.json

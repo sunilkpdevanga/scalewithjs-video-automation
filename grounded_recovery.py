@@ -62,7 +62,15 @@ def revise(events, ids, attempt):
         # not invent objects just to make an image look more varied.
         missing=[r["id"] for r in exact if r["id"] not in {x["id"] for x in old}]
         order=list(dict.fromkeys(wanted+missing+[r["id"] for r in exact]+[r["id"] for r in old]))
-        if attempt>1 and missing and not wanted:order=missing+order
+        if attempt>1:
+            # Recompose the actual native scene, not just its camera. Drop
+            # carried entities unless they are grounded action endpoints.
+            local_ids={r["id"] for r in exact}
+            order=list(dict.fromkeys(wanted+[k for k in order if k in local_ids]))
+            if attempt>=3 and len(order)>2:
+                # A tight relationship is more legible than a crowded stage.
+                # Retain both endpoints; otherwise use the literal subject.
+                order=order[:max(2,len(set(wanted)))]
         selected=[next(r for r in candidates if r["id"]==key) for key in dict.fromkeys(order[:4])]
         if not selected:continue
         e["adaptive_entities"]=selected
