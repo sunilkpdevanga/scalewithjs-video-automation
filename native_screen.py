@@ -10,6 +10,10 @@ def bind(plan, entities, fps):
     current=None
     last=-3
     recipes=storyboard(events)
+    for i,shot in enumerate(plan):
+        words=" ".join(w for w,_ in shot.get("words",[]))
+        if "message queue" in words and "request" in words:
+            recipes.pop(i,None)
     # An explicit device opening/showing a named interface should expose that
     # interface *on the same device*, not cut away to an unrelated monitor.
     for i,shot in enumerate(plan):

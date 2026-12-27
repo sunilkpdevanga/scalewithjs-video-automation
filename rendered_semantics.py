@@ -93,6 +93,20 @@ def spoken_scene(words,narration,at,mentions):
             "audio":"sound waveform","audio codec":"encoded audio waveform"}
     evidence=list(dict.fromkeys(labels.get(m["evidence"],m["evidence"]) for m in terms))
     clause=" ".join(w for w,_ in words) or narration
+    # A concrete subject can precede a multi-word request by more than the
+    # local 1.15 second window. Derive it exclusively from spoken words.
+    sender=clause.lower().partition(" sends ")
+    if sender[1] and "request" in sender[2].split():
+        subject=sender[0].removeprefix("the ").strip()
+        physical={"smartphone":"smartphone with an illuminated app screen",
+                  "laptop":"open laptop computer with a keyboard",
+                  "tablet":"touchscreen tablet computer","router":"wireless network router with antennas",
+                  "processor":"computer processor microchip on a circuit board",
+                  "database":"database storage disks","ai model":"artificial intelligence neural network of linked nodes",
+                  "camera":"digital camera lens","server rack":"rack of computer servers",
+                  "smart glasses":"smart eyeglasses"}
+        if subject in physical:
+            return f"3D close up of a {physical[subject]} sending a network request. {clause[:140]}"
     anchor=", ".join(evidence[:3])
     return "3D animation of "+(anchor+" illustrating " if anchor else "")+clause[:180]
 
@@ -169,6 +183,9 @@ def score_prompts(shot,narration,action=None,frame=None):
                 ids={wc["actor"]}
             chosen=[r for r in entities if r["id"] in ids] or entities
             physical={"person":"a human figure","server":"computer server rack",
+                      "chip":"computer processor chip on a circuit board","router":"wireless internet router with antennas",
+                      "database":"stack of database storage disks","cache":"cache server hardware",
+                      "laptop":"open laptop with keyboard","tablet":"touchscreen tablet","phone":"smartphone with app icons",
                       "camera":"camera with a lens"}
             packet_shapes={"isolation":"two network server racks divided by a firewall with blocked data packets",
                            "transport":"data packets travelling on links between two server racks"}

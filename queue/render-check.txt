@@ -1,1 +1,1 @@
-Native adaptive midpoint and independent speech alignment QA for 100 scripts
+Sender camera timing and physical subject verification for 100 native scripts

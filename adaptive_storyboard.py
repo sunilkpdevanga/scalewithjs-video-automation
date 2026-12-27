@@ -493,12 +493,21 @@ def compile_episode(events,topic,infer=None,seconds=155):
         last=chosen
         actions=action_plan(e,valid,own)
         primary=valid[0]
+        # The sender owns the frame until speech reaches the destination.
+        # Generic "service" aliases must not replace the actor at shot start.
+        outbound=next((a for a in actions if a["kind"]=="send" and a["actor"]!=a["target"]),None)
+        if outbound:
+            primary=next((v for v in valid if v["id"]==outbound["actor"]),primary)
         e.update(shot="real_world",topology=None,prop="adaptive",editorial_native=True,
                  adaptive=True,native_primary=primary["id"],native_label=primary["name"],
                  native_camera=direct_camera(i,primary,valid,actions,events[i-1] if i else None),native_context=[],
                  adaptive_entities=valid,adaptive_actions=actions,adaptive_environment=environment(r["kind"] for r in valid))
         for key in ("mechanism","device","props","active_prop","focus","cuts","context_plan","storyboard_actions"):
             e.pop(key,None)
+    for event in events:
+        for item in event["adaptive_entities"]:
+            if item["name"]=="message queue" and item["kind"]=="semantic_record":
+                item["kind"]="semantic_queue"
     bind_device_views(events)
     bind_packet_views(events)
     return events
