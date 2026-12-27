@@ -68,9 +68,14 @@ def revise(events, ids, attempt):
             local_ids={r["id"] for r in exact}
             order=list(dict.fromkeys(wanted+[k for k in order if k in local_ids]))
             if attempt>=3 and len(order)>2:
-                # A tight relationship is more legible than a crowded stage.
-                # Retain both endpoints; otherwise use the literal subject.
-                order=order[:max(2,len(set(wanted)))]
+                # Keep the actual routed data/address as well as endpoints.
+                # Removing these literal objects makes a routing explanation
+                # look like two unrelated devices.
+                essential={r["id"] for r in exact if r.get("packet_view") or
+                    r["kind"] in {"address","hostname","resolver"} or
+                    r["name"] in {"packet","packets","network","networks","data packet","data packets"}}
+                order=list(dict.fromkeys(wanted+[k for k in order if k in essential]+order))
+                order=order[:max(2,min(4,len(set(wanted)|essential)))]
         selected=[next(r for r in candidates if r["id"]==key) for key in dict.fromkeys(order[:4])]
         if not selected:continue
         e["adaptive_entities"]=selected
