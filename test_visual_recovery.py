@@ -47,6 +47,60 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(second[0]["native_primary"],"server")
         self.assertEqual(second[0]["spoken"],e["spoken"])
 
+    def test_preflight_preserves_clean_scenes_and_skips_repeated_plan(self):
+        from visual_recovery import plan_signature
+        a=event("phone sends data",0,0)
+        b=event("server stores record",1,4)
+        state=dict(events=[a,b],records={})
+        calls=[]
+        def preview(out,state,deadline):
+            mode=state["events"][0].get("native_variant")
+            calls.append(mode)
+            if mode=="regression":
+                return [row(a,False)]*3+[row(b)]*3
+            if mode=="fixed":
+                return [row(a,False)]*3+[row(b,False)]*3
+            return [row(a)]*3+[row(b,False)]*3
+        def repair(events,failed,attempt,**kwargs):
+            self.assertEqual(events[1],b)
+            revised=copy.deepcopy(events)
+            revised[0]["native_variant"]="regression" if attempt<3 else "fixed"
+            revised[0]["correction_attempt"]=attempt
+            return revised,[dict(event_id=a["scene_id"])]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("visual_recovery.repair_plan",side_effect=repair), \
+                patch("visual_recovery.assign_cuts"):
+            out=Path(directory)
+            preflight(out,state,preview=preview)
+            self.assertEqual(calls,[None,"regression","fixed"])
+            self.assertEqual(state["events"][1],b)
+            log=json.loads((out/"visual-recovery.json").read_text())
+            self.assertEqual(log["attempts"][1]["skipped"],"repeated_or_unchanged_plan")
+            self.assertEqual(log["preflight"],"passed")
+        self.assertEqual(plan_signature([a]),plan_signature([dict(a,correction_attempt=3)]))
+
+    def test_master_budget_is_independent_of_preflight(self):
+        from visual_recovery import stage_attempts
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory)
+            a=event("the resolver maps ip address to host name")
+            (out/"prepared-state.json").write_text("{}")
+            (out/"direction.json").write_text(json.dumps([a]))
+            (out/"short.mp4").write_bytes(b"original")
+            log=dict(attempts=[dict(stage="preflight",attempt=i,scenes=[]) for i in range(1,4)])
+            (out/"visual-recovery.json").write_text(json.dumps(log))
+            calls=[]
+            def patch_video(out,state,events,changed,deadline):
+                calls.append(changed)
+                (out/"short.mp4").write_bytes(b"replacement")
+            def audit(out):
+                if not calls:raise SemanticFailure([row(a)]*3)
+            result=recover_and_audit(out,audit=audit,patch=patch_video)
+            self.assertEqual(stage_attempts(result,"preflight"),3)
+            self.assertEqual(stage_attempts(result,"master"),1)
+            self.assertEqual(result["attempts"][-1]["attempt"],1)
+            self.assertEqual(result["result"],"passed")
+
     def test_classifier_cache_requires_identical_inputs(self):
         from visual_recovery import preview_verdict
         image=Image.new("RGB",(4,4))
