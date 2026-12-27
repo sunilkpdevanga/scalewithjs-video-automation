@@ -549,7 +549,13 @@ def bind_service_views(events,repair_ids=None):
         local=occurrences(e["spoken"])
         by_id={r["id"]:r for r in items}
         local=[dict(r,kind=by_id[r["id"]]["kind"]) if r["id"] in by_id else r for r in local]
-        if not items or not any(r["kind"]=="semantic_queue" for r in items):continue
+        if not items:continue
+        stream=next((r for r in items if r["name"]=="response streaming" and r["kind"]=="semantic_interface"),None)
+        if stream and "streaming" in words_for(e):
+            e["native_primary"]=stream["id"]
+            e["native_label"]=stream["name"]
+            e["native_variant"]="hero"
+        if not any(r["kind"]=="semantic_queue" for r in items):continue
         actions=action_plan(e,items,local)
         e["adaptive_actions"]=actions
         # A queue operation must show the actual queue, not the AI model
