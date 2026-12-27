@@ -16,7 +16,7 @@ def validate_release(record,now):
     slot=record['slot']
     manual=re.fullmatch(r'(\d{4}-\d{2}-\d{2}-\d{2})-manual-([1-9][0-9]*)',slot)
     start=datetime.strptime(manual[1] if manual else slot,'%Y-%m-%d-%H').replace(tzinfo=IST)
-    if (not manual and start.hour%2!=0) or not start<=now<start+timedelta(hours=4):
+    if (not manual and start.hour not in (8,13,20)) or not start<=now<start+timedelta(hours=4):
         raise ValueError('Outside current IST release window')
     if record['channel']!=CHANNEL or record['visibility']!='public':
         raise ValueError('Unexpected destination')

@@ -11,18 +11,9 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '30 0 * * *'
     - cron: '30 2 * * *'
-    - cron: '30 4 * * *'
-    - cron: '30 6 * * *'
-    - cron: '30 8 * * *'
-    - cron: '30 10 * * *'
-    - cron: '30 12 * * *'
+    - cron: '30 7 * * *'
     - cron: '30 14 * * *'
-    - cron: '30 16 * * *'
-    - cron: '30 18 * * *'
-    - cron: '30 20 * * *'
-    - cron: '30 22 * * *'
   pull_request:
 permissions:
   contents: read

@@ -9,7 +9,11 @@ class GuardTests(unittest.TestCase):
     def test_windows(self):
         for hour in range(24):
             now=datetime(2026,12,24,hour,15,tzinfo=IST)
-            self.assertEqual(current_slot(now),f"2026-12-24-{hour//2*2:02}")
+            start=next((h for h in (8,13,20) if h<=hour<h+2),None)
+            if start is None:
+                self.assertRaises(ValueError,current_slot,now)
+            else:
+                self.assertEqual(current_slot(now),f"2026-12-24-{start:02}")
 
     @patch("slot_guard.validate_request")
     def test_completed_job_without_upload_can_retry(self, validate):
@@ -18,13 +22,10 @@ class GuardTests(unittest.TestCase):
             env=dict(GITHUB_EVENT_NAME=trigger,CRON="30 14 * * *")
             self.assertEqual(identify(now,env),"2026-12-24-20")
 
-    def test_actual_delayed_cron_uses_current_slot(self):
-        env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 22 * * *")
-        self.assertEqual(identify(datetime(2026,12,26,8,4,tzinfo=IST),env),"2026-12-26-08")
-        # A second delayed trigger targets the same slot, so the existing
-        # channel duplicate protection prevents a second publication.
-        self.assertEqual(identify(datetime(2026,12,26,8,59,tzinfo=IST),dict(env,CRON="30 20 * * *")),"2026-12-26-08")
-        self.assertEqual(identify(datetime(2026,12,26,0,4,tzinfo=IST),env),"2026-12-26-00")
+    def test_expired_cron_cannot_claim_another_slot(self):
+        env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 14 * * *")
+        for h in (0,8,13,22):
+            self.assertEqual(identify(datetime(2026,12,26,h,4,tzinfo=IST),env),"")
         with self.assertRaisesRegex(ValueError,"Unknown schedule"):
             identify(datetime(2026,12,26,8,4,tzinfo=IST),dict(env,CRON="bad"))
 

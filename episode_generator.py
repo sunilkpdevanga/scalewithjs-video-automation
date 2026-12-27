@@ -615,9 +615,8 @@ def generate(slot, excluded=(), *, mode="auto"):
     return catalog_generate(slot,excluded) if mode=="auto" else catalog_generate(slot,excluded,mode=mode)
 
 
-# One start every two hours in IST; individual cron expressions let us
-# reject late triggers instead of silently selecting the wrong slot.
-SLOTS={f"30 {utc} * * *":(utc+6)%24 for utc in range(0,24,2)}
+# UTC cron to IST start hour.
+SLOTS={"30 2 * * *":8,"30 7 * * *":13,"30 14 * * *":20}
 
 
 def scheduled_slot(now, cron):

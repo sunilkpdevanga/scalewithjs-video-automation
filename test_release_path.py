@@ -14,7 +14,7 @@ from youtube_stage import REPO, FILES, EXTRA_FILES, download, extract_review, va
 
 class Contract(unittest.TestCase):
     def test_three_scheduled_artifacts(self):
-        for hour in (8,12,20,11):
+        for hour in (8,13,20,11):
             with self.subTest(hour=hour),tempfile.TemporaryDirectory() as tmp:
                 folder=Path(tmp)/'approved'
                 slot=f'2026-12-24-{hour:02}'

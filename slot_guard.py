@@ -26,7 +26,7 @@ def validate_request(env, slot):
 
 def current_slot(now):
     local = now.astimezone(IST)
-    for hour in range(0,24,2):
+    for hour in SLOTS.values():
         start = local.replace(hour=hour, minute=0, second=0, microsecond=0)
         if start <= local < start + timedelta(hours=2):
             return start.strftime("%Y-%m-%d-%H")
@@ -75,13 +75,8 @@ def identify(now, env):
         except ValueError as error:
             if str(error)!="Missed slot":
                 raise
-            # GitHub may deliver a cron several hours late. Claim only the
-            # currently open two-hour slot; never render a backlog. The
-            # serialized workflow checks the channel for this slot before
-            # inference/rendering and checks it again before publication.
-            slot=current_slot(now)
-            print(f"::notice::Delayed GitHub schedule {env['CRON']} at "
-                  f"{now.astimezone(IST).isoformat()}; using current IST slot {slot}")
+            print("Skipping expired schedule")
+            return ""
     elif event == "push":
         try:
             slot=current_slot(now)
