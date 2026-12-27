@@ -102,6 +102,7 @@ def build(world, box, cylinder, paint):
             o.data.materials.append(material)
             bpy.ops.object.convert(target="MESH")
             o["entity_id"]=eid; o["entity_role"]="body"
+            return o
         def c(name,loc,r,d,mat=body,rot=(0,0,0),role="body"):
             o=cylinder(eid+" "+name,origin+Vector(loc),r,d,mat,rot)
             o["entity_id"]=eid; o["entity_role"]=role
@@ -176,17 +177,54 @@ def build(world, box, cylinder, paint):
             c("rotary crown",(.266,0,.42),.05,.076,titanium,(0,math.pi/2,0))
         elif kind in {"phone","tablet"}:
             w,h=(.72,1.22) if kind=="phone" else (1.18,1.37)
-            b("machined chassis",(0,0,h/2),(w,.15,h),body,.075)
-            b("bezel",(0,-.081,h/2),(w*.94,.025,h*.95),graphite,.04)
-            b("display",(0,-.10,h/2),(w*.84,.018,h*.85),glass,.03)
+            rim=paint("Handset aluminum",(.18,.22,.27),.24,.8)
+            dark=paint("Handset black ceramic",(.004,.006,.009),.35,.1)
+            b("machined chassis",(0,0,h/2),(w,.15,h),rim,.075)
+            b("bezel",(0,-.081,h/2),(w*.94,.025,h*.95),dark,.04)
+            b("display",(0,-.10,h/2),(w*.84,.018,h*.85),dark,.03)
             c("front camera",(0,-.117,h*.94),.035,.015,graphite,(math.pi/2,0,0))
             c("front lens reflection",(0,-.127,h*.94),.014,.008,titanium,(math.pi/2,0,0))
             for j in range(4):
                 b("speaker perforation",(-.073+j*.05,-.115,h*.975),(.020,.010,.011),graphite,.003)
             b("side volume rocker",(-w/2-.007,0,h*.68),(.026,.075,.21),titanium,.01)
             b("side power button",(w/2+.007,0,h*.67),(.026,.075,.12),titanium,.01)
-            for j in range(0 if e.get("display_track") else 4):
-                b("interface row",(0,-.114,h*(.22+j*.15)),(w*.65,.013,.09),teal if j==0 else titanium,.01)
+            if not e.get("display_track"):
+                def pixel(name,rgb):
+                    mat=bpy.data.materials.new("OLED "+name)
+                    mat.use_nodes=True
+                    nodes=mat.node_tree.nodes
+                    nodes["Principled BSDF"].inputs["Base Color"].default_value=(*rgb,1)
+                    emitter=nodes.new("ShaderNodeEmission")
+                    emitter.inputs["Color"].default_value=(*rgb,1)
+                    mat.node_tree.links.new(emitter.outputs[0],nodes["Material Output"].inputs["Surface"])
+                    return mat
+                bg=pixel("midnight",(.009,.021,.060))
+                white=pixel("text",(.95,1.,1.))
+                dim=pixel("secondary",(.13,.22,.35))
+                colors=[pixel(str(i),rgb) for i,rgb in enumerate([
+                    (.035,.6,1.),(.95,.17,.09),(.01,.84,.48),(.58,.24,1.)])]
+                b("OLED panel",(0,-.112,h*.5),(w*.83,.005,h*.84),bg,.002)
+                b("home indicator",(0,-.12,h*.113),(w*.27,.004,.012),white,.002)
+                views={"Apps"}|{v for _,v in e.get("dashboard",[])}
+                for view in sorted(views):
+                    title=label("screen section",(0,-.128,h*.83),view,.058,white)
+                    title["dashboard_view"]=view
+                for j in range(4):
+                    z=h*(.71-.15*j)
+                    for k in range(3):
+                        x=(k-1)*w*.252
+                        tile=b("launcher icon",(x,-.13,z),(.13,.021,.13),colors[(3*j+k)%4],.01)
+                        tile["dashboard_view"]="Apps"
+                        symbol=c("launcher glyph",(x,-.145,z),.027+.005*((j+k)%3),.007,white,(math.pi/2,0,0))
+                        symbol["dashboard_view"]="Apps"
+                    if len(views)==1:continue
+                    b("app tile",(-w*.27,-.125,z),(.11,.018,.11),colors[j],.009)["dashboard_list"]=True
+                    b("app symbol",(-w*.27,-.137,z),(.025+.012*j,.006,.045),white,.003)["dashboard_list"]=True
+                    b("app name",(0,-.12,z+.026),(w*.26,.008,.016),white,.004)["dashboard_list"]=True
+                    b("app meter",(.09*w,-.12,z-.021),(w*.44,.008,.025),dim,.004)["dashboard_list"]=True
+                    bar=b("active meter",(.09*w,-.13,z-.021),(w*.44,.006,.025),colors[j],.003)
+                    bar["dashboard_row"]=j
+                    bar["meter_width"]=w*.44
         elif kind=="laptop":
             b("keyboard deck",(0,0,.095),(1.42,.95,.15),body,.055)
             b("open screen lid",(0,.44,.65),(1.42,.10,1.02),body,.05)
@@ -346,6 +384,17 @@ def animate(world, shot, frame, base):
                 from adaptive_geometry import animate as animate_adaptive
                 if animate_adaptive(o,p,entities[eid],world,states,active,frame):
                     continue
+        if "dashboard_view" in o or "dashboard_row" in o or "dashboard_list" in o:
+            from native_screen import dashboard_state
+            view,progress=dashboard_state(entities[eid].get("dashboard",[]),frame)
+            if "dashboard_view" in o:
+                o.hide_render=o["dashboard_view"]!=view or not state["visible"]
+            else:
+                o.hide_render=view=="Apps" or not state["visible"]
+                if "dashboard_row" in o:
+                    fraction=(.92,.57,.73,.32)[o["dashboard_row"]]*progress
+                    o.scale.x=max(.001,fraction)
+                    o.location.x-=o["meter_width"]*(1-fraction)/2
         if role=="rigged":
             o.hide_render=not state["visible"]
             continue
