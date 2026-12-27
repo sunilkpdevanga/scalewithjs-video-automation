@@ -196,7 +196,13 @@ class TrendingTests(unittest.TestCase):
         self.assertIn("prepared-${{ inputs.mode }}-${{ github.run_id }}",attempt)
         self.assertIn("world-shard-${{ inputs.mode }}-${{ github.run_id }}",attempt)
         self.assertIn("fromJSON(needs.prepare.outputs.worker_matrix",attempt)
-        self.assertIn("visual_recovery.py --seconds 480",attempt)
+        import re
+        budgets=re.search(r"timeout --kill-after=30s (\d+)m python -u progress_runner.py visual_recovery.py --seconds (\d+)",attempt)
+        self.assertIsNotNone(budgets)
+        outer,inner=map(int,budgets.groups())
+        self.assertGreaterEqual(inner,480+180)
+        self.assertGreaterEqual(outer*60,inner+60)
+        self.assertLessEqual(outer,20)
         self.assertIn("steps.render.outcome == 'success'",attempt)
 
 if __name__=="__main__":unittest.main()
