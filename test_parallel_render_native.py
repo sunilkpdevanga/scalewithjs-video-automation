@@ -23,7 +23,7 @@ class NativePartitionTests(unittest.TestCase):
         from adaptive_storyboard import compile_episode
         from visual_recovery import assign_cuts
         from world_plates import native_settings
-        from parallel_render import render_partition
+        from parallel_render import render_partition,pack_worker_input
         src=Path(__file__).resolve().parent
         env=dict(SCALEWORLD_LOCAL_DIAGNOSTIC="1",SCALEWORLD_RENDER_PROFILE="hosted",
                  SCALEWORLD_NATIVE_WIDTH="180",SCALEWORLD_NATIVE_SAMPLES="2",
@@ -40,8 +40,11 @@ class NativePartitionTests(unittest.TestCase):
             assign_cuts(events)
             config=native_settings()
             config["quiet_stride"]=1
-            folder=Path(temp);worker=folder/"worker";worker.mkdir()
-            (worker/"prepared-state.json").write_text(json.dumps(dict(events=events,records={},visual_backend="native")))
+            folder=Path(temp);prepared=folder/"prepared";prepared.mkdir();worker=folder/"worker"
+            (prepared/"prepared-state.json").write_text(json.dumps(dict(events=events,records={},visual_backend="native")))
+            (prepared/"closing.wav").write_bytes(b"not a worker input")
+            pack_worker_input(prepared,worker)
+            self.assertFalse((worker/"closing.wav").exists())
             with patch("world_plates.native_settings",return_value=config):
                 report=render_partition(worker,0,20)
             rows=report["groups"]

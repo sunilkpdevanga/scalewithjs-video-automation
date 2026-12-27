@@ -218,13 +218,16 @@ def tempo_aligned(parts,cues,edges,tempo):
 def narrate(out,scenes,short=True,speed=1.0,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
-    import os,time
+    import time,torch
+    from runner_resources import cpu_threads
+    threads=cpu_threads()
+    torch.set_num_threads(threads)
     start=time.monotonic()
     pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
     print(f"Kokoro initialization: {time.monotonic()-start:.1f}s",flush=True)
     cues,edges,parts = [],[0],[]
     count = 0
-    workers=max(1,min(2,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else (os.cpu_count() or 1)))
+    workers=min(2,threads)
     jobs=[(i,phrase) for i,(_,_,script) in enumerate(scenes) for phrase in sentences(script)]
     def produce(job):
         phrase=job[1]
@@ -247,7 +250,7 @@ def narrate(out,scenes,short=True,speed=1.0,whole_sentences=False):
     while scene<len(scenes):
         edges.append(count)
         scene+=1
-    print(f"Narration synthesis and alignment: {time.monotonic()-start:.1f}s; {len(jobs)} phrases; {workers} workers",flush=True)
+    print(f"Narration synthesis and alignment: {time.monotonic()-start:.1f}s; {len(jobs)} phrases; {threads} CPU inference threads; {workers} alignment workers",flush=True)
     encode_start=time.monotonic()
     # The native scheduled episode supports the measured 25–240 second
     # format. Never time-stretch the production take just to meet a window.

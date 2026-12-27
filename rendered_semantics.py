@@ -237,6 +237,7 @@ def evaluate_image(image,shot,narration=None,action=None,*,model=None,frame=None
 def extract_frames(video,frames,*,timeout=180):
     """Decode only requested absolute frame indices, preserving exact order."""
     from PIL import Image
+    from runner_resources import cpu_threads
     unique=sorted(set(frames))
     if not unique or unique[0]<0 or len(unique)>2500:raise ValueError("Invalid semantic sample inventory")
     # Keep the compressed image buffer bounded (224*398*3 bytes per frame).
@@ -244,8 +245,8 @@ def extract_frames(video,frames,*,timeout=180):
     for start in range(0,len(unique),256):
         group=unique[start:start+256]
         expression="+".join(f"eq(n\\,{i})" for i in group)
-        raw=subprocess.check_output(["ffmpeg","-v","error","-threads","2","-i",str(video),"-an",
-            "-vf","select="+expression+",scale=224:398","-fps_mode","passthrough","-pix_fmt","rgb24",
+        raw=subprocess.check_output(["ffmpeg","-v","error","-threads",str(cpu_threads()),"-i",str(video),"-an",
+            "-vf","select="+expression+",scale=224:398","-fps_mode","passthrough","-frames:v",str(len(group)),"-pix_fmt","rgb24",
             "-f","rawvideo","-"],timeout=timeout)
         if len(raw)!=size*len(group):raise ValueError("Missing exact encoded semantic sample(s)")
         for index,n in enumerate(group):result[n]=Image.frombytes("RGB",(224,398),raw[index*size:(index+1)*size])

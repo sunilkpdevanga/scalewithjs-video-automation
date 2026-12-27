@@ -23,6 +23,50 @@ def state_for(out):
     return json.loads((out/"prepared-state.json").read_text())
 
 
+def pack_worker_input(out,artifact):
+    """Copy only the immutable narrated plan and verified native asset records.
+
+    Assembler retains the complete prepared artifact (audio, captions, previews
+    and audit evidence). Native workers consume the original state bytes and
+    the exact media files referenced under world-plates, never the audio or
+    unreferenced preview assets.
+    """
+    state_path=out/"prepared-state.json"
+    if state_path.is_symlink() or not state_path.is_file():
+        raise ValueError("Unsafe prepared state")
+    state=state_for(out)
+    records=state["records"]
+    if not isinstance(records,dict):
+        raise ValueError("Invalid native asset records")
+    folder=out/"world-plates"
+    files={}
+    for record in records.values():
+        name,sha=record["file"],record["sha256"]
+        if (not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_.-]+",name)
+                or name.startswith(".") or not isinstance(sha,str)
+                or not re.fullmatch(r"[a-f0-9]{64}",sha)):
+            raise ValueError("Unsafe native asset record")
+        path=folder/name
+        if folder.is_symlink() or path.is_symlink() or not path.is_file() or digest(path)!=sha:
+            raise ValueError("Native asset is missing or changed")
+        files[name]=sha
+    artifact.mkdir(exist_ok=False)
+    shutil.copyfile(state_path,artifact/state_path.name)
+    if digest(artifact/state_path.name)!=digest(state_path):
+        raise ValueError("Prepared state changed during packaging")
+    if files:
+        target=artifact/"world-plates"
+        target.mkdir()
+        for name,sha in files.items():
+            shutil.copyfile(folder/name,target/name)
+            if digest(target/name)!=sha:
+                raise ValueError("Native asset changed during packaging")
+    size=sum(p.stat().st_size for p in artifact.rglob("*") if p.is_file())
+    total=sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
+    print(f"Native worker input: {size:,} bytes vs {total:,} bytes complete preparation",flush=True)
+    return size
+
+
 def has_world(state):
     return any(e["shot"]=="real_world" for e in state["events"])
 
@@ -226,7 +270,7 @@ def finish(out,shards,count):
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("operation",choices=["has-world","matrix","shard","finish"])
+    p.add_argument("operation",choices=["has-world","matrix","pack-input","shard","finish"])
     p.add_argument("--out",type=Path,default=Path("output"))
     p.add_argument("--worker",type=int,default=0)
     p.add_argument("--count",type=worker_count,default=DEFAULT_RENDER_WORKERS)
@@ -237,6 +281,9 @@ if __name__=="__main__":
         print(str(has_world(state_for(a.out))).lower())
     elif a.operation=="matrix":
         print(matrix_outputs(a.count))
+    elif a.operation=="pack-input":
+        if not a.artifact:p.error("pack-input requires --artifact")
+        pack_worker_input(a.out,a.artifact)
     elif a.operation=="shard":
         report=render_partition(a.out,a.worker,a.count)
         if a.artifact:

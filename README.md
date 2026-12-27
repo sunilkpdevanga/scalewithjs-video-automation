@@ -1,6 +1,6 @@
 # scalewithjs-video-automation
 
-Automated production and review of educational technology videos. The public generator selects only from the [indexed topic catalog](docs/topic-catalog.md). Two-hour IST slots are enabled only after the repository owner confirms a zero-spend Actions budget. `episode_generator.py`
+Automated production and review of educational technology videos. The public generator selects only from the [indexed topic catalog](docs/topic-catalog.md). Scheduled IST slots run only after the repository owner confirms a zero-spend Actions budget. `episode_generator.py`
 creates validated scripts and timed visual rules; `director.py` maps spoken word timings
 to procedural scenes, while `world_plates.py` uses Blender for persistent animated scenes.
 Rendered world footage is checked against its narration by `rendered_semantics.py`.
@@ -16,7 +16,7 @@ CPU rendering settings, local AI storyboard and narration, and the complete
 100-script hosted regression. No personal GPU or paid video API is required. The active daily workflow automatically
 uses up to 20 parallel native-frame CPU workers (20 by default) before automatically posting an audited
 new public video to @scalewithjs at completion of an eligible
-scheduled or manual run; previews and regressions never publish.
+scheduled or manual run; previews and regressions never publish. Standard public Ubuntu runners can provide four CPU threads and 16 GB RAM per job. The pipeline sizes CPU work from the runner's actual allocation and gives native workers only the verified render inputs. Artifact storage remains subject to account limits.
 The hosted publication profile requires native Full HD at every output
 frame. It is not certified as commercial neural video generation; the
 existing CPU and spending limits can therefore block a slow episode.

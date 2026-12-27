@@ -58,6 +58,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Configure actual runner CPU allocation
+        run: |
+          python runner_resources.py | tee -a "$GITHUB_ENV"
+          echo "Runner CPU allocation: $(python -c 'from runner_resources import cpu_threads; print(cpu_threads())') threads" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request' || inputs.regression_only
         run: |
@@ -65,7 +69,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_native_checkpoint -v
+          python -m unittest test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -132,7 +136,7 @@ jobs:
         if: steps.slot.outputs.slot != ''
         run: |
           python -u retry_setup.py run --label 'Candidate Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 pillow 'numpy<2'
-          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_parallel_render test_native_checkpoint -v
+          python -m unittest test_actions test_episode_generator test_episode_policy test_slot_guard test_upload_cooldown test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_parallel_render test_runner_resources test_native_checkpoint -v
       - name: Check ScaleWithJS uploads and sample free technology demand
         id: channel
         if: steps.slot.outputs.slot != '' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -193,7 +197,7 @@ jobs:
           fi
           python -c "import spacy; spacy.load('en_core_web_sm'); print('Narration language model ready')"
           blender --version
-          timeout 120 blender -b -t 2 --python-exit-code 1 --python blender_smoke.py
+          timeout 120 blender -b -t "$OMP_NUM_THREADS" --python-exit-code 1 --python blender_smoke.py
           python -m unittest test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair -v
       - name: Prepare single narrated timeline
         timeout-minutes: 24
@@ -272,6 +276,18 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Package exact native worker inputs (exclude narration and preflight evidence)
+        if: steps.plan.outputs.ready == 'true' && steps.plan.outputs.world == 'true'
+        run: python parallel_render.py pack-input --artifact native-input
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.ready == 'true' && steps.plan.outputs.world == 'true'
+        with:
+          name: native-input-${{ inputs.mode }}-${{ github.run_id }}
+          path: native-input/
+          compression-level: 3
+          if-no-files-found: error
+          retention-days: 1
+
   world:
     name: 2. Blender CPU worker ${{ matrix.worker }}
     needs: prepare
@@ -289,9 +305,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Configure actual runner CPU allocation
+        run: |
+          python runner_resources.py | tee -a "$GITHUB_ENV"
+          echo "Runner CPU allocation: $(python -c 'from runner_resources import cpu_threads; print(cpu_threads())') threads" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v4
         with:
-          name: prepared-${{ inputs.mode }}-${{ github.run_id }}
+          name: native-input-${{ inputs.mode }}-${{ github.run_id }}
           path: output
       - name: Install Blender for native CPU frames
         run: |
@@ -345,6 +365,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Configure actual runner CPU allocation
+        run: |
+          python runner_resources.py | tee -a "$GITHUB_ENV"
+          echo "Runner CPU allocation: $(python -c 'from runner_resources import cpu_threads; print(cpu_threads())') threads" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v4
         with:
           name: prepared-${{ inputs.mode }}-${{ github.run_id }}
@@ -390,7 +414,7 @@ jobs:
           elif [[ "$status" != 0 ]]; then
             exit "$status"
           fi
-          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_native_checkpoint test_catalog test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint test_catalog test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -465,7 +489,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ATTEMPT_MODE: ${{ inputs.mode }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"prepared-$ATTEMPT_MODE-$GITHUB_RUN_ID\" or (.name | startswith(\"world-shard-$ATTEMPT_MODE-$GITHUB_RUN_ID-\"))) | .id" | while read -r id; do
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"prepared-$ATTEMPT_MODE-$GITHUB_RUN_ID\" or .name == \"native-input-$ATTEMPT_MODE-$GITHUB_RUN_ID\" or (.name | startswith(\"world-shard-$ATTEMPT_MODE-$GITHUB_RUN_ID-\"))) | .id" | while read -r id; do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
           done
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 import subprocess
 from itertools import groupby
+from runner_resources import cpu_threads,pipeline_threads
 from subject_media import matches, PREFIX, render_insert
 from documentary import SOURCES, cut_plan, film, LOOKUP, subject as specific_subject
 
@@ -354,13 +355,7 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                                                             deadline=deadline,checkpoint=partition is not None)
                                          if native_dir else None)))
             bake = folder/"world.bin"
-            threads=max(1,min(4,len(os.sched_getaffinity(0)) if hasattr(os,"sched_getaffinity") else os.cpu_count() or 2))
-            # The hosted worker allocates the runner's actual CPU count rather
-            # than starting excessive competing Blender processes.
-            if os.environ.get("GITHUB_ACTIONS")=="true":
-                threads=min(threads,4)
-            else:
-                threads=min(threads,2)
+            threads=cpu_threads()
             command=["blender","-b","-t",str(threads),"--python-exit-code","1","--python",
                      src/"real_world_scene.py","--",render_prop,track,bake]
             if partition is not None:
@@ -395,7 +390,8 @@ def _render_groups(plan, folder, src, exe, fps, records, encoder, native_preview
                     raise ValueError("HD master requires persistent native scene evidence")
                 if len(list(native_dir.glob("frame-*.png")))!=length:
                     raise ValueError("Incomplete native Blender frame sequence")
-                subprocess.run(["ffmpeg","-nostdin","-v","error","-framerate",str(fps),
+                decode,_=pipeline_threads()
+                subprocess.run(["ffmpeg","-nostdin","-v","error","-threads",str(decode),"-framerate",str(fps),
                     "-start_number","0","-i",native_dir/"frame-%06d.png",
                     "-frames:v",str(length),*([] if native_config.get("quality_contract") else
                     ["-vf","scale=1080:1920:flags=lanczos"]),
@@ -478,9 +474,10 @@ def render_world_clip(out, events, fps=24, records=None, native_preview=False,
     if native_preview_only:
         _render_groups(plan,folder,src,exe,fps,records,None,native_preview)
     else:
+        _,encode=pipeline_threads()
         with subprocess.Popen(["ffmpeg","-y","-v","error","-f","rawvideo","-pix_fmt","rgb24",
             "-s","1080x1920","-r",str(fps),"-i","pipe:0","-an","-c:v","libx264",
-            "-preset","veryfast","-crf","12","-pix_fmt","yuv420p","-threads","2",
+            "-preset","veryfast","-crf","12","-pix_fmt","yuv420p","-threads",str(encode),
             out/"real-world.mp4"],stdin=subprocess.PIPE) as encoder:
             _render_groups(plan,folder,src,exe,fps,records,encoder,native_preview,native_config,ai_session,
                            pre_rendered=pre_rendered)

@@ -8,11 +8,11 @@ import copy
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
 import time
+from runner_resources import cpu_threads,pipeline_threads
 
 POLICY="native-scene-repair-v1"
 
@@ -89,7 +89,7 @@ def render_clip(out,work,shot,world,config,full_plan,deadline,target):
         native_preview=False,entity_world=world,native_render=dict(config,directory=str(render_dir),sample_indices=list(range(n))))))
     src=Path(__file__).resolve().parent
     print(f"Native regeneration {shot['event_id']}: {n} frames at {config['width']}x{config['height']}",flush=True)
-    run(["blender","-b","-t",str(min(4,max(1,os.cpu_count() or 2))),"--python-exit-code","1","--python",
+    run(["blender","-b","-t",str(cpu_threads()),"--python-exit-code","1","--python",
         str(src/"real_world_scene.py"),"--","entity_world",str(track),str(bake)],deadline)
     verify_motion(bake,[hydrated],entity_world=True)
     paths=sorted(render_dir.glob("frame-*.png"))
@@ -104,8 +104,9 @@ def render_clip(out,work,shot,world,config,full_plan,deadline,target):
     first=shot["first"]
     vf=(f"scale=1080:1920:flags=lanczos,settb=1/24,setpts=N+{first},"
         f"ass={out.resolve()/'master.ass'},settb=1/24,setpts=N,{SIGNATURE}")
-    run(["ffmpeg","-y","-v","error","-framerate","24","-i",str(render_dir/"frame-%06d.png"),
-        "-frames:v",str(n),"-vf",vf,"-an","-c:v","libx264","-threads","2","-preset","veryfast",
+    decode,encode=pipeline_threads()
+    run(["ffmpeg","-y","-v","error","-threads",str(decode),"-framerate","24","-i",str(render_dir/"frame-%06d.png"),
+        "-frames:v",str(n),"-vf",vf,"-an","-c:v","libx264","-threads",str(encode),"-preset","veryfast",
         "-crf","15","-pix_fmt","yuv420p","-r","24",str(target)],deadline)
     return dict(event_id=shot["event_id"],first=first,stop=shot["stop"],native_frames=n,
         native_size=[config["width"],config["height"]],frames_sha256=hashes,
