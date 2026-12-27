@@ -438,7 +438,7 @@ jobs:
           if [[ "$status" == 75 ]]; then
             echo "Rejected native scene(s): installing Blender only for bounded correction"
             python -u retry_setup.py apt --total-seconds 240 -- blender libgl1-mesa-dri libegl1 libgl1
-            timeout --kill-after=30s 10m python -u progress_runner.py visual_recovery.py --seconds 480
+            timeout --kill-after=30s 17m python -u progress_runner.py visual_recovery.py --seconds 900
           elif [[ "$status" != 0 ]]; then
             exit "$status"
           fi
