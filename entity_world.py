@@ -22,7 +22,7 @@ ALIASES = {
     "replica": ("replica", "read replica", "database replica", "replicas"),
     "cache": ("cache", "edge cache"),
     "resolver": ("dns resolver","dns server","local dns","dns","name server","resolver"),
-    "address": ("ip address","ip addresses","address mapping"),
+    "address": ("ip address","ip addresses","address mapping","network address","network addresses"),
     "hostname": ("host name","hostname","host names","domain name","domain names"),
     "router": ("router", "wifi", "wi fi", "wireless network", "balancer", "rate limiter"),
     "camera": ("camera", "webcam", "camera lens", "lens", "camera feed", "security camera", "sensor"),
