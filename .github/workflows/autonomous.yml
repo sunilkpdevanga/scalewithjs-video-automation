@@ -50,7 +50,7 @@ jobs:
   fallback:
     name: Random catalog cinematic fallback
     needs: primary
-    if: always() && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.topic_source == 'trending' && needs.primary.outputs.artifact == '' && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
+    if: always() && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && (((needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != '') || (needs.primary.result == 'failure' && (needs.primary.outputs.slot == '' || needs.primary.outputs.catalog_id == '')))
     permissions:
       contents: read
       actions: write
@@ -189,10 +189,10 @@ jobs:
   exhausted:
     name: No publishable fallback
     needs: [primary, fallback]
-    if: always() && !cancelled() && needs.primary.outputs.topic_source == 'trending' && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == ''
+    if: always() && !cancelled() && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
       - run: |
-          echo "::error::Neither the trending video nor the bounded catalog fallback produced an audited artifact. Nothing published."
+          echo "::error::Neither the primary video nor the bounded catalog fallback produced an audited artifact. Nothing published."
           exit 1
