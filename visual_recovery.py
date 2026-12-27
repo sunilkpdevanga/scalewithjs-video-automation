@@ -353,6 +353,12 @@ def media_clock(path,deadline):
     return streams
 
 
+def native_clip_deadline(deadline):
+    """Keep three minutes for the full-length encode, stream checks and audit."""
+    remaining=deadline-time.monotonic()
+    return deadline-min(180, max(0,remaining)*.30)
+
+
 def patch_master(out,state,events,changed,deadline):
     """Only affected frames are regenerated; unchanged video decoded/reencoded,
     audio stream copied bit-for-bit. Blender is only required for native repairs."""
@@ -370,6 +376,7 @@ def patch_master(out,state,events,changed,deadline):
     native=bool(state.get("cinematic_policy")) and all(e.get("adaptive") for e in events)
     plates=out/"world-plates"
     native_rows=[]
+    clip_deadline=native_clip_deadline(deadline) if native else deadline
     if native:
         from native_repair import plan_for,load,fingerprint,audio_hash,POLICY as REPAIR_POLICY
         before,after,worlds,new=plan_for(out,events,changed)
@@ -392,7 +399,7 @@ def patch_master(out,state,events,changed,deadline):
                 from native_repair import render_clip
                 shot=new[item["event_id"]]
                 if (first,stop)!=(shot["first"],shot["stop"]):raise ValueError("Repair scene clock differs")
-                native_rows.append(render_clip(out,work,shot,worlds[shot["continuity_id"]],config,after,deadline,target))
+                native_rows.append(render_clip(out,work,shot,worlds[shot["continuity_id"]],config,after,clip_deadline,target))
             else:
                 # Offset PTS before applying ASS, then reset for concatenation.
                 filtergraph=(f"settb=1/24,setpts=N+{first},ass={out.resolve()/'master.ass'},"
@@ -417,8 +424,10 @@ def patch_master(out,state,events,changed,deadline):
                 raise ValueError(f"Correction scene {item['event_id']} encoded an invalid frame clock: {info}; expected {stop-first} frames")
             clips.append((first,stop,target))
         # Use original encoded scene ranges, not all original source assets or frames.
-        args=["ffmpeg","-y","-v","error","-i",str(source)]
-        for _,_,p in clips:args+=["-i",str(p)]
+        from runner_resources import cpu_threads
+        threads=str(cpu_threads())
+        args=["ffmpeg","-y","-v","error","-threads","1","-i",str(source)]
+        for _,_,p in clips:args+=["-threads","1","-i",str(p)]
         filters=[];labels=[];cursor=0
         for j,(first,stop,_) in enumerate(clips,1):
             if first<cursor:raise ValueError("Overlapping correction ranges")
@@ -432,7 +441,7 @@ def patch_master(out,state,events,changed,deadline):
         # decoded frame by its sequential index on the original 24 fps grid.
         filters.append("".join(labels)+f"concat=n={len(labels)}:v=1:a=0,settb=1/24,setpts=N[v]")
         run(args+["-filter_complex_threads","2","-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0",
-                  "-c:a","copy","-c:v","libx264","-threads","2","-preset","veryfast","-crf","15",
+                  "-c:a","copy","-c:v","libx264","-threads",threads,"-preset","veryfast","-crf","15",
                   "-pix_fmt","yuv420p","-r","24","-movflags","+faststart",str(path)],deadline)
         repaired_clock=media_clock(path,deadline)
         if repaired_clock!=original_clock:

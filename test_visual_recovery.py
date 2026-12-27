@@ -20,6 +20,14 @@ def row(e,fail=True,reason="narration_mismatch"):
     return dict(event_id=e["scene_id"],review_required=fail,reason=reason)
 
 class RecoveryTests(unittest.TestCase):
+    def test_clip_cannot_exhaust_master_encode_budget(self):
+        from unittest.mock import patch
+        from visual_recovery import native_clip_deadline
+        with patch("visual_recovery.time.monotonic",return_value=100):
+            self.assertEqual(native_clip_deadline(1000),820)
+            self.assertEqual(native_clip_deadline(200),170)
+            self.assertEqual(native_clip_deadline(99),99)
+
     def test_minimal_repairs_keep_global_limit(self):
         from visual_recovery import repair_targets
         rows=[dict(event_id=i,review_required=j==0) for i in range(6) for j in range(4)]
