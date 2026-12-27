@@ -816,6 +816,13 @@ def render(prop, track, output):
             scene.render.engine="BLENDER_EEVEE_NEXT" if bpy.app.version>=(4,2,0) else "BLENDER_EEVEE"
             if hasattr(scene,"eevee") and hasattr(scene.eevee,"taa_render_samples"):
                 scene.eevee.taa_render_samples=settings["samples"]
+            # On software rasterizers, re-rendering every lamp shadow map for
+            # each AA sample dominates. Keep key shadows and static filtering.
+            if native and settings.get("quality_contract") and hasattr(scene,"eevee"):
+                if hasattr(scene.eevee,"use_soft_shadows"):
+                    scene.eevee.use_soft_shadows=False
+                if hasattr(scene.eevee,"shadow_cube_size"):
+                    scene.eevee.shadow_cube_size="512"
         else:
             scene.render.engine="CYCLES"
             scene.cycles.device=settings.get("device","CPU")
@@ -864,6 +871,10 @@ def render(prop, track, output):
         else:
             from cinematic_finish import lighting
             lighting(scene,theme,prop,data.get("entity_world"),aim)
+    if data.get("native_render") and adaptive and settings["engine"]=="EEVEE" and settings.get("quality_contract"):
+        for lamp in scene.objects:
+            if lamp.type=="LIGHT" and lamp.name in {"Adaptive top","Adaptive fill"}:
+                lamp.data.use_shadow=False
     bake(scene,camera,prop,data,output)
 
 

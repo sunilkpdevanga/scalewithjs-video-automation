@@ -230,7 +230,7 @@ def draft(row,proof,slot,infer,deadline=None):
         "Do not introduce another topic. Exact named product is an illustrative example only, not a claim "
         "about proprietary internals. Use the verified excerpt when present; otherwise explain only established general mechanisms, not current product details. "
         "Avoid unsupported claims, numbers, guarantees or news. Ten complete spoken beats in order: "
-        +", ".join(KEYS)+". Aim for 85 to 120 total words. Every beat must be one short concrete sentence. Open with a visible problem within the first three seconds. Move immediately to a specific demonstration, not an analogy or a prolonged setup. Keep each sentence distinct: show an object, its action, the visible result, and why it matters; do not paraphrase the same fact repeatedly. Use accurate directional and causal language, distinguish forward from reverse lookup, avoid implying one-to-one or guaranteed relationships unless supported. End with the answer to the opening question. Explicitly name the exact catalog feature and product in spoken beats, not just the title; "
+        +", ".join(KEYS)+". Aim for sixty to seventy total spoken words, about six per beat. Every beat must be one short concrete sentence. Open with a visible problem within the first three seconds. Move immediately to a specific demonstration, not an analogy or a prolonged setup. Keep each sentence distinct: show an object, its action, the visible result, and why it matters; do not paraphrase the same fact repeatedly. Use accurate directional and causal language, distinguish forward from reverse lookup, avoid implying one-to-one or guaranteed relationships unless supported. End with the answer to the opening question. Explicitly name the exact catalog feature and product in spoken beats, not just the title; "
         "explain the distinct learning objective. Open immediately with a concrete problem or surprising question, without greetings. Establish a curiosity gap, develop a causal explanation, and resolve the opening question in the final beat. Avoid repeated sentences, filler and misleading promises. Each beat must add new information. When relevant, name concrete renderable objects such as phone, "
         "server, router, screen, processor, database; abstract explanations are allowed. "
         "No call to action (added separately). Short title under 100 characters. "
@@ -241,6 +241,10 @@ def draft(row,proof,slot,infer,deadline=None):
     prompt+=" Also return hook_options: four alternative openings using exactly the same words as hook, with different order or punctuation."
     arm=experiment_arm()
     prompt+=(" Start with a concrete user problem before explaining the mechanism." if arm=="problem-first" else " Start with a surprising mechanism, then explain its practical consequence.")
+    if os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted":
+        # Bound new inferences only. Existing long-form masters remain valid.
+        for key in KEYS:
+            schema["properties"][key]["maxLength"]=55
     raw=validated_narration(row,prompt,schema,infer,KEYS,deadline)
     raw["hook"]=choose_hook(raw["hook"],raw.pop("hook_options",[]),row,history())
     # Preserve the catalog's actual subject in the YouTube metadata. Use the

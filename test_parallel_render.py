@@ -48,6 +48,17 @@ class DistributedRenderTests(unittest.TestCase):
         folder=self.out/"world-plates"/"native-group-0000"
         self.assertEqual([int(p.stem.split("-")[-1]) for p in sorted(folder.glob("*.png"))],self.offsets)
 
+    def test_worker_reserves_time_for_audit(self):
+        from datetime import datetime,timezone,timedelta
+        from parallel_render import worker_seconds
+        start=datetime(2026,12,27,14,30,tzinfo=timezone.utc)
+        slot="2026-12-27-20-manual-123"
+        self.assertEqual(worker_seconds(slot,start),6000)
+        self.assertEqual(worker_seconds(slot,start+timedelta(hours=3)),900)
+        with self.assertRaises(ValueError):worker_seconds(slot,start+timedelta(hours=3,minutes=15))
+        with self.assertRaises(ValueError):worker_seconds("",start)
+        with self.assertRaises(ValueError):worker_seconds(slot,start-timedelta(seconds=1))
+
     def test_missing_worker_fails(self):
         for i in range(3):
             self.worker(i)

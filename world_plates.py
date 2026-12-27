@@ -403,7 +403,7 @@ def native_settings():
     premium=profile=="premium"
     hosted=profile=="hosted"
     width=int(os.environ.get("SCALEWORLD_NATIVE_WIDTH","1080" if premium or hosted else "540"))
-    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "16" if hosted else "8"))
+    samples=int(os.environ.get("SCALEWORLD_NATIVE_SAMPLES","32" if premium else "12" if hosted else "8"))
     engine=os.environ.get("SCALEWORLD_NATIVE_ENGINE","CYCLES" if premium else "EEVEE").upper()
     if premium and (width!=1080 or samples<32):
         raise ValueError("Premium render requires native 1080 width and at least 32 samples")

@@ -50,6 +50,17 @@ def frame_paths(rows):
     return names
 
 
+def worker_seconds(slot,now):
+    """Reserve 45 minutes for merge, final audit and publication in the original slot."""
+    from datetime import datetime,timezone,timedelta
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}(?:-manual-[1-9][0-9]*)?",slot):
+        raise ValueError("Missing worker release slot")
+    start=datetime.strptime(slot[:13],"%Y-%m-%d-%H").replace(tzinfo=timezone(timedelta(hours=5,minutes=30)))
+    remaining=int((start+timedelta(hours=4)-now).total_seconds())-45*60
+    if now<start or remaining<=0:
+        raise ValueError("No time for native render and audit in this slot")
+    return min(100*60,remaining)
+
 def render_partition(out,index,count):
     from world_plates import motion_plan,_render_groups
     if not 0<=index<count<=16:
@@ -63,7 +74,12 @@ def render_partition(out,index,count):
     plan=list(motion_plan(state["events"],24))
     start=time.monotonic()
     import os
-    deadline=start+47*60 if os.environ.get("GITHUB_ACTIONS")=="true" else None
+    deadline=None
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        from datetime import datetime,timezone
+        seconds=worker_seconds(state["topic"]["slot"],datetime.now(timezone.utc))
+        print(f"Native render ceiling {seconds}s including scene setup, retaining merge and audit time",flush=True)
+        deadline=start+seconds
     rows=_render_groups(plan,folder,Path(__file__).resolve().parent,folder/"world",24,
         state["records"],None,False,config["native"],partition=(index,count),deadline=deadline)
     paths=frame_paths(rows)

@@ -248,7 +248,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.ready == 'true' && needs.prepare.outputs.world == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 118
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -274,7 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           start=$SECONDS
-          timeout --kill-after=30s 50m python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
+          timeout --kill-after=30s 103m python -u progress_runner.py parallel_render.py shard --worker ${{ matrix.worker }} --count 4 --artifact shard-output
           echo "Worker ${{ matrix.worker }} completed in $((SECONDS-start)) seconds (including staging)." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
