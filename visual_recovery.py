@@ -90,12 +90,14 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
     initial_ids=set(ids)
     content_changes=set()
     if native_first and pre_render and all(e.get("adaptive") and e.get("prop")=="adaptive" for e in revised):
-        from grounded_recovery import revise
+        from grounded_recovery import revise,reconnect
         try:
             content_changes=revise(revised,ids,attempt)
+            content_changes.update(reconnect(revised,ids))
         except ValueError as exc:
             print("Grounded scene rebuild invalid; retaining last valid scene graph:",str(exc)[:160],flush=True)
             revised=copy.deepcopy(events)
+            content_changes=set()
         ids|=content_changes
     for i,event in enumerate(revised):
         eid=event.get("scene_id",f"scene-{i:03d}")
@@ -333,7 +335,7 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
                 fingerprint=json.dumps([key,event["adaptive_entities"],event.get("adaptive_actions"),
                                         event.get("transfer_layout")],sort_keys=True)
                 if fingerprint in failed_meshes and any(
-                        r.get("event_id")==key and r.get("reason")=="narration_mismatch"
+                        r.get("event_id")==key and r.get("reason") in {"narration_mismatch","subject_mismatch"}
                         for r in failed):
                     repeats.append(key)
                 failed_meshes.add(fingerprint)

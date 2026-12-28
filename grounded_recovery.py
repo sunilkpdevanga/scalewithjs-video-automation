@@ -89,3 +89,58 @@ def revise(events, ids, attempt):
     bind_packet_views(events)
     validate_events(events)
     return {e["scene_id"] for old,e in zip(original,events) if old!=e}
+
+
+def reconnect(events, ids):
+    """Restore a spoken actor or recipient split across two cuts of one sentence."""
+    from adaptive_storyboard import action_plan, validate_events
+    from transfer_story import direction
+    changed=set()
+    for i, shot in enumerate(events):
+        if shot["scene_id"] not in ids or not shot.get("phrase") or direction(events,i):
+            continue
+        actions=shot.get("adaptive_actions",[])
+        if not any(a["actor"]==a["target"] and a["kind"] in
+                   {"send","compare","sync","verify","process","confirm","scan"}
+                   for a in actions):
+            continue
+        group=[n for n in events[max(i-1,0):i+2] if
+               n.get("phrase")==shot["phrase"] and
+               n.get("continuity_id")==shot.get("continuity_id")]
+        if len(group)<2:continue
+        words=[pair for n in group for pair in n["spoken"]]
+        # Do not borrow unrelated carried objects or reinterpret negated actions.
+        local=[]
+        for n in group:
+            for obj in n["adaptive_entities"]:
+                index=next((j for j,(word,t) in enumerate(words)
+                            if obj["at"]==t and obj["name"].split()[0]==word),None)
+                if index is not None and obj["kind"] not in {"custom","person"}:
+                    local.append(dict(obj,index=index))
+        local.sort(key=lambda r:r["index"])
+        if len({r["id"] for r in local})<2:continue
+        by_id={r["id"]:r for r in local}
+        for cue in action_plan(dict(shot,spoken=words),local,local):
+            if cue["actor"]==cue["target"]:continue
+            old=next((a for a in actions if a["at"]==cue["at"] and a["kind"]==cue["kind"]
+                      and a["actor"]==a["target"]),None)
+            if not old:continue
+            if cue["kind"]=="send":
+                # In "server sends a response to the browser", the response
+                # is the payload and the browser is the receiving endpoint.
+                to=next((j for j,(w,_) in enumerate(words) if j>cue["index"] and w=="to"),None)
+                if to is not None:
+                    recipient=next((r for r in local if to<r["index"]<=to+3
+                                    and r["id"]!=cue["actor"]),None)
+                    if recipient:cue["target"]=recipient["id"]
+            items=shot["adaptive_entities"]
+            missing=[k for k in (cue["actor"],cue["target"]) if k not in {x["id"] for x in items}]
+            if len(items)+len(missing)>4:continue
+            items.extend(copy.deepcopy(by_id[k]) for k in missing)
+            old.update(actor=cue["actor"],target=cue["target"],object_id=cue["target"],
+                       context=cue["context"])
+            shot.update(native_primary=cue["actor"],native_label=by_id[cue["actor"]]["name"])
+            changed.add(shot["scene_id"])
+            break
+    if changed:validate_events(events)
+    return changed

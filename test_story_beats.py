@@ -146,3 +146,18 @@ class TransferTests(unittest.TestCase):
                 layouts.add(view["layout"])
         self.assertEqual(layouts,{"rack","inspection","comparison"})
         self.assertNotIn("transfer_layout",event)
+
+    def test_reconnect_spoken_recipient_only_in_same_sentence(self):
+        from test_adaptive_storyboard import sample,compile_episode
+        from grounded_recovery import reconnect
+        events=sample(["server sends","a response to the browser"])
+        for e in events:e["phrase"]="server sends a response to the browser"
+        events=compile_episode(events,{})
+        actor=events[0]["adaptive_actions"][0]
+        at=actor["at"]
+        events[1]["continuity_id"]="other"
+        self.assertFalse(reconnect(events,{"scene-000"}))
+        del events[1]["continuity_id"]
+        self.assertEqual(reconnect(events,{"scene-000"}),{"scene-000"})
+        self.assertEqual((actor["actor"],actor["target"],actor["at"]),("server","browser",at))
+        self.assertIn("browser",[e["id"] for e in events[0]["adaptive_entities"]])
