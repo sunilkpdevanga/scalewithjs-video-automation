@@ -25,6 +25,18 @@ class StoryTests(unittest.TestCase):
         self.assertGreater(playhead(track,74,24)[1],playhead(track,72,24)[1])
         self.assertGreater(playhead(track,72,24)[2],playhead(track,7,24)[2])
 
+    def test_segment_delivery_is_bound_to_the_server(self):
+        from story_beats import bind
+        entities={k:dict(id=k,name=k,kind=v) for k,v in
+                  (("network","semantic_signal"),("throughput","semantic_queue"),("server","server"))}
+        words="video buffering network slows throughput server stores segments lower bitrate server sends smaller segment".split()
+        plan=[dict(words=list(zip(words,range(len(words)))),entity_ids=list(entities))]
+        bind(plan,entities,24)
+        self.assertEqual(entities["server"]["server_track"],[[144,"store"],[264,"send"]])
+        self.assertEqual(entities["server"]["quality_track"],[[192,2]])
+        self.assertEqual(entities["network"]["rate_track"],[[72,True]])
+        self.assertEqual(plan[0]["player_views"]["throughput"],"meter")
+
     def test_no_spurious_player(self):
         from story_beats import playback_track
         self.assertEqual(playback_track([dict(words=[("audio",0),("streaming",1)])],24),[])
