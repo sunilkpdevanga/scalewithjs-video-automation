@@ -569,7 +569,14 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
             try:
                 patch(out,state,revised,changed,deadline)
             except (ValueError,OSError,subprocess.SubprocessError,TimeoutError) as exc:
-                log["attempts"][-1]["render_error"]=str(exc)[:350]
+                detail=log["attempts"][-1]
+                detail["render_error"]=str(exc)[:350]
+                detail["error_type"]=type(exc).__name__
+                if isinstance(exc,subprocess.TimeoutExpired):
+                    # patch_master rolls back and removes temporary frames.
+                    # Preserve deadline evidence independently of command length.
+                    detail["timeout_seconds"]=round(exc.timeout,2)
+                    detail["render_error"]=f"{exc.cmd[0]} exceeded {exc.timeout:.1f}s during native correction"
                 log.update(result="rejected",failure_reason="native_regeneration_failed",final_sha256=sha(out/"short.mp4"))
                 save_log(out,log)
                 raise
