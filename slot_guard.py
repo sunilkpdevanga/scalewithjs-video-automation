@@ -17,8 +17,12 @@ def validate_request(env, slot):
         raise ValueError("Request must run once on main")
     before = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())["before"]
     path = f"queue/slots/{slot}.txt"
-    if (git("rev-parse", "HEAD") != env["GITHUB_SHA"]
-            or git("rev-list", "--parents", "-n", "1", "HEAD") != env["GITHUB_SHA"]+" "+before
+    # Protected main may receive either a squash or a two-parent PR merge.
+    # Compare the entire resulting tree against the previous main tip.
+    head = git("rev-parse", "HEAD")
+    lineage = git("rev-list", "--parents", "-n", "1", "HEAD").split()
+    if (head != env["GITHUB_SHA"] or len(lineage) not in (2, 3)
+            or lineage[:2] != [head, before]
             or git("diff", "--name-status", before, "HEAD") != "A\t"+path
             or Path(path).read_text().strip() != slot):
         raise ValueError("Expected one new slot request and no other changes")

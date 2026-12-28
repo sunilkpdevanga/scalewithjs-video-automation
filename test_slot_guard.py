@@ -97,3 +97,24 @@ class GuardTests(unittest.TestCase):
         git.side_effect=["new","new old",path,"new","new old",path+"\nM\tfoo.py"]
         validate_request(env,slot)
         self.assertRaises(ValueError,validate_request,env,slot)
+
+    @patch("slot_guard.git")
+    @patch("slot_guard.Path.read_text")
+    def test_protected_branch_merge(self,read,git):
+        env=dict(GITHUB_REF="refs/heads/main",GITHUB_RUN_ATTEMPT="1",GITHUB_SHA="merge",GITHUB_EVENT_PATH="payload")
+        slot="2026-12-28-20"
+        path="A\tqueue/slots/"+slot+".txt"
+        for lineage,changes,allowed in [
+            ("merge old feature",path,True),
+            ("merge feature old",path,False),
+            ("merge old feature other",path,False),
+            ("merge old feature",path+"\nM\tscript.py",False),
+            ("merge old feature",path.replace("A","M"),False),
+        ]:
+            with self.subTest(lineage=lineage,changes=changes):
+                read.side_effect=['{"before":"old"}',slot]
+                git.side_effect=["merge",lineage,changes]
+                if allowed:
+                    validate_request(env,slot)
+                else:
+                    self.assertRaises(ValueError,validate_request,env,slot)
