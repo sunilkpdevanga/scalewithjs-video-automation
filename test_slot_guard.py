@@ -7,9 +7,9 @@ from slot_guard import current_slot, identify, IST, validate_request, overlappin
 
 class GuardTests(unittest.TestCase):
     def test_full_check_never_claims_a_public_slot(self):
-        now=datetime(2026,12,24,13,15,tzinfo=IST)
+        now=datetime(2026,12,24,14,15,tzinfo=IST)
         env=dict(GITHUB_EVENT_NAME="push",GITHUB_RUN_ID="93",CHECK_ONLY="true")
-        self.assertEqual(identify(now,env),"2026-12-24-13-manual-93")
+        self.assertEqual(identify(now,env),"2026-12-24-14-manual-93")
         from pathlib import Path
         workflow=Path(".github/workflows/autonomous.yml").read_text()
         gates=[line for line in workflow.splitlines() if "if: always()" in line and "needs.primary" in line]
@@ -25,17 +25,42 @@ class GuardTests(unittest.TestCase):
         self.assertIn("needs.fallback.outputs.artifact == ''",exhausted)
         self.assertIn("inputs.validate_only",exhausted)
 
+    @patch("slot_guard.Path.exists",return_value=True)
+    def test_delayed_schedule_after_backup(self,exists):
+        env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 8 * * *")
+        self.assertEqual(identify(datetime(2026,12,24,14,18,tzinfo=IST),env),"")
+
+    def test_backup_only_for_missing_or_failed_before_upload(self):
+        from slot_guard import backup_blocker
+        run=dict(id=1,head_branch="main",event="schedule",created_at="2026-12-24T08:32:00Z",
+                 status="completed",conclusion="failure")
+        job=dict(name="4. Public YouTube upload and email",conclusion="skipped")
+        def check(runs):
+            return backup_blocker("2026-12-24-14",dict(id=2),runs,lambda _:dict(jobs=[job],total_count=1))
+        self.assertIsNone(check([]))
+        self.assertIsNone(check([run]))
+        self.assertIsNone(check([dict(run,created_at="2026-12-24T02:30:00Z",conclusion="success")]))
+        for change in [dict(status="queued"),dict(conclusion="success"),dict(event="push"),
+                       dict(conclusion="cancelled"),dict(event="workflow_dispatch")]:
+            self.assertEqual(check([dict(run,**change)]),1)
+        job.update(conclusion="failure")
+        self.assertEqual(check([run]),1)
+        for result in ["success","failure","cancelled","skipped"]:
+            job.update(steps=[dict(name="Publish the audited video on ScaleWithJS",conclusion=result)])
+            self.assertEqual(check([run]),None if result=="skipped" else 1)
+
     def test_windows(self):
         for hour in range(24):
             now=datetime(2026,12,24,hour,15,tzinfo=IST)
-            start=next((h for h in (8,13,20) if h<=hour<h+2),None)
+            start=next((h for h in (8,14,20) if h<=hour<h+2),None)
             if start is None:
                 self.assertRaises(ValueError,current_slot,now)
             else:
                 self.assertEqual(current_slot(now),f"2026-12-24-{start:02}")
 
+    @patch("slot_guard.Path.exists",return_value=False)
     @patch("slot_guard.validate_request")
-    def test_completed_job_without_upload_can_retry(self, validate):
+    def test_completed_job_without_upload_can_retry(self, validate, exists):
         now=datetime(2026,12,24,20,17,tzinfo=IST)
         for trigger in ("push", "schedule"):
             env=dict(GITHUB_EVENT_NAME=trigger,CRON="30 14 * * *")
@@ -43,7 +68,7 @@ class GuardTests(unittest.TestCase):
 
     def test_expired_cron_cannot_claim_another_slot(self):
         env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 14 * * *")
-        for h in (0,8,13,22):
+        for h in (0,8,13,14,22):
             self.assertEqual(identify(datetime(2026,12,26,h,4,tzinfo=IST),env),"")
         with self.assertRaisesRegex(ValueError,"Unknown schedule"):
             identify(datetime(2026,12,26,8,4,tzinfo=IST),dict(env,CRON="bad"))
