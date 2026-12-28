@@ -37,6 +37,16 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(entities["network"]["rate_track"],[[72,True]])
         self.assertEqual(plan[0]["player_views"]["throughput"],"meter")
 
+    def test_measured_streaming_throughput_without_explicit_drop(self):
+        from story_beats import bind
+        for prefix,expected in [("a slow connection",[[72,True]]),("",[]),("a slow player",[])]:
+            entities={"network":dict(id="network",name="network",kind="semantic_signal")}
+            words=("video streaming "+prefix+" the player measures network throughput").split()
+            plan=[dict(words=list(zip(words,range(len(words)))),entity_ids=["network"])]
+            bind(plan,entities,24)
+            self.assertEqual(plan[0]["player_views"]["network"],"meter")
+            self.assertEqual(entities["network"]["rate_track"],expected)
+
     def test_no_spurious_player(self):
         from story_beats import playback_track
         self.assertEqual(playback_track([dict(words=[("audio",0),("streaming",1)])],24),[])
