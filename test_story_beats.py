@@ -37,6 +37,16 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(entities["network"]["rate_track"],[[72,True]])
         self.assertEqual(plan[0]["player_views"]["throughput"],"meter")
 
+    def test_measured_streaming_throughput_without_explicit_drop(self):
+        from story_beats import bind
+        for prefix,expected in [("a slow connection",[[72,True]]),("",[]),("a slow player",[])]:
+            entities={"network":dict(id="network",name="network",kind="semantic_signal")}
+            words=("video streaming "+prefix+" the player measures network throughput").split()
+            plan=[dict(words=list(zip(words,range(len(words)))),entity_ids=["network"])]
+            bind(plan,entities,24)
+            self.assertEqual(plan[0]["player_views"]["network"],"meter")
+            self.assertEqual(entities["network"]["rate_track"],expected)
+
     def test_no_spurious_player(self):
         from story_beats import playback_track
         self.assertEqual(playback_track([dict(words=[("audio",0),("streaming",1)])],24),[])
@@ -113,3 +123,61 @@ class WritingAssistantRegression(unittest.TestCase):
         bind(shots,entities,24)
         self.assertNotIn("operation",entities["data"])
         self.assertEqual(entities["editor"]["edit_track"],[[13,"Grammar"],[53,"Source"]])
+
+class TransferTests(unittest.TestCase):
+    def test_split_clause_uses_local_response_and_absolute_time(self):
+        from transfer_story import direction
+        plan=[dict(spoken=[("fresh",12),("cached",13),("reduce",14)]),
+              dict(spoken=[("network",14.797),("transfers",15.097)],
+                   adaptive_entities=[dict(kind="semantic_signal")])]
+        view=direction(plan,1)
+        self.assertTrue(view["reuse"])
+        self.assertEqual(view["onset"],363)
+        plan[0]["continuity_id"]="other"
+        self.assertFalse(direction(plan,1)["reuse"])
+        plan[1]["spoken"].insert(0,("wireless",14.5))
+        self.assertIsNone(direction(plan,1))
+
+    def test_failed_transfer_replaces_mesh_even_after_rollback(self):
+        from visual_recovery import repair_plan
+        from transfer_story import direction
+        event=dict(adaptive=True,prop="adaptive",scene_id="scene-007",shot="real_world",
+                   start=14.797,end=16.282,native_primary="network",native_camera="tracking",
+                   spoken=[("network",14.797),("transfers",15.097)],adaptive_actions=[],
+                   adaptive_entities=[dict(kind="semantic_signal",id="network",name="network",at=14.797)])
+        failed=[dict(event_id="scene-007",review_required=True,reason="narration_mismatch",frame=370)]
+        layouts=set()
+        with patch("grounded_recovery.revise",return_value=set()):
+            for attempt in (1,2,3):
+                revised, changes=repair_plan([event],failed,attempt,native_first=True,pre_render=True)
+                self.assertEqual(revised[0]["spoken"],event["spoken"])
+                view=direction(revised,0)
+                self.assertEqual(changes[0]["reasons"],["transfer_mesh_"+view["layout"]])
+                layouts.add(view["layout"])
+        self.assertEqual(layouts,{"rack","inspection","comparison"})
+        self.assertNotIn("transfer_layout",event)
+
+    def test_reconnect_spoken_recipient_only_in_same_sentence(self):
+        from test_adaptive_storyboard import sample,compile_episode
+        from grounded_recovery import reconnect
+        events=sample(["server sends","a response to the browser"])
+        for e in events:e["phrase"]="server sends a response to the browser"
+        events=compile_episode(events,{})
+        actor=events[0]["adaptive_actions"][0]
+        at=actor["at"]
+        events[1]["continuity_id"]="other"
+        self.assertFalse(reconnect(events,{"scene-000"}))
+        del events[1]["continuity_id"]
+        self.assertEqual(reconnect(events,{"scene-000"}),{"scene-000"})
+        self.assertEqual((actor["actor"],actor["target"],actor["at"]),("server","browser",at))
+        self.assertIn("browser",[e["id"] for e in events[0]["adaptive_entities"]])
+
+    def test_repeated_mismatch_restores_existing_subject_from_same_clause(self):
+        from grounded_recovery import restore_context
+        from test_adaptive_storyboard import sample,compile_episode
+        shots=sample(["the browser displays","cached responses"])
+        for shot in shots:shot["phrase"]="the browser displays cached responses"
+        shots=compile_episode(shots,{})
+        shares=restore_context(shots,{"scene-001"})
+        self.assertEqual(shares,{"scene-001"})
+        self.assertEqual(shots[1]["adaptive_entities"][-1],shots[0]["adaptive_entities"][-1])

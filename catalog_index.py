@@ -152,6 +152,8 @@ def shortlist(previous,signals=(),limit=24,pool=240,rng=None,excluded=()):
 GENERIC={"app","apps","system","systems","technology","tech","device","devices","new","best","how","the","a","and","for","of"}
 ALIASES={
     "home wi fi":("wi fi","wifi"),
+    "web applications":("web app","http browser cache","browser caching","web page","web performance"),
+    "content delivery networks":("cdn","cloudflare cdn","amazon cloudfront","cloudfront"),
     "web browsers":("chrome","firefox","safari","edge browser"),
     "graphics cards":("gpu","graphics card"),
     "ai chatbots":("chatgpt","openai","claude","anthropic","gemini","gpt","llm","large language model","ai chatbot","deepseek","grok"),
@@ -191,6 +193,21 @@ ALIASES={
     "robotics systems":("robotics","robot","humanoid","robotics automation"),
 }
 FEATURE_ALIASES={
+    "http caching":("browser caching","http cache","cache control header","http cache control","etag validation"),
+    "dns resolution":("dns lookup","dns resolver","domain name resolution"),
+    "tls negotiation":("tls handshake","tls 1 3 handshake"),
+    "connection reuse":("http keep alive","persistent http connections"),
+    "edge caches":("cdn caching","edge caching","cdn cache"),
+    "load balancing":("load balancer","traffic distribution across servers"),
+    "integration testing":("integration tests",),
+    "state management":("react state","state updates in react","state synchronization"),
+    "error handling":("error boundaries","error boundary","exception handling"),
+    "dependency updates":("dependency upgrades","package upgrades"),
+    "tool calling":("function calling","tool invocation"),
+    "context windows":("context length","token context window"),
+    "structured generation":("structured outputs","json schema outputs"),
+    "biometric authentication":("face unlock","fingerprint unlock"),
+    "stream buffering":("video buffering","playback buffering"),
     "retrieval augmentation":("rag","retrieval augmented generation"),
     "multifactor authentication":("mfa","2fa","two factor authentication"),
     "optical character recognition":("ocr",),
@@ -291,15 +308,21 @@ def trend_relevance(row,signal):
     score=0
     for report in signal.get("reports",[]):
         headline=report["title"]
-        text=headline+" "+report.get("summary","")
+        summary=report.get("summary","")
+        text=headline+" "+summary
         product=12 if any(phrase_in(x,headline) for x in products) else (
-            8 if any(phrase_in(x,text) for x in products) else 0)
+            8 if any(phrase_in(x,summary) for x in products) else 0)
         domain=any(phrase_in(x,headline) for x in domains)
+        # Reports often introduce the mechanism and domain in the summary.
+        # Require both in that same field when the headline lacks context.
+        if not(product or domain):
+            domain=any(phrase_in(x,summary) for x in domains) and any(
+                phrase_in(x,summary) for x in features)
         if not(product or domain):continue
         # Feature must be actually reported, not inferred from a viral device
         # mention. Summary matches are lower-confidence than headline matches.
         if any(phrase_in(x,headline) for x in features):feature_score=18
-        elif any(phrase_in(x,text) for x in features):feature_score=10
+        elif any(phrase_in(x,summary) for x in features):feature_score=10
         else:continue
         score=max(score,feature_score+(product or 5))
     return score

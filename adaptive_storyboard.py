@@ -658,6 +658,9 @@ def world(plan,fps):
                     if word in {"isolation","segmentation","blocked","stuck","delayed","lost","corrupted","corruption","duplicate","twice"} and not any(w in NEGATION for w,_ in shot["words"][max(0,j-3):j]):
                         cues.append((math.ceil(t*fps),word))
             local.append(eid)
+        if shot.get("transfer_view"):
+            entities[shot["native_primary"]].setdefault("transfer_views",[]).append(
+                dict(shot["transfer_view"], first=shot["first"]))
         shot["entity_ids"]=local
         shot["primary_entity"]=shot["native_primary"]
         shot["entity_focus"]=[dict(entity=r["id"],frame=max(shot["first"],math.ceil(r["at"]*fps))) for r in defs]

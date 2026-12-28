@@ -56,7 +56,9 @@ def _motion_plan(events, fps=24):
         if e.get("adaptive"):
             first,stop=math.ceil(e["start"]*fps),math.ceil(e["end"]*fps)
             if stop>first:
-                yield dict(subject="adaptive",model=True,adaptive=True,first=first,stop=stop,
+                from transfer_story import direction
+                view=direction(events,i,fps)
+                yield dict(**({"transfer_view":view} if view else {}),subject="adaptive",model=True,adaptive=True,first=first,stop=stop,
                     at=e["start"],words=e["spoken"],actions=e["adaptive_actions"],
                     camera=e["native_camera"],native_primary=e["native_primary"],
                     native_variant=e.get("native_variant","auto"),repair_attempt=e.get("correction_attempt",0),

@@ -225,6 +225,8 @@ def bind(plan,entities,fps):
     server=[]
     for i,(word,t) in enumerate(timeline):
         if NEG.intersection(w for w,_ in timeline[max(0,i-2):i]):continue
+        if word == "slow" and i+1 < len(timeline) and timeline[i+1][0] in {"network","connection","internet","bandwidth"}:
+            rate.append([math.ceil(t*fps),True])
         if word in {"slows","drops","recovers","improves"}:
             rate.append([math.ceil(t*fps),word in {"slows","drops"}])
         if word in {"stores","sends","delivers","returns"} and any(
@@ -242,7 +244,7 @@ def bind(plan,entities,fps):
                 entity["player"]="phone"
             elif entity["kind"]=="server" and server:
                 entity.update(player="rack",server_track=server)
-            elif name in {"throughput","network","connection","bandwidth"} and entity["kind"] in {"semantic_queue","semantic_signal"} and rate and words & {"throughput","bandwidth"}:
+            elif name in {"throughput","network","connection","bandwidth"} and entity["kind"] in {"semantic_queue","semantic_signal"} and words & {"throughput","bandwidth"} and (rate or words & {"measure","measures","measuring","monitors","samples","estimates"}):
                 entity.update(player="meter",rate_track=rate)
             elif entity["kind"] in {"semantic_interface","semantic_media","semantic_record","database"}:
                 if name in {"video","youtube","player","playback","video player","movie"}:

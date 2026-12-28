@@ -90,12 +90,15 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
     initial_ids=set(ids)
     content_changes=set()
     if native_first and pre_render and all(e.get("adaptive") and e.get("prop")=="adaptive" for e in revised):
-        from grounded_recovery import revise
+        from grounded_recovery import revise,reconnect,restore_context
         try:
             content_changes=revise(revised,ids,attempt)
+            content_changes.update(reconnect(revised,ids))
+            if attempt==2:content_changes.update(restore_context(revised,ids))
         except ValueError as exc:
             print("Grounded scene rebuild invalid; retaining last valid scene graph:",str(exc)[:160],flush=True)
             revised=copy.deepcopy(events)
+            content_changes=set()
         ids|=content_changes
     for i,event in enumerate(revised):
         eid=event.get("scene_id",f"scene-{i:03d}")
@@ -113,6 +116,14 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
         # After assembly, native failures are corrected by native frames, not diagrams.
         if native_first and event.get("shot")=="real_world":
             if (not pre_render and not event.get("adaptive")) or not event.get("native_primary"):continue
+            layout=None
+            if pre_render and event.get("adaptive"):
+                from transfer_story import LAYOUTS,direction
+                if direction(revised,i):
+                    layout=LAYOUTS[attempt] if attempt<len(LAYOUTS) else None
+                    if layout is None:continue
+                    event["transfer_layout"]=layout
+                    content_changes.add(eid)
             camera=("establish","detail","tracking")[(attempt-1)%3]
             if camera==event.get("native_camera"):
                 camera=("detail" if camera!="detail" else "tracking")
@@ -152,7 +163,7 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     event["native_variant"]=("hero","relationship","inspection")[(attempt-1)%3]
             event["correction_attempt"]=attempt
             changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
-                stop=math.ceil(event["end"]*24),reasons=["grounded_entity_action_regeneration"] if eid in content_changes else ["native_scene_reframe"] if event.get("adaptive") else ["native_camera_reframe"],entities=[r["id"] for r in event.get("adaptive_entities",[])] or [event["native_primary"]]))
+                stop=math.ceil(event["end"]*24),reasons=["transfer_mesh_"+layout] if layout else ["grounded_entity_action_regeneration"] if eid in content_changes else ["native_scene_reframe"] if event.get("adaptive") else ["native_camera_reframe"],entities=[r["id"] for r in event.get("adaptive_entities",[])] or [event["native_primary"]]))
             continue
         # A replacement must not invalidate a verified licensed/recipe asset
         # inventory. Uncorrectable assets fail closed, not silently discarded.
@@ -272,6 +283,7 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     cache={};verdicts={}
     seen={plan_signature(state["events"])}
     best_events=None;best_rows=None
+    failed_meshes=set()
     while True:
         time_left(deadline)
         (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
@@ -314,6 +326,23 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
         while stage_attempts(log,"preflight")<PREFLIGHT_ATTEMPTS:
             attempt=stage_attempts(log,"preflight")+1
             revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
+            # Retry history survives rollback to the best previously scored plan.
+            # Ignore camera, variant and retry metadata when comparing content.
+            repeats=[]
+            for change in changed:
+                key=change["event_id"]
+                event=next((e for e in revised if e.get("scene_id")==key),None)
+                if not event or not event.get("adaptive"):continue
+                fingerprint=json.dumps([key,event["adaptive_entities"],event.get("adaptive_actions"),
+                                        event.get("transfer_layout")],sort_keys=True)
+                if fingerprint in failed_meshes and any(
+                        r.get("event_id")==key and r.get("reason") in {"narration_mismatch","subject_mismatch"}
+                        for r in failed):
+                    repeats.append(key)
+                failed_meshes.add(fingerprint)
+            if repeats:
+                print("Repeated rejected geometry:",repeats,flush=True)
+                if len(repeats)==len(changed):changed=[]
             signature=plan_signature(revised)
             if changed and signature not in seen:
                 seen.add(signature)

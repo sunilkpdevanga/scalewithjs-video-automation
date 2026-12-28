@@ -321,3 +321,22 @@ class TrendingTests(unittest.TestCase):
         self.assertIn("steps.render.outcome == 'success'",attempt)
 
 if __name__=="__main__":unittest.main()
+
+class MechanismCoverage(unittest.TestCase):
+    def test_report_names_real_mechanism_in_different_words(self):
+        for headline,product,feature in (
+            ("React introduces improved error boundaries for frontend developers","React applications","error handling"),
+            ("OpenAI improves function calling for ChatGPT developers","AI chatbots","tool calling"),
+            ("CloudFront updates CDN caching for faster web delivery","content delivery networks","edge caches"),
+            ("Web app update changes Cache-Control headers","web applications","HTTP caching")):
+            with self.subTest(headline=headline):
+                r=trend_shortlist([], [signal(headline)],limit=1,rng=random.Random(3))
+                self.assertEqual([(x["product"],x["feature"]) for x in r],[(product,feature)])
+
+    def test_do_not_stitch_two_reports_or_fields_into_a_feature(self):
+        from catalog_index import trend_match
+        row=dict(product="React applications",feature="error handling",domain="application engineering")
+        self.assertFalse(trend_match(row,dict(reports=[
+            dict(title="React improves developer experience"),dict(title="New error boundaries")])))
+        self.assertFalse(trend_match(row,dict(reports=[
+            dict(title="React error",summary="Boundaries of a new feature remain unclear")])))
