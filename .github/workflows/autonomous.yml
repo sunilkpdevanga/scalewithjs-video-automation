@@ -192,3 +192,64 @@ jobs:
       - run: |
           echo "::error::Neither the primary video nor the bounded catalog fallback produced an audited artifact. Nothing published."
           exit 1
+  recover_preview:
+    name: Validate recovered 52241104216 frames without publication
+    if: github.event_name == 'pull_request' && github.head_ref == 'qa/recover-52241104216' && github.event.pull_request.head.repo.full_name == github.repository && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SCALEWORLD_REQUIRE_PHOTO_SKIN: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d729800753b5ffcbc40178cf36276b810a22eb03
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python runner_resources.py | tee -a "$GITHUB_ENV"
+          python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1
+          python -m pip install 'numpy<2' pillow 'transformers<5'
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-random-52241104216
+          github-token: ${{ github.token }}
+          run-id: 52241104216
+          path: output
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: world-shard-random-52241104216-*
+          github-token: ${{ github.token }}
+          run-id: 52241104216
+          path: shards
+          merge-multiple: false
+      - name: Regenerate only missing partitions on the original clock
+        run: |
+          for worker in 4 10; do
+            cp -a output "repair-$worker"
+            python -u progress_runner.py parallel_render.py shard --worker "$worker" --count 20 --out "repair-$worker" --artifact "shards/recovered-$worker"
+          done
+      - name: Verify all source hashes, assemble and run quality checks
+        run: |
+          python -u progress_runner.py parallel_render.py finish --count 20
+          python -u progress_runner.py visual_recovery.py --probe
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('output/short.mp4') != ''
+        with:
+          name: diagnostic-only-52241104216
+          path: |
+            output/short.mp4
+            output/semantic-master.json
+            output/production-quality.json
+            output/review.json
+            output/story-audit.json
+            output/audio-quality.json
+            output/visual-recovery.json
+            output/direction.json
+          retention-days: 1
+          compression-level: 0
