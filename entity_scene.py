@@ -131,7 +131,10 @@ def build(world, box, cylinder, paint):
                     box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
             box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
             label("equipment identification",(0,-.734,-.055),(e.get("name") or kind).upper().replace("_"," ")[:24],.095,paper)
-        if e.get("operation"):
+        if e.get("player") and kind!="phone":
+            from story_beats import player_mesh
+            player_mesh(e,b,c,label,paint)
+        elif e.get("operation"):
             from story_beats import build as build_operation
             build_operation(e,b,c,label,paint)
         elif kind.startswith("semantic_") or kind=="custom":
@@ -191,7 +194,10 @@ def build(world, box, cylinder, paint):
                 b("speaker perforation",(-.073+j*.05,-.115,h*.975),(.020,.010,.011),graphite,.003)
             b("side volume rocker",(-w/2-.007,0,h*.68),(.026,.075,.21),titanium,.01)
             b("side power button",(w/2+.007,0,h*.67),(.026,.075,.12),titanium,.01)
-            if not e.get("display_track"):
+            if e.get("player")=="phone":
+                from story_beats import player_mesh
+                player_mesh(e,b,c,label,paint)
+            elif not e.get("display_track"):
                 def pixel(name,rgb):
                     mat=bpy.data.materials.new("OLED "+name)
                     mat.use_nodes=True

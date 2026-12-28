@@ -7,6 +7,29 @@ from story_audit import inspect_video
 
 
 class StoryTests(unittest.TestCase):
+    def test_video_freezes_until_spoken_resume(self):
+        from story_beats import bind,playhead
+        items={k:dict(id=k,name=k,kind=kind) for k,kind in (
+            ("phone","phone"),("video","semantic_media"),("bitrate","semantic_media"),
+            ("podcast","semantic_media"))}
+        plan=[dict(words=[["video",0],["buffering",.26],["phone",1],["spinning",1.2]],
+                   entity_ids=list(items)),
+              dict(words=[["lower",2],["bitrate",2.3],["resumes",3.01]],entity_ids=list(items))]
+        bind(plan,items,24)
+        self.assertEqual(plan[0]["player_views"],{"phone":"phone","video":"monitor","bitrate":"ladder"})
+        self.assertEqual(items["bitrate"]["quality_track"],[[48,2]])
+        track=items["video"]["play_track"]
+        self.assertEqual(track,[[7,"Buffering"],[73,"Playing"]])
+        self.assertEqual(playhead(track,6,24)[0],"Playing")
+        self.assertEqual(playhead(track,7,24)[1],playhead(track,72,24)[1])
+        self.assertGreater(playhead(track,74,24)[1],playhead(track,72,24)[1])
+        self.assertGreater(playhead(track,72,24)[2],playhead(track,7,24)[2])
+
+    def test_no_spurious_player(self):
+        from story_beats import playback_track
+        self.assertEqual(playback_track([dict(words=[("audio",0),("streaming",1)])],24),[])
+        self.assertEqual(playback_track([dict(words=[("video",0),("without",1),("buffering",2)])],24),[[0,"Playing"]])
+
     def test_direction(self):
         from test_adaptive_storyboard import sample
         from adaptive_storyboard import compile_episode, validate_events

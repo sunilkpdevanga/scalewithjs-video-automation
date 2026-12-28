@@ -432,6 +432,10 @@ def animate(o,p,e,world,states,active,frame):
         o["adaptive_rest_rotation"]=list(o.rotation_euler)
         o["adaptive_rest_scale"]=list(o.scale)
     o.rotation_euler=o["adaptive_rest_rotation"];o.scale=o["adaptive_rest_scale"]
+    if role.startswith("adaptive_play_"):
+        from story_beats import player_pose
+        player_pose(o,e,frame)
+        return True
     if role.startswith("adaptive_edit_"):
         start,phase=next(((t,k) for t,k in reversed(e["edit_track"]) if t<=frame),(0,"Draft"))
         o.hide_render=phase!=o["editor_phase"] or not state["visible"]

@@ -215,7 +215,11 @@ def score_prompts(shot,narration,action=None,frame=None):
                       "address":"network address record","hostname":"host name record"}
             packet_shapes={"isolation":"two network server racks divided by a firewall with blocked data packets",
                            "transport":"data packets travelling on links between two server racks"}
-            shapes=[packet_shapes.get(r.get("packet_view")) or service_descriptor(r) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
+            views=shot.get("player_views",{})
+            screens={"monitor":"video player displaying a boat on the water with playback controls",
+                     "ladder":"screen comparing rows of video segments at three quality levels",
+                     "phone":"smartphone showing a video with a playback progress bar"}
+            shapes=[screens.get(views.get(r["id"])) or packet_shapes.get(r.get("packet_view")) or service_descriptor(r) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
             # Exact literal spoken evidence, not a proposed asset label or
             # planned geometry, must support the second independent positive.

@@ -61,9 +61,146 @@ def editor_track(plan,fps):
     return track
 
 
+def playback_track(plan,fps):
+    timeline=[pair for shot in plan for pair in shot["words"]]
+    terms={w for w,t in timeline}
+    if not terms & {"video","videos","youtube","playback","movie"}:return []
+    if not terms & {"buffering","bitrate","bitrates","streaming","buffers","stalls","playback"}:return []
+    track=[]
+    for i,(word,t) in enumerate(timeline):
+        if NEG.intersection(w for w,_ in timeline[max(0,i-3):i]):continue
+        if word in {"buffering","stalls","freezes","loading","spinning"}:phase="Buffering"
+        elif word in {"resumes","restarts","plays","playing","resumed"}:phase="Playing"
+        elif word in {"pauses","paused"}:phase="Paused"
+        else:continue
+        if not track or phase!=track[-1][1]:track.append([math.ceil(t*fps),phase])
+    return track or [[0,"Playing"]]
+
+
+def playhead(track,frame,fps):
+    phase="Playing"
+    elapsed=start=0
+    for at,new in track:
+        if at>frame:break
+        if phase=="Playing":elapsed+=at-start
+        start,phase=at,new
+    if phase=="Playing":elapsed+=frame-start
+    return phase,elapsed/fps,(frame-start)/fps
+
+
+def player_mesh(e,b,c,label,paint):
+    """Emissive scene layers on a physical screen. Animate the film on its own clock."""
+    import bpy
+    def pixel(name,color):
+        m=bpy.data.materials.new("Player "+name)
+        m.use_nodes=True
+        tree=m.node_tree
+        glow=tree.nodes.new("ShaderNodeEmission")
+        glow.inputs["Color"].default_value=(*color,1)
+        tree.links.new(glow.outputs[0],tree.nodes["Material Output"].inputs[0])
+        return m
+    ink=pixel("ink",(.008,.015,.043))
+    sky=pixel("sky",(.22,.45,.91))
+    sea=pixel("ocean",(.012,.12,.29))
+    ice=pixel("ice",(.86,.97,1))
+    gold=pixel("sun",(1,.46,.09))
+    coral=pixel("coral",(1,.052,.071))
+    teal=pixel("teal",(.01,.72,.64))
+    body=paint("Media bezel",(.06,.08,.11),.22,.72)
+    phone=e["player"]=="phone"
+    w,h,y=(.57,.95,-.117) if phone else (1.33,.89,-.09)
+    z=.61 if phone else .67
+    if not phone:
+        b("player housing",(0,.025,z),(1.43,.20,1.),body,.047)
+        b("player foot",(0,.12,.063),(.72,.42,.12),body,.026)
+        b("player support",(0,.10,.19),(.17,.13,.28),body,.022)
+    def rect(name,x,v,width,height,mat,depth=1,role="body"):
+        return b(name,(x*w,y-.008*depth,z+v*h),(width*w,.005,height*h),mat,.001,role)
+    rect("screen",0,0,1,1,ink,0)
+    if e["player"]=="ladder":
+        label("stream header",(0,y-.02,z+.36*h),"VIDEO SEGMENTS",.082,ice)
+        for j,(title,count) in enumerate([("High",7),("Mid",5),("Low",3)]):
+            v=.16-.228*j
+            label("quality",(-.364*w,y-.02,z+v*h),title,.085,ice)
+            for i in range(count):
+                seg=rect("chunk",-.213+i*.10,v,.083,.134,teal,2,"adaptive_play_chunk")
+                seg["lane"]=j
+                seg["chunk"]=i
+                seg.data.materials.append(gold)
+        return
+    rect("sunset",0,.178,.94,.43,sky)
+    c("setting sun",(.25*w,y-.017,z+.26*h),.085*min(w,h),.005,gold,(math.pi/2,0,0))
+    rect("water",0,-.117,.94,.17,sea,2)
+    for j in range(6):
+        rect("reflection",.25,-.055-j*.022,.16-.021*j,.007,gold,3)
+    for j in range(10):
+        rect("wave",-.41+j*.087,-.16+.037*math.sin(j*6.9),.052,.008,teal,3)
+    for j in range(8):
+        rect("sail",.007*j,.143-.022*j,.014*(j+1),.023,ice,4,"adaptive_play_boat")
+    rect("hull",.03,-.047,.215,.043,coral,5,"adaptive_play_boat")
+    rect("mast",-.014,.06,.009,.23,ink,5,"adaptive_play_boat")
+    rect("duration",0,-.27,.86,.029,sea)
+    rect("playhead",0,-.27,.86,.029,coral,2,"adaptive_play_progress")
+    rotations=(math.pi/2,0,0)
+    for j in range(10):
+        dot=c("loading arc",(0,y-.066,z+.09*h),.019*min(w,h),.006,ice if j<7 else ink,rotations,"adaptive_play_dot")
+        dot["angle"]=j*math.tau/10
+    for title in sorted({"Playing"}|{s for t,s in e["play_track"]}):
+        text=label("player status",(0,y-.022,z-.39*h),title,min(.094,w*.135),ice)
+        text["entity_role"]="adaptive_play_label"
+        text["status"]=title
+
+
+def player_pose(o,e,frame):
+    role=o["entity_role"]
+    phase,t,age=playhead(e["play_track"],frame,e["play_fps"])
+    w=.57 if e["player"]=="phone" else 1.33
+    if role=="adaptive_play_dot":
+        o.hide_render=phase!="Buffering"
+        angle=o["angle"]-age*math.tau
+        o.location.x+=min(.89,w)*.115*math.cos(angle)
+        o.location.z+=min(.89,w)*.115*math.sin(angle)
+    elif role=="adaptive_play_label":o.hide_render=phase!=o["status"]
+    elif role=="adaptive_play_boat":o.location.x+=w*(-.31+.54*((t%10)/10))
+    elif role=="adaptive_play_progress":
+        q=.12+.84*((t%10)/10)
+        o.scale.x*=q
+        o.location.x-=.43*w*(1-q)
+    elif role=="adaptive_play_chunk":
+        lane=next((v for at,v in reversed(e["quality_track"]) if frame>=at),None)
+        active=lane==o["lane"]
+        o.active_material_index=0
+        o.data.polygons.foreach_set("material_index",[int(active)]*len(o.data.polygons))
+        if active or lane is None:
+            o.location.y-=.04*max(0,math.sin(frame/e["play_fps"]*5-o["chunk"]*.9))
+
+
 def bind(plan,entities,fps):
     """Use a shared clock only for a multi-beat, single-operation sequence."""
     words={w for shot in plan for w,t in shot["words"]}
+    playback=playback_track(plan,fps)
+    timeline=[pair for shot in plan for pair in shot["words"]]
+    quality=[]
+    for i,(word,t) in enumerate(timeline):
+        if word not in {"lower","higher","low","high"}:continue
+        if any(w in {"bitrate","quality","resolution"} for w,_ in timeline[i+1:i+4]):
+            quality.append([math.ceil(t*fps),2 if word.startswith("low") else 0])
+    for entity in entities.values():
+        entity.pop("player",None)
+        if playback and not (entity.get("display_track") or entity.get("handled_by")):
+            name=entity["name"]
+            if entity["kind"]=="phone" and any(set(w for w,t in shot["words"]) & {"loading","buffering","spinning","playback","video"} and entity.get("id") in shot.get("entity_ids",[]) for shot in plan):
+                entity["player"]="phone"
+            elif entity["kind"] in {"semantic_interface","semantic_media","semantic_record","database"}:
+                if name in {"video","youtube","player","playback","video player","movie"}:
+                    entity["player"]="monitor"
+                elif name in {"adaptive bitrate","streaming","bitrate","bitrates","buffer","segments","requests"}:
+                    entity["player"]="ladder"
+            if entity.get("player"):
+                entity.update(play_track=playback,play_fps=fps,quality_track=quality)
+    for shot in plan:
+        shot["player_views"]={k:entities[k]["player"] for k in shot.get("entity_ids",[]) if entities[k].get("player")}
+        if not shot["player_views"]:shot.pop("player_views")
     for entity in entities.values():
         if entity["kind"]=="semantic_interface" and entity["name"] in {"writing assistant","writing assistants","text editor","document editor","word processor"}:
             entity["edit_track"]=editor_track(plan,fps)
@@ -85,7 +222,7 @@ def bind(plan,entities,fps):
     if len({s for t,s in track})<2:return
     payment=bool(words & (PAY-{"transfer","transfers"}))
     for e in entities.values():
-        if e.get("packet_view") or e.get("display_track"):continue
+        if e.get("player") or e.get("packet_view") or e.get("display_track"):continue
         kind=e["kind"]
         if kind=="semantic_payment" and set(e["name"].split()) & PAY and not e.get("handled_by"):
             view="handset"

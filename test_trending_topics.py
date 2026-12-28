@@ -200,7 +200,9 @@ class TrendingTests(unittest.TestCase):
         budgets=re.search(r"timeout --kill-after=30s (\d+)m python -u progress_runner.py visual_recovery.py --seconds (\d+)",attempt)
         self.assertIsNotNone(budgets)
         outer,inner=map(int,budgets.groups())
-        self.assertGreaterEqual(inner,480+180)
+        # Run 52232304309 spent 64s on the first frame and ~14s on
+        # subsequent frames. Keep encode and re-audit time separate.
+        self.assertGreaterEqual(inner,64+59*14+180)
         self.assertGreaterEqual(outer*60,inner+60)
         self.assertLessEqual(outer,20)
         self.assertIn("steps.render.outcome == 'success'",attempt)

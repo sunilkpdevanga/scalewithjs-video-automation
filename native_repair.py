@@ -92,8 +92,13 @@ def render_clip(out,work,shot,world,config,full_plan,deadline,target):
         native_preview=False,entity_world=world,native_render=dict(config,directory=str(render_dir),sample_indices=list(range(n))))))
     src=Path(__file__).resolve().parent
     print(f"Native regeneration {shot['event_id']}: {n} frames at {config['width']}x{config['height']}",flush=True)
-    run(["blender","-b","-t",str(cpu_threads()),"--python-exit-code","1","--python",
+    try:
+        run(["blender","-b","-t",str(cpu_threads()),"--python-exit-code","1","--python",
         str(src/"real_world_scene.py"),"--","entity_world",str(track),str(bake)],deadline)
+    except subprocess.TimeoutExpired:
+        saved=len(list(render_dir.glob("frame-*.png")))
+        print(f"Repair timeout for {shot['event_id']}: {saved}/{n} frame files. Restoring original video.",flush=True)
+        raise
     verify_motion(bake,[hydrated],entity_world=True)
     paths=sorted(render_dir.glob("frame-*.png"))
     if [p.name for p in paths]!=[f"frame-{j:06d}.png" for j in range(n)]:
