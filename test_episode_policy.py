@@ -45,11 +45,12 @@ class Delivery(unittest.TestCase):
             self.assertNotIn("Short",email["Subject"])
 
     @patch("slot_guard.subprocess.check_output")
-    def test_delayed_and_backup(self,api):
+    @patch("slot_guard.Path.exists",return_value=False)
+    def test_delayed_and_backup(self,exists,api):
         env=dict(GITHUB_EVENT_NAME="schedule",GITHUB_RUN_ID="12",GITHUB_REPOSITORY="example/repo",CRON="30 14 * * *")
         self.assertEqual(identify(datetime(2026,12,25,1,39,tzinfo=IST),env),"")
         api.assert_not_called()
-        for utc in (2,7,14):
+        for utc in (2,8,14):
             h=(utc+6)%24
             env["CRON"]=f"30 {utc} * * *"
             now=datetime(2026,12,25,h,17,tzinfo=IST)
