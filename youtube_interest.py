@@ -187,15 +187,16 @@ if __name__ == "__main__":
         print("available=true", file=output)
     if os.getenv("CATALOG_SELECTION_MODE")=="random":
         print("Random catalog fallback: skipping new trend search.")
-        Path("youtube-interest.json").write_text("[]")
+        Path("technology-trends.json").write_text("[]")
         sys.exit(0)
+    # Keep channel authentication/analytics/history, but do not confuse a viral
+    # YouTube video's views or tags with a current technology development.
+    from technology_trends import collect as collect_verified_trends
     results = []
     try:
-        results = collect(int(time.time()),token)
-
-    except (KeyError, OSError, ValueError, TypeError) as exc:
-        print("YouTube sampling unavailable",getattr(exc,"code",type(exc).__name__))
-    print("Recent YouTube technology videos sampled:",len(results))
+        results = collect_verified_trends(existing)
+    except (KeyError, OSError, ValueError, TypeError, RuntimeError) as exc:
+        print("Technology news discovery unavailable",type(exc).__name__)
     if not results:
-        print("::warning::No YouTube signals. Using a random eligible approved-catalog topic.")
-    Path("youtube-interest.json").write_text(json.dumps(results))
+        print("::warning::No independently corroborated technology trend. Using a random eligible approved-catalog topic.")
+    Path("technology-trends.json").write_text(json.dumps(results))
