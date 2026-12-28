@@ -56,6 +56,26 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(self.record["description"],description)
         self.assertTrue(any(tag.startswith("catalog-") for tag in snippet["tags"]))
 
+    def test_actual_qa_upload_contains_grounded_search_tags_and_markers(self):
+        from catalog_engine import draft,authored_model,reference_context
+        from catalog_index import by_id
+        from content_optimization import public_upload_tags
+        from episode_policy import apply_format
+        row=by_id("cat-0050001")
+        topic=draft(row,reference_context(row,lambda _:[]),self.record["slot"],authored_model(row))
+        apply_format(topic,46)
+        self.record.update(title=topic["title"],description=topic["description"])
+        (self.folder/"review.json").write_text(json.dumps(dict(proof=False,sha256=self.record["sha256"],topic=topic)))
+        publish(self.folder,self.record,self.client)
+        snippet=self.client.upload.call_args.args[1]["snippet"]
+        self.assertEqual(snippet["tags"],public_upload_tags(topic,self.record["sha256"]))
+        self.assertIn("adaptive bitrate streaming",snippet["tags"])
+        self.assertIn("network throughput",snippet["tags"])
+        self.assertIn("video streaming",snippet["tags"])
+        self.assertIn("#Shorts",snippet["title"])
+        self.assertTrue(snippet["description"].endswith("#scalewithjs"))
+        self.assertEqual(len(snippet["description"].splitlines()[-1].split()),5)
+
     def test_hashtags_vary_with_topic_and_cover_all_catalog_domains(self):
         from catalog_index import blocks,lookup,BLOCK_SIZE,OBJECTIVES,CONTEXTS
         from content_optimization import catalog_hashtags,upload_description

@@ -72,16 +72,11 @@ def publish(folder,record,client):
         verify_catalog_episode(topic,json.loads((folder/"trend-evidence.json").read_text()))
     if client.channel()!=CHANNEL:
         raise ValueError('Wrong channel')
-    markers=['scalewithjs-'+record['sha256'],'episode-'+topic['id'],'slot-'+record['slot']]
-    if topic.get("catalog_id"):
-        markers.extend(["catalog-"+topic["catalog_id"],"catalog-key-"+topic["catalog_key"],
-                        "catalog-family-"+topic["catalog_family"]])
+    from content_optimization import public_markers,public_upload_tags,upload_description
+    markers=public_markers(topic,record["sha256"])
     if any(client.already_uploaded(marker) for marker in markers):
         raise ValueError('Existing upload found')
-    tags=['ScaleWithJS',*markers,*(['theme-'+topic['theme']] if topic.get('theme') else []),*(['hook-style-'+topic['hook_style']] if topic.get('hook_style') else []),*(['story-arm-'+topic['story_arm']] if topic.get('story_arm') else []),*(['edit-arm-'+topic['edit_arm']] if topic.get('edit_arm') else [])]
-    for keyword in topic.get('seo_keywords',[]):
-        if sum(len(t)+3 for t in tags)+len(keyword)+3<=490 and keyword not in tags:tags.append(keyword)
-    from content_optimization import upload_description
+    tags=public_upload_tags(topic,record["sha256"])
     description=upload_description(topic)
     cover=prepare_thumbnail(folder,topic,record["sha256"])
     result=client.upload(folder/'short.mp4',dict(

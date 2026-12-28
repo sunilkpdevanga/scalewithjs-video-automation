@@ -36,6 +36,33 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(tags[-1],"#scalewithjs")
         self.assertEqual(len(set(t.casefold() for t in tags)),5)
 
+    def test_qa_metadata_uses_actual_questions_answers_and_search_tags(self):
+        from catalog_engine import draft,authored_model,reference_context
+        from content_optimization import public_upload_tags,upload_hashtags
+        from episode_policy import apply_format
+        row=by_id("cat-0050001")
+        topic=draft(row,reference_context(row,lambda _:[]),"2026-12-28-10",authored_model(row))
+        topic.update(theme="pastel",edit_arm="balanced")
+        apply_format(topic,46)
+        self.assertTrue(topic["title"].startswith("How Does Adaptive Bitrate Streaming Reduce Buffering on YouTube?"))
+        self.assertTrue(topic["title"].endswith("#Shorts"))
+        description=upload_description(topic)
+        self.assertIn("What is adaptive bitrate streaming on YouTube?",description)
+        self.assertIn("Why does video streaming need adaptive bitrate?",description)
+        self.assertIn("How does adaptive bitrate streaming reduce buffering on YouTube?",description)
+        self.assertEqual(description.count("🔹 "),5)
+        self.assertIn("https://www.youtube.com/@ScaleWithJS",description)
+        self.assertIn("No external reference verified",description)
+        self.assertEqual(upload_hashtags(topic),["#YouTube","#AdaptiveBitrateStreaming","#VideoStreaming","#NetworkThroughput","#scalewithjs"])
+        tagged=public_upload_tags(dict(topic,seo_keywords=["unrelated brand","viral"]), "a"*64)
+        for term in ("YouTube","adaptive bitrate streaming","video streaming","network throughput"):
+            self.assertIn(term,tagged)
+        self.assertNotIn("unrelated brand",tagged)
+        self.assertLessEqual(sum(len(t)+3 for t in tagged),490)
+        self.assertEqual(metadata(topic,"a"*64)["tags"],tagged)
+        apply_format(topic,240)
+        self.assertNotIn("#Shorts",topic["title"])
+
     def test_all_catalog_product_feature_pairs(self):
         from catalog_index import blocks,lookup,BLOCK_SIZE,OBJECTIVES,CONTEXTS
         from content_optimization import words
@@ -99,8 +126,22 @@ class CoverTests(unittest.TestCase):
             self.assertLess(cover.stat().st_size,2_000_001)
             with self.assertRaises(ValueError):verify(folder,dict(topic,title="wrong"),digest)
             with self.assertRaises(ValueError):verify(folder,topic,"0"*64)
+            # New Q&A cover metadata binds the exact backend tags as well.
+            from catalog_engine import draft,authored_model,reference_context
+            from episode_policy import apply_format
+            row=by_id("cat-0050001")
+            qa=draft(row,reference_context(row,lambda _:[]),"2026-12-28-10",authored_model(row))
+            apply_format(qa,46)
+            cover=select(folder,qa,[])
+            self.assertEqual(verify(folder,qa,digest),cover)
+            metadata_path=folder/"upload-metadata.json"
+            package=json.loads(metadata_path.read_text())
+            self.assertIn("network throughput",package["tags"])
+            package["tags"].append("irrelevant")
+            metadata_path.write_text(json.dumps(package))
+            with self.assertRaises(ValueError):verify(folder,qa,digest)
             cover.write_bytes(b"tampered")
-            with self.assertRaises(ValueError):prepare_thumbnail(folder,topic,digest)
+            with self.assertRaises(ValueError):prepare_thumbnail(folder,qa,digest)
 
     def test_failed_cover_blocks_insert_and_api_result_is_recorded(self):
         with TemporaryDirectory() as d:

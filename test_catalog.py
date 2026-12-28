@@ -27,8 +27,37 @@ class CatalogTests(unittest.TestCase):
             with patch("episode_generator.history",return_value=[]):
                 video=draft(row,proof,"test",authored_model(row))
             validate(video,[])
+            self.assertEqual(video["narration_policy"],"concept-qa-v1")
+            self.assertEqual(video["story_arm"],"concept-qa")
+            self.assertEqual([s[0] for s in video["scenes"]],
+                ["What is it?","Why is it needed?","How does it work?"])
+            self.assertEqual(sum(s[2].count("?") for s in video["scenes"]),3)
+            for scene in video["scenes"]:
+                self.assertEqual(scene[2].count("?"),1)
+                self.assertTrue(scene[2].split("?")[1].strip())
             self.assertNotIn(row["id"],[x["id"] for x in reserve_candidates([video],[])])
             self.assertNotIn(row["id"],[x["id"] for x in reserve_candidates([],[row["id"]])])
+
+    def test_concept_qa_rejects_story_and_unanswered_questions(self):
+        from catalog_engine import validate_concept_qa,DEMONSTRATIONS,validated_narration
+        from episode_generator import KEYS
+        row=by_id("cat-0050001")
+        good=dict(zip(KEYS,DEMONSTRATIONS[row["id"]]),title=row["topic"])
+        self.assertTrue(validate_concept_qa(row,good))
+        for change in (dict(hook="Imagine watching a video on YouTube."),
+                       dict(hook="What is happening with YouTube?"),
+                       dict(cause="A slow connection causes buffering."),
+                       dict(purpose="What does the video player do?"),
+                       dict(solution="Should the player choose lower quality?"),
+                       dict(consequence="Imagine a phone playing a video.")):
+            with self.subTest(change=change),self.assertRaisesRegex(ValueError,"Concept Q&A"):
+                validate_concept_qa(row,dict(good,**change))
+        from unittest.mock import Mock
+        mock=Mock(side_effect=[dict(good,hook="Imagine adaptive bitrate on YouTube."),good])
+        result=validated_narration(row,"Use direct Q&A",{},mock,KEYS,
+                                   check=lambda value:validate_concept_qa(row,value))
+        self.assertEqual(result["hook"],good["hook"])
+        self.assertEqual(mock.call_count,2)
 
     def test_incorrect_network_claim_and_seed_rotation(self):
         from catalog_engine import validated_narration
@@ -157,16 +186,16 @@ class CatalogTests(unittest.TestCase):
         row=sample()
         quote="Payment retries must use an idempotency key to avoid duplicate requests."
         lines=[
-          "Imagine your UPI bank app loses a payment confirmation after a timeout.",
-          "The phone shows a pending payment and you are tempted to retry.",
-          "Payment retries can send duplicate requests if the original status is unknown.",
-          "The server can attach an idempotency key to the first request.",
-          "The key identifies the same logical payment across multiple attempts.",
+          "What are payment retries in UPI apps?",
+          "Payment retries send another request after a timeout.",
+          "Why do payment retries need a stable payment identity?",
+          "A timed out request can hide a completed payment.",
+          "How does the idempotency key prevent duplicate payments?",
+          "The phone sends an idempotency key with the first request.",
           "The database can store the key together with the first transaction result.",
           "A repeated request includes the same key rather than a new payment identity.",
           "The processor checks whether a result already exists for that key.",
-          "The screen can display the stored result instead of creating another charge.",
-          "The customer understands why a retry should reuse the original identity."]
+          "The screen can display the stored result instead of creating another charge."]
         raw=dict(zip(KEYS,lines),title="Why payment retries need an idempotency key")
         replies=iter([raw])
         ranked=dict(row,rank=dict(score=0,method="uniform_random"))

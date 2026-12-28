@@ -317,8 +317,10 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None, *, catalog
     diagram_beats = {i for i in range(2,7) if diagram and relevant(lines[i], diagram)}
     if diagram and not diagram_beats:
         raise ValueError("Name the software concept in the explanation before showing its diagram")
-    scenes = [[heading,name," ".join(sum(beats[a:b],[]))] for a,b,heading in
-              [(0,3,"Problem"),(3,5,"Solution"),(5,10,"How it works")]]
+    qa=data.get("narration_policy")=="concept-qa-v1"
+    sections=[(0,2,"What is it?"),(2,4,"Why is it needed?"),(4,10,"How does it work?")] if qa else [
+        (0,3,"Problem"),(3,5,"Solution"),(5,10,"How it works")]
+    scenes = [[heading,name," ".join(sum(beats[a:b],[]))] for a,b,heading in sections]
     script = normalize(" ".join(s[2] for s in scenes))
     shopping = kind != "story" and bool(re.search(r"\b(?:watch|watches|wristwatch)\b",script)
                     and set(script.split()) & {"shopper","shopping","cart","checkout","buy","sale"})
@@ -382,6 +384,9 @@ def compile_episode(data, kind, slot, topic_label=None, diagram=None, *, catalog
                     shot = "real_world"
                 label = ["The problem","The impact","The cause",name,"Why it helps",
                          "The request","The decision","The next step","The result","Back to you"][i]
+                if qa:
+                    label=["What is it?","Definition","Why is it needed?","Why it matters","How does it work?",
+                           "The input","The decision","The action","The result","Key takeaway"][i]
                 rule = dict(when=[phrase],shot=shot,label=label,detail=name if label!=name else "",
                             color=("6686FF" if i<3 else "C9FF63" if i>=8 else "FFE363"))
                 if shot=="real_world":

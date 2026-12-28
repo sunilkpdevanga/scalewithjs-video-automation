@@ -21,13 +21,17 @@ def sha(path):
     return digest.hexdigest()
 
 
-def metadata(topic):
+def metadata(topic,digest=None):
     from content_optimization import upload_description
     title=topic["title"]
     if not 0<len(title)<=100 or any(c in title for c in "<>\n"):
         raise ValueError("Invalid upload title")
-    return dict(title=title, description=upload_description(topic),
+    result=dict(title=title, description=upload_description(topic),
                 seo_keywords=topic.get("seo_keywords",[]))
+    if topic.get("narration_policy")=="concept-qa-v1" and digest:
+        from content_optimization import public_upload_tags
+        result["tags"]=public_upload_tags(topic,digest)
+    return result
 
 
 def size_for(topic):
@@ -216,10 +220,11 @@ def select(out,topic=None,events=None):
     if tmp.stat().st_size>MAX_BYTES:raise ValueError("Cover exceeds size limit")
     tmp.replace(out/"thumbnail.jpg")
     safe=lambda c:{k:v for k,v in c.items() if k!="image"}
-    report=dict(policy=POLICY,video_sha256=sha(video),thumbnail_sha256=sha(out/"thumbnail.jpg"),
+    digest=sha(video)
+    report=dict(policy=POLICY,video_sha256=digest,thumbnail_sha256=sha(out/"thumbnail.jpg"),
                 size=list(canvas.size),layout="story-pair" if len(selected)==2 else "hero",
                 selected=[safe(c) for c in selected],candidates=[safe(c) for c in candidates],
-                metadata=metadata(topic),source="actual-master-frames")
+                metadata=metadata(topic,digest),source="actual-master-frames")
     (out/"thumbnail-report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False))
     (out/"upload-metadata.json").write_text(json.dumps(report["metadata"],indent=2,ensure_ascii=False))
     print("Custom cover:",report["layout"],report["size"],[c["seconds"] for c in selected],flush=True)
@@ -231,7 +236,7 @@ def verify(out,topic,digest):
     out=Path(out);path=out/"thumbnail.jpg"
     report=json.loads((out/"thumbnail-report.json").read_text())
     if (report.get("policy")!=POLICY or report.get("video_sha256")!=digest
-        or report.get("thumbnail_sha256")!=sha(path) or report.get("metadata")!=metadata(topic)
+        or report.get("thumbnail_sha256")!=sha(path) or report.get("metadata")!=metadata(topic,digest)
         or json.loads((out/"upload-metadata.json").read_text())!=report["metadata"]
         or not 0<path.stat().st_size<=MAX_BYTES):
         raise ValueError("Missing or inconsistent cover evidence")
