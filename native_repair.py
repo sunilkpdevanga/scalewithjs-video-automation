@@ -65,8 +65,11 @@ def plan_for(out,events,changed):
     _,new=validate_transition(before,after,ids)
     worlds=json.loads((folder/"entity-worlds.json").read_text())
     compiled=compile_world(copy.deepcopy(after),24)
-    if compiled!=worlds:
-        raise ValueError("Native repair would change an already rendered persistent world")
+    from hosted_render import verify_worlds
+    try:
+        verify_worlds(compiled,worlds)
+    except ValueError as exc:
+        raise ValueError("Native repair would change an already rendered persistent world") from exc
     return before,after,worlds,new
 
 def render_clip(out,work,shot,world,config,full_plan,deadline,target):
