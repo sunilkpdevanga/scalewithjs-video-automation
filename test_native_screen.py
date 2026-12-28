@@ -19,6 +19,21 @@ def prepare(lines):
 
 
 class Screens(unittest.TestCase):
+    def test_pay_button_and_uncertain_retry(self):
+        from device_actions import device_story
+        def shot(line,start=0):
+            return dict(shot="real_world",spoken=list(zip(line.split(),range(start,start+20))))
+        result=device_story([shot("your phone freezes just after you tap pay"),
+                             shot("the shop sees no confirmation so should you tap again",8),
+                             shot("a timed out request can hide a completed payment"),
+                             shot("should you tap again")],{})
+        self.assertEqual(result[0]["family"],"checkout")
+        self.assertEqual(result[0]["beats"],[("press",6)])
+        self.assertEqual(result[1]["beats"],[("busy",12)])
+        self.assertEqual(set(result),{0,1})
+        self.assertEqual(result[1]["pending_since"],result[0]["at"])
+        self.assertFalse(device_story([shot("you pay attention to the phone")],{}))
+
     def test_dashboard_respects_spoken_clock_and_device(self):
         from native_screen import dashboard_state,dashboard_cues
         plan=[dict(entity_ids=["handset"],words=[("privacy",.5),("storage",1.01)]),

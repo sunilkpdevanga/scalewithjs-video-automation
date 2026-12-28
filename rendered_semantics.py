@@ -238,7 +238,10 @@ def score_prompts(shot,narration,action=None,frame=None):
         intended=("three server racks with a visible network path and a packet status indicator"
                   if shot["operation_view"]=="route" else
                   "smartphone showing transaction status, progress bar and attempt number")
-    elif shot.get("display_cue") and frame is not None and shot.get("native_variant","auto")=="auto":
+    elif shot.get("display_cue") and frame is not None and (
+            shot.get("native_variant","auto")=="auto" or
+            (shot.get("display_id")==shot.get("native_primary") and len(shot.get("adaptive_entities",[]))==1)):
+        # A reframed single handset still shows the authored interface.
         from native_screen import prompt
         g=shot.get("gesture")
         if not g or frame>=g["cut"] or g["cut"]-shot["first"]<14:

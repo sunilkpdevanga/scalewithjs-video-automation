@@ -34,6 +34,11 @@ def device_story(events, reserved):
             family = None
             continue
         target=next((k for k,v in TARGETS.items() if v & words),None)
+        # "Tap Pay" identifies a checkout even before "payment" occurs.
+        pay_button=any(w=="pay" and j and pairs[j-1][0] in
+                       {"tap","taps","press","presses","click","clicks"}
+                       for j,(w,_) in enumerate(pairs))
+        if pay_button:target="checkout"
         if target=="form" and family=="account" and "form" not in words:
             target=family
         if target and (words & (DEVICES|START|BUSY|DONE|FAIL|{"whatsapp","tick","ticks","download"})):
@@ -44,6 +49,21 @@ def device_story(events, reserved):
             device="laptop"
         elif words & {"smartphone","phone","mobile"}:
             device="phone"
+        # Keep a missing confirmation pending. A question about tapping
+        # again must not demonstrate a second payment or imply success.
+        if family=="checkout":
+            waiting=next((t for j,(w,t) in enumerate(pairs)
+                          if w in {"confirmation","receipt","response","approval"}
+                          and any(k=="no" for k,_ in pairs[max(0,j-2):j])),None)
+            if waiting is not None:
+                previous=result.get(i-1,{})
+                since=waiting
+                if previous.get("family")=="checkout" and previous["beats"][-1][0] in {"press","busy"}:
+                    since=previous["beats"][-1][1]
+                result[i]=dict(family=family,action="busy",at=waiting,device=device,beats=[("busy",waiting)],pending_since=since)
+                continue
+            if words & {"should","would","could"} and words & {"tap","pay","retry","press"}:
+                continue
         beats=[]
         for j,(w,t) in enumerate(pairs):
             action=None
@@ -60,6 +80,9 @@ def device_story(events, reserved):
                 action="error"
             elif w in PAUSE:
                 action="pause"
+            elif family=="checkout" and w=="completed" and words & {"hide","mask","hidden","obscure"} and j+1<len(pairs) and pairs[j+1][0] in TARGETS["checkout"]:
+                # "A timeout can hide a completed payment" is hypothetical.
+                continue
             elif w in DONE:
                 action="done"
             elif w in BUSY:
@@ -85,6 +108,7 @@ def pose(shot,t):
     family=shot["family"]
     if action=="press" and t-at>.33:
         action="sent" if family=="chat" else "busy"
+    if action=="busy":at=shot.get("pending_since",at)
     return family,action,t-at,tap
 
 
