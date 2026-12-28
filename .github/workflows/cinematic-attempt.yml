@@ -30,8 +30,12 @@ on:
         value: ${{ jobs.prepare.outputs.catalog_id }}
       media_runtime_sha:
         value: ${{ jobs.prepare.outputs.media_runtime_sha }}
+      generation_outcome:
+        value: ${{ jobs.outcome.outputs.status }}
+      generation_reason:
+        value: ${{ jobs.outcome.outputs.reason }}
       fallback_eligible:
-        value: ${{ jobs.prepare.outputs.fallback_eligible }}
+        value: ${{ jobs.outcome.outputs.fallback_eligible }}
 env:
   SCALEWORLD_RENDER_PROFILE: hosted
   SCALEWORLD_CYCLES_DEVICE: CPU
@@ -48,6 +52,9 @@ jobs:
       packages_sha: ${{ steps.worker_inputs.outputs.packages_sha }}
       worker_matrix: ${{ steps.partition.outputs.worker_matrix }}
       ready: ${{ steps.plan.outputs.ready }}
+      rejected: ${{ steps.plan.outputs.rejected }}
+      candidate_ready: ${{ steps.candidate.outputs.ready }}
+      fixture_id: ${{ steps.fixture.outputs.artifact-id }}
       fallback_eligible: ${{ steps.plan.outputs.fallback_eligible }}
       world: ${{ steps.plan.outputs.world }}
       slot: ${{ steps.slot.outputs.slot }}
@@ -227,10 +234,13 @@ jobs:
           fi
           ollama stop qwen2.5:3b || true
           if [[ "$status" == 78 ]]; then
+            echo "rejected=true" >> "$GITHUB_OUTPUT"
             echo "No verified visual candidate in this attempt. Rendering blocked." >> "$GITHUB_STEP_SUMMARY"
             if [[ "$CATALOG_SELECTION_MODE" == auto ]]; then
-              echo "Primary content rejected; authored fallback is eligible." >> "$GITHUB_STEP_SUMMARY"
-              echo "rejected=true" >> "$GITHUB_OUTPUT"
+              echo "### Primary candidate rejected — fallback required" >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::Primary preflight rejected all corrections. Preparation is handled for fallback routing only; no verified video exists."
+              # Handled content rejection, not successful generation. The
+              # outcome job independently reports the real terminal result.
               echo "fallback_eligible=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -245,6 +255,7 @@ jobs:
           echo "world=$(python parallel_render.py has-world)" >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "fallback_eligible=true" >> "$GITHUB_OUTPUT"
+          echo "### Preparation complete — full rendering and quality audits still required" >> "$GITHUB_STEP_SUMMARY"
       - name: Bind failed preflight to its run and topic
         if: (failure() || steps.plan.outputs.rejected == 'true') && inputs.mode == 'auto' && (steps.plan.outcome == 'failure' || steps.plan.outputs.rejected == 'true') && steps.candidate.outputs.ready == 'true'
         env:
@@ -561,3 +572,41 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.artifact.outputs.artifact-id }}
         run: python notify_stage.py render
+
+  outcome:
+    name: Report terminal generation outcome
+    needs: [prepare, world, generate]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.classify.outputs.status }}
+      reason: ${{ steps.classify.outputs.reason }}
+      fallback_eligible: ${{ steps.classify.outputs.fallback_eligible }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Report actual generation result (no rendering or uploading)
+        id: classify
+        env:
+          MODE: ${{ inputs.mode }}
+          TEST_ONLY: ${{ github.event_name == 'pull_request' || inputs.regression_only }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          WORLD_RESULT: ${{ needs.world.result }}
+          GENERATE_RESULT: ${{ needs.generate.result }}
+          CANDIDATE_READY: ${{ needs.prepare.outputs.candidate_ready }}
+          READY: ${{ needs.prepare.outputs.ready }}
+          REJECTED: ${{ needs.prepare.outputs.rejected }}
+          WORLD_REQUIRED: ${{ needs.prepare.outputs.world }}
+          FALLBACK_CANDIDATE: ${{ needs.prepare.outputs.fallback_eligible }}
+          SLOT: ${{ needs.prepare.outputs.slot }}
+          CATALOG_ID: ${{ needs.prepare.outputs.catalog_id }}
+          TOPIC_SOURCE: ${{ needs.prepare.outputs.topic_source }}
+          FIXTURE_ID: ${{ needs.prepare.outputs.fixture_id }}
+          ARTIFACT_ID: ${{ needs.generate.outputs.artifact }}
+          VIDEO_SHA256: ${{ needs.generate.outputs.sha256 }}
+          MEDIA_RUNTIME_SHA256: ${{ needs.prepare.outputs.media_runtime_sha }}
+        run: python3 generation_outcome.py

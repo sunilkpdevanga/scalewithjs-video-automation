@@ -194,7 +194,7 @@ class DistributedRenderTests(unittest.TestCase):
         self.assertEqual(plan.count('echo "fallback_eligible=true"'),2)
         self.assertLess(plan.index('echo "rejected=true"'),plan.index('echo "fallback_eligible=true"'))
         self.assertLess(plan.index('echo "ready=true"'),plan.rindex('echo "fallback_eligible=true"'))
-        self.assertIn("value: ${{ jobs.prepare.outputs.fallback_eligible }}",workflow)
+        self.assertIn("value: ${{ jobs.outcome.outputs.fallback_eligible }}",workflow)
         self.assertIn("fallback_eligible: ${{ steps.plan.outputs.fallback_eligible }}",workflow)
 
     def test_workflow_uses_configurable_cpu_workers_and_gates_publication(self):
