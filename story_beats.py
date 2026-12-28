@@ -12,7 +12,7 @@ CUES={
 LOOKUP={word:key for key,terms in CUES.items() for word in terms.split()}
 PAY={"payment","payments","transaction","transactions","bank","transfer","transfers","wallet","refund"}
 WORK={"request","requests","data","message","messages","file","upload","sync","order","queue","download","server","database","api","packet","packets"}
-NEG={"never","not","avoid","avoids","without","prevent","prevents","no","cannot"}
+NEG={"doesn't","isn't","can't","never","not","avoid","avoids","without","prevent","prevents","no","cannot"}
 LABEL={"ready":"Ready","send":"Sending","error":"Failed","wait":"Pending","undo":"Reversing",
        "retry":"Retrying","done":"Complete"}
 COLOUR={"ready":"white","send":"blue","error":"red","wait":"gold","undo":"gold","retry":"blue","done":"green"}
@@ -28,6 +28,23 @@ def cues(words,fps):
         if not result or result[-1][1]!=kind:
             result.append([math.ceil(t*fps),kind])
     return result
+
+
+def roles(words):
+    """Pick an explanatory route from named components in this continuity scope."""
+    if words & {"replica","replicas","replication"}:
+        return ("Primary","Sync","Replica")
+    if words & {"queue","queued","worker","workers"}:
+        return ("Producer","Queue","Worker")
+    if words & {"cache","cdn","edge"}:
+        return ("Client","Cache","Origin")
+    if words & {"message","messages","recipient","chat"}:
+        return ("Sender","Relay","Receiver")
+    if words & {"database","api","server","servers"}:
+        return ("Client","API" if "api" in words else "Server","Database" if "database" in words else "Store")
+    if words & {"payment","payments","transaction","transactions","bank","wallet"}:
+        return ("Wallet","Gateway","Bank")
+    return ("Client","Service","Store")
 
 
 def bind(plan,entities,fps):
@@ -50,7 +67,7 @@ def bind(plan,entities,fps):
         elif kind=="phone" and not any(v not in {"Sending","Received"} for t,v in e.get("dashboard",[])):
             view="handset"
         else:continue
-        e["operation"]=dict(track=track,view=view,fps=fps,title="Payment" if payment else "Transfer")
+        e["operation"]=dict(track=track,view=view,fps=fps,roles=roles(words),title="Payment" if payment else "Transfer")
     for shot in plan:
         shot.pop("operation_focus",None)
         shot.pop("operation_view",None)
@@ -124,7 +141,11 @@ def build(e,b,c,label,paint):
                 for n in range(3):
                     b("vent",(x-.11+.035*n,-.229,z),(.017,.014,.065),dark,.003)
                 b("led",(x+.095,-.23,z),(.048,.012,.024),colors["blue"],.004)
-            label("role",(x,-.26,.85),("Client","Service","Store")[i],.078,colors["white"])
+            for k in sorted(stages):
+                strip=b("node activity",(x,-.208,.745),(.29,.025,.036),colors[COLOUR[k]],.008)
+                strip["beat_state"]=k
+                strip["beat_node"]=i
+            label("role",(x,-.26,.85),op.get("roles",("Client","Service","Store"))[i],.078,colors["white"])
         b("channel",(0,-.31,.43),(1.03,.026,.03),colors["dim"],.008)
         for k in sorted(stages):
             tint=colors[COLOUR[k]]
@@ -139,6 +160,10 @@ def pose(o,s):
     if "beat_count" in o:o.hide_render=o["beat_count"]!=count
     if "beat_state" not in o:return
     o.hide_render=o["beat_state"]!=kind
+    if "beat_node" in o:
+        # Illuminate upstream nodes in order and extinguish them on reversal.
+        # A failed hop never lights downstream nodes.
+        o.hide_render |= kind=="ready" or value<o["beat_node"]*.5
     if "beat_bar" in o:
         o.scale.x=max(.001,value)
         o.location.x-=.26*(1-value)
