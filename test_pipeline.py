@@ -15,8 +15,9 @@ class Tests(unittest.TestCase):
             self.assertEqual(' '.join(cues),line)
             self.assertLessEqual(max(len(c.split()) for c in cues),9)
 
+    @patch('release.prepare_thumbnail',return_value=Path('thumbnail.jpg'))
     @patch('release.verify',return_value='hash')
-    def test_private(self,verify):
+    def test_private(self,verify,prepare_cover):
         client = Mock()
         client.channel.return_value = 'wrong'
         client.upload.return_value = dict(id='v',status=dict(privacyStatus='private'),

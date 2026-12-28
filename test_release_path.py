@@ -65,7 +65,8 @@ class Contract(unittest.TestCase):
                 client.already_uploaded.return_value=False
                 client.upload.return_value=dict(id='ABCDEFGHIJK',snippet=dict(channelId=CHANNEL),
                                                 status=dict(privacyStatus='public'))
-                self.assertEqual(publish(folder,record,client),'ABCDEFGHIJK')
+                with patch("daily_publish.prepare_thumbnail",return_value=folder/"thumbnail.jpg"):
+                    self.assertEqual(publish(folder,record,client),'ABCDEFGHIJK')
                 client.already_uploaded.return_value=True
                 self.assertRaises(ValueError,publish,folder,record,client)
                 client.upload.assert_called_once()

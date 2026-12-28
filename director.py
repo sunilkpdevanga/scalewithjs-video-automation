@@ -312,13 +312,6 @@ def finish_direct(out,state,*,pre_rendered=False):
     from audio_quality import report as check_audio
     from voice_master import POLICY as audio_policy
     if topic.get("slot"):check_audio(out,strict=True,reference=True)
-    if short and topic.get('slot'):
-        import subprocess
-        from thumbnail_optimizer import select
-        try:
-            select(out)
-        except (OSError,ValueError,subprocess.SubprocessError) as exc:
-            print('Cover preview unavailable:',type(exc).__name__,flush=True)
     if short and topic.get("slot"):
         from episode_policy import apply_format
         import subprocess
@@ -356,6 +349,9 @@ def direct(out,topic,rules,edges,cues,assets,short=True,visual_backend="native",
         if state.get("semantic_policy"):
             from visual_recovery import recover_and_audit
             recover_and_audit(out)
+        if short and topic.get("slot"):
+            from thumbnail_optimizer import ensure
+            ensure(out)
 
 
 if __name__=='__main__':

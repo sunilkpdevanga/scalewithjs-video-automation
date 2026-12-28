@@ -37,6 +37,8 @@ def stage(folder,ledger,approval,client):
     marker='scalewithjs-'+digest
     if client.already_uploaded(marker) is True:
         raise ValueError('Already uploaded. Review the existing video in Studio.')
+    cover_topic=dict(topic,title=copy["title"],description=copy["description"])
+    cover=prepare_thumbnail(folder,cover_topic,digest)
     with sqlite3.connect(ledger) as db:
         db.execute('CREATE TABLE IF NOT EXISTS uploads(topic TEXT PRIMARY KEY, digest TEXT UNIQUE, video TEXT)')
         db.execute('INSERT INTO uploads VALUES (?,?,NULL)',(topic['id'],digest))
@@ -47,7 +49,34 @@ def stage(folder,ledger,approval,client):
         if result['status']['privacyStatus']!='private' or result['snippet']['channelId']!=CHANNEL:
             raise RuntimeError('Reconcile upload in Studio')
         db.execute('UPDATE uploads SET video=? WHERE digest=?',(result['id'],digest))
+        db.commit()
+        attach_thumbnail(folder,client,result['id'],cover)
         return result['id']
+
+def prepare_thumbnail(folder,topic,digest):
+    from content_optimization import METADATA_POLICY
+    from thumbnail_optimizer import verify,ensure
+    if topic.get("metadata_policy")==METADATA_POLICY:
+        # No regeneration of an audited production asset during publication.
+        return verify(folder,topic,digest)
+    return ensure(folder,topic,digest)
+
+
+def attach_thumbnail(folder,client,video_id,path):
+    try:
+        status=client.set_thumbnail(video_id,path)
+    except Exception as error:
+        # Insert already succeeded; never retry it or log credential-bearing errors.
+        print("::warning::Thumbnail request unconfirmed:",type(error).__name__,flush=True)
+        status="unconfirmed"
+    if status not in {"accepted","rejected","processing_timeout","processing_failed","unconfirmed"}:
+        status="unconfirmed"
+    (folder/"thumbnail-upload.json").write_text(json.dumps(dict(video_id=video_id,status=status)))
+    if status!="accepted":
+        print(f"::warning::Custom thumbnail {status}. Check Studio or apply the saved thumbnail to this video ID; do not reupload.",flush=True)
+    else:print("YouTube accepted custom thumbnail",video_id,flush=True)
+    return status
+
 
 class UploadLimitExceeded(RuntimeError):
     """Explicit rejection of a video insert by the channel upload limit."""
@@ -96,6 +125,35 @@ class YouTube:
             page=data.get('nextPageToken')
             if not page:
                 return False
+
+    def set_thumbnail(self,video_id,path,*,polls=24,interval=8):
+        """Wait for processing (including Shorts), then set cover for this ID."""
+        import time
+        from googleapiclient.http import MediaFileUpload
+        from googleapiclient.errors import HttpError
+        for i in range(polls):
+            result=self.api.videos().list(part="snippet,status,processingDetails",id=video_id).execute(num_retries=0)
+            rows=result.get("items",[])
+            if len(rows)!=1 or rows[0].get("id")!=video_id or rows[0].get("snippet",{}).get("channelId")!=CHANNEL:
+                raise ValueError("Thumbnail target is not the verified channel video")
+            row=rows[0]
+            status=row.get("processingDetails",{}).get("processingStatus")
+            if status=="succeeded":break
+            if status in {"failed","terminated"} or row.get("status",{}).get("uploadStatus") in {"failed","rejected","deleted"}:
+                return "processing_failed"
+            if i+1<polls:time.sleep(interval)
+        else:return "processing_timeout"
+        for attempt in range(3):
+            try:
+                result=self.api.thumbnails().set(videoId=video_id,media_body=MediaFileUpload(
+                    str(path),mimetype="image/jpeg",resumable=False)).execute(num_retries=0)
+                return "accepted" if result.get("items") else "unconfirmed"
+            except HttpError as error:
+                status=getattr(error.resp,"status",None)
+                if status not in {500,502,503,504}:return "rejected"
+                if attempt==2:return "unconfirmed"
+                time.sleep(2**attempt)
+        return "unconfirmed"
 
     def upload(self,path,body):
         from googleapiclient.http import MediaFileUpload

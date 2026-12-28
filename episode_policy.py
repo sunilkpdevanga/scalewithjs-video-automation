@@ -14,6 +14,13 @@ def video_format(seconds):
 def apply_format(topic, seconds):
     kind = video_format(seconds)
     topic["format"] = kind
+    if kind=="short" and topic.get("narration_policy")=="concept-qa-v1":
+        suffix=" #Shorts"
+        title=re.sub(r"(?i)(?<!\S)#shorts?\b","",topic["title"]).strip()
+        if len(title+suffix)<=100:topic["title"]=title+suffix
+        else:
+            alternatives=[v for v in topic.get("title_candidates",[]) if len(v+suffix)<=100]
+            if alternatives:topic["title"]=alternatives[0]+suffix
     if kind == "video":
         for key in ("title","description"):
             topic[key] = re.sub(r"(?i)(?<!\S)#shorts?\b", "", topic[key]).strip()

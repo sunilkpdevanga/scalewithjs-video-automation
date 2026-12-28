@@ -44,7 +44,8 @@ def receipt(stage, run, value, topic_source=None, title=None):
     source_label=SOURCE_LABELS.get(topic_source,"Not recorded (legacy run)")
     source_line="Uploaded topic source" if stage=="public" else "Rendered topic source"
     topic_line=f"Topic: {title}\n" if title else ""
-    msg.set_content(f"{label}\n{link}\n\n{source_line}: {source_label}\n{topic_line}\nGitHub Actions\n{BASE}{run}\n")
+    cover_line=f"Custom thumbnail: {os.environ['THUMBNAIL_STATUS']}\n" if stage=="public" and os.environ.get("THUMBNAIL_STATUS") else ""
+    msg.set_content(f"{label}\n{link}\n\n{source_line}: {source_label}\n{topic_line}{cover_line}\nGitHub Actions\n{BASE}{run}\n")
     return msg
 
 

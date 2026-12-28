@@ -120,3 +120,27 @@ records actual evaluated wrist and foot coordinates at action boundaries.
 No new paid service, music model, API credential or publishing condition is
 introduced. Production realism and audience outcomes depend on the actual
 rendered videos and channel data.
+
+### YouTube cover and SEO package
+
+New catalog episodes use a search-oriented title from the exact product,
+feature, learning objective and spoken hook. The description includes narrated
+learning points, source/provenance, AI disclosure, subscription CTA and four
+topic hashtags followed by #scalewithjs. No external keyword or image service is
+required. The final verified master supplies scene-clock-aware frames for a
+theme-specific 1080×1920 Short cover (1280×720 for regular videos). A single-hero
+layout is used when two distinct frames cannot be selected.
+
+The verified artifact contains thumbnail.jpg, thumbnail-report.json (source
+timestamps and image/video SHA-256) and upload-metadata.json (title, final
+description and SEO keywords). The publisher verifies them before inserting a
+new video. It then waits for YouTube processing to succeed and calls
+thumbnails.set for the existing video ID, with bounded transient retries.
+An accepted API response is distinguished from processing timeout or unavailable
+thumbnail permissions; the production receipt and email expose the status.
+Do not retry video insertion if the cover is unconfirmed. Update that existing
+video in Studio using the saved cover instead.
+
+See https://developers.google.com/youtube/v3/docs/thumbnails/set for the
+processing requirement and permissions. No new paid dependencies or services
+are introduced; improved click-through is a hypothesis, not a measured result.

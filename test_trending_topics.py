@@ -152,6 +152,42 @@ class TrendingTests(unittest.TestCase):
             self.assertIn("https://techcrunch.com/",episode["description"])
             self.assertIn("https://www.theverge.com/",episode["description"])
 
+    def test_real_qa_trend_and_audited_seo_metadata_integrate(self):
+        from catalog_engine import DEMONSTRATIONS, QA_POLICY
+        from episode_generator import KEYS
+        from thumbnail_optimizer import metadata
+        headline="Android app permissions update improves privacy"
+        news=signal(headline)
+        prompts=[]
+        def infer(prompt,seed,schema):
+            prompts.append(prompt)
+            return dict(zip(KEYS,DEMONSTRATIONS["cat-0400126"]),title="Android app permissions")
+        with TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),\
+             patch.dict(os.environ,{"CATALOG_AUTHORED_ONLY":"false"}):
+            cwd=Path.cwd()
+            try:
+                os.chdir(tmp)
+                Path("technology-trends.json").write_text(json.dumps([news]))
+                generate("2026-12-28-10",infer=infer,fetch=lambda _:[])
+                episode=json.loads(Path("candidate.json").read_text())
+                evidence=json.loads(Path("trend-evidence.json").read_text())
+            finally:os.chdir(cwd)
+        self.assertEqual(episode["topic_source"],"trending")
+        self.assertEqual(episode["narration_policy"],QA_POLICY)
+        self.assertEqual(evidence["ranking"]["method"],METHOD)
+        self.assertIn(headline,prompts[0])
+        self.assertIn("QUESTION AND ANSWER",prompts[0])
+        self.assertEqual(verify_catalog_episode(episode,evidence)["feature"],"app permissions")
+        speech=" ".join(scene[2] for scene in episode["scenes"])
+        self.assertTrue(speech.startswith("What "))
+        self.assertEqual(speech.count("?"),3)
+        package=metadata(episode,"a"*64)
+        self.assertIn(headline,package["description"])
+        for report in news["reports"]:
+            self.assertIn(report["source"],package["description"])
+        self.assertEqual(package["description"].splitlines()[-1].split()[-1],"#scalewithjs")
+        self.assertEqual(len(package["description"].splitlines()[-1].split()),5)
+
     def test_failed_trend_script_falls_back_to_uniform_catalog(self):
         row=sample()
         trend=trend_shortlist([], [signal("WhatsApp message delivery expands across synced devices")])[0]

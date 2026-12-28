@@ -44,21 +44,149 @@ def choose_hook(original, alternatives, row, history):
         return .3*(style=="question")-abs(len(tokens)-10)*.1+feedback
     return max([original,*[v for v in alternatives if isinstance(v,str)]],key=score)
 
-def title_options(row):
-    product,feature,objective=(row[k] for k in ("product","feature","objective"))
-    options=[row["topic"],f"{product}: {feature} — {objective}",f"{feature} in {product}: {objective}"]
-    options.extend([f"{product} explained: {feature} — {objective}",f"{product} {feature}: {objective} explained",f"{product} — {feature} and {objective}"])
-    options.extend([f"{product}: {objective} with {feature}",f"{feature} explained in {product}: {objective}",f"{product} | {feature} | {objective}",f"{objective}: {product} {feature}"])
-    valid=[v for v in dict.fromkeys(options) if len(v)<=100 and not any(c in v for c in "<>\n")]
+METADATA_POLICY = "grounded-seo-v1"
+
+
+def display_feature(row, narration=""):
+    """Expand a known phrase only if the specific full term is actually spoken."""
+    feature=row["feature"]
+    expansions={"adaptive bitrate":"adaptive bitrate streaming","DNS":"DNS resolution"}
+    extended=expansions.get(feature)
+    if extended and " "+" ".join(words(extended))+" " in " "+" ".join(words(narration))+" ":
+        return extended
+    return feature
+
+
+def title_options(row, hook="", how="", narration=""):
+    """Search-focused titles from approved terms or verbatim spoken questions."""
+    product, feature, objective = (row[k] for k in ("product","feature","objective"))
+    featured=display_feature(row,narration)
+    def clean(value):
+        return " ".join(value.split()).rstrip(".!") if isinstance(value,str) else ""
+    hook,how=clean(hook),clean(how)
+    required=set(words(product))|set(words(feature))
+    # An actual how-question that names both search terms is most informative.
+    # Otherwise use a grammatical "how it works" title, not a fabricated claim.
+    options=[how, hook, f"{product}: {featured} explained",
+             f"{product}: {feature} — {objective}",
+             row["topic"], f"{feature} in {product}: {objective}"]
+    valid=[v for v in dict.fromkeys(options) if 0<len(v)<=100
+           and not any(c in v for c in "<>\n") and required<=set(words(v))]
     if not valid:raise ValueError("Catalog title exceeds metadata limit")
-    return sorted(valid,key=lambda v: (int(v.lower().startswith(product.lower())), -abs(len(v)-65)),reverse=True)
+    return valid
 
-def title(row):
-    return title_options(row)[0]
 
-def keywords(row):
+def title(row, hook=""):
+    return title_options(row, hook)[0]
+
+
+# Search terminology shared across domains, accepted only when actually present
+# in approved speech; no generic spam, unrelated trending brands or promises.
+TECH_SEARCH_TERMS=(
+    "adaptive bitrate streaming","video streaming","network throughput","video buffer","video player","buffering",
+    "idempotency key","duplicate charge","payment retries","transaction status","delivery receipts",
+    "message identifier","DNS resolution","DNS resolver","IP address","hostname","HTTP caching","cache freshness",
+    "thermal throttling","thermal management","processor clock speed","temperature sensor","app permissions",
+    "access control","load balancing","rate limiting","retry backoff","distributed systems","database transaction",
+    "network routing","packet loss","encryption","authentication","data privacy","machine learning","neural network",
+    "source document","unsupported claim","file transfer","data compression","battery charging","operating system",
+    "cloud computing","software engineering","system design","computer networking","network bandwidth","video quality",
+)
+
+
+def keywords(row, raw=None):
     p,f,d,o=(row[k] for k in ("product","feature","domain","objective"))
-    return list(dict.fromkeys(v.strip() for v in (p,f,d,"technology explainer",f"{p} {f}",f"{f} explained",f"{p} tutorial",f"{d} explained",o,f"{f} technology",f"{p} explained",f"{d} education") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
+    narration=" ".join(raw.values()) if raw and all(isinstance(v,str) for v in raw.values()) else ""
+    spoken=" "+" ".join(words(narration))+" "
+    chosen=display_feature(row,narration)
+    actual=[term for term in TECH_SEARCH_TERMS if " "+" ".join(words(term))+" " in spoken]
+    # Keep exact searchable product and mechanism ahead of secondary labels,
+    # so the upload's mandatory deduplication markers cannot crowd them out.
+    phrases=(p,chosen,f,*actual,f"{p} {chosen}",f"{chosen} explained",d,o,
+             f"{p} explained",f"{d} explained")
+    seen=set();result=[]
+    for value in phrases:
+        value=value.strip();key=value.casefold()
+        if 2<=len(value)<=60 and not any(c in value for c in "<>,\n") and key not in seen:
+            result.append(value);seen.add(key)
+    return result
+
+
+def editorial_metadata(row, raw, proof):
+    """Ground public metadata in the actual approved questions and answers."""
+    qa=raw.get("narration_policy")=="concept-qa-v1"
+    from episode_generator import KEYS
+    spoken={k:raw[k] for k in KEYS if k in raw}
+    narration=" ".join(spoken.values())
+    titles=title_options(row,raw["hook"],raw.get("purpose","") if qa else "",narration)
+    if qa:
+        def readable_title(value):
+            # A readable English title retains established brand and acronym
+            # capitalization; do not uppercase "YouTube", "iOS", or "WiFi".
+            small={"a","an","the","in","on","of","to","for","and","with","by","at","from"}
+            return re.sub(r"[A-Za-z][A-Za-z0-9]*",lambda m: (
+                m.group() if any(c.isupper() for c in m.group()[1:])
+                    or (m.start()>0 and m.group().lower() in small)
+                    else m.group()[0].upper()+m.group()[1:]),value)
+        titles=[readable_title(v) for v in titles]
+    def sentence(key):
+        value=" ".join(raw[key].split())
+        return value if value.endswith((".", "!", "?")) else value+"."
+    source=(f"Technical reference: {proof['url']}" if proof["url"]
+            else "No external reference verified for this illustrative explanation.")
+    if qa:
+        opening=f"{sentence('hook')}\n{sentence('consequence')}\n\n{sentence('cause')}\n{sentence('solution')}"
+        details="\n".join("🔹 "+sentence(k) for k in ("input","decision","action","result","payoff"))
+        description=(f"{opening}\n\n{sentence('purpose')}\nIn this 3D animated explanation, discover:\n{details}\n\n"
+            "Discover the technology behind everyday products with ScaleWithJS — Beyond the Stack.\n"
+            "🚀 Subscribe to the ScaleWithJS YouTube channel for more!\n"
+            "https://www.youtube.com/@ScaleWithJS\n\n"
+            f"Catalog topic: {row['id']} — {row['topic']}\n"
+            "Illustrative technology explanation; product internals are not asserted. AI narration and original generated animation.\n"
+            f"{source}")
+    else:
+        opening=f"{row['product']}: {row['feature']} — {row['objective']}. {sentence('hook')}"
+        details="\n".join("• "+sentence(k) for k in ("cause","purpose","action","payoff"))
+        description=(f"{opening}\n\nIn this video:\n{details}\n\n"
+            "Enjoyed this explanation? Like the video and subscribe to ScaleWithJS for more technology explainers.\n\n"
+            f"Catalog topic: {row['id']} — {row['topic']}\n"
+            "Illustrative technology explanation; product internals are not asserted. AI narration and original generated animation.\n"
+            f"{source}")
+    return dict(title=titles[0],title_candidates=titles,description=description,
+                description_candidates=[description],seo_keywords=keywords(row,spoken),metadata_policy=METADATA_POLICY)
+
+
+def public_markers(topic,digest):
+    markers=['scalewithjs-'+digest,'episode-'+topic['id'],'slot-'+topic['slot']]
+    if topic.get("catalog_id"):
+        markers.extend(["catalog-"+topic["catalog_id"],"catalog-key-"+topic["catalog_key"],
+                        "catalog-family-"+topic["catalog_family"]])
+    return markers
+
+
+def public_upload_tags(topic,digest):
+    """Exact snippet.tags, with required identity markers and a bounded SEO budget."""
+    markers=public_markers(topic,digest)
+    tags=["ScaleWithJS",*markers]
+    for key in ("theme","hook_style","story_arm","edit_arm"):
+        if topic.get(key):tags.append(key.replace("_","-")+"-"+topic[key])
+    candidates=topic.get("seo_keywords",[])
+    if topic.get("catalog_id"):
+        from catalog_index import by_id
+        row=by_id(topic["catalog_id"])
+        # Derive again from actual reviewed narration for every catalog release.
+        # Do not let arbitrary keywords in the stored topic pollute the upload.
+        speech={str(i):s[2] for i,s in enumerate(topic.get("scenes",[]))}
+        candidates=keywords(row,speech)
+    def cost(values):return sum(len(t)+3 for t in values)
+    if cost(tags)>490:raise ValueError("Upload identity tags exceed metadata budget")
+    seen={t.casefold() for t in tags}
+    for keyword in candidates:
+        if (isinstance(keyword,str) and keyword.strip() and len(keyword)<=60
+                and not any(c in keyword for c in "<>,\n") and keyword.casefold() not in seen
+                and cost(tags+[keyword])<=490):
+            tags.append(keyword);seen.add(keyword.casefold())
+    return tags
 
 
 # YouTube metadata only: four topic-derived hashtags plus the channel brand.
@@ -105,15 +233,30 @@ def _unique_hashtags(phrases):
 def upload_hashtags(topic):
     if topic.get("catalog_id"):
         from catalog_index import by_id
-        return [*catalog_hashtags(by_id(topic["catalog_id"])),BRAND_HASHTAG]
+        row=by_id(topic["catalog_id"])
+        if topic.get("narration_policy")=="concept-qa-v1":
+            speech={str(i):s[2] for i,s in enumerate(topic.get("scenes",[]))}
+            full=" ".join(speech.values())
+            feature=display_feature(row,full)
+            candidates=[row["product"],feature]
+            # Exclude shorter/duplicative forms of the featured search term.
+            canonical=" "+" ".join(words(feature))+" "
+            candidates += [t for t in keywords(row,speech)
+                           if " "+" ".join(words(t))+" " not in canonical
+                           and " "+" ".join(words(feature))+" " not in " "+" ".join(words(t))+" "]
+            candidates += [row["domain"],row["objective"],row["context"]]
+            result=_unique_hashtags(candidates)
+            if len(result)!=4:raise ValueError("Catalog topic cannot supply four distinct hashtags")
+            return [*result,BRAND_HASHTAG]
+        return [*catalog_hashtags(row),BRAND_HASHTAG]
     # Non-catalog private preview/legacy fixtures: use their own reviewed metadata.
     title=topic.get("title","")
     old=_HASHTAG_RE.findall(topic.get("description",""))
     # Preserve only topic-related legacy tags, not generic platform/brand tags.
     old=[tag[1:] for tag in old if tag.casefold() not in {"#shorts","#scalewithjs","#viral","#trending"}]
-    words=re.findall(r"[A-Za-z0-9]+",title)
+    title_words=re.findall(r"[A-Za-z0-9]+",title)
     phrases=[*topic.get("seo_keywords",[]),*old,title,
-             *[" ".join(words[i:i+2]) for i in range(max(0,len(words)-1))],
+             *[" ".join(title_words[i:i+2]) for i in range(max(0,len(title_words)-1))],
              "Technology Explained","Technology Education","Tech Insights","Technology"]
     return [*_unique_hashtags(phrases),BRAND_HASHTAG]
 
