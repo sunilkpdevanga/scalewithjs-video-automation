@@ -113,3 +113,36 @@ class WritingAssistantRegression(unittest.TestCase):
         bind(shots,entities,24)
         self.assertNotIn("operation",entities["data"])
         self.assertEqual(entities["editor"]["edit_track"],[[13,"Grammar"],[53,"Source"]])
+
+class TransferTests(unittest.TestCase):
+    def test_split_clause_uses_local_response_and_absolute_time(self):
+        from transfer_story import direction
+        plan=[dict(spoken=[("fresh",12),("cached",13),("reduce",14)]),
+              dict(spoken=[("network",14.797),("transfers",15.097)],
+                   adaptive_entities=[dict(kind="semantic_signal")])]
+        view=direction(plan,1)
+        self.assertTrue(view["reuse"])
+        self.assertEqual(view["onset"],363)
+        plan[0]["continuity_id"]="other"
+        self.assertFalse(direction(plan,1)["reuse"])
+        plan[1]["spoken"].insert(0,("wireless",14.5))
+        self.assertIsNone(direction(plan,1))
+
+    def test_failed_transfer_replaces_mesh_even_after_rollback(self):
+        from visual_recovery import repair_plan
+        from transfer_story import direction
+        event=dict(adaptive=True,prop="adaptive",scene_id="scene-007",shot="real_world",
+                   start=14.797,end=16.282,native_primary="network",native_camera="tracking",
+                   spoken=[("network",14.797),("transfers",15.097)],adaptive_actions=[],
+                   adaptive_entities=[dict(kind="semantic_signal",id="network",name="network",at=14.797)])
+        failed=[dict(event_id="scene-007",review_required=True,reason="narration_mismatch",frame=370)]
+        layouts=set()
+        with patch("grounded_recovery.revise",return_value=set()):
+            for attempt in (1,2,3):
+                revised, changes=repair_plan([event],failed,attempt,native_first=True,pre_render=True)
+                self.assertEqual(revised[0]["spoken"],event["spoken"])
+                view=direction(revised,0)
+                self.assertEqual(changes[0]["reasons"],["transfer_mesh_"+view["layout"]])
+                layouts.add(view["layout"])
+        self.assertEqual(layouts,{"rack","inspection","comparison"})
+        self.assertNotIn("transfer_layout",event)

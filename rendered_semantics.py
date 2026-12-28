@@ -230,6 +230,10 @@ def score_prompts(shot,narration,action=None,frame=None):
                      "phone":"smartphone showing a video with a playback progress bar"}
             shapes=[screens.get(views.get(r["id"])) or packet_shapes.get(r.get("packet_view")) or service_descriptor(r) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
+            if shot.get("transfer_view"):
+                intended=("a computer browser connected to local cache storage beside a server rack"
+                          if shot["transfer_view"]["reuse"] else
+                          "a computer monitor linked to a network server rack with data packets")
             # Exact literal spoken evidence, not a proposed asset label or
             # planned geometry, must support the second independent positive.
             at=frame/24 if frame is not None else None

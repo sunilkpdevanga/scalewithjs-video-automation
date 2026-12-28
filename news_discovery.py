@@ -89,7 +89,7 @@ more new news now of on one over reports says said than that the their this to u
 when where who why will with would latest live updates update explainer explained a an""".split())
 # A specialist feed can still contain deals, sport, financial or space news.
 AREAS = {
-    "Software engineering": r"javascript|typescript|node\.?js|react(?:js)?|next\.?js|python|rust|npm|github|gitlab|developer tools?|programming|open.source|software|web development|apis?|coding|compiler|framework|webassembly|sdk",
+    "Software engineering": r"javascript|typescript|node\.?js|react(?:js)?|next\.?js|python|rust|npm|github|gitlab|developer tools?|programming|open.source|software|web development|web app(?:lication)?s?|cache[ -]control|http caching|tls handshake|apis?|coding|compiler|framework|webassembly|sdk",
     "Cloud and system design": r"cloud(?:flare)?|aws|azure|kubernetes|docker|databases?|redis|postgres(?:ql)?|mysql|mongodb|servers?|cdn|dns|internet outage|service outage|data cent(?:er|re)s?|caching|load balanc\w*|rate limit\w*|microservices?|latency|system design|distributed systems?",
     "Cybersecurity": r"cyber[ -]?(?:security|attacks?|threats?|crime|defen[cs]e|espionage)|ransomware|malware|data breach\w*|phishing|zero.day|vulnerabilit\w*|passwords?|passkeys?|encryption|spyware|security (?:patch|update|flaw|bug)|authentication|privacy settings|hackers?|botnets?",
     "Artificial intelligence": r"ai|anthropic|gemini|artificial intelligence|machine learning|chatgpt|openai|anthropic|claude|gemini|copilot|llms?|language models?|chatbots?|neural networks?|deepseek|deepfakes?|generative models?",

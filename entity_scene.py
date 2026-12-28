@@ -131,6 +131,10 @@ def build(world, box, cylinder, paint):
                     box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
             box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
             label("equipment identification",(0,-.734,-.055),(e.get("name") or kind).upper().replace("_"," ")[:24],.095,paper)
+        if e.get("transfer_views"):
+            from transfer_story import build as build_transfer
+            for view in e["transfer_views"]:
+                build_transfer(view,b,label,paint)
         if e.get("player") and kind not in {"phone","server"}:
             from story_beats import player_mesh
             player_mesh(e,b,c,label,paint)
@@ -413,6 +417,15 @@ def animate(world, shot, frame, base):
                 o.hide_render=True
                 continue
             o.hide_render=False
+            if entities[eid].get("transfer_views"):
+                view=shot.get("transfer_view") if eid==shot.get("native_primary") else None
+                if "transfer_layout" in o:
+                    from transfer_story import pose
+                    pose(o,view,frame,shot["first"],shot["stop"])
+                    continue
+                if view:
+                    o.hide_render=True
+                    continue
             if eid in operations and role=="body":
                 operation_pose(o,operations[eid])
                 continue
