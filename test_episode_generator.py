@@ -47,7 +47,7 @@ class ScheduledTests(unittest.TestCase):
         from pathlib import Path
         import re
         crons=re.findall("cron: '([^']+)'",Path(".github/workflows/autonomous.yml").read_text())
-        self.assertEqual(crons,["30 2 * * *","30 7 * * *","30 14 * * *"])
+        self.assertEqual(crons,["30 2 * * *","30 8 * * *","30 14 * * *"])
         for cron in crons:
             utc=int(cron.split()[1])
             now=datetime(2026,12,24,utc,48,tzinfo=timezone.utc)
@@ -131,7 +131,7 @@ class ScheduledTests(unittest.TestCase):
         self.assertTrue(relevant('Where does a CDN store files?', 'edge'))
         draft={key:f'{key} begins when servers store photos in the app' for key in KEYS}
         draft['title']='Why are my photos slow?'
-        rules=compile_episode(draft,'edge','2026-12-24-13')['rules']
+        rules=compile_episode(draft,'edge','2026-12-24-14')['rules']
         self.assertTrue(all(r['shot']=='architecture' for r in rules))
         self.assertEqual(rules[0]['device'],'waiting')
         self.assertEqual(rules[-1]['device'],'ready')

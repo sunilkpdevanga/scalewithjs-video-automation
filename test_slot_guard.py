@@ -7,9 +7,9 @@ from slot_guard import current_slot, identify, IST, validate_request, overlappin
 
 class GuardTests(unittest.TestCase):
     def test_full_check_never_claims_a_public_slot(self):
-        now=datetime(2026,12,24,13,15,tzinfo=IST)
+        now=datetime(2026,12,24,14,15,tzinfo=IST)
         env=dict(GITHUB_EVENT_NAME="push",GITHUB_RUN_ID="93",CHECK_ONLY="true")
-        self.assertEqual(identify(now,env),"2026-12-24-13-manual-93")
+        self.assertEqual(identify(now,env),"2026-12-24-14-manual-93")
         from pathlib import Path
         workflow=Path(".github/workflows/autonomous.yml").read_text()
         gates=[line for line in workflow.splitlines() if "if: always()" in line and "needs.primary" in line]
@@ -28,7 +28,7 @@ class GuardTests(unittest.TestCase):
     def test_windows(self):
         for hour in range(24):
             now=datetime(2026,12,24,hour,15,tzinfo=IST)
-            start=next((h for h in (8,13,20) if h<=hour<h+2),None)
+            start=next((h for h in (8,14,20) if h<=hour<h+2),None)
             if start is None:
                 self.assertRaises(ValueError,current_slot,now)
             else:
@@ -43,7 +43,7 @@ class GuardTests(unittest.TestCase):
 
     def test_expired_cron_cannot_claim_another_slot(self):
         env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 14 * * *")
-        for h in (0,8,13,22):
+        for h in (0,8,13,14,22):
             self.assertEqual(identify(datetime(2026,12,26,h,4,tzinfo=IST),env),"")
         with self.assertRaisesRegex(ValueError,"Unknown schedule"):
             identify(datetime(2026,12,26,8,4,tzinfo=IST),dict(env,CRON="bad"))

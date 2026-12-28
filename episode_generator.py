@@ -621,7 +621,7 @@ def generate(slot, excluded=(), *, mode="auto"):
 
 
 # UTC cron to IST start hour.
-SLOTS={"30 2 * * *":8,"30 7 * * *":13,"30 14 * * *":20}
+SLOTS={"30 2 * * *":8,"30 8 * * *":14,"30 14 * * *":20}
 
 
 def scheduled_slot(now, cron):
