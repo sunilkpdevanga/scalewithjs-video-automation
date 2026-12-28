@@ -53,13 +53,46 @@ def overlapping_run(current,runs):
             return run["id"]
     return None
 
-def queued_while_busy(env):
+def backup_blocker(slot, current, runs, jobs):
+    """A backup may replace a missing trigger or one confirmed pre-upload failure."""
+    start=datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST)
+    for run in runs:
+        if run["id"]==current["id"] or run.get("head_branch")!="main":
+            continue
+        if run.get("event") not in {"schedule","push","workflow_dispatch"}:
+            continue
+        if run["event"]=="push" and (run.get("display_title") or "").lower().startswith("[render-check]"):
+            continue
+        created=datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
+        if not start<=created<start+timedelta(hours=2):
+            continue
+        if (run["event"]!="schedule" or run.get("status")!="completed"
+                or run.get("conclusion") not in {"failure","timed_out"}):
+            return run["id"]
+        report=jobs(run["id"])
+        if not report["jobs"] or report["total_count"]!=len(report["jobs"]):
+            return run["id"]
+        for job in report["jobs"]:
+            if "Public YouTube upload" in job["name"] and job["conclusion"]!="skipped":
+                steps=[s for s in job.get("steps") or [] if s["name"]=="Publish the audited video on ScaleWithJS"]
+                if not steps or any(s["conclusion"]!="skipped" for s in steps):
+                    return run["id"]
+    return None
+
+
+def queued_while_busy(env,slot=None):
     if not env.get("GH_TOKEN"):return None
     base=f"repos/{env['GITHUB_REPOSITORY']}/actions"
     def api(route):
         return json.loads(subprocess.check_output(["gh","api",route],text=True,timeout=30))
     current=api(f"{base}/runs/{env['GITHUB_RUN_ID']}")
     runs=api(f"{base}/workflows/autonomous.yml/runs?branch=main&per_page=100")["workflow_runs"]
+    if slot and env["GITHUB_EVENT_NAME"]=="push" and env.get("CHECK_ONLY")!="true":
+        if len(runs)>=100 and all(datetime.fromisoformat(r["created_at"].replace("Z","+00:00"))>=datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST) for r in runs):
+            raise ValueError("Incomplete slot history")
+        blocked=backup_blocker(slot,current,runs,lambda rid: api(f"{base}/runs/{rid}/jobs?per_page=100"))
+        if blocked:
+            return blocked
     return overlapping_run(current,runs)
 
 
@@ -80,6 +113,9 @@ def identify(now, env):
                 raise
             print("Skipping expired schedule")
             return ""
+        if Path(f"queue/slots/{slot}.txt").exists():
+            print("Backup already requested for this slot. Skipping delayed schedule.")
+            return ""
     elif event == "push":
         try:
             slot=current_slot(now)
@@ -93,12 +129,11 @@ def identify(now, env):
 
 
 if __name__ == "__main__":
-    busy=queued_while_busy(os.environ)
+    slot=identify(datetime.now(IST),os.environ)
+    busy=slot and queued_while_busy(os.environ,slot)
     if busy:
-        print(f"::notice::Previous production run {busy} was active at trigger time. Skipping queued run without generating.")
+        print(f"::notice::Production run {busy} blocks this trigger. Skipping queued run without generating.")
         slot=""
-    else:
-        slot = identify(datetime.now(IST),os.environ)
     print("Selected slot",slot or "none")
     with open(os.environ["GITHUB_OUTPUT"],"a") as output:
         print("slot="+slot,file=output)

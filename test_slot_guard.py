@@ -25,6 +25,30 @@ class GuardTests(unittest.TestCase):
         self.assertIn("needs.fallback.outputs.artifact == ''",exhausted)
         self.assertIn("inputs.validate_only",exhausted)
 
+    @patch("slot_guard.Path.exists",return_value=True)
+    def test_delayed_schedule_after_backup(self,exists):
+        env=dict(GITHUB_EVENT_NAME="schedule",CRON="30 8 * * *")
+        self.assertEqual(identify(datetime(2026,12,24,14,18,tzinfo=IST),env),"")
+
+    def test_backup_only_for_missing_or_failed_before_upload(self):
+        from slot_guard import backup_blocker
+        run=dict(id=1,head_branch="main",event="schedule",created_at="2026-12-24T08:32:00Z",
+                 status="completed",conclusion="failure")
+        job=dict(name="4. Public YouTube upload and email",conclusion="skipped")
+        def check(runs):
+            return backup_blocker("2026-12-24-14",dict(id=2),runs,lambda _:dict(jobs=[job],total_count=1))
+        self.assertIsNone(check([]))
+        self.assertIsNone(check([run]))
+        self.assertIsNone(check([dict(run,created_at="2026-12-24T02:30:00Z",conclusion="success")]))
+        for change in [dict(status="queued"),dict(conclusion="success"),dict(event="push"),
+                       dict(conclusion="cancelled"),dict(event="workflow_dispatch")]:
+            self.assertEqual(check([dict(run,**change)]),1)
+        job.update(conclusion="failure")
+        self.assertEqual(check([run]),1)
+        for result in ["success","failure","cancelled","skipped"]:
+            job.update(steps=[dict(name="Publish the audited video on ScaleWithJS",conclusion=result)])
+            self.assertEqual(check([run]),None if result=="skipped" else 1)
+
     def test_windows(self):
         for hour in range(24):
             now=datetime(2026,12,24,hour,15,tzinfo=IST)
@@ -34,8 +58,9 @@ class GuardTests(unittest.TestCase):
             else:
                 self.assertEqual(current_slot(now),f"2026-12-24-{start:02}")
 
+    @patch("slot_guard.Path.exists",return_value=False)
     @patch("slot_guard.validate_request")
-    def test_completed_job_without_upload_can_retry(self, validate):
+    def test_completed_job_without_upload_can_retry(self, validate, exists):
         now=datetime(2026,12,24,20,17,tzinfo=IST)
         for trigger in ("push", "schedule"):
             env=dict(GITHUB_EVENT_NAME=trigger,CRON="30 14 * * *")
