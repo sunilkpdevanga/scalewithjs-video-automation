@@ -131,7 +131,7 @@ def build(world, box, cylinder, paint):
                     box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
             box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
             label("equipment identification",(0,-.734,-.055),(e.get("name") or kind).upper().replace("_"," ")[:24],.095,paper)
-        if e.get("player") and kind!="phone":
+        if e.get("player") and kind not in {"phone","server"}:
             from story_beats import player_mesh
             player_mesh(e,b,c,label,paint)
         elif e.get("operation"):
@@ -279,6 +279,9 @@ def build(world, box, cylinder, paint):
                 # readable real equipment details in close-up shots.
                 b("rack handle",(.47,-.56,z),(.055,.13,.15),graphite,.018)
                 b("activity pin",(.25,-.53,z),(.035,.018,.035),amber,.004)
+            if e.get("player")=="rack":
+                from story_beats import player_mesh
+                player_mesh(e,b,c,label,paint)
         elif kind in {"database","replica"}:
             for j in range(4):
                 z=.16+j*.25

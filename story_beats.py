@@ -110,14 +110,25 @@ def player_mesh(e,b,c,label,paint):
     phone=e["player"]=="phone"
     w,h,y=(.57,.95,-.117) if phone else (1.33,.89,-.09)
     z=.61 if phone else .67
-    if not phone:
+    if e["player"]=="rack":
+        w,h,y,z=1.01,.72,-.584,.72
+    elif not phone:
         b("player housing",(0,.025,z),(1.43,.20,1.),body,.047)
         b("player foot",(0,.12,.063),(.72,.42,.12),body,.026)
         b("player support",(0,.10,.19),(.17,.13,.28),body,.022)
     def rect(name,x,v,width,height,mat,depth=1,role="body"):
         return b(name,(x*w,y-.008*depth,z+v*h),(width*w,.005,height*h),mat,.001,role)
     rect("screen",0,0,1,1,ink,0)
-    if e["player"]=="ladder":
+    if e["player"]=="meter":
+        label("meter header",(0,y-.02,z+.35*h),"NETWORK THROUGHPUT",.081,ice)
+        rect("axis",0,-.32,.9,.015,ice)
+        rect("stream demand",0,.05,.90,.012,gold)
+        for j in range(14):
+            bar=rect("samples",-.41+j*.063,-.026,.048,.57,teal,2,"adaptive_play_rate")
+            bar["sample"]=j
+            bar.data.materials.append(coral)
+        return
+    if e["player"] in {"ladder","rack"}:
         label("stream header",(0,y-.02,z+.36*h),"VIDEO SEGMENTS",.082,ice)
         for j,(title,count) in enumerate([("High",7),("Mid",5),("Low",3)]):
             v=.16-.228*j
@@ -127,6 +138,10 @@ def player_mesh(e,b,c,label,paint):
                 seg["lane"]=j
                 seg["chunk"]=i
                 seg.data.materials.append(gold)
+                if e["player"]=="rack":
+                    packet=rect("outgoing copy",-.213+i*.10,v,.083,.134,gold,3,"adaptive_play_send")
+                    packet["lane"]=j
+                    packet["chunk"]=i
         return
     rect("sunset",0,.178,.94,.43,sky)
     c("setting sun",(.25*w,y-.017,z+.26*h),.085*min(w,h),.005,gold,(math.pi/2,0,0))
@@ -166,10 +181,35 @@ def player_pose(o,e,frame):
         q=.12+.84*((t%10)/10)
         o.scale.x*=q
         o.location.x-=.43*w*(1-q)
+    elif role=="adaptive_play_rate":
+        frame_sample=frame-(13-o["sample"])*max(1,round(e["play_fps"]*.14))
+        weak=next((v for at,v in reversed(e["rate_track"]) if at<=frame_sample),False)
+        fraction=(.32 if weak else .83)+.11*math.sin(frame_sample*.37)
+        o.scale.z*=fraction
+        o.location.z-=.57*.89*.5*(1-fraction)
+        o.data.polygons.foreach_set("material_index",[int(weak)]*len(o.data.polygons))
+    elif role=="adaptive_play_send":
+        # Transmit a copy. The origin retains every quality for future viewers.
+        send=next((at for at,key in reversed(e["server_track"]) if key=="send" and at<=frame),None)
+        lane=next((v for at,v in reversed(e["quality_track"]) if send is not None and at<=send),None)
+        if lane!=o["lane"]:
+            o.hide_render=True
+            return
+        q=(frame-send-o["chunk"]*3)/(.56*e["play_fps"])
+        if not 0<=q<1:
+            o.hide_render=True
+            return
+        o.location.x+=.59*q
+        o.location.y-=.21*q
+        o.location.z+=.105*math.sin(q*math.pi)
+        o.scale*=1-q*.78
     elif role=="adaptive_play_chunk":
         lane=next((v for at,v in reversed(e["quality_track"]) if frame>=at),None)
         active=lane==o["lane"]
-        o.active_material_index=0
+        if e["player"]=="rack":
+            stored=next((at for at,key in reversed(e["server_track"]) if key=="store" and at<=frame),None)
+            if (stored is None and any(key=="store" for _,key in e["server_track"])) or (stored is not None and frame-stored<o["chunk"]*2+o["lane"]*3):
+                o.hide_render=True
         o.data.polygons.foreach_set("material_index",[int(active)]*len(o.data.polygons))
         if active or lane is None:
             o.location.y-=.04*max(0,math.sin(frame/e["play_fps"]*5-o["chunk"]*.9))
@@ -181,6 +221,15 @@ def bind(plan,entities,fps):
     playback=playback_track(plan,fps)
     timeline=[pair for shot in plan for pair in shot["words"]]
     quality=[]
+    rate=[]
+    server=[]
+    for i,(word,t) in enumerate(timeline):
+        if NEG.intersection(w for w,_ in timeline[max(0,i-2):i]):continue
+        if word in {"slows","drops","recovers","improves"}:
+            rate.append([math.ceil(t*fps),word in {"slows","drops"}])
+        if word in {"stores","sends","delivers","returns"} and any(
+            w in {"segment","segments","chunk","chunks"} for w,_ in timeline[i+1:i+5]):
+            server.append([math.ceil(t*fps),"store" if word=="stores" else "send"])
     for i,(word,t) in enumerate(timeline):
         if word not in {"lower","higher","low","high"}:continue
         if any(w in {"bitrate","quality","resolution"} for w,_ in timeline[i+1:i+4]):
@@ -191,6 +240,10 @@ def bind(plan,entities,fps):
             name=entity["name"]
             if entity["kind"]=="phone" and any(set(w for w,t in shot["words"]) & {"loading","buffering","spinning","playback","video"} and entity.get("id") in shot.get("entity_ids",[]) for shot in plan):
                 entity["player"]="phone"
+            elif entity["kind"]=="server" and server:
+                entity.update(player="rack",server_track=server)
+            elif name in {"throughput","network","connection","bandwidth"} and entity["kind"] in {"semantic_queue","semantic_signal"} and rate and words & {"throughput","bandwidth"}:
+                entity.update(player="meter",rate_track=rate)
             elif entity["kind"] in {"semantic_interface","semantic_media","semantic_record","database"}:
                 if name in {"video","youtube","player","playback","video player","movie"}:
                     entity["player"]="monitor"

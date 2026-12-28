@@ -218,6 +218,8 @@ def score_prompts(shot,narration,action=None,frame=None):
             views=shot.get("player_views",{})
             screens={"monitor":"video player displaying a boat on the water with playback controls",
                      "ladder":"screen comparing rows of video segments at three quality levels",
+                     "rack":"a server rack displaying rows of high medium and low bitrate video segments",
+                     "meter":"a network throughput display with changing vertical bars and a threshold line",
                      "phone":"smartphone showing a video with a playback progress bar"}
             shapes=[screens.get(views.get(r["id"])) or packet_shapes.get(r.get("packet_view")) or service_descriptor(r) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
