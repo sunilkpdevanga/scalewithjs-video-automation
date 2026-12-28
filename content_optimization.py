@@ -44,21 +44,68 @@ def choose_hook(original, alternatives, row, history):
         return .3*(style=="question")-abs(len(tokens)-10)*.1+feedback
     return max([original,*[v for v in alternatives if isinstance(v,str)]],key=score)
 
-def title_options(row):
-    product,feature,objective=(row[k] for k in ("product","feature","objective"))
-    options=[row["topic"],f"{product}: {feature} — {objective}",f"{feature} in {product}: {objective}"]
-    options.extend([f"{product} explained: {feature} — {objective}",f"{product} {feature}: {objective} explained",f"{product} — {feature} and {objective}"])
-    options.extend([f"{product}: {objective} with {feature}",f"{feature} explained in {product}: {objective}",f"{product} | {feature} | {objective}",f"{objective}: {product} {feature}"])
-    valid=[v for v in dict.fromkeys(options) if len(v)<=100 and not any(c in v for c in "<>\n")]
-    if not valid:raise ValueError("Catalog title exceeds metadata limit")
-    return sorted(valid,key=lambda v: (int(v.lower().startswith(product.lower())), -abs(len(v)-65)),reverse=True)
+METADATA_POLICY = "grounded-seo-v1"
 
-def title(row):
-    return title_options(row)[0]
+
+def title_options(row, hook=""):
+    """Readable search titles; any curiosity hook is verbatim narration."""
+    product, feature, objective = (row[k] for k in ("product","feature","objective"))
+    hook = " ".join(hook.split()).rstrip(".!") if isinstance(hook,str) else ""
+    core = f"{product}: {feature}"
+    options = []
+    if hook:
+        # Preserve the original sentence without introducing a promise, claim,
+        # superlative, or unsupported instruction. Keep key search terms early.
+        if set(words(product)) <= set(words(hook)):
+            options.append(hook if set(words(feature)) <= set(words(hook)) else f"{hook} — {feature}")
+        options.append(f"{core} — {hook}")
+    options += [f"{core} — {objective}", f"{product}: How {feature} works — {objective}",
+                row["topic"], f"{feature} in {product}: {objective}", f"{core} explained"]
+    required = set(words(product)) | set(words(feature))
+    valid = [v for v in dict.fromkeys(options) if 0 < len(v) <= 100
+             and not any(c in v for c in "<>\n") and required <= set(words(v))]
+    if not valid:
+        raise ValueError("Catalog title exceeds metadata limit")
+    # Prefer a concrete spoken hook that will remain visible on mobile; retain
+    # the learning objective in canonical alternatives to avoid generic repeats.
+    return sorted(valid, key=lambda v: (
+        int(bool(hook) and hook in v and len(v) <= 85),
+        int(v.lower().startswith(product.lower())),
+        int(set(words(objective)) <= set(words(v))),
+        -abs(len(v)-62)), reverse=True)
+
+
+def title(row, hook=""):
+    return title_options(row, hook)[0]
+
 
 def keywords(row):
     p,f,d,o=(row[k] for k in ("product","feature","domain","objective"))
-    return list(dict.fromkeys(v.strip() for v in (p,f,d,"technology explainer",f"{p} {f}",f"{f} explained",f"{p} tutorial",f"{d} explained",o,f"{f} technology",f"{p} explained",f"{d} education") if isinstance(v,str) and 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
+    # Search-intent phrases instead of misleading "tutorial" or generic tags.
+    phrases=(f"{p} {f}",f"{f} explained",p,f,f"{f} {o}",o,d,
+             f"{p} explained",f"{d} explained")
+    return list(dict.fromkeys(v.strip() for v in phrases
+                     if 2<=len(v.strip())<=60 and not any(c in v for c in "<>,")))
+
+
+def editorial_metadata(row, raw, proof):
+    """Use only catalog terms and verified spoken beats; never invent SEO facts."""
+    titles=title_options(row,raw["hook"])
+    def sentence(key):
+        value=" ".join(raw[key].split())
+        return value if value.endswith((".", "!", "?")) else value+"."
+    opening=f"{row['product']}: {row['feature']} — {row['objective']}. {sentence('hook')}"
+    details="\n".join("• "+sentence(k) for k in ("cause","purpose","action","payoff"))
+    source=(f"Technical reference: {proof['url']}" if proof["url"]
+            else "No external reference verified for this illustrative explanation.")
+    description=(f"{opening}\n\nIn this video:\n{details}\n\n"
+                 "Enjoyed this explanation? Like the video and subscribe to ScaleWithJS for more technology explainers.\n\n"
+                 f"Catalog topic: {row['id']} — {row['topic']}\n"
+                 "Illustrative technology explanation; product internals are not asserted. AI narration and original generated animation.\n"
+                 f"{source}")
+    return dict(title=titles[0], title_candidates=titles, description=description,
+                description_candidates=[description], seo_keywords=keywords(row),
+                metadata_policy=METADATA_POLICY)
 
 
 # YouTube metadata only: four topic-derived hashtags plus the channel brand.

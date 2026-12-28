@@ -254,7 +254,7 @@ def draft(row,proof,slot,infer,deadline=None):
         "server, router, screen, processor, database; abstract explanations are allowed. "
         "No call to action (added separately). Short title under 100 characters. "
         +json.dumps(dict(topic=row["topic"],product=row["product"],feature=row["feature"],objective=row["objective"],lesson=row["lesson"],excerpt=proof["excerpt"])))
-    from content_optimization import choose_hook,title,keywords,title_options,rank_descriptions,experiment_arm
+    from content_optimization import choose_hook,editorial_metadata,experiment_arm
     from episode_generator import history
     schema["properties"]["hook_options"]={"type":"array","items":{"type":"string"},"maxItems":4}
     prompt+=" Keep a single scenario from first sentence to last. The context is background only. Show the feature operating on a concrete example. Do not end a beat mid-question."
@@ -285,21 +285,12 @@ def draft(row,proof,slot,infer,deadline=None):
     raw["hook"]=choose_hook(raw["hook"],options,row,history())
     # Preserve the catalog's actual subject in the YouTube metadata. Use the
     # shorter canonical form only when the complete topic exceeds the cap.
-    raw["title"]=title(row)
-    if len(raw["title"])>100:raise ValueError("Catalog title exceeds metadata limit")
+    metadata=editorial_metadata(row,raw,proof)
+    raw["title"]=metadata["title"]
     episode=compile_episode(label_spoken_props(raw,catalog_visuals=True),"story",slot,row["domain"],catalog_visuals=True)
     episode.update(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
                    catalog_version=VERSION,category=row["category"],source_url=proof["url"],news_sources=[proof["url"]] if proof["url"] else [])
-    source_note=f"Technical reference: {proof['url']}" if proof["url"] else "No external reference verified for this illustrative explanation."
-    opener,solution=(raw[k].rstrip(".!?") + (raw[k][-1] if raw[k][-1] in ".!?" else ".") for k in ("hook","solution"))
-    episode["description"]=f"{opener} {solution} AI narration. #SystemDesign #ScaleWithJS #Shorts"
-    episode["description"]+=f"\n\nCatalog topic: {row['id']} — {row['topic']}\nIllustrative technology explanation; product internals are not asserted.\n{source_note}"
-    episode["seo_keywords"]=keywords(row)
-    episode["title_candidates"]=title_options(row)
-    episode["description_candidates"]=[episode["description"],f"{row['product']}: {row['feature']} — {row['objective']}.\\n\\n"+episode["description"],f"Technology explainer: {row['topic']}.\\n\\n"+episode["description"]]
-    episode["description_candidates"]=[v for v in dict.fromkeys(episode["description_candidates"]) if len(v)<=4800]
-    episode["description_candidates"]=rank_descriptions([v.replace("\\n","\n") for v in episode["description_candidates"]],row)
-    episode["description"]=episode["description_candidates"][0]
+    episode.update(metadata)
     episode["story_arm"]=arm
     episode["hook_style"]="question" if raw["hook"].endswith("?") else "problem"
     check_local_scenes(episode)

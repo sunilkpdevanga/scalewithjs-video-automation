@@ -71,11 +71,15 @@ def publish_verified(env):
     from episode_policy import watch_url
     kind=record["episode"].get("format","short")
     url=watch_url(video,kind)
+    thumb_path=FOLDER/"thumbnail-upload.json"
+    thumbnail=json.loads(thumb_path.read_text()).get("status","unconfirmed") if thumb_path.is_file() else "unconfirmed"
     print("Public visibility confirmed", url)
     with open(env["GITHUB_OUTPUT"], "a") as output:
-        output.write(f"video_id={video}\nvideo_format={kind}\n")
+        output.write(f"video_id={video}\nvideo_format={kind}\nthumbnail_status={thumbnail}\n")
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(f"[Public {kind}]({url})\n")
+        summary.write(f"[Public {kind}]({url})\nCustom thumbnail: {thumbnail}.\n")
+        if thumbnail!="accepted":
+            summary.write("Use thumbnail.jpg from the verified artifact to update this existing video in Studio. Do not reupload.\n")
     return video
 
 

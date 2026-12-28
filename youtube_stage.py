@@ -14,7 +14,7 @@ from render import verify
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
 WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
-EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','narration-clock.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','human-motion.json','engagement-experiment.json','story-audit.json'}
+EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','narration-clock.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','upload-metadata.json','human-motion.json','engagement-experiment.json','story-audit.json'}
 
 
 def validate_archive_names(members, scheduled):
@@ -77,6 +77,13 @@ def extract_review(z, folder, scheduled):
         path=folder/name
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(z.read(name))
+    if scheduled:
+        from content_optimization import METADATA_POLICY
+        from thumbnail_optimizer import verify as verify_thumbnail
+        if reviewed.get("topic",{}).get("metadata_policy")==METADATA_POLICY:
+            if not {"thumbnail.jpg","thumbnail-report.json","upload-metadata.json"}<=names:
+                raise ValueError("Missing custom cover and upload metadata")
+            verify_thumbnail(folder,reviewed["topic"],reviewed["sha256"])
     # Recompute sample evidence before the assembled-frame CLIP audit, even
     # if no word cuts were retained. Missing world graphs/samples fail closed.
     if scheduled and (real_world or 'world-plates/renderer.json' in names):

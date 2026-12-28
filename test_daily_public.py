@@ -16,7 +16,11 @@ class DailyTests(unittest.TestCase):
         topic=dict(id='demo-episode',slot=self.record['slot'],title='Test episode',description='Demo')
         (self.folder/'short.mp4').write_bytes(body)
         (self.folder/'review.json').write_text(json.dumps(dict(proof=False,sha256=self.record['sha256'],topic=topic)))
+        cover=patch("daily_publish.prepare_thumbnail",return_value=self.folder/"thumbnail.jpg")
+        cover.start()
+        self.addCleanup(cover.stop)
         self.client=Mock()
+        self.client.set_thumbnail.return_value="accepted"
         self.client.channel.return_value=CHANNEL
         self.client.already_uploaded.return_value=False
         self.client.upload.return_value=dict(id='ABCDEFGHIJK',snippet=dict(channelId=CHANNEL),status=dict(privacyStatus='public'))
@@ -24,6 +28,8 @@ class DailyTests(unittest.TestCase):
     def test_valid_new_release(self):
         self.assertEqual(publish(self.folder,validate(self.record,self.now),self.client),'ABCDEFGHIJK')
         self.assertEqual(self.client.upload.call_args.args[1]['status']['privacyStatus'],'public')
+        self.client.set_thumbnail.assert_called_once_with('ABCDEFGHIJK',self.folder/'thumbnail.jpg')
+        self.assertEqual(json.loads((self.folder/'thumbnail-upload.json').read_text())['status'],'accepted')
 
     def test_dynamic_hashtags_in_actual_upload_payload(self):
         from catalog_index import by_id

@@ -30,10 +30,11 @@ class UploadGuardTests(unittest.TestCase):
             items=[dict(snippet=dict(tags=['marker']))])
         self.assertTrue(client.already_uploaded('marker'))
 
+    @patch('release.prepare_thumbnail',return_value=Path('thumbnail.jpg'))
     @patch('release.verify',return_value='a'*64)
     @patch('youtube_stage.audit')
     @patch('youtube_stage.YouTube')
-    def test_upload_private(self,yt,audit,verify):
+    def test_upload_private(self,yt,audit,verify,prepare_cover):
         with tempfile.TemporaryDirectory() as d:
             out=Path(d)
             (out/'review.json').write_text(json.dumps(dict(topic=dict(id='cache-stampede'),proof=False,sha256='a'*64)))
@@ -54,4 +55,5 @@ class UploadGuardTests(unittest.TestCase):
             self.assertEqual(len(set(t.casefold() for t in tags)),5)
             self.assertEqual(tags[-1],"#scalewithjs")
             self.assertTrue(all(t.startswith("#") for t in tags))
+            client.set_thumbnail.assert_called_once_with('ABCDEFGHIJK',Path('thumbnail.jpg'))
             self.assertIn('ABCDEFGHIJK',(out/'summary').read_text())

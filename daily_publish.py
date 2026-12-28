@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from datetime import datetime,timedelta,timezone
-from release import CHANNEL,YouTube
+from release import CHANNEL,YouTube,prepare_thumbnail,attach_thumbnail
 from youtube_stage import REPO,download,validate_inputs
 
 IST=timezone(timedelta(hours=5,minutes=30))
@@ -83,6 +83,7 @@ def publish(folder,record,client):
         if sum(len(t)+3 for t in tags)+len(keyword)+3<=490 and keyword not in tags:tags.append(keyword)
     from content_optimization import upload_description
     description=upload_description(topic)
+    cover=prepare_thumbnail(folder,topic,record["sha256"])
     result=client.upload(folder/'short.mp4',dict(
         snippet=dict(title=topic['title'],description=description,categoryId='28',tags=tags),
         status=dict(privacyStatus='public',selfDeclaredMadeForKids=False,containsSyntheticMedia=True)))
@@ -90,6 +91,7 @@ def publish(folder,record,client):
         raise RuntimeError('Publication not confirmed. Check Studio before any retry.')
     if not re.fullmatch('[A-Za-z0-9_-]{11}',result['id']):
         raise ValueError('Unexpected video ID')
+    attach_thumbnail(folder,client,result['id'],cover)
     return result['id']
 
 def verify_source(run,record,folder,*,slot_request=False):

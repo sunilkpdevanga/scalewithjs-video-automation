@@ -83,7 +83,7 @@ jobs:
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
-          python -m unittest test_preflight_reserve test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_story_beats test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint -v
+          python -m unittest test_thumbnail_seo test_preflight_reserve test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_story_beats test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
           python -m unittest test_catalog -v
@@ -461,8 +461,9 @@ jobs:
           elif [[ "$status" != 0 ]]; then
             exit "$status"
           fi
-          python -m unittest test_release_path test_daily_public test_scheduled_release test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint test_catalog test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
+          python -m unittest test_release_path test_daily_public test_scheduled_release test_thumbnail_seo test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint test_catalog test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_clean_voice test_photographic_materials test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_editorial_sync test_visual_recovery test_native_repair -q
           ffmpeg -v error -xerror -i output/short.mp4 -f null -
+          python -u progress_runner.py thumbnail_optimizer.py output
           sha256sum output/short.mp4 | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
           cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
           if [[ -f output/parallel-performance.json ]]; then
@@ -486,6 +487,7 @@ jobs:
             output/audio-quality.json
             output/thumbnail.jpg
             output/thumbnail-report.json
+            output/upload-metadata.json
             output/story-audit.json
             output/semantic-master.json
             output/semantic-preview.json
@@ -512,6 +514,9 @@ jobs:
             output/short.mp4
             output/direction.json
             output/review.json
+            output/thumbnail.jpg
+            output/thumbnail-report.json
+            output/upload-metadata.json
             output/story-audit.json
             output/semantic-master*.json
             output/semantic-preview*.json
@@ -547,7 +552,7 @@ jobs:
         env:
           DOWNLOAD: ${{ steps.artifact.outputs.artifact-url }}
         run: |
-          echo "[Download verified MP4 package]($DOWNLOAD) within 24 hours. Extract **short.mp4**. Check YouTube Studio before manual upload to avoid duplicates." >> "$GITHUB_STEP_SUMMARY"
+          echo "[Download verified MP4 package]($DOWNLOAD) within 24 hours. Extract **short.mp4**, **thumbnail.jpg** and **upload-metadata.json**. Check YouTube Studio before manual upload to avoid duplicates." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Email render receipt
         if: steps.artifact.outputs.artifact-id != ''

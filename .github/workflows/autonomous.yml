@@ -88,8 +88,9 @@ jobs:
       - name: Verify handoff and simulate publication without credentials
         if: github.event_name == 'pull_request'
         run: |
+          python -u retry_setup.py run --label 'Cover test dependencies' --attempt-seconds 45 --total-seconds 95 -- python -m pip install --timeout 25 --retries 1 pillow
           test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
-          python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release test_upload_cooldown -v
+          python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release test_upload_cooldown test_thumbnail_seo -v
       - name: Check YouTube cooldown after saving the verified video
         id: upload_cooldown
         if: github.event_name != 'pull_request'
@@ -141,7 +142,7 @@ jobs:
         run: |
           {
             echo "### Public upload unconfirmed"
-            echo "[Download verified video](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID) within 24 hours and extract **short.mp4**."
+            echo "[Download verified video](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID) within 24 hours and extract **short.mp4**, **thumbnail.jpg** and **upload-metadata.json**."
             echo "Check YouTube Studio for an existing upload before uploading manually. A channel upload limit may also apply in Studio."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -149,12 +150,13 @@ jobs:
         if: steps.release.outputs.video_id != ''
         env:
           VIDEO_ID: ${{ steps.release.outputs.video_id }}
+          THUMBNAIL_STATUS: ${{ steps.release.outputs.thumbnail_status }}
         run: |
           python - <<'PY'
           import json, os
           from pathlib import Path
           record=json.loads(Path('verified-record.json').read_text())
-          receipt=dict(run_id=os.environ['GITHUB_RUN_ID'],commit=os.environ['GITHUB_SHA'],video_id=os.environ['VIDEO_ID'],slot=record['slot'],sha256=record['sha256'],visibility='public',topic_source=record['episode']['topic_source'],catalog_id=record['episode']['catalog_id'],title=record['episode']['title'])
+          receipt=dict(run_id=os.environ['GITHUB_RUN_ID'],commit=os.environ['GITHUB_SHA'],video_id=os.environ['VIDEO_ID'],slot=record['slot'],sha256=record['sha256'],visibility='public',thumbnail_status=os.environ['THUMBNAIL_STATUS'],topic_source=record['episode']['topic_source'],catalog_id=record['episode']['catalog_id'],title=record['episode']['title'])
           Path('production-receipt.json').write_text(json.dumps(receipt,indent=2))
           PY
       - uses: actions/upload-artifact@v4
@@ -170,6 +172,7 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           RESULT_ID: ${{ steps.release.outputs.video_id }}
           VIDEO_FORMAT: ${{ steps.release.outputs.video_format }}
+          THUMBNAIL_STATUS: ${{ steps.release.outputs.thumbnail_status }}
         run: python notify_stage.py public
 
       - name: Delete verified runtime artifact after publication or deferral

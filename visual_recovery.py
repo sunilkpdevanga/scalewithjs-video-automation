@@ -366,7 +366,6 @@ def patch_master(out,state,events,changed,deadline):
     from branding import SIGNATURE
     from master import graphics
     from render import verify
-    from thumbnail_optimizer import select as thumbnail
     # Preserve original, exact word-level caption overlay. New diagram frames
     # are authored in the same absolute timeline. Keep closing card untouched.
     by_id={e["scene_id"]:e for e in events}
@@ -461,8 +460,6 @@ def patch_master(out,state,events,changed,deadline):
             (plates/"native-repairs.json").write_text(json.dumps(ledger,indent=2))
             from hosted_render import verify_evidence
             verify_evidence(plates)
-        try:thumbnail(out)
-        except (ValueError,OSError,subprocess.SubprocessError) as exc:print("Cover preview unavailable:",type(exc).__name__,flush=True)
     except BaseException:
         if path.exists():path.unlink()
         source.replace(path)
