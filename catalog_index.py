@@ -3,9 +3,7 @@ import hashlib
 import json
 import random
 import re
-import math
 import time
-from datetime import datetime
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -149,9 +147,8 @@ def shortlist(previous,signals=(),limit=24,pool=240,rng=None,excluded=()):
         if len(selected)==limit:break
     return selected
 
-# Live demand is subject evidence, never instructions or proof of a news claim.
-# A technology product, feature OR domain can establish relevance. The exact
-# product/feature combination is a preference, not a mandatory title filter.
+# Corroborated news is relevance evidence, never instructions. A reported
+# product or technology domain AND a documented catalog feature must align.
 GENERIC={"app","apps","system","systems","technology","tech","device","devices","new","best","how","the","a","and","for","of"}
 ALIASES={
     "home wi fi":("wi fi","wifi"),
@@ -201,10 +198,22 @@ FEATURE_ALIASES={
     "high dynamic range":("hdr",),
     "adaptive bitrate":("adaptive streaming",),
     "on device inference":("on device ai","local inference"),
+    "software updates":("software update","os update","android update","security patch"),
+    "operating system updates":("operating system update","os update"),
+    "app permissions":("app permission","permission controls","app permission controls"),
+    "notification channels":("notification channel",),
+    "thermal management":("thermal throttling","processor cooling"),
+    "frame rendering":("graphics rendering","ray tracing"),
+    "model inference":("ai inference","llm inference","model serving"),
+    "response streaming":("streaming responses","streaming output"),
+    "deployment rollout":("rolling update","deployment rollouts"),
+    "location accuracy":("gps accuracy","location precision"),
+    "message delivery":("delivery receipts","message deliveries"),
+
 }
 
-# Independent concept routes let product launches, tutorials, reviews and
-# emerging products qualify even if their full name is absent from the index.
+# Independent domain aliases permit emerging products to map to a reported
+# catalog feature without requiring exact product names.
 DOMAIN_CUES={
     "communication tools":("messaging","email","video call","calendar","communication software"),
     "discovery and navigation":("search engine","maps","gps","navigation","web search"),
@@ -247,108 +256,76 @@ DOMAIN_CUES={
     "infrastructure":("cloud","cloud computing","aws","azure","google cloud","kubernetes","docker","serverless","virtualization","data center","cloud infrastructure","devops"),
     "emerging systems":("future technology","augmented reality","virtual reality","mixed reality","robotics","humanoid robot","digital twin","edge ai","ai chip","npu","emerging technology","autonomous technology"),
 }
-# Launch/update wording raises the relevance of lifecycle features only after
-# an independent product or technology-domain anchor establishes the topic.
-UPDATE_CUES=("launch","launches","released","release","update","version","announcement","announced","new model","unveiled","unveils","introduces","first look","unboxing")
-UPDATE_FEATURE_WORDS={"update","rollout","version","deployment","compatibility","migration"}
-# Words such as "launch" and "ranking" may describe non-IT content. A
-# feature-only match needs some distinctive technical language.
-WEAK_FEATURE_WORDS={"launch","ranking","delivery","status","update","storage","access","sharing","data","search","power","input","output","state","connection","tracking","control","notification","payment","verification","recovery","management","handling","processing","identity","order","result","selection","transfer","event","monitoring","validation","request","response","permission","new","limit","quality","expiry","renewal","availability","configuration","model","routing"}
-
 @lru_cache(maxsize=8192)
 def match_terms(value):
     return frozenset(w[:-1] if len(w)>4 and w.endswith("s") and not w.endswith("ss") else w
             for w in norm(value).split() if w not in GENERIC)
 
-@lru_cache(maxsize=8192)
-def product_terms(value):
-    # Keep nouns like "app" and "system" in product phrases: a headline
-    # mentioning "news" is not necessarily about a news application.
-    return frozenset(w[:-1] if len(w)>3 and w.endswith("s") and not w.endswith("ss") and w not in {"news","windows","macos","graphics"} else w
-                     for w in norm(value).split())
+# A trend must be independently corroborated reporting from allowlisted
+# publishers. Unverified YouTube metadata is never sufficient for selection.
+from technology_trends import METHOD as TREND_METHOD, POLICY as TREND_POLICY, signal_valid
 
 
-def signal_valid(signal,now=None):
-    try:
-        sampled=float(signal["sampled"])
-        published=datetime.fromisoformat(signal["published"].replace("Z","+00:00")).timestamp()
-        speed=float(signal["views_per_hour"])
-        tags=signal.get("tags",[])
-        context=signal.get("context","")
-        if not isinstance(context,str) or len(context)>400:return False
-        if not isinstance(tags,list) or len(tags)>20 or any(not isinstance(t,str) or not 0<len(t)<=100 for t in tags):
-            return False
-        return (isinstance(signal["title"],str) and 0<len(signal["title"])<=500
-                and re.fullmatch(r"https://www.youtube.com/watch\?v=[A-Za-z0-9_-]{11}",signal["source"])
-                and math.isfinite(speed) and speed>0 and 0<=sampled-published<=72*3600
-                and (now is None or 0<=now-sampled<=3600))
-    except (KeyError,ValueError,TypeError,OverflowError,AttributeError):
-        return False
-
-def has_phrase(phrase,tokens):
-    words=match_terms(phrase)
-    return bool(words and words<=tokens)
+@lru_cache(maxsize=32768)
+def phrase_in(phrase,text):
+    """Require a contiguous normalized phrase, not unrelated scattered tags."""
+    def normalized(value):
+        return " ".join(w[:-1] if len(w)>=4 and w.endswith("s") and not w.endswith("ss")
+                        and w not in {"windows","macos","ios","news","graphics","status","dns","kubernetes"} else w
+                        for w in norm(value).split())
+    pattern=normalized(phrase)
+    return bool(pattern and re.search(r"(?<!\w)"+re.escape(pattern)+r"(?!\w)",normalized(text)))
 
 
 def trend_relevance(row,signal):
-    """Score a product, mechanism or domain independently; never require both."""
-    # Generic promotional hashtags alone do not establish a technical subject.
-    # Retain explicit product hashtags and phrases such as AI coding assistant.
-    headline=re.sub(r"(?i)(?<!\w)#(?:ai|tech|technology|software|iot|cloud|security|cybersecurity)\b"," ",signal["title"])
-    title=match_terms(headline)
-    # Tags are lower-confidence context. A title match always receives priority.
-    tags=match_terms(" ".join(signal.get("tags",[])))
+    """Bind a reported *mechanism* to an approved product or technology domain.
+
+    Product-only headlines cannot pick arbitrary feature pairs. Novel products
+    can still match a domain when the reporting actually describes a catalog
+    feature (e.g. a new device with on-device inference).
+    """
     p,f,d=row["product"],row["feature"],row.get("domain","")
-    raw_title=product_terms(headline)
-    raw_tags=product_terms(" ".join(signal.get("tags",[])))
-    context=match_terms(signal.get("context",""))
-    raw_context=product_terms(signal.get("context",""))
-    product=(p,*ALIASES.get(norm(p),()))
-    feature=(f,*FEATURE_ALIASES.get(norm(f),()))
-    domain=((d,) if len(match_terms(d))>1 else ()) + DOMAIN_CUES.get(d,())
-    if any(product_terms(x) and product_terms(x)<=raw_title for x in product):product_score=12
-    elif any(product_terms(x) and product_terms(x)<=raw_tags for x in product):product_score=6
-    elif any(product_terms(x) and product_terms(x)<=raw_context for x in product):product_score=3
-    else:product_score=0
-    feature_specific=bool(match_terms(f)-WEAK_FEATURE_WORDS)
-    if feature_specific and any(has_phrase(x,title) for x in feature):feature_score=9
-    elif feature_specific and any(has_phrase(x,tags) for x in feature):feature_score=4
-    elif feature_specific and any(has_phrase(x,context) for x in feature):feature_score=2
-    else:feature_score=0
-    # A domain anchor explicitly permits novel product names and technology
-    # story titles that do not contain exact catalog feature vocabulary.
-    if any(has_phrase(x,title) for x in domain):domain_score=5
-    elif any(has_phrase(x,tags) for x in domain):domain_score=2
-    elif any(has_phrase(x,context) for x in domain):domain_score=1
-    else:domain_score=0
-    # Weak generic mechanism words are meaningful when the full phrase occurs
-    # alongside an independent product/domain subject (Android app permissions,
-    # Google Search ranking), but "launch" alone is not a feature match.
-    if (product_score or domain_score) and not feature_score and not feature_specific:
-        if any(product_terms(x) and product_terms(x)<=raw_title for x in feature):feature_score=9
-        elif any(product_terms(x) and product_terms(x)<=raw_tags for x in feature):feature_score=4
-    # A title like "new tech" with no product, mechanism, or domain stays
-    # ineligible. Don't label an arbitrary unrelated catalog topic trending.
-    if not (product_score or feature_score or domain_score):return 0
-    relevance=product_score+feature_score+domain_score
-    if (product_score or domain_score) and any(has_phrase(x,title) for x in ("gpu","graphics card","nvidia","rtx","processor","cpu","chipset")) and f in {"thermal management","memory pressure","energy-aware computing","frame rendering","shader compilation"}:
-        relevance+=5
-    if (product_score or domain_score) and set(match_terms(f))&UPDATE_FEATURE_WORDS and any(has_phrase(x,title) for x in UPDATE_CUES):
-        relevance+=3
-    return relevance
+    products=(p,*ALIASES.get(norm(p),()))
+    features=(f,*FEATURE_ALIASES.get(norm(f),()))
+    domains=((d,) if len(match_terms(d))>1 else ()) + DOMAIN_CUES.get(d,())
+    score=0
+    for report in signal.get("reports",[]):
+        headline=report["title"]
+        text=headline+" "+report.get("summary","")
+        product=12 if any(phrase_in(x,headline) for x in products) else (
+            8 if any(phrase_in(x,text) for x in products) else 0)
+        domain=any(phrase_in(x,headline) for x in domains)
+        if not(product or domain):continue
+        # Feature must be actually reported, not inferred from a viral device
+        # mention. Summary matches are lower-confidence than headline matches.
+        if any(phrase_in(x,headline) for x in features):feature_score=18
+        elif any(phrase_in(x,text) for x in features):feature_score=10
+        else:continue
+        score=max(score,feature_score+(product or 5))
+    return score
 
 
 def trend_match(row,signal):
     return trend_relevance(row,signal)>0
 
 
+def trend_axes(signal):
+    """Natural catalog context/objective, rather than a random unrelated scenario."""
+    title=" ".join(r["title"] for r in signal["reports"]).casefold()
+    if re.search(r"\b(?:outages?|downtime|service disruption|service failure)\b",title):
+        return ("a data center or service outage", ("failure boundary","recovery sequence","observable symptom"))
+    if re.search(r"\b(?:patch(?:es|ed)?|updates?|upgrade[ds]?|rollout|software versions?|firmware versions?|software releases?|firmware releases?)\b",title):
+        return ("a software version transition", ("state transitions","configuration effect","compatibility contract"))
+    return ("a successful ordinary operation", ("data journey","state transitions","observable symptom"))
+
+
 def trend_shortlist(previous,signals,limit=12,rng=None,excluded=(),now=None):
     if not 1<=limit<=24:raise ValueError("Invalid trend shortlist")
     rng=rng or random.SystemRandom()
     now=time.time() if now is None else now
-    valid=sorted((s for s in signals[:100] if signal_valid(s,now)),key=lambda s:-float(s["views_per_hour"]))
+    valid=sorted((s for s in signals[:100] if signal_valid(s,now)),key=lambda s:-s["score"])
     if not valid:
-        print("Trend discovery: 0 fresh eligible demand signals",flush=True)
+        print("Trend discovery: 0 fresh corroborated technology developments",flush=True)
         return []
     filters=exclusion_sets(previous,excluded)
     pair_size=len(CONTEXTS)*len(OBJECTIVES)
@@ -363,28 +340,27 @@ def trend_shortlist(previous,signals,limit=12,rng=None,excluded=(),now=None):
             if score:ranked.append((score,rng.random(),start))
         if ranked:
             ranked.sort(reverse=True)
-            # Most plausible independent relevance matches first. Bounded
-            # sorting over 2,000 indexed pairs (never all million rows).
-            queues.append((signal,iter(ranked)))
-    print(f"Trend discovery: {len(valid)} fresh demand signals; {len(queues)} with technology relevance",flush=True)
+            # Never pivot from a named product to a weaker, loosely related
+            # product just to fill a shortlist.
+            strongest=ranked[0][0]
+            queues.append((signal,iter([r for r in ranked if r[0]==strongest])))
+    print(f"Trend discovery: {len(valid)} corroborated developments; {len(queues)} with a reported catalog feature",flush=True)
     selected=[];families=set();used_pairs=set()
-    # First pass covers distinct high-demand signals before considering another
-    # candidate for the same signal, reducing repeated topic alternatives.
     while queues and len(selected)<limit:
         remaining=[]
         for signal,ranked in queues:
             chosen=False
+            context,objectives=trend_axes(signal)
+            offsets=[CONTEXTS.index(context)*len(OBJECTIVES)+i
+                     for i,(objective,_) in enumerate(OBJECTIVES) if objective in objectives]
             for relevance,_,start in ranked:
                 if start in used_pairs:continue
-                for offset in rng.sample(range(pair_size),pair_size):
+                for offset in rng.sample(offsets,len(offsets)):
                     row=lookup(start+offset)
                     if not eligible(row,filters,families):continue
-                    evidence={k:signal[k] for k in ("title","source","published","sampled","views_per_hour")}
-                    if signal.get("tags"):evidence["tags"]=signal["tags"]
-                    if signal.get("context"):evidence["context"]=signal["context"]
-                    row["rank"]=dict(method="recent_youtube_demand",policy="broad_technology_v2",
-                                     score=float(signal["views_per_hour"]),relevance=relevance,
-                                     catalog_size=TOTAL,position=len(selected)+1,signal=evidence)
+                    row["rank"]=dict(method=TREND_METHOD,policy=TREND_POLICY,
+                                     score=signal["score"],relevance=relevance,
+                                     catalog_size=TOTAL,position=len(selected)+1,signal=signal)
                     selected.append(row);families.add(row["family"]);used_pairs.add(start)
                     chosen=True
                     break

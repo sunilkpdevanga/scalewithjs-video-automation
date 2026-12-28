@@ -15,77 +15,131 @@ from fallback_slot import retry_slot
 from notify_stage import receipt,source_details
 from test_catalog import sample
 
-def signal(title,speed=200,sampled=None):
+from technology_trends import METHOD, POLICY, coverage_score, signals_from_articles, collect, source_note
+
+
+def signal(title, position=0, sampled=None, summary=""):
+    import hashlib
     now=time.time() if sampled is None else sampled
-    return dict(title=title,source="https://www.youtube.com/watch?v=ABCDEFGHIJK",
-                published=datetime.fromtimestamp(now-3600,timezone.utc).isoformat(),
-                sampled=now,views_per_hour=speed)
+    slug=hashlib.sha256(title.encode()).hexdigest()[:12]
+    reports=[
+        dict(publisher="TechCrunch",source="https://techcrunch.com/news/"+slug,title=title,
+             timestamp=now-3600,summary=summary,position=position),
+        dict(publisher="The Verge",source="https://www.theverge.com/news/"+slug,title=title+" now",
+             timestamp=now-3500,summary=summary,position=position),
+    ]
+    return dict(kind=METHOD,title=reports[0]["title"],source=reports[0]["source"],
+                sampled=now,score=coverage_score(reports,now),reports=reports)
+
+
+def junk_video():
+    return dict(title="🚨 STAY ALERT, STAY SAFE! ❤️ #techtips #stayalert #staysafe #location #android",
+                source="https://www.youtube.com/watch?v=zlASnAG15zs",views_per_hour=197926.4,
+                sampled=time.time(),published=datetime.now(timezone.utc).isoformat(),
+                tags=["Android","notification channels"])
+
 
 class TrendingTests(unittest.TestCase):
-    def test_global_match_not_generic_or_stale(self):
+    def test_actual_viral_junk_and_product_only_signals_are_rejected(self):
+        self.assertFalse(signal_valid(junk_video()))
+        self.assertEqual(trend_shortlist([], [junk_video()]),[])
+        self.assertEqual(trend_shortlist([], [signal("Android phone launch announced")]),[])
+        self.assertEqual(trend_shortlist([], [signal("Stay alert stay safe Android tips")]),[])
+        self.assertEqual(trend_shortlist([], [signal("Android phone launch rumored")]),[])
+
+    def test_global_match_coverage_not_view_count_or_staleness(self):
         now=time.time()
-        signals=[signal("Tech new best",100000),signal("WhatsApp message delivery",20),
-                 signal("Google Maps location accuracy",100),signal("YouTube adaptive bitrate",99999,now-7200)]
+        signals=[junk_video(),signal("WhatsApp message delivery expands across synced devices",12,now),
+                 signal("Google Maps location accuracy update improves navigation",0,now),
+                 signal("Android app permissions update improves privacy",0,now-7200)]
         rows=trend_shortlist([],signals,rng=random.Random(1),now=now+1)
         self.assertTrue(rows)
         self.assertEqual(rows[0]["product"],"Google Maps")
         self.assertEqual(rows[0]["feature"],"location accuracy")
-        self.assertTrue(all(r["rank"]["method"]=="recent_youtube_demand" for r in rows))
+        self.assertEqual(rows[0]["context"],"a software version transition")
+        self.assertTrue(all(r["rank"]["method"]==METHOD for r in rows))
         self.assertTrue(all(by_id(r["id"])["key"]==r["key"] for r in rows))
-        self.assertNotIn("YouTube",[r["product"] for r in rows])
-        self.assertEqual(trend_shortlist([],signals[:1],now=now+1),[])
+        self.assertNotIn("Android phones",[r["product"] for r in rows])
         rejected=rows[0]
         next_rows=trend_shortlist([],signals,excluded=[rejected["id"]],now=now+1)
         self.assertFalse(any(r["product"]==rejected["product"] and r["feature"]==rejected["feature"] for r in next_rows))
 
-    def test_product_launch_without_catalog_feature_qualifies(self):
+    def test_substantive_product_releases_require_reported_feature(self):
         samples={
-            "Samsung Galaxy S27 Ultra first look":"Android phones",
-            "NVIDIA RTX launch":"desktop computers",
-            "ChatGPT new release":"AI chatbots",
-            "PlayStation new hardware announcement":"game consoles",
-            "Kubernetes announcements":"container clusters",
+            "Samsung Galaxy Android app permissions update improves privacy":("Android phones","app permissions"),
+            "OpenAI ChatGPT adds tool calling to its new model":("AI chatbots","tool calling"),
+            "Kubernetes container scheduling advances with a new release":("container clusters","container scheduling"),
+            "NVIDIA GPUs improve thermal management in desktops":("desktop computers","thermal management"),
         }
-        for headline,product in samples.items():
+        for headline,(product,feature) in samples.items():
             with self.subTest(headline=headline):
                 rows=trend_shortlist([], [signal(headline)],limit=1,rng=random.Random(1))
                 self.assertEqual(rows[0]["product"],product)
-                self.assertEqual(rows[0]["rank"]["policy"],"broad_technology_v2")
+                self.assertEqual(rows[0]["feature"],feature)
+                self.assertEqual(rows[0]["rank"]["policy"],POLICY)
                 self.assertEqual(rows[0]["rank"]["signal"]["title"],headline)
 
-    def test_independent_technology_domain_and_public_tags(self):
-        rows=trend_shortlist([], [signal("Latest cybersecurity news")],limit=1,rng=random.Random(1))
-        self.assertEqual(rows[0]["category"],"security")
-        rows=trend_shortlist([], [dict(signal("Horizon X first look"),tags=["smartphone","Samsung Galaxy","Android"])],limit=1,rng=random.Random(1))
-        self.assertEqual(rows[0]["product"],"Android phones")
-        self.assertEqual(rows[0]["rank"]["signal"]["tags"],["smartphone","Samsung Galaxy","Android"])
-        rows=trend_shortlist([], [dict(signal("Orbit X first look"),context="A new AI coding assistant for software developers.")],limit=1,rng=random.Random(1))
-        self.assertEqual(rows[0]["product"],"coding assistants")
-        for headline in ("Rocket launch","Unrelated tech","Latest movie news","A cooking recipe"):
-            self.assertEqual(trend_shortlist([], [signal(headline)]),[],headline)
-
-    def test_relevance_for_feature_and_diversity_for_high_demand_signals(self):
-        rows=trend_shortlist([], [signal("Android app permissions",1000),signal("ChatGPT release",200)],limit=2,rng=random.Random(3))
+    def test_real_novel_product_can_match_reported_domain_or_summary(self):
+        rows=trend_shortlist([], [signal("Horizon X new Android phone expands privacy features",
+                                       summary="The platform changes app permissions.")],limit=1,rng=random.Random(1))
         self.assertEqual(rows[0]["product"],"Android phones")
         self.assertEqual(rows[0]["feature"],"app permissions")
-        self.assertEqual(rows[1]["product"],"AI chatbots")
-        self.assertEqual(rows[1]["rank"]["score"],200)
+        rows=trend_shortlist([], [signal("Orbit X AI coding assistant adds tool calling")],limit=1,rng=random.Random(1))
+        self.assertEqual(rows[0]["product"],"coding assistants")
+        self.assertEqual(rows[0]["feature"],"tool calling")
+        for headline in ("Rocket launch","Unrelated tech","Latest movie news","A cooking recipe",
+                         "Latest cybersecurity news","Google Maps exciting announcement"):
+            self.assertEqual(trend_shortlist([], [signal(headline)]),[],headline)
 
-    def test_missing_and_invalid_signals(self):
-        for bad in ({},dict(signal("WhatsApp message delivery"),source="https://example.org"),
-                    dict(signal("WhatsApp message delivery"),views_per_hour=float("inf"))):
-            self.assertFalse(signal_valid(bad))
+    def test_highest_relevance_does_not_switch_to_generic_product(self):
+        rows=trend_shortlist([], [signal("Android app permissions update improves privacy"),
+                                  signal("ChatGPT adds tool calling to its new model",8)],limit=12,rng=random.Random(3))
+        self.assertEqual({(r["product"],r["feature"]) for r in rows},
+                         {("Android phones","app permissions"),("AI chatbots","tool calling")})
+        self.assertEqual(rows[0]["rank"]["score"],rows[0]["rank"]["signal"]["score"])
+
+    def test_missing_and_invalid_independent_evidence(self):
+        valid=signal("WhatsApp message delivery expands across synced devices")
+        import copy
+        for bad in ({},dict(valid,source="https://example.org"),dict(valid,score=float("inf")),
+                    dict(valid,reports=valid["reports"][:1]),dict(valid,sampled=time.time()-7200)):
             self.assertEqual(trend_shortlist([],[bad]),[])
+        for change in (dict(publisher="TechCrunch",source="https://techcrunch.com/news/other"),
+                       dict(source="https://www.theverge.com.example.org/news/other"),
+                       dict(title="Android app permissions update improves privacy"),
+                       dict(timestamp=time.time()-100*3600)):
+            bad=copy.deepcopy(valid)
+            bad["reports"][1].update(change)
+            self.assertFalse(signal_valid(bad))
+
+    def test_collection_uses_independent_editorial_sources(self):
+        now=time.time()
+        a=signal("Google Maps location accuracy update improves navigation",sampled=now)
+        b=signal("WhatsApp message delivery expands across synced devices",sampled=now)
+        articles=a["reports"]+b["reports"][:1]
+        rows=signals_from_articles(articles,[],now)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["title"],a["reports"][1]["title"])
+        self.assertTrue(signal_valid(rows[0],now))
+        self.assertEqual(signals_from_articles(articles,[{"news_sources":[a["source"]]}],now),[])
+        result=collect([],now,reader=lambda feed,_: [r for r in articles if r["publisher"]==feed[0]])
+        self.assertEqual(len(result),1)
+        self.assertEqual(collect([],now,reader=lambda *_: []),[])
+        same_group=[
+            dict(a["reports"][0],publisher="Tom's Hardware",source="https://www.tomshardware.com/news/one"),
+            dict(a["reports"][1],publisher="TechRadar",source="https://www.techradar.com/news/two"),
+        ]
+        self.assertEqual(signals_from_articles(same_group,[],now),[])
 
     def test_successful_trend_does_not_call_random_selector(self):
         with (TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),
               patch("catalog_engine.shortlist") as fallback,patch("catalog_engine.reference_context",return_value={}),
-              patch("catalog_engine.draft",return_value={"title":"approved"}),
+              patch("catalog_engine.draft",return_value={"title":"approved","description":"Approved feature explanation"}),
               patch("episode_generator.validate",return_value="digest"),patch("catalog_engine.verify_catalog_episode")):
             cwd=Path.cwd()
             try:
                 os.chdir(tmp)
-                Path("youtube-interest.json").write_text(json.dumps([signal("Android app permissions")]))
+                Path("technology-trends.json").write_text(json.dumps([signal("Android app permissions update improves privacy")]))
                 generate("slot",infer=lambda *_:None)
                 episode=json.loads(Path("candidate.json").read_text())
                 evidence=json.loads(Path("trend-evidence.json").read_text())
@@ -94,11 +148,13 @@ class TrendingTests(unittest.TestCase):
             self.assertEqual(episode["topic_source"],"trending")
             self.assertEqual(evidence["selected"]["product"],"Android phones")
             self.assertEqual(evidence["selected"]["feature"],"app permissions")
-            self.assertEqual(evidence["ranking"]["method"],"recent_youtube_demand")
+            self.assertEqual(evidence["ranking"]["method"],METHOD)
+            self.assertIn("https://techcrunch.com/",episode["description"])
+            self.assertIn("https://www.theverge.com/",episode["description"])
 
     def test_failed_trend_script_falls_back_to_uniform_catalog(self):
         row=sample()
-        trend=trend_shortlist([], [signal("WhatsApp message delivery")])[0]
+        trend=trend_shortlist([], [signal("WhatsApp message delivery expands across synced devices")])[0]
         random_row=dict(row,rank=dict(method="uniform_random",score=0))
         with TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),\
              patch("catalog_engine.trend_shortlist",return_value=[trend]),\
@@ -118,6 +174,24 @@ class TrendingTests(unittest.TestCase):
             self.assertEqual(evidence["topic_source"],"catalog_random")
             self.assertIn(trend["id"],fallback.call_args.kwargs["excluded"])
 
+    def test_legacy_youtube_cache_ignored_and_random_topic_selected(self):
+        row=sample()
+        random_row=dict(row,rank=dict(method="uniform_random",score=0))
+        with TemporaryDirectory() as tmp,patch("episode_generator.history",return_value=[]),\
+             patch("catalog_engine.shortlist",return_value=[random_row]),\
+             patch("catalog_engine.reference_context",return_value={}),\
+             patch("catalog_engine.draft",return_value={"title":"approved"}),\
+             patch("episode_generator.validate",return_value="digest"),\
+             patch("catalog_engine.verify_catalog_episode"):
+            cwd=Path.cwd()
+            try:
+                os.chdir(tmp)
+                Path("youtube-interest.json").write_text(json.dumps([junk_video()]))
+                Path("technology-trends.json").write_text(json.dumps([junk_video()]))
+                generate("slot",infer=lambda *_:None)
+                self.assertEqual(json.loads(Path("candidate.json").read_text())["topic_source"],"catalog_random")
+            finally:os.chdir(cwd)
+
     def test_random_mode_never_tries_trend(self):
         with patch("episode_generator.history",return_value=[]),patch("catalog_engine.trend_shortlist") as trends,\
              patch("catalog_engine.shortlist",return_value=[]) as fallback,patch("catalog_engine.reserve_candidates",return_value=[]):
@@ -128,19 +202,22 @@ class TrendingTests(unittest.TestCase):
 
     def test_provenance_binding(self):
         from catalog_engine import reference_context
-        row=trend_shortlist([], [signal("WhatsApp message delivery")])[0]
+        row=trend_shortlist([], [signal("WhatsApp message delivery expands across synced devices")])[0]
         rank=row.pop("rank")
         proof=reference_context(row,lambda _: ["Message delivery describes how the message is delivered."])
         url=proof["url"]
         desc=f"Catalog topic: {row['id']}\n"+(url or "No external reference verified")
         episode=dict(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
                      catalog_version=row["version"],category=row["category"],source_url=url,news_sources=[url] if url else [],
-                     description=desc,topic_source="trending")
+                     description=desc+"\n\n"+source_note(rank["signal"]),topic_source="trending",
+                     trend_source_urls=[r["source"] for r in rank["signal"]["reports"]])
         evidence=dict(selected=row,technical=proof,ranking=rank,topic_source="trending")
         self.assertEqual(verify_catalog_episode(episode,evidence),row)
         with self.assertRaises(ValueError):verify_catalog_episode(dict(episode,topic_source="catalog_random"),evidence)
         with self.assertRaises(ValueError):verify_catalog_episode(episode,dict(evidence,ranking=dict(rank,signal=signal("Unrelated tech"))))
         with self.assertRaises(ValueError):verify_catalog_episode(episode,dict(evidence,ranking=dict(rank,relevance=999)))
+        with self.assertRaises(ValueError):verify_catalog_episode(dict(episode,description=desc),evidence)
+        with self.assertRaises(ValueError):verify_catalog_episode(episode,dict(evidence,ranking=dict(rank,method="recent_youtube_demand")))
 
     def test_email_source_comes_from_actual_review_and_public_record(self):
         for source,label in [("trending","Trending technology"),("catalog_random","Predefined topic list (random fallback)")]:

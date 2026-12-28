@@ -91,7 +91,7 @@ class WritingAssistantRegression(unittest.TestCase):
         row=by_id("cat-0319117")
         unrelated=dict(title="Book review #booktok #chess #AI #smile", tags=["books","book presentation"])
         self.assertEqual(trend_relevance(row,unrelated),0)
-        self.assertGreater(trend_relevance(row,dict(title="Writing assistants and hallucination detection")),0)
+        self.assertGreater(trend_relevance(row,dict(reports=[dict(title="Writing assistants and hallucination detection",summary="")])),0)
 
     def test_broken_beats_and_unrelated_migration(self):
         from catalog_engine import check_copy
