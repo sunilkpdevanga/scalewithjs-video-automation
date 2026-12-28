@@ -4,6 +4,10 @@ Never use this helper to retry an upload, semantic audit, or publication. For
 Ubuntu, download packages into the same apt cache before installing once.
 """
 import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
 import math
 import subprocess
 import sys
@@ -82,9 +86,41 @@ APT = ["apt-get", "-o", "Acquire::Retries=1", "-o", "Acquire::http::Timeout=30",
        "-o", "Acquire::https::Timeout=30", "-o", "DPkg::Lock::Timeout=30"]
 
 
+def archive_digest(directory):
+    digest=hashlib.sha256()
+    archives=sorted(directory.glob("*.deb"))
+    if not archives:return ""
+    for archive in archives:
+        if archive.is_symlink() or not archive.is_file():
+            raise ValueError("Invalid package archive")
+        digest.update(archive.name.encode()+b"\0")
+        with archive.open("rb") as f:
+            digest.update(hashlib.file_digest(f,"sha256").digest())
+    return digest.hexdigest()
+
+
+def package_cache(root,expected):
+    """Only reuse packages bound to this preparation job. APT still
+    resolves the named packages using the current signed Ubuntu indexes."""
+    if root.is_symlink() or not root.is_dir() or not expected or archive_digest(root)!=expected:
+        raise ValueError("Worker package cache missing or corrupted")
+    return ["-o","Dir::Cache::archives="+str(root.resolve())]
+
+
 def apt_install(packages, total_seconds, *, clock=time.monotonic, call_retry=retry, install=subprocess.run):
     if not packages or not math.isfinite(total_seconds) or total_seconds <= 60:
         raise ValueError("Invalid Ubuntu package retry budget")
+    export=os.getenv("RENDER_PACKAGE_EXPORT")
+    cached=os.getenv("RENDER_PACKAGE_CACHE")
+    options=[]
+    if export:
+        # An isolated cache prevents unrelated runner packages entering the bundle.
+        root=Path(export)
+        root.mkdir()
+        options=["-o","Dir::Cache::archives="+str(root.resolve())]
+    elif cached:
+        options=package_cache(Path(cached),os.getenv("RENDER_PACKAGE_SHA"))
+        print("[setup] Verified package cache from render preparation",flush=True)
     end = clock()+total_seconds
     # Refresh signed indexes, then retry only the network phase. apt retains
     # already downloaded archives and partial downloads between attempts.
@@ -95,15 +131,21 @@ def apt_install(packages, total_seconds, *, clock=time.monotonic, call_retry=ret
     remaining = end-clock()
     if remaining <= KILL_GRACE:
         return 124
-    status = call_retry([*APT, "install", "-y", "--no-install-recommends", "--download-only", *packages],
+    status = call_retry([*APT, *options, "install", "-y", "--no-install-recommends", "--download-only", *packages],
                         label="Ubuntu package downloads", attempt_seconds=240,
                         total_seconds=remaining, privileged=True)
     if status:
         return status
+    if export:
+        # Capture before dpkg or a runner cleanup hook removes archives.
+        dest=Path(os.environ["RUNNER_TEMP"])/"native-debs"
+        dest.mkdir()
+        for archive in root.glob("*.deb"):
+            shutil.copyfile(archive,dest/archive.name)
     # Do not terminate dpkg mid-configuration or blindly replay installation.
     # No network is needed in this phase; the job-level deadline still applies.
     print("[retry] Ubuntu downloads complete; installing cached packages offline once", flush=True)
-    completed = install(["sudo", "-n", *APT, "install", "-y", "--no-install-recommends",
+    completed = install(["sudo", "-n", *APT, *options, "install", "-y", "--no-install-recommends",
                          "--no-download", *packages], check=False)
     return completed.returncode
 

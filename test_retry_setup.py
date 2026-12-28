@@ -107,6 +107,26 @@ class SetupRetryTests(unittest.TestCase):
                                    sleep=lambda _:None),0)
             self.assertTrue(marker.exists())
 
+    def test_worker_reuses_only_verified_archives(self):
+        from retry_setup import archive_digest,package_cache
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            archive=root/"blender.deb"
+            archive.write_bytes(b"fixture")
+            expected=archive_digest(root)
+            prepare=Mock(return_value=0)
+            install=Mock(return_value=subprocess.CompletedProcess([],0))
+            with patch.dict("os.environ",{"RENDER_PACKAGE_CACHE":tmp,"RENDER_PACKAGE_SHA":expected}):
+                self.assertEqual(apt_install(["blender"],720,call_retry=prepare,install=install),0)
+            option="Dir::Cache::archives="+str(root.resolve())
+            self.assertIn(option,prepare.call_args.args[0])
+            self.assertIn(option,install.call_args.args[0])
+            self.assertIn("--no-download",install.call_args.args[0])
+            archive.write_bytes(b"changed")
+            with self.assertRaises(ValueError):package_cache(root,expected)
+            with self.assertRaises(ValueError):package_cache(root,"")
+
     def test_only_setup_is_retried_in_production_graph(self):
         attempt=Path(".github/workflows/cinematic-attempt.yml").read_text()
         parent=Path(".github/workflows/autonomous.yml").read_text()

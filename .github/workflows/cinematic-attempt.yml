@@ -45,6 +45,7 @@ jobs:
     timeout-minutes: 50
     outputs:
       worker_count: ${{ steps.partition.outputs.worker_count }}
+      packages_sha: ${{ steps.worker_inputs.outputs.packages_sha }}
       worker_matrix: ${{ steps.partition.outputs.worker_matrix }}
       ready: ${{ steps.plan.outputs.ready }}
       fallback_eligible: ${{ steps.plan.outputs.fallback_eligible }}
@@ -70,7 +71,15 @@ jobs:
       - name: Verify generation and prepare test artifact
         if: github.event_name == 'pull_request' || inputs.regression_only
         run: |
-          python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1
+          RENDER_PACKAGE_EXPORT="$RUNNER_TEMP/test-apt" python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1
+          python - <<'PYTEST'
+          import os
+          from pathlib import Path
+          from retry_setup import archive_digest, package_cache
+          root=Path(os.environ["RUNNER_TEMP"])/"native-debs"
+          assert any(root.glob("blender_*.deb")), "No Blender package captured"
+          package_cache(root,archive_digest(root))
+          PYTEST
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
           python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
           python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
@@ -176,7 +185,7 @@ jobs:
         if: steps.slot.outputs.slot != '' && steps.candidate.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++ &
+          RENDER_PACKAGE_EXPORT="$RUNNER_TEMP/render-apt" python -u retry_setup.py apt --total-seconds 720 -- blender ffmpeg libgl1-mesa-dri libegl1 libgl1 espeak-ng fonts-dejavu-core libsndfile1 libxrender1 libxi6 libxfixes3 libxxf86vm1 libxkbcommon0 g++ &
           system_pid=$!
           (
             set -euo pipefail
@@ -306,13 +315,17 @@ jobs:
 
       - name: Package exact native worker inputs (exclude narration and preflight evidence)
         if: steps.plan.outputs.ready == 'true' && steps.plan.outputs.world == 'true'
-        run: python parallel_render.py pack-input --artifact native-input
+        id: worker_inputs
+        run: |
+          python parallel_render.py pack-input --artifact native-input
+          mv "$RUNNER_TEMP/native-debs" native-input/worker-packages
+          python -c 'from retry_setup import archive_digest,Path; print("packages_sha="+archive_digest(Path("native-input/worker-packages")))' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.ready == 'true' && steps.plan.outputs.world == 'true'
         with:
           name: native-input-${{ inputs.mode }}-${{ github.run_id }}
           path: native-input/
-          compression-level: 3
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
@@ -342,7 +355,13 @@ jobs:
           name: native-input-${{ inputs.mode }}-${{ github.run_id }}
           path: output
       - name: Install Blender for native CPU frames
+        env:
+          RENDER_PACKAGE_SHA: ${{ needs.prepare.outputs.packages_sha }}
         run: |
+          if [[ -n "$RENDER_PACKAGE_SHA" ]]; then
+            mv output/worker-packages "$RUNNER_TEMP/native-debs"
+            export RENDER_PACKAGE_CACHE="$RUNNER_TEMP/native-debs"
+          fi
           python -u retry_setup.py apt --total-seconds 720 -- blender libgl1-mesa-dri libegl1 libgl1 ffmpeg
       - name: Render disjoint slice of native frames
         id: native_shard
