@@ -90,10 +90,11 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
     initial_ids=set(ids)
     content_changes=set()
     if native_first and pre_render and all(e.get("adaptive") and e.get("prop")=="adaptive" for e in revised):
-        from grounded_recovery import revise,reconnect
+        from grounded_recovery import revise,reconnect,restore_context
         try:
             content_changes=revise(revised,ids,attempt)
             content_changes.update(reconnect(revised,ids))
+            if attempt==2:content_changes.update(restore_context(revised,ids))
         except ValueError as exc:
             print("Grounded scene rebuild invalid; retaining last valid scene graph:",str(exc)[:160],flush=True)
             revised=copy.deepcopy(events)

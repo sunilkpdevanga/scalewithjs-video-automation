@@ -161,3 +161,13 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(reconnect(events,{"scene-000"}),{"scene-000"})
         self.assertEqual((actor["actor"],actor["target"],actor["at"]),("server","browser",at))
         self.assertIn("browser",[e["id"] for e in events[0]["adaptive_entities"]])
+
+    def test_repeated_mismatch_restores_existing_subject_from_same_clause(self):
+        from grounded_recovery import restore_context
+        from test_adaptive_storyboard import sample,compile_episode
+        shots=sample(["the browser displays","cached responses"])
+        for shot in shots:shot["phrase"]="the browser displays cached responses"
+        shots=compile_episode(shots,{})
+        shares=restore_context(shots,{"scene-001"})
+        self.assertEqual(shares,{"scene-001"})
+        self.assertEqual(shots[1]["adaptive_entities"][-1],shots[0]["adaptive_entities"][-1])

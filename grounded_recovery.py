@@ -87,6 +87,19 @@ def revise(events, ids, attempt):
     bind_service_views(events,repair_ids=ids)
     # Bind any newly restored packet entity consistently across all its scenes.
     bind_packet_views(events)
+    # "Network transfers during intermittent connectivity" is one link,
+    # not two antennas sending a packet to each other.
+    for e in events:
+        if e["scene_id"] not in ids:continue
+        items=e["adaptive_entities"]
+        if (len(items)==2 and all(x["kind"]=="semantic_signal" for x in items)
+                and {x["name"] for x in items}=={"network","connectivity"}
+                and any(w in {"transfer","transfers"} for w,t in e["spoken"])
+                and all(a["kind"]=="send" for a in e["adaptive_actions"])):
+            entity=next(x for x in items if x["name"]=="network")
+            e.update(adaptive_entities=[entity],native_primary=entity["id"],native_label="network")
+            for cue in e["adaptive_actions"]:
+                cue.update(actor=entity["id"],target=entity["id"],object_id=entity["id"])
     validate_events(events)
     return {e["scene_id"] for old,e in zip(original,events) if old!=e}
 
@@ -142,5 +155,31 @@ def reconnect(events, ids):
             shot.update(native_primary=cue["actor"],native_label=by_id[cue["actor"]]["name"])
             changed.add(shot["scene_id"])
             break
+    if changed:validate_events(events)
+    return changed
+
+
+def restore_context(events,ids):
+    """Rejoin a split explanation after a failed single-subject correction."""
+    from adaptive_storyboard import validate_events
+    from transfer_story import direction
+    changed=set()
+    for i,e in enumerate(events):
+        if (e["scene_id"] not in ids or not e.get("phrase") or direction(events,i)
+                or len(e["adaptive_entities"])!=1):
+            continue
+        item=e["adaptive_entities"][0]
+        # Only bring back a named, established subject, never a speculative
+        # actor from a different sentence or another regression episode.
+        if i==0 or item["kind"] in {"person","custom"}:continue
+        prior=events[i-1]
+        if (prior.get("phrase")!=e["phrase"] or prior.get("continuity_id")!=e.get("continuity_id")
+                or abs(prior["end"]-e["start"])>.1):continue
+        partner=next((obj for obj in reversed(prior["adaptive_entities"])
+                      if obj["id"]!=item["id"] and obj["kind"] not in {"person","custom"}
+                      and prior["start"]<=obj["at"]<prior["end"]),None)
+        if partner:
+            e["adaptive_entities"].append(copy.deepcopy(partner))
+            changed.add(e["scene_id"])
     if changed:validate_events(events)
     return changed
