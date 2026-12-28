@@ -60,6 +60,13 @@ def preview_samples(shot,fps=24):
             positions[onset-1]=(action,"before")
             positions[after]=(action,"after")
             break
+    # Device lifecycle cues are also native motion (not caption changes).
+    # Audit their actual onset and settled image before paying for full render.
+    if shot.get("display_cue",{}).get("family")=="lifecycle":
+        from native_screen import checkpoints
+        for onset in checkpoints(shot)[:4]:
+            for f in (onset,min(stop-1,onset+math.ceil(.20*fps))):
+                positions.setdefault(f,(None,"display"))
     return [(f,*positions[f]) for f in sorted(positions)]
 
 def flags(scores):
