@@ -97,3 +97,76 @@ class Screens(unittest.TestCase):
             self.assertTrue(checkpoints(shot))
             for f in checkpoints(shot):
                 self.assertTrue(set(range(f-1,f+7)).issubset(frames))
+
+    def test_software_lifecycle_from_rejected_narration(self):
+        import math
+        from native_screen import checkpoints,prompt
+        from rendered_semantics import preview_samples
+        lines=["Why do Android phones sometimes","crash when updating",
+               "They can get stuck in an update loop rebooting endlessly",
+               "The Android phones restart","It triggers an endless reboot loop"]
+        events=compile_episode(sample(lines),{"title":"Android phones"})
+        shots=assign_cuts(events)
+        world=compile_world(shots,24)["episode"]
+        e=next(e for e in world["entities"] if e["kind"]=="phone")
+        self.assertEqual([s.get("display_id") for s in shots[1:]],[e["id"]]*4)
+        crash,loop,_,last=shots[1:]
+        for s in (crash,loop,last):
+            self.assertTrue(checkpoints(s))
+            for action,t in s["display_cue"]["beats"]:
+                f=math.ceil(t*24)
+                self.assertEqual(evaluate(e,f)[2][1],action)
+                self.assertIn(f,checkpoints(s))
+                self.assertIn(f,{sample[0] for sample in preview_samples(s)})
+        f=math.ceil(crash["display_cue"]["at"]*24)
+        self.assertEqual(evaluate(e,f-1)[2][1],"idle")
+        self.assertEqual(evaluate(e,crash["stop"]-1)[2][1],"crashed")
+        self.assertIn("red error cross",prompt(crash,f))
+        self.assertIn("resetting progress bar",prompt(last,last["stop"]-1))
+
+    def test_lifecycle_scoped_to_device_not_transfer(self):
+        from native_screen import bind
+        from lifecycle_screen import beats
+        self.assertEqual(beats([("not",.1),("restarting",.5)]),[])
+        self.assertEqual(beats([("can",.1),("t",.2),("update",.3),("system",.5)]),[])
+        self.assertEqual(beats([("updates",.2),("contact",.5)]),[])
+        entities={"phone":dict(id="phone",kind="phone"),"file":dict(id="file",kind="semantic_record")}
+        shot=dict(first=0,stop=90,entity_ids=["file","phone"],words=[("update",.2),("file",.6),("sent",1.0)])
+        bind([shot],entities,24)
+        self.assertNotEqual(shot.get("display_cue",{}).get("family"),"lifecycle")
+        payment=dict(first=0,stop=144,entity_ids=["phone"],
+            words=list(zip("your phone freezes just after you tap pay".split(),[i*.5 for i in range(8)])))
+        bind([payment],{"phone":dict(id="phone",kind="phone")},24)
+        self.assertEqual(payment["display_cue"]["family"],"checkout")
+
+    def test_native_lifecycle_recipes_across_device_types(self):
+        for device in ("phone","tablet","laptop"):
+            from native_screen import bind
+            entities={device:dict(id=device,kind=device)}
+            shots=[dict(first=0,stop=72,entity_ids=[device],words=[("firmware",.1),("updating",.5),("crashed",1.5)]),
+                   dict(first=72,stop=144,entity_ids=[device],words=[("restarting",3.5),("recovered",4.5)])]
+            bind(shots,entities,24)
+            e=entities[device]
+            self.assertEqual(evaluate(e,12)[2][1],"updating")
+            self.assertEqual(evaluate(e,36)[2][1],"crashed")
+            self.assertEqual(evaluate(e,83)[2][1],"crashed")
+            self.assertEqual(evaluate(e,84)[2][1],"restarting")
+            self.assertEqual(evaluate(e,108)[2][1],"recovered")
+
+    def test_reboot_loop_resets_real_progress_mesh(self):
+        from lifecycle_screen import animate
+        from types import SimpleNamespace
+        class Object(dict):
+            def __init__(self):
+                super().__init__(part="LifeProgress");self.name="LifeProgress"
+                self.scale=SimpleNamespace(x=1)
+                self.location=SimpleNamespace(x=0,y=0)
+        def fraction(t):
+            obj=Object()
+            animate(obj,None,("lifecycle","loop",t,None))
+            return obj.scale.x,obj.location.x
+        near_end=fraction(.90)
+        after_reset=fraction(1.05)
+        self.assertGreater(near_end[0],.8)
+        self.assertLess(after_reset[0],.15)
+        self.assertLess(after_reset[1],near_end[1])

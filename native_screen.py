@@ -14,6 +14,30 @@ def bind(plan, entities, fps):
         words=" ".join(w for w,_ in shot.get("words",[]))
         if "message queue" in words and "request" in words:
             recipes.pop(i,None)
+    # Lifecycle events are scoped to a single already grounded device; do not
+    # steal scenes illustrating transfers or relationships between objects.
+    from lifecycle_screen import beats as lifecycle_beats
+    history={}
+    for i,shot in enumerate(plan):
+        local=[entities[key] for key in shot["entity_ids"]]
+        if len(local)!=1 or local[0]["kind"] not in DEVICES:
+            continue
+        device=local[0]
+        existing=recipes.get(i)
+        # A failure during a payment or message is feedback in that actual
+        # application, not evidence that the operating system has crashed.
+        if existing and existing.get("family")!="transfer":
+            history.pop(device["id"],None)
+            continue
+        remembered=history.get(device["id"])
+        previous=remembered[1] if remembered else None
+        transitions=lifecycle_beats(shot.get("words",[]),active=bool(remembered and i-remembered[0]<=2))
+        if not transitions:
+            if i in recipes:history.pop(device["id"],None)
+            continue
+        recipes[i]=dict(family="lifecycle",action=transitions[0][0],at=transitions[0][1],
+                        device=device["kind"],beats=transitions,initial=previous or ("idle",transitions[0][1]))
+        history[device["id"]]=(i,transitions[-1])
     # An explicit device opening/showing a named interface should expose that
     # interface *on the same device*, not cut away to an unrelated monitor.
     for i,shot in enumerate(plan):
@@ -58,7 +82,17 @@ def install(e,box,cylinder,paint):
     import bpy
     from mathutils import Vector
     before=set(bpy.context.scene.objects)
-    build(box,cylinder,paint)
+    families={c.get("family") for c in e["display_track"]}
+    if families!={"lifecycle"}:
+        build(box,cylinder,paint)
+    if "lifecycle" in families:
+        from lifecycle_screen import build as build_lifecycle
+        def label(name,value,x,z,size,mat):
+            bpy.ops.object.text_add(location=(x,-.25,z),rotation=(math.pi/2,0,0))
+            o=bpy.context.object;o.data.body=value;o.data.align_x="CENTER";o.data.align_y="CENTER"
+            o.data.size=size;o.data.extrude=.002;o.data.materials.append(mat)
+            bpy.ops.object.convert(target="MESH");o.name=name
+        build_lifecycle(box,cylinder,paint,label)
     views=sorted({c["view"] for c in e["display_track"] if c.get("family")=="workspace"})
     if views:
         panel=paint("Workspace paper",(.72,.80,.86),.55)
@@ -107,6 +141,9 @@ def evaluate(e,frame):
         index=track.index(cue)
         if index and track[index-1].get("family")==cue.get("family"):
             cue=track[index-1]
+    if cue.get("family")=="lifecycle":
+        from lifecycle_screen import pose
+        return cue,t,pose(cue,t)
     return cue,t,state(cue,t,cue["fps"])
 
 
@@ -122,6 +159,9 @@ def checkpoints(shot):
 def prompt(shot,frame):
     cue=shot["display_cue"]
     t=frame/cue["fps"]
+    if cue.get("family")=="lifecycle":
+        from lifecycle_screen import pose,description
+        return "a close-up of a "+cue["device"]+" showing "+description(pose(cue,t)[1])
     pose=state(cue,t,cue["fps"])
     if cue.get("family")=="workspace":
         detail=(cue["view"]+" interface" if pose[1]=="done" else "an interface loading")
@@ -139,10 +179,22 @@ def place(o,e,sample):
     cue,t,pose=sample
     p=Vector(o["local_origin"])
     o.location=p
-    animate(o,p,cue,t,pose)
+    life=o.get("part",o.name).startswith("Life")
+    if cue.get("family")=="lifecycle":
+        o.scale=(1,1,1)
+        if life:
+            from lifecycle_screen import animate as animate_lifecycle
+            animate_lifecycle(o,p,pose)
+        else:o.location.y=5
+    elif life:
+        o.location.y=5
+    else:
+        animate(o,p,cue,t,pose)
     o.hide_render=o.location.y>2 or o.scale.x<.0001
     if o.hide_render:return
     size,y,z={"phone":(.415,-.065,.59),"tablet":(.53,-.05,.66),"laptop":(.46,.391,.64)}[e["kind"]]
+    if life and e["kind"]=="laptop":size,y,z=.31,.408,.65
+    elif life and e["kind"]=="tablet":size=.46
     o.location=Vector(e["position"])+Vector((0,y,z))+size*(o.location-Vector((0,0,1.70)))
     o.scale*=size
 
