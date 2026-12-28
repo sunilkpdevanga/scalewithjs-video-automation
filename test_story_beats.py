@@ -48,3 +48,33 @@ class StoryTests(unittest.TestCase):
         self.assertTrue(result([100]*48)['rejected'])
         self.assertTrue(result([20,210]*24)['rejected'])
         self.assertFalse(result([5*i for i in range(48)])['rejected'])
+
+
+class WritingAssistantRegression(unittest.TestCase):
+    def test_unrelated_hashtag_cannot_drive_a_technology_explainer(self):
+        from catalog_index import by_id, trend_relevance
+        row=by_id("cat-0319117")
+        unrelated=dict(title="Book review #booktok #chess #AI #smile", tags=["books","book presentation"])
+        self.assertEqual(trend_relevance(row,unrelated),0)
+        self.assertGreater(trend_relevance(row,dict(title="Writing assistants and hallucination detection")),0)
+
+    def test_broken_beats_and_unrelated_migration(self):
+        from catalog_engine import check_copy
+        row={"feature":"hallucination detection"}
+        for text in ("How can a", "The draft missed an error. How can a",
+                     "The assistant compares old and new settings."):
+            with self.assertRaises(ValueError):
+                check_copy(row,[text])
+        check_copy(row,["The writing assistant flags an unsupported claim.",
+                        "The editor compares the claim with the source document."])
+
+    def test_grammar_errors_do_not_trigger_a_network_failure(self):
+        from story_beats import bind
+        shots=[dict(words=[("grammar",.51)]),dict(words=[("errors",1.25),("data",1.75)]),
+               dict(words=[("compares",2.2),("settings",2.4)]),
+               dict(words=[("sends",4),("request",4.5)])]
+        entities={"editor":dict(kind="semantic_interface",name="writing assistant"),
+                  "data":dict(kind="semantic_record",name="data")}
+        bind(shots,entities,24)
+        self.assertNotIn("operation",entities["data"])
+        self.assertEqual(entities["editor"]["edit_track"],[[13,"Grammar"],[53,"Source"]])

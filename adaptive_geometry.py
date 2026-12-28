@@ -160,6 +160,23 @@ def build(e,b,c,label,paint):
             ball("streaming indicator",(-.18+j*.13,-.15,.19),.037,amber,"adaptive_stream_dot_"+str(j))
         b("chat display base",(0,.10,.065),(.72,.57,.10),metal,.02)
         return
+    if e.get("edit_track"):
+        b("editor monitor",(0,.05,.66),(1.43,.19,1.03),dark,.05)
+        b("stand",(0,.12,.1),(.54,.48,.17),metal)
+        b("neck",(0,.14,.31),(.15,.14,.35),metal)
+        b("page",(0,-.065,.66),(1.30,.024,.91),white,.012)
+        for j,width in enumerate((.91,.68,.99,.78,.87,.57)):
+            b("draft line",(-.52+width/2,-.091,.87-.092*j),(width,.012,.027),dark,.004)
+        for phase in sorted({"Draft"}|{s for _,s in e["edit_track"]}):
+            ink={"Grammar":red,"Review":red,"Edited":teal,"Source":glass}.get(phase,dark)
+            title=label("document state",(0,-.11,1.015),phase,.105,ink)
+            title["entity_role"]="adaptive_edit_text"
+            title["editor_phase"]=phase
+            if phase=="Draft":continue
+            j={"Grammar":0,"Review":3,"Edited":3,"Source":2}[phase]
+            line=b("underline",(-.20,-.118,.838-.092*j),(.53,.012,.024),ink,.003,"adaptive_edit_line")
+            line["editor_phase"]=phase
+        return
     if kind=="semantic_interface":
         b("display cabinet",(0,.05,.66),(1.43,.19,1.03),dark,.055)
         b("panel",(0,-.057,.66),(1.33,.02,.92),glass,.02)
@@ -415,6 +432,14 @@ def animate(o,p,e,world,states,active,frame):
         o["adaptive_rest_rotation"]=list(o.rotation_euler)
         o["adaptive_rest_scale"]=list(o.scale)
     o.rotation_euler=o["adaptive_rest_rotation"];o.scale=o["adaptive_rest_scale"]
+    if role.startswith("adaptive_edit_"):
+        start,phase=next(((t,k) for t,k in reversed(e["edit_track"]) if t<=frame),(0,"Draft"))
+        o.hide_render=phase!=o["editor_phase"] or not state["visible"]
+        if role=="adaptive_edit_line":
+            q=min(1.,max(.01,(frame-start+1)/(.32*e["edit_fps"])))
+            o.scale.x*=q
+            o.location.x-=.265*(1-q)
+        return True
     related=[a for a in world["actions"] if a["frame"]<=frame and eid in (a["actor"],a["target"])]
     a=related[-1] if related else None
     q=min(1,max(0,(frame-a["frame"])/max(1,a["end"]-a["frame"]))) if a else 0
