@@ -104,7 +104,7 @@ def world_camera(world,shot,frame,theme):
                 return dict(style="portrait",actor_portrait=True,target=(x+.19*direction,y+f[1]*.065,z+(1.32 if partner else 1.47)),
                     location=(x+.36-.28*u+f[0]*d,y+f[1]*d,z+1.54),distance=d,lens=52,
                     aperture=4.5,entities=[actor["id"]])
-    if shot.get("display_id") and shot.get("native_variant","auto")=="auto":
+    if shot.get("display_id") and not shot.get("operation_focus") and shot.get("native_variant","auto")=="auto":
         from native_screen import camera
         e=next(e for e in world["entities"] if e["id"]==shot["display_id"])
         design=camera(dict(e,position=position(world,e,frame)),frame,shot["display_cue"])
@@ -139,6 +139,8 @@ def world_camera(world,shot,frame,theme):
             # A diagonal two-shot turns a portrait display edge-on. Keep its
             # animated UI legible until the named recipient enters narration.
             focus={ongoing["actor"]}
+        elif shot.get("operation_focus") and not shot.get("gesture"):
+            focus={shot["operation_focus"]}
         elif variant=="hero" and not ongoing:
             focus={shot["primary_entity"]}
         elif variant=="relationship" and len(es)<=3:
@@ -204,6 +206,8 @@ def world_camera(world,shot,frame,theme):
     for e in es:
         x,y,z=e["position"]
         base=BOUNDS.get(e["kind"],(.70,.62,1.18))
+        if e.get("operation"):
+            base=BOUNDS["phone"] if e["operation"]["view"]=="handset" else (.74,.47,1.16)
         if e["kind"]=="custom" and e.get("recipe"):
             expansion=[0.,0.,0.]
             from custom_motion import amount_at

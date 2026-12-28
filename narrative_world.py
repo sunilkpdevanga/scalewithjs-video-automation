@@ -28,6 +28,10 @@ def choose_set(layout,entities,actions,plan):
     road=bool(vehicles and (words&{"road","street","highway","drives","driving","travels","brakes","steers","navigates"}
              or any(a["kind"] in TRAVEL and a["target"] in {e["id"] for e in vehicles} for a in actions)))
     profile="road" if road else ROOMS.get(layout,"office")
+    if not road and words & {"checkout","cashier","merchant","storefront","supermarket"}:
+        profile="retail"
+    elif not road and words & {"home","livingroom","kitchen","bedroom"}:
+        profile="home"
     # An environment is context, not a newly asserted narrated entity.
     # Weather is never inferred for a generic computing or indoor topic.
     wet=road and bool(words&{"rain","rains","raining","wet"})

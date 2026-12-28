@@ -90,6 +90,9 @@ def audit(out):
         if rejected(report):
             raise SemanticFailure(report)
     if review['topic'].get('slot'):
+        if review.get("cinematic_policy"):
+            from story_audit import gate as check_story
+            check_story(out,events)
         from production_quality import gate
         gate(out,events)
         from audio_quality import report as audio_report

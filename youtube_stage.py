@@ -14,7 +14,7 @@ from render import verify
 REPO='sunilkpdevanga/scalewithjs-video-automation'
 FILES={'short.mp4','review.json','captions.srt','direction.json','summary.md'}
 WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plates/semantic-audit.json'}
-EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','narration-clock.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','human-motion.json','engagement-experiment.json'}
+EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','narration-clock.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','human-motion.json','engagement-experiment.json','story-audit.json'}
 
 
 def validate_archive_names(members, scheduled):
@@ -145,4 +145,3 @@ if __name__=='__main__':
         upload(folder,digest,os.environ)
     else:
         raise ValueError('Unsupported operation')
-
