@@ -31,6 +31,22 @@ class NativeRepairTests(unittest.TestCase):
             bad=copy.deepcopy(self.final);bad[index][field]=value
             with self.assertRaises(ValueError):validate_transition(self.base,bad,self.ids)
 
+    def test_repair_replays_dashboard_clock_and_rejects_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            folder=out/"world-plates"
+            folder.mkdir()
+            (folder/"motion.json").write_text(json.dumps(self.base))
+            original=copy.deepcopy(self.worlds)
+            actor=next(iter(original.values()))["entities"][0]
+            actor["dashboard"]=[(12,"Sending"),(36,"Received")]
+            (folder/"entity-worlds.json").write_text(json.dumps(original))
+            with patch("entity_world.compile_world",return_value=original):
+                plan_for(out,self.revised,self.changes)
+                actor["dashboard"][1]=(38,"Received")
+                with self.assertRaisesRegex(ValueError,"persistent world"):
+                    plan_for(out,self.revised,self.changes)
+
     def test_persistent_graph_and_exact_native_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp);folder=out/"world-plates";folder.mkdir()
