@@ -131,7 +131,10 @@ def build(world, box, cylinder, paint):
                     box(eid+" workstation leg",(origin.x+sx*.68,origin.y+sy*.59,.37),(.095,.095,.74),graphite,.018)
             box(eid+" worktop edge",(origin.x,origin.y-.716,.79),(1.45,.025,.045),titanium,.008)
             label("equipment identification",(0,-.734,-.055),(e.get("name") or kind).upper().replace("_"," ")[:24],.095,paper)
-        if kind.startswith("semantic_") or kind=="custom":
+        if e.get("operation"):
+            from story_beats import build as build_operation
+            build_operation(e,b,c,label,paint)
+        elif kind.startswith("semantic_") or kind=="custom":
             from adaptive_geometry import build as build_adaptive
             build_adaptive(e,b,c,label,paint)
         elif kind=="doorbell":
@@ -371,6 +374,8 @@ def animate(world, shot, frame, base):
     states=snapshot(world,frame)
     screens={e["id"]:evaluate(e,frame) for e in world["entities"] if e.get("display_track")}
     entities={e["id"]:e for e in world["entities"]}
+    from story_beats import state as operation_state,pose as operation_pose
+    operations={k:operation_state(e["operation"],frame) for k,e in entities.items() if e.get("operation")}
     active=[a for a in world["actions"] if a["frame"]<=frame<=a["end"]]
     visible_ids=set(shot.get("entity_ids",[]))
     for a in active:
@@ -399,6 +404,9 @@ def animate(world, shot, frame, base):
                 o.hide_render=True
                 continue
             o.hide_render=False
+            if eid in operations and role=="body":
+                operation_pose(o,operations[eid])
+                continue
             if role=="screen_art":
                 place(o,entities[eid],screens[eid])
                 continue

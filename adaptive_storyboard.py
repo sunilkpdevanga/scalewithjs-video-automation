@@ -500,6 +500,10 @@ def compile_episode(events,topic,infer=None,seconds=155):
         if len(definitions)>MAX_ENTITIES:raise ValueError("No eligible verified visual for oversized scene graph")
         last=chosen
         actions=action_plan(e,valid,own)
+        # Resolve a pronoun only when exactly one recently named person
+        # can interact with a single explicitly mentioned device.
+        from story_beats import continue_gesture
+        continue_gesture(events[max(0,i-2):i],e,valid,actions)
         primary=valid[0]
         # The sender owns the frame until speech reaches the destination.
         # Generic "service" aliases must not replace the actor at shot start.
@@ -686,6 +690,8 @@ def world(plan,fps):
                 break
     actions.sort(key=lambda a:(a["frame"],a["id"]))
     for i,a in enumerate(actions):a["id"]=i
+    from story_beats import bind as bind_operation
+    bind_operation(plan,entities,fps)
     return dict(version=2,scope=plan[0].get("continuity_id","episode"),layout=layout,story_set=story_set,
                 entities=list(entities.values()),actions=actions,adaptive=True)
 

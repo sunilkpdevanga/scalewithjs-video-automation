@@ -230,7 +230,11 @@ def score_prompts(shot,narration,action=None,frame=None):
         if roles-{"device","person"} and (len(roles)>1 or not roles&{"device"}) and not any(r["kind"] in {"phone","tablet","laptop","semantic_interface"} for r in shot.get("adaptive_entities",[])):
             negative.append("an unrelated generic mobile phone displaying empty rectangles")
         else:negative.append("an unrelated empty room with no technology")
-    if shot.get("display_cue") and frame is not None and shot.get("native_variant","auto")=="auto":
+    if shot.get("operation_focus") and shot.get("native_variant","auto")=="auto":
+        intended=("three server racks with a visible network path and a packet status indicator"
+                  if shot["operation_view"]=="route" else
+                  "smartphone showing transaction status, progress bar and attempt number")
+    elif shot.get("display_cue") and frame is not None and shot.get("native_variant","auto")=="auto":
         from native_screen import prompt
         g=shot.get("gesture")
         if not g or frame>=g["cut"] or g["cut"]-shot["first"]<14:
