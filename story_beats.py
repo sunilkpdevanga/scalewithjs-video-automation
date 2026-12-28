@@ -47,13 +47,40 @@ def roles(words):
     return ("Client","Service","Store")
 
 
+def editor_track(plan,fps):
+    words=[pair for shot in plan for pair in shot["words"]]
+    states={"Grammar":"grammar typo spelling punctuation","Review":"inconsistency inconsistencies discrepancies unsupported warning flags flagged",
+            "Source":"source sources document citation evidence compares compare checks verify",
+            "Edited":"corrected fixes replaces rewrites corrected revised"}
+    tags={token:k for k,terms in states.items() for token in terms.split()}
+    track=[]
+    for i,(word,t) in enumerate(words):
+        if word not in tags or NEG.intersection(w for w,_ in words[max(0,i-3):i]):continue
+        if not track or tags[word]!=track[-1][1]:
+            track.append([math.ceil(t*fps),tags[word]])
+    return track
+
+
 def bind(plan,entities,fps):
     """Use a shared clock only for a multi-beat, single-operation sequence."""
     words={w for shot in plan for w,t in shot["words"]}
+    for entity in entities.values():
+        if entity["kind"]=="semantic_interface" and entity["name"] in {"writing assistant","writing assistants","text editor","document editor","word processor"}:
+            entity["edit_track"]=editor_track(plan,fps)
+            entity["edit_fps"]=fps
     if not words.intersection(WORK|PAY):return
     track=[]
-    for shot in plan:
-        for row in cues(shot["words"],fps):
+    # A usage error in prose is not a failed data transfer. Resolve the
+    # local clause across adjacent cuts before sharing a status across devices.
+    timeline=[pair for shot in plan for pair in shot["words"]]
+    for index,(word,t) in enumerate(timeline):
+        if word not in LOOKUP:continue
+        nearby={w for w,_ in timeline[max(0,index-4):index+4]}
+        if word in {"error","errors"} and nearby & {"grammar","spelling","syntax","typing","typo","punctuation"}:continue
+        if not track and not nearby.intersection((WORK|PAY)-{"data"}):continue
+        local=timeline[max(0,index-3):index+1]
+        for row in cues(local,fps):
+            if row[0]!=math.ceil(t*fps):continue
             if not track or track[-1][1]!=row[1]:track.append(row)
     if len({s for t,s in track})<2:return
     payment=bool(words & (PAY-{"transfer","transfers"}))

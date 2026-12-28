@@ -292,11 +292,14 @@ def has_phrase(phrase,tokens):
 
 def trend_relevance(row,signal):
     """Score a product, mechanism or domain independently; never require both."""
-    title=match_terms(signal["title"])
+    # Generic promotional hashtags alone do not establish a technical subject.
+    # Retain explicit product hashtags and phrases such as AI coding assistant.
+    headline=re.sub(r"(?i)(?<!\w)#(?:ai|tech|technology|software|iot|cloud|security|cybersecurity)\b"," ",signal["title"])
+    title=match_terms(headline)
     # Tags are lower-confidence context. A title match always receives priority.
     tags=match_terms(" ".join(signal.get("tags",[])))
     p,f,d=row["product"],row["feature"],row.get("domain","")
-    raw_title=product_terms(signal["title"])
+    raw_title=product_terms(headline)
     raw_tags=product_terms(" ".join(signal.get("tags",[])))
     context=match_terms(signal.get("context",""))
     raw_context=product_terms(signal.get("context",""))

@@ -79,6 +79,19 @@ def feature_covered(feature, narration):
         return True
     return bool(concepts(feature_text) & concepts(narration_text))
 
+def check_copy(row, lines):
+    """Validate before TTS, while the generator still has its retry budget."""
+    for line in lines:
+        if not line or re.search(r"[.!?]\s+\S",line) or re.search(
+                r"\b(?:a|an|the|and|or|because|which|your|our|their|its)[.!?,]*$",line,re.I):
+            raise ValueError("Use one complete sentence per beat, without dangling words or a second question")
+    if "hallucination" in row["feature"].lower():
+        text=" ".join(lines).lower()
+        if not (re.search(r"\b(?:sources?|evidence|references?|citations?|documents?|original text|passages?)\b",text)
+                and re.search(r"\b(?:unsupported|invented|claims?|facts?|answers?|generated|fabricated|statements?)\b",text)):
+            raise ValueError("Show a generated claim and check it against source evidence. Settings migration alone is unrelated")
+
+
 def validated_narration(row, prompt, schema, infer, keys, deadline=None, *, check=None):
     from spoken_tech import speak
     feedback = ""
@@ -108,6 +121,7 @@ def validated_narration(row, prompt, schema, infer, keys, deadline=None, *, chec
         else:
             normalized["hook_options"]=[speak(v) for v in raw.get("hook_options",[]) if isinstance(v,str)]
             try:
+                check_copy(row,[normalized[k] for k in keys])
                 if check is not None:check(normalized)
             except ValueError as exc:
                 reason=str(exc)
@@ -243,7 +257,9 @@ def draft(row,proof,slot,infer,deadline=None):
     from content_optimization import choose_hook,title,keywords,title_options,rank_descriptions,experiment_arm
     from episode_generator import history
     schema["properties"]["hook_options"]={"type":"array","items":{"type":"string"},"maxItems":4}
-    prompt+=" Also return hook_options: four alternative openings using exactly the same words as hook, with different order or punctuation."
+    prompt+=" Keep a single scenario from first sentence to last. The context is background only. Show the feature operating on a concrete example. Do not end a beat mid-question."
+    if "hallucination" in row["feature"].lower():
+        prompt+=" Show a writing or chat assistant inventing a claim, compare it with the original source document, flag the unsupported claim and ask the user to verify it."
     arm=experiment_arm()
     prompt+=(" Start with a concrete user problem before explaining the mechanism." if arm=="problem-first" else " Start with a surprising mechanism, then explain its practical consequence.")
     if os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("SCALEWORLD_RENDER_PROFILE")=="hosted":
@@ -260,7 +276,13 @@ def draft(row,proof,slot,infer,deadline=None):
              "At least half the beats must name concrete supported mechanisms and several must depict a real change. "
              "Avoid unsupported novel objects, vague pronouns and abstract fragments.")
     raw=validated_narration(row,prompt,schema,infer,KEYS,deadline,check=check)
-    raw["hook"]=choose_hook(raw["hook"],raw.pop("hook_options",[]),row,history())
+    # A bag of identical words can reverse meaning. Keep only punctuation
+    # alternatives that still pass sentence checks and preserve word order.
+    options=[]
+    for option in raw.pop("hook_options",[]):
+        if option.rstrip(".!?")!=raw["hook"].rstrip(".!?"):continue
+        options.append(option)
+    raw["hook"]=choose_hook(raw["hook"],options,row,history())
     # Preserve the catalog's actual subject in the YouTube metadata. Use the
     # shorter canonical form only when the complete topic exceeds the cap.
     raw["title"]=title(row)
@@ -269,6 +291,8 @@ def draft(row,proof,slot,infer,deadline=None):
     episode.update(id=row["id"],catalog_id=row["id"],catalog_key=row["key"],catalog_family=row["family"],
                    catalog_version=VERSION,category=row["category"],source_url=proof["url"],news_sources=[proof["url"]] if proof["url"] else [])
     source_note=f"Technical reference: {proof['url']}" if proof["url"] else "No external reference verified for this illustrative explanation."
+    opener,solution=(raw[k].rstrip(".!?") + (raw[k][-1] if raw[k][-1] in ".!?" else ".") for k in ("hook","solution"))
+    episode["description"]=f"{opener} {solution} AI narration. #SystemDesign #ScaleWithJS #Shorts"
     episode["description"]+=f"\n\nCatalog topic: {row['id']} — {row['topic']}\nIllustrative technology explanation; product internals are not asserted.\n{source_note}"
     episode["seo_keywords"]=keywords(row)
     episode["title_candidates"]=title_options(row)
