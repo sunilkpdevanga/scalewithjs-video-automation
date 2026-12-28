@@ -42,7 +42,7 @@ jobs:
   fallback:
     name: Random catalog cinematic fallback
     needs: primary
-    if: always() && (!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full '))) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && needs.primary.outputs.fallback_eligible == 'true' && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
+    if: always() && (!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full '))) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && (needs.primary.outputs.generation_outcome == 'REJECTED' || needs.primary.outputs.generation_outcome == 'FAILED') && needs.primary.outputs.fallback_eligible == 'true' && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
     permissions:
       contents: read
       actions: write
@@ -59,15 +59,15 @@ jobs:
       contents: read
       actions: write
     needs: [primary, fallback]
-    if: always() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !(github.event_name == 'workflow_dispatch' && inputs.validate_only) && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.primary.result == 'success') || (github.event_name != 'pull_request' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && ((needs.primary.result == 'success' && needs.primary.outputs.artifact != '') || (needs.fallback.result == 'success' && needs.fallback.outputs.artifact != ''))))
+    if: always() && !cancelled() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !(github.event_name == 'workflow_dispatch' && inputs.validate_only) && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.primary.result == 'success' && needs.primary.outputs.generation_outcome == 'SKIPPED' && needs.primary.outputs.generation_reason == 'test_only') || (github.event_name != 'pull_request' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && ((needs.primary.result == 'success' && needs.primary.outputs.generation_outcome == 'PASSED' && needs.primary.outputs.artifact != '') || (needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != ''))))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      ARTIFACT_ID: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.artifact || needs.primary.outputs.artifact }}
-      VIDEO_SLOT: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.slot || needs.primary.outputs.slot }}
-      RENDER_SHA256: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.sha256 || needs.primary.outputs.sha256 }}
-      MEDIA_RUNTIME_SHA256: ${{ needs.fallback.outputs.artifact != '' && needs.fallback.outputs.media_runtime_sha || needs.primary.outputs.media_runtime_sha }}
-      MEDIA_RUNTIME_MODE: ${{ needs.fallback.outputs.artifact != '' && 'random' || 'auto' }}
+      ARTIFACT_ID: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.artifact || needs.primary.outputs.artifact }}
+      VIDEO_SLOT: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.slot || needs.primary.outputs.slot }}
+      RENDER_SHA256: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.sha256 || needs.primary.outputs.sha256 }}
+      MEDIA_RUNTIME_SHA256: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.media_runtime_sha || needs.primary.outputs.media_runtime_sha }}
+      MEDIA_RUNTIME_MODE: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && 'random' || 'auto' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -185,10 +185,11 @@ jobs:
   exhausted:
     name: No publishable fallback
     needs: [primary, fallback]
-    if: always() && !cancelled() && ((!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) || (github.event_name == 'workflow_dispatch' && inputs.validate_only)) && needs.primary.result != 'skipped' && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == ''
+    if: always() && !cancelled() && ((!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) || (github.event_name == 'workflow_dispatch' && inputs.validate_only)) && needs.primary.result != 'skipped' && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == '' && (needs.primary.outputs.generation_outcome == 'REJECTED' || needs.primary.outputs.generation_outcome == 'FAILED' || needs.primary.result == 'failure' || (github.event_name == 'workflow_dispatch' && inputs.validate_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')))
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:
       - run: |
+          echo "### No publishable video — publication blocked" >> "$GITHUB_STEP_SUMMARY"
           echo "::error::Neither the primary video nor the bounded catalog fallback produced an audited artifact. Nothing published."
           exit 1
