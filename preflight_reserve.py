@@ -13,7 +13,7 @@ import time
 
 MAX_CANDIDATES=3
 TOTAL_SECONDS=1200
-CANDIDATE_SECONDS=480
+CANDIDATE_SECONDS=720
 MIN_REMAINING=120
 REJECTED=78
 
@@ -64,12 +64,13 @@ def prepare(slot,excluded,*,run=None,generate=None,clock=time.monotonic,eligible
             if state["topic"]["catalog_id"]!=cid or state["topic"]["slot"]!=slot:
                 raise ValueError("Prepared candidate identity mismatch")
             return 0,candidate
-        if status!=REJECTED:
+        # GNU timeout returns 124 when the candidate exceeds its allowance.
+        if status not in (REJECTED,124):
             return status,None
         failed.append(cid)
         if Path("output").exists():
             Path("output").rename(rejected_dir/cid)
-        print("::notice::Rejected reserve candidate "+cid+"; excluding it from this run.",flush=True)
+        print("::notice::Rejected or timed out reserve candidate "+cid+"; excluding it from this run.",flush=True)
     record()
     return REJECTED,None
 

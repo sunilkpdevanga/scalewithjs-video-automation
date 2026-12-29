@@ -32,7 +32,7 @@ class ReserveTests(unittest.TestCase):
             self.assertEqual(excluded,[self.ids[0],self.ids[1]])
             self.write_candidate(self.ids[2])
         def run(seconds):
-            self.assertLessEqual(seconds,480)
+            self.assertLessEqual(seconds,720)
             cid=json.loads(Path("candidate.json").read_text())["catalog_id"]
             seen.append(cid)
             out=Path("output");out.mkdir()
@@ -51,6 +51,25 @@ class ReserveTests(unittest.TestCase):
         status,candidate=prepare(self.slot,[self.ids[0]],run=lambda _:1,
             generate=lambda *a,**k:self.fail("Technical error must not be retried"),eligible=lambda:True)
         self.assertEqual((status,candidate),(1,None))
+
+    def test_timeout_uses_remaining_pool_and_excludes_failed_topic(self):
+        now=[0]
+        limits=[]
+        def run(seconds):
+            limits.append(seconds)
+            now[0]+=seconds
+            return 124
+        def generate(slot,excluded,mode):
+            self.assertIn(self.ids[1],excluded)
+            self.write_candidate(self.ids[2])
+        result=prepare(self.slot,[self.ids[0]],run=run,generate=generate,
+                       clock=lambda:now[0],eligible=lambda:True)
+        self.assertEqual(result,(REJECTED,None))
+        self.assertEqual(limits,[720,465])
+
+    def test_program_error_stops_immediately(self):
+        self.assertEqual(prepare(self.slot,[],run=lambda _:1,eligible=lambda:True,
+            generate=lambda *a,**k:self.fail("unexpected retry")),(1,None))
 
     def test_exhaustion_is_bounded(self):
         tried=[]
