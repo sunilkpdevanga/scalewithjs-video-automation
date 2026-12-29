@@ -118,7 +118,7 @@ def editorial_metadata(row, raw, proof):
     from episode_generator import KEYS
     spoken={k:raw[k] for k in KEYS if k in raw}
     narration=" ".join(spoken.values())
-    titles=title_options(row,raw["hook"],raw.get("purpose","") if qa else "",narration)
+    titles=title_options(row,raw["hook"],"",narration)
     if qa:
         def readable_title(value):
             # A readable English title retains established brand and acronym

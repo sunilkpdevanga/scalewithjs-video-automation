@@ -151,6 +151,7 @@ def shortlist(previous,signals=(),limit=24,pool=240,rng=None,excluded=()):
 # product or technology domain AND a documented catalog feature must align.
 GENERIC={"app","apps","system","systems","technology","tech","device","devices","new","best","how","the","a","and","for","of"}
 ALIASES={
+    "camera phones":("phone camera","smartphone camera","mobile camera","camera phone"),
     "home wi fi":("wi fi","wifi"),
     "web applications":("web app","http browser cache","browser caching","web page","web performance"),
     "content delivery networks":("cdn","cloudflare cdn","amazon cloudfront","cloudfront"),
@@ -193,6 +194,8 @@ ALIASES={
     "robotics systems":("robotics","robot","humanoid","robotics automation"),
 }
 FEATURE_ALIASES={
+    "image stabilization":("optical stabilization","optical image stabilisation","image stabilisation","ois"),
+    "autofocus":("auto focus","phase detection autofocus"),
     "http caching":("browser caching","http cache","cache control header","http cache control","etag validation"),
     "dns resolution":("dns lookup","dns resolver","domain name resolution"),
     "tls negotiation":("tls handshake","tls 1 3 handshake"),
@@ -368,6 +371,15 @@ def trend_shortlist(previous,signals,limit=12,rng=None,excluded=(),now=None):
             strongest=ranked[0][0]
             queues.append((signal,iter([r for r in ranked if r[0]==strongest])))
     print(f"Trend discovery: {len(valid)} corroborated developments; {len(queues)} with a reported catalog feature",flush=True)
+    # Give comparable, corroborated phone hardware stories a modest edge.
+    # Keep the source score unchanged for provenance and verification.
+    def priority(item):
+        signal,ranked=item
+        return signal["score"]*(1.15 if any(
+            phrase_in(term,report["title"]) for report in signal["reports"]
+            for term in ("phone camera","smartphone camera","camera phone","phone battery","phone display")
+        ) else 1)
+    queues.sort(key=priority,reverse=True)
     selected=[];families=set();used_pairs=set()
     while queues and len(selected)<limit:
         remaining=[]

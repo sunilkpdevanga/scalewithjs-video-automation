@@ -30,11 +30,9 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(video["narration_policy"],"concept-qa-v1")
             self.assertEqual(video["story_arm"],"concept-qa")
             self.assertEqual([s[0] for s in video["scenes"]],
-                ["What is it?","Why is it needed?","How does it work?"])
-            self.assertEqual(sum(s[2].count("?") for s in video["scenes"]),3)
-            for scene in video["scenes"]:
-                self.assertEqual(scene[2].count("?"),1)
-                self.assertTrue(scene[2].split("?")[1].strip())
+                ["The answer","The problem","How it works"])
+            self.assertEqual([s[2].count("?") for s in video["scenes"]],[1,0,0])
+            self.assertTrue(video["scenes"][0][2].split("?")[1].strip())
             self.assertNotIn(row["id"],[x["id"] for x in reserve_candidates([video],[])])
             self.assertNotIn(row["id"],[x["id"] for x in reserve_candidates([],[row["id"]])])
 
@@ -46,7 +44,9 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(validate_concept_qa(row,good))
         for change in (dict(hook="Imagine watching a video on YouTube."),
                        dict(hook="What is happening with YouTube?"),
-                       dict(cause="A slow connection causes buffering."),
+                       dict(cause="Why does a slow connection cause buffering?"),
+                       dict(hook=good["hook"]+" Why?"),
+                       dict(payoff="How does this help."),
                        dict(purpose="What does the video player do?"),
                        dict(solution="Should the player choose lower quality?"),
                        dict(consequence="Imagine a phone playing a video.")):
@@ -188,9 +188,9 @@ class CatalogTests(unittest.TestCase):
         lines=[
           "What are payment retries in UPI apps?",
           "Payment retries send another request after a timeout.",
-          "Why do payment retries need a stable payment identity?",
+          "A payment screen can freeze after the bank receives the request.",
           "A timed out request can hide a completed payment.",
-          "How does the idempotency key prevent duplicate payments?",
+          "An idempotency key gives each payment a stable identity.",
           "The phone sends an idempotency key with the first request.",
           "The database can store the key together with the first transaction result.",
           "A repeated request includes the same key rather than a new payment identity.",

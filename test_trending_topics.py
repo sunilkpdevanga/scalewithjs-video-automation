@@ -40,6 +40,16 @@ def junk_video():
 
 
 class TrendingTests(unittest.TestCase):
+    def test_camera_report_beats_equal_coverage_without_changing_evidence(self):
+        now=time.time()
+        other=signal("React introduces error boundaries for components",sampled=now)
+        camera=signal("Smartphone camera update improves OIS for low light",sampled=now)
+        rows=trend_shortlist([], [other,camera],now=now)
+        self.assertEqual(rows[0]["feature"],"image stabilization")
+        self.assertEqual(rows[0]["rank"]["score"],camera["score"])
+        self.assertEqual(rows[0]["rank"]["signal"],camera)
+        self.assertFalse(trend_shortlist([], [dict(camera,reports=camera["reports"][:1])],now=now))
+
     def test_actual_viral_junk_and_product_only_signals_are_rejected(self):
         self.assertFalse(signal_valid(junk_video()))
         self.assertEqual(trend_shortlist([], [junk_video()]),[])
@@ -179,8 +189,8 @@ class TrendingTests(unittest.TestCase):
         self.assertIn("QUESTION AND ANSWER",prompts[0])
         self.assertEqual(verify_catalog_episode(episode,evidence)["feature"],"app permissions")
         speech=" ".join(scene[2] for scene in episode["scenes"])
-        self.assertTrue(speech.startswith("What "))
-        self.assertEqual(speech.count("?"),3)
+        self.assertTrue(speech.startswith("Why "))
+        self.assertEqual(speech.count("?"),1)
         package=metadata(episode,"a"*64)
         self.assertIn(headline,package["description"])
         for report in news["reports"]:
