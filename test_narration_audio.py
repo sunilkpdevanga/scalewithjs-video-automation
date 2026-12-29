@@ -68,3 +68,31 @@ class OrderedNarrationWorkers(unittest.TestCase):
             raise ValueError("invalid alignment")
         with self.assertRaisesRegex(ValueError,"invalid alignment"):
             list(ordered_prefetch(range(3),lambda i:i,process,2))
+
+
+class ChannelVoiceTests(unittest.TestCase):
+    def test_body_and_signoff_share_camera_short_voice(self):
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import outro,render
+        engine=Mock()
+        engine.g2p=lambda text:(text,None)
+        audio=.1*np.sin(np.arange(SOURCE_RATE)*.05)
+        engine.return_value=[SimpleNamespace(audio=audio,tokens=[
+            SimpleNamespace(text="Focus.",start_ts=.1,end_ts=.8)])]
+        engine.generate_from_tokens.return_value=[(None,None,audio)]
+        pipeline=Mock(return_value=engine)
+        with TemporaryDirectory() as tmp, patch.dict(sys.modules,{
+                "kokoro":SimpleNamespace(KPipeline=pipeline),"torch":Mock()}), \
+                patch("voice_master.write_raw"),patch("voice_master.master",return_value={}):
+            render.narrate(Path(tmp),[("","","Focus.")],short=False)
+            outro.voice(Path(tmp))
+        self.assertEqual([c.kwargs["lang_code"] for c in pipeline.call_args_list],["a","a"])
+        for call in [engine.call_args,engine.generate_from_tokens.call_args]:
+            self.assertEqual(call.kwargs,dict(voice="am_michael",speed=1.01))
+        self.assertEqual(outro.CTA,"Subscribe to ScaleWithJS YouTubeChannel for more.")
+        self.assertEqual(outro.body("Focus. "+outro.PREVIOUS_CTA),"Focus.")
+        self.assertEqual(outro.body("Focus. "+outro.CTA),"Focus.")

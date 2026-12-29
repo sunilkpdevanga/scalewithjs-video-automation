@@ -358,9 +358,10 @@ if __name__=='__main__':
     import argparse
     from master import reference_track
     from render import narrate
+    from voice_master import VOICE_SPEED,VOICE_ID
     parser=argparse.ArgumentParser()
     parser.add_argument('--topic',type=Path,default=Path('content/stampede.json'))
-    parser.add_argument('--speed',type=float,default=1.0)
+    parser.add_argument('--speed',type=float,default=VOICE_SPEED)
     parser.add_argument('--rules',type=Path)
     parser.add_argument('--audio',type=Path)
     parser.add_argument('--words',type=Path)
@@ -395,6 +396,7 @@ if __name__=='__main__':
         scenes[-1][2]=body(scenes[-1][2])
         edges,cues=narrate(args.out,scenes,short=short,speed=args.speed,whole_sentences=bool(topic.get("slot")))
         topic['narration_speed']=args.speed
+        topic['narration_voice']=VOICE_ID
     rules=json.loads(args.rules.read_text()) if args.rules else topic.get('rules')
     try:
         direct(args.out,topic,rules,edges,cues,topic.get('assets',{}),short,visual_backend=args.visual_backend,prepare_only=args.prepare_only)

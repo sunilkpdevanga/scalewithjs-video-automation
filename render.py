@@ -11,7 +11,7 @@ import subprocess
 import textwrap
 import wave
 
-from voice_master import SOURCE_RATE, EXPORT_RATE, VOICE_BITRATE
+from voice_master import SOURCE_RATE, EXPORT_RATE, VOICE_BITRATE, VOICE_ID, VOICE_LANGUAGE, VOICE_SPEED
 VOICE_FILTER = 'highpass=f=45'
 
 def run(*args):
@@ -167,7 +167,7 @@ def prepare_phrase(audio, words, *, first=False):
     n=min(round(.004*SOURCE_RATE),len(section)//2)
     if n and np.max(abs(section[:n]))<.004:section[:n]*=np.linspace(0,1,n)
     if n and np.max(abs(section[-n:]))<.004:section[-n:]*=np.linspace(1,0,n)
-    gap=0 if first else round(.10*SOURCE_RATE)
+    gap=0 if first else round(.23*SOURCE_RATE)
     section=np.concatenate((np.zeros(gap,dtype=section.dtype),section))
     def mapped(t):return t-left+gap-sum(b-a for a,b in cuts if b<=t)
     return section,[(mapped(a),mapped(b),w) for a,b,w in words]
@@ -215,7 +215,7 @@ def tempo_aligned(parts,cues,edges,tempo):
     return revised,new_cues,[mapping[t] for t in edges]
 
 
-def narrate(out,scenes,short=True,speed=1.0,whole_sentences=False):
+def narrate(out,scenes,short=True,speed=VOICE_SPEED,whole_sentences=False):
     from kokoro import KPipeline
     import numpy as np
     import time,torch
@@ -223,7 +223,7 @@ def narrate(out,scenes,short=True,speed=1.0,whole_sentences=False):
     threads=cpu_threads()
     torch.set_num_threads(threads)
     start=time.monotonic()
-    pipeline = KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
+    pipeline = KPipeline(lang_code=VOICE_LANGUAGE,repo_id='hexgrad/Kokoro-82M')
     print(f"Kokoro initialization: {time.monotonic()-start:.1f}s",flush=True)
     cues,edges,parts = [],[0],[]
     count = 0
@@ -231,7 +231,7 @@ def narrate(out,scenes,short=True,speed=1.0,whole_sentences=False):
     jobs=[(i,phrase) for i,(_,_,script) in enumerate(scenes) for phrase in sentences(script)]
     def produce(job):
         phrase=job[1]
-        return list(pipeline(phrase,voice='af_heart',speed=speed))
+        return list(pipeline(phrase,voice=VOICE_ID,speed=speed))
     def process(job,results):
         audio=np.concatenate([np.asarray(r.audio) for r in results])
         from voice_master import validate_source

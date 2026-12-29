@@ -4,9 +4,11 @@ import re
 import subprocess
 import wave
 from branding import SIGNATURE
+from voice_master import VOICE_ID,VOICE_SPEED,VOICE_LANGUAGE
 
-CTA="Enjoyed this? Hit like and subscribe to ScaleWithJS for more tech insights. Thanks for showing some love!"
-CARD=7.5
+CTA="Subscribe to ScaleWithJS YouTubeChannel for more."
+PREVIOUS_CTA="Enjoyed this? Hit like and subscribe to ScaleWithJS for more tech insights. Thanks for showing some love!"
+CARD=4.5
 LEGACY_CTA="Subscribe to ScaleWithJS YouTubeChannel for more"
 
 
@@ -20,7 +22,7 @@ def _closing_pattern(phrase):
 
 
 def body(script):
-    endings="|".join(_closing_pattern(line) for line in (CTA,LEGACY_CTA,"Follow ScaleWithJS"))
+    endings="|".join(_closing_pattern(line) for line in (CTA,PREVIOUS_CTA,LEGACY_CTA,"Follow ScaleWithJS"))
     return re.sub(r"(?i)(?:\s*(?:"+endings+r")[.!? ]*)+$","",script).strip()
 
 
@@ -66,14 +68,14 @@ def card(out,theme=None):
             # A dark, neutral panel makes the exact CTA readable in all 10,000 themes.
             panel=blend((10,17,28),accent_color,.025+.055*(.5+.5*math.sin(t*3.2)))
             d.rounded_rectangle((65,277,934,1239),radius=52,fill=panel,outline=blend((10,17,28),accent_color,.45),width=3)
-            d.text((500,383),'Enjoyed this?',font=fonts[63],fill='white',anchor='mm')
+            d.text((500,383),'Subscribe to',font=fonts[63],fill='white',anchor='mm')
             d.text((500,503),'ScaleWithJS',font=fonts[104],fill='white',anchor='mm')
             d.line((180,574,820,574),fill=blend((10,17,28),accent_color,.65),width=4)
             # Highlight the two actions in narration order, then reveal the heart.
             # These beats are editorial estimates, not forced-aligned word boundaries.
-            liked=smooth((t-.9)/.38)
-            subscribed=smooth((t-1.85)/.38)
-            loved=smooth((t-4.8)/.38)
+            liked=smooth((t-1.8)/.38)
+            subscribed=smooth((t-.15)/.38)
+            loved=smooth((t-3.1)/.38)
             for x1,x2,label,active in ((123,403,'Hit like',liked),(428,876,'Subscribe',subscribed)):
                 fill=blend((27,40,57),accent_color,active*.20)
                 edge=blend((77,100,120),accent_color,active)
@@ -87,11 +89,10 @@ def card(out,theme=None):
                     d.rounded_rectangle((452,674,518,724),radius=12,fill=(239,52,67))
                     d.polygon([(477,685),(477,713),(500,699)],fill='white')
                     d.text((692,700),label,font=fonts[46],fill='white',anchor='mm')
-            d.text((500,839),'for more tech insights.',font=fonts[54],fill='white',anchor='mm')
-            d.text((500,965),'Thanks for showing',font=fonts[54],fill='white',anchor='mm')
-            d.text((460,1050),'some love!',font=fonts[54],fill='white',anchor='mm')
+            d.text((500,839),'YouTubeChannel',font=fonts[54],fill='white',anchor='mm')
+            d.text((500,965),'for more.',font=fonts[54],fill='white',anchor='mm')
             pulse=1+.10*loved*math.sin(t*8)
-            heart(d,668,1052,34*pulse,blend((102,117,136),(255,91,120),loved))
+            heart(d,500,1052,34*pulse,blend((102,117,136),(255,91,120),loved))
             d.rounded_rectangle((148,1157,852,1166),radius=4,fill=(42,56,70))
             d.rounded_rectangle((148,1157,148+704*(i+1)/round(CARD*24),1166),radius=4,fill=accent_color)
             p.stdin.write(im.tobytes())
@@ -105,10 +106,10 @@ SPOKEN_CTA=CTA
 
 def spoken_cta(g2p):
     """Build one continuous speech sequence with no internal brand word breaks."""
-    segments=(("Enjoyed this? Hit like and subscribe to",False),
+    segments=(("Subscribe to",False),
               ("Scale with J S",True),
-              ("for more tech insights. Thanks for showing some love!",False))
-    if " ".join((segments[0][0],"ScaleWithJS",segments[-1][0]))!=SPOKEN_CTA:
+              ("YouTube channel for more.",False))
+    if " ".join((segments[0][0],"ScaleWithJS",segments[-1][0].replace("YouTube channel","YouTubeChannel")))!=SPOKEN_CTA:
         raise ValueError("Closing pronunciation does not match CTA")
     units=[]
     for text,compound in segments:
@@ -122,19 +123,17 @@ def spoken_cta(g2p):
 def voice(out):
     import numpy as np
     from kokoro import KPipeline
-    pipeline=KPipeline(lang_code='a',repo_id='hexgrad/Kokoro-82M')
+    pipeline=KPipeline(lang_code=VOICE_LANGUAGE,repo_id='hexgrad/Kokoro-82M')
     from voice_master import validate_source,write_raw,master,EXPORT_RATE
     from render import compact_silence
     # Synthesize at a natural speaking rate, never accelerate a recorded
     # closing line with an audio time-stretch filter.
-    for speed in (1.0,1.035,1.07):
-        chunks=[np.asarray(a) for _,_,a in
-            pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice='af_heart',speed=speed)]
-        if len(chunks)!=1:
-            raise ValueError('Closing narration must be one continuous utterance')
-        samples=compact_silence(validate_source(chunks[0]),24000)
-        if len(samples)/24000<=CARD-.30:break
-    else:
+    chunks=[np.asarray(a) for _,_,a in
+        pipeline.generate_from_tokens(spoken_cta(pipeline.g2p),voice=VOICE_ID,speed=VOICE_SPEED)]
+    if len(chunks)!=1:
+        raise ValueError('Closing narration must be one continuous utterance')
+    samples=compact_silence(validate_source(chunks[0]),24000)
+    if len(samples)/24000>CARD-.30:
         raise ValueError("Closing voice does not fit naturally; refusing time compression")
     write_raw(out/'closing-raw.wav',samples)
     master(out/'closing-raw.wav',out/'closing.wav',expected_samples=len(samples)*2)
