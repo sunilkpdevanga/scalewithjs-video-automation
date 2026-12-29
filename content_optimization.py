@@ -128,6 +128,11 @@ def editorial_metadata(row, raw, proof):
                 m.group() if any(c.isupper() for c in m.group()[1:])
                     or (m.start()>0 and m.group().lower() in small)
                     else m.group()[0].upper()+m.group()[1:]),value)
+        # The short hook is the public title. Exact technical terms remain in
+        # the immediate answer, description, search tags and title alternatives.
+        hook=raw["hook"].strip()
+        if hook.endswith("?") and len(hook)<=92 and not any(c in hook for c in "<>\n"):
+            titles=list(dict.fromkeys([hook,*titles]))
         titles=[readable_title(v) for v in titles]
     def sentence(key):
         value=" ".join(raw[key].split())

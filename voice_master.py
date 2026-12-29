@@ -11,6 +11,10 @@ import subprocess
 from pathlib import Path
 import wave
 
+# Match the camera-rattle Short, including its US English pronunciation.
+VOICE_ID = "am_michael"
+VOICE_SPEED = 1.01
+VOICE_LANGUAGE = "a"
 POLICY = "clean-voice-v1"
 SOURCE_RATE = 24000
 EXPORT_RATE = 48000

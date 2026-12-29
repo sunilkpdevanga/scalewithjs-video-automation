@@ -43,7 +43,9 @@ class CatalogTests(unittest.TestCase):
         good=dict(zip(KEYS,DEMONSTRATIONS[row["id"]]),title=row["topic"])
         self.assertTrue(validate_concept_qa(row,good))
         for change in (dict(hook="Imagine watching a video on YouTube."),
-                       dict(hook="What is happening with YouTube?"),
+                       dict(hook="What is adaptive bitrate streaming on YouTube?"),
+                       dict(hook="How does adaptive bitrate streaming on YouTube work?"),
+                       dict(hook="Why does YouTube turn blurry?",result="A server sends data.",payoff="A screen changes color."),
                        dict(cause="Why does a slow connection cause buffering?"),
                        dict(hook=good["hook"]+" Why?"),
                        dict(payoff="How does this help."),
@@ -186,7 +188,7 @@ class CatalogTests(unittest.TestCase):
         row=sample()
         quote="Payment retries must use an idempotency key to avoid duplicate requests."
         lines=[
-          "What are payment retries in UPI apps?",
+          "Why can UPI apps show a timeout after a payment succeeds?",
           "Payment retries send another request after a timeout.",
           "A payment screen can freeze after the bank receives the request.",
           "A timed out request can hide a completed payment.",
@@ -195,7 +197,7 @@ class CatalogTests(unittest.TestCase):
           "The database can store the key together with the first transaction result.",
           "A repeated request includes the same key rather than a new payment identity.",
           "The processor checks whether a result already exists for that key.",
-          "The screen can display the stored result instead of creating another charge."]
+          "After a timeout the screen can display the stored payment result."]
         raw=dict(zip(KEYS,lines),title="Why payment retries need an idempotency key")
         replies=iter([raw])
         ranked=dict(row,rank=dict(score=0,method="uniform_random"))
