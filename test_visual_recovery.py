@@ -55,6 +55,26 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(second[0]["native_primary"],"server")
         self.assertEqual(second[0]["spoken"],e["spoken"])
 
+    def test_same_mesh_new_camera_gets_a_real_preview(self):
+        e=event("phone")
+        e.update(adaptive=True,prop="adaptive",native_primary="phone",
+                 native_camera="tracking",adaptive_actions=[],
+                 adaptive_entities=[dict(id="phone",name="phone",kind="phone",at=.1)])
+        state=dict(events=[e],records={},cinematic_policy=True)
+        cameras=[]
+        def preview(out,state,deadline):
+            current=state["events"][0]
+            self.assertEqual(current["adaptive_entities"],e["adaptive_entities"])
+            cameras.append(current["native_camera"])
+            return [dict(row(e,cameras[-1]!="detail"),frame=f) for f in (4,12,20)]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("grounded_recovery.revise",return_value=set()), \
+                patch("grounded_recovery.reconnect",return_value=set()), \
+                patch("grounded_recovery.restore_context",return_value=set()), \
+                patch("cinematic_policy.require"),patch("visual_recovery.assign_cuts"):
+            preflight(Path(directory),state,preview=preview)
+        self.assertEqual(cameras,["tracking","establish","detail"])
+
     def test_preflight_preserves_clean_scenes_and_skips_repeated_plan(self):
         from visual_recovery import plan_signature
         a=event("phone sends data",0,0)

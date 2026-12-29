@@ -283,7 +283,6 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     cache={};verdicts={}
     seen={plan_signature(state["events"])}
     best_events=None;best_rows=None
-    failed_meshes=set()
     while True:
         time_left(deadline)
         (out/"preflight-plan.json").write_text(json.dumps(state["events"],indent=2))
@@ -326,23 +325,9 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
         while stage_attempts(log,"preflight")<PREFLIGHT_ATTEMPTS:
             attempt=stage_attempts(log,"preflight")+1
             revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
-            # Retry history survives rollback to the best previously scored plan.
-            # Ignore camera, variant and retry metadata when comparing content.
-            repeats=[]
-            for change in changed:
-                key=change["event_id"]
-                event=next((e for e in revised if e.get("scene_id")==key),None)
-                if not event or not event.get("adaptive"):continue
-                fingerprint=json.dumps([key,event["adaptive_entities"],event.get("adaptive_actions"),
-                                        event.get("transfer_layout")],sort_keys=True)
-                if fingerprint in failed_meshes and any(
-                        r.get("event_id")==key and r.get("reason") in {"narration_mismatch","subject_mismatch"}
-                        for r in failed):
-                    repeats.append(key)
-                failed_meshes.add(fingerprint)
-            if repeats:
-                print("Repeated rejected geometry:",repeats,flush=True)
-                if len(repeats)==len(changed):changed=[]
+            # The same geometry can produce different pixels when the lens,
+            # focal entity or framing changes. Deduplicate complete plans
+            # across rollbacks, ignoring only retry counters and derived cuts.
             signature=plan_signature(revised)
             if changed and signature not in seen:
                 seen.add(signature)
