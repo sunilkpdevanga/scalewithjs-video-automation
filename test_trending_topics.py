@@ -317,7 +317,14 @@ class TrendingTests(unittest.TestCase):
         # subsequent frames. Keep encode and re-audit time separate.
         self.assertGreaterEqual(inner,64+59*14+180)
         self.assertGreaterEqual(outer*60,inner+60)
-        self.assertLessEqual(outer,20)
+        # Run 52444232832 needed two sequential repairs (68 and 73 frames).
+        self.assertGreaterEqual(inner,2*64+(68+73-2)*14+180)
+        self.assertLessEqual(outer,60)
+        generate=attempt.split("\n  generate:\n",1)[1].split("\n    steps:",1)[0]
+        job_limit=re.search(r"(?m)^    timeout-minutes: (\d+)$",generate)
+        self.assertIsNotNone(job_limit)
+        # Allow dependency setup, assembly, verification and artifact transfer.
+        self.assertGreaterEqual(int(job_limit.group(1)),outer+25)
         self.assertIn("steps.render.outcome == 'success'",attempt)
 
 if __name__=="__main__":unittest.main()
