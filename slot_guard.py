@@ -1,11 +1,12 @@
-"""Check the trigger window. The channel upload check owns deduplication."""
+"""Resolve a trigger without expiring delayed work. The channel upload check owns deduplication."""
 import json
 import os
-from datetime import datetime, timedelta
+import re
+from datetime import datetime
 from pathlib import Path
 import subprocess
 
-from episode_generator import IST, run_slot, SLOTS
+from episode_generator import IST, run_slot, scheduled_slot, SLOTS
 
 
 def git(*args):
@@ -28,51 +29,44 @@ def validate_request(env, slot):
         raise ValueError("Expected one new slot request and no other changes")
 
 
-def current_slot(now):
-    local = now.astimezone(IST)
-    for hour in SLOTS.values():
-        start = local.replace(hour=hour, minute=0, second=0, microsecond=0)
-        if start <= local < start + timedelta(hours=2):
-            return start.strftime("%Y-%m-%d-%H")
-    raise ValueError("No open IST slot")
+def request_slot(now,env):
+    # Read the requested slot from the exact commit, never from the runner clock.
+    path=git("diff","--name-only","HEAD^1","HEAD")
+    match=re.fullmatch(r"queue/slots/(\d{4}-\d{2}-\d{2}-\d{2})[.]txt",path)
+    if not match:
+        raise ValueError("Expected a single dated slot request")
+    slot=match[1]
+    start=datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST)
+    if start.hour not in SLOTS.values() or start>now:
+        raise ValueError("Invalid or future backup slot")
+    validate_request(env,slot)
+    return slot
 
 
-def overlapping_run(current,runs):
-    """Return the earlier production run that was active when this was created."""
-    def stamp(value):
-        return datetime.fromisoformat(value.replace("Z","+00:00"))
-    trigger=stamp(current["created_at"])
-    for run in runs:
-        if (run.get("id")==current["id"] or run.get("head_branch")!="main"
-                or run.get("event") not in {"schedule","push","workflow_dispatch"}
-                or not run.get("run_started_at") or stamp(run["created_at"])>=trigger):
-            continue
-        # Regression pushes have a separate concurrency group and cannot publish.
-        if run["event"]=="push" and (run.get("display_title") or "").lower().startswith("[render-check]"):
-            continue
-        # Concurrency serializes the two runs. A prior run may now be completed,
-        # but if it was active at the new trigger time, don't render a backlog.
-        if stamp(run["run_started_at"])<=trigger and (
-                run.get("status")!="completed" or stamp(run["updated_at"])>trigger):
-            return run["id"]
-    return None
+def trigger_time(now,env):
+    # Use creation time even when the run waits behind another production run.
+    if not env.get("GH_TOKEN"):
+        return now
+    route=f"repos/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+    value=subprocess.check_output(["gh","api",route,"--jq",".created_at"],text=True,timeout=30)
+    return datetime.fromisoformat(value.strip().replace("Z","+00:00"))
+
 
 def backup_blocker(slot, current, runs, jobs):
     """A backup may replace a missing trigger or one confirmed pre-upload failure."""
-    start=datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST)
     for run in runs:
         if run["id"]==current["id"] or run.get("head_branch")!="main":
             continue
-        if run.get("event") not in {"schedule","push","workflow_dispatch"}:
+        if run.get("event")!="schedule":
             continue
-        if run["event"]=="push" and (run.get("display_title") or "").lower().startswith("[render-check]"):
-            continue
+        cron=(run.get("display_title") or "").removeprefix("IST slot ")
         created=datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
-        if not start<=created<start+timedelta(hours=2):
+        if cron not in SLOTS or scheduled_slot(created,cron)!=slot:
             continue
-        if (run["event"]!="schedule" or run.get("status")!="completed"
-                or run.get("conclusion") not in {"failure","timed_out"}):
-            return run["id"]
+        # Production runs are serialized. A successful workflow may have
+        # produced nothing. The channel check handles confirmed publications.
+        if run.get("status")!="completed" or run.get("conclusion")=="success":
+            continue
         report=jobs(run["id"])
         if not report["jobs"] or report["total_count"]!=len(report["jobs"]):
             return run["id"]
@@ -84,20 +78,17 @@ def backup_blocker(slot, current, runs, jobs):
     return None
 
 
-def queued_while_busy(env,slot=None):
-    if not env.get("GH_TOKEN"):return None
+def uncertain_upload(env,slot):
+    if env["GITHUB_EVENT_NAME"]!="push" or env.get("CHECK_ONLY")=="true" or not env.get("GH_TOKEN"):
+        return None
     base=f"repos/{env['GITHUB_REPOSITORY']}/actions"
     def api(route):
         return json.loads(subprocess.check_output(["gh","api",route],text=True,timeout=30))
     current=api(f"{base}/runs/{env['GITHUB_RUN_ID']}")
     runs=api(f"{base}/workflows/autonomous.yml/runs?branch=main&per_page=100")["workflow_runs"]
-    if slot and env["GITHUB_EVENT_NAME"]=="push" and env.get("CHECK_ONLY")!="true":
-        if len(runs)>=100 and all(datetime.fromisoformat(r["created_at"].replace("Z","+00:00"))>=datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST) for r in runs):
-            raise ValueError("Incomplete slot history")
-        blocked=backup_blocker(slot,current,runs,lambda rid: api(f"{base}/runs/{rid}/jobs?per_page=100"))
-        if blocked:
-            return blocked
-    return overlapping_run(current,runs)
+    if len(runs)>=100 and all(datetime.fromisoformat(r["created_at"].replace("Z","+00:00"))>=datetime.strptime(slot,"%Y-%m-%d-%H").replace(tzinfo=IST) for r in runs):
+        raise ValueError("Incomplete slot history")
+    return backup_blocker(slot,current,runs,lambda rid: api(f"{base}/runs/{rid}/jobs?per_page=100"))
 
 
 def identify(now, env):
@@ -110,23 +101,9 @@ def identify(now, env):
     if event == "schedule":
         if env.get("CRON") not in SLOTS:
             raise ValueError("Unknown schedule")
-        try:
-            slot=run_slot(now,env)
-        except ValueError as error:
-            if str(error)!="Missed slot":
-                raise
-            print("Skipping expired schedule")
-            return ""
-        if Path(f"queue/slots/{slot}.txt").exists():
-            print("Backup already requested for this slot. Skipping delayed schedule.")
-            return ""
+        slot=run_slot(trigger_time(now,env),env)
     elif event == "push":
-        try:
-            slot=current_slot(now)
-        except ValueError:
-            print("Skipping expired backup request")
-            return ""
-        validate_request(env,slot)
+        slot=request_slot(now,env)
     else:
         raise ValueError("Unsupported trigger")
     return slot
@@ -134,9 +111,9 @@ def identify(now, env):
 
 if __name__ == "__main__":
     slot=identify(datetime.now(IST),os.environ)
-    busy=slot and queued_while_busy(os.environ,slot)
+    busy=slot and uncertain_upload(os.environ,slot)
     if busy:
-        print(f"::notice::Production run {busy} blocks this trigger. Skipping queued run without generating.")
+        print(f"::notice::Check possible publication by run {busy} before retrying this slot.")
         slot=""
     print("Selected slot",slot or "none")
     with open(os.environ["GITHUB_OUTPUT"],"a") as output:

@@ -43,7 +43,7 @@ def prepare(env):
     record = dict(slot=env["VIDEO_SLOT"], episode=topic, channel=CHANNEL,
                   visibility="public", title=topic["title"], description=topic["description"],
                   sha256=digest, source=source, artifact_id=artifact)
-    validate_release(record, datetime.now(IST))
+    validate_release(record, datetime.now(IST), active_run=True)
     verify_source(run, record, FOLDER, slot_request=run["event"]=="push")
     evidence = json.loads((FOLDER / "trend-evidence.json").read_text())
     require_topic_source(topic,evidence)
@@ -53,7 +53,7 @@ def prepare(env):
 
 def publish_verified(env):
     source, artifact, _ = context(env)
-    record = validate_release(json.loads(RECORD.read_text()), datetime.now(IST))
+    record = validate_release(json.loads(RECORD.read_text()), datetime.now(IST), active_run=True)
     if (record["source"] != source or record["artifact_id"] != artifact
             or record["sha256"] != env["RENDER_SHA256"]
             or record["slot"] != env["VIDEO_SLOT"]):

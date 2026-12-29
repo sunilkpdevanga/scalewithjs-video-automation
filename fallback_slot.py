@@ -1,16 +1,14 @@
-"""Bounded same-run retry: don't start an expensive fallback near release expiry."""
+"""Bounded same-run retry: retain the original slot even after midnight."""
 import os
 import re
-from datetime import datetime,timedelta
+from datetime import datetime
 from episode_generator import IST
 
 def retry_slot(slot,now):
     match=re.fullmatch(r"(\d{4}-\d{2}-\d{2}-\d{2})(?:-manual-[1-9][0-9]*)?",slot)
     if not match:raise ValueError("Missing original slot")
     start=datetime.strptime(match[1],"%Y-%m-%d-%H").replace(tzinfo=IST)
-    # The existing 4-hour release window remains unchanged. Leave at least
-    # 90 minutes for another CPU render, final audit and upload.
-    return slot if start<=now<start+timedelta(hours=2,minutes=30) else ""
+    return slot if start<=now else ""
 
 def retry_identity(env,receipt):
     slot=env["ORIGINAL_SLOT"]
@@ -30,7 +28,7 @@ if __name__=="__main__":
     from pathlib import Path
     original,excluded=retry_identity(os.environ,Path("retry-input/retry.json"))
     slot=retry_slot(original,datetime.now(IST))
-    if not slot:print("::notice::No time for a bounded fallback in the original release window.")
+    if not slot:print("::notice::Cannot retry a future slot.")
     with open(os.environ["GITHUB_OUTPUT"],"a") as f:
         print("slot="+slot,file=f)
         print("excluded_id="+excluded,file=f)

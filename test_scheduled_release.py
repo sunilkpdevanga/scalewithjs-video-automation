@@ -43,7 +43,7 @@ class ScheduledRelease(unittest.TestCase):
                   patch.object(sr, "verify_source") as verify,
                   patch("cinematic_policy.verify_folder"),
                   patch.object(sr, "datetime", wraps=sr.datetime) as clock):
-                clock.now.return_value = sr.datetime(2026, 12, 24, 14, 30, tzinfo=sr.IST)
+                clock.now.return_value = sr.datetime(2026, 12, 25, 2, 30, tzinfo=sr.IST)
                 sr.prepare(env)
                 record = json.loads(record_path.read_text())
                 self.assertEqual(record["episode"], topic)
