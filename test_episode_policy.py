@@ -46,9 +46,9 @@ class Delivery(unittest.TestCase):
 
     @patch("slot_guard.subprocess.check_output")
     @patch("slot_guard.Path.exists",return_value=False)
-    def test_delayed_and_backup(self,exists,api):
+    def test_delayed_cron_keeps_previous_evening_slot(self,exists,api):
         env=dict(GITHUB_EVENT_NAME="schedule",GITHUB_RUN_ID="12",GITHUB_REPOSITORY="example/repo",CRON="30 14 * * *")
-        self.assertEqual(identify(datetime(2026,12,25,1,39,tzinfo=IST),env),"")
+        self.assertEqual(identify(datetime(2026,12,25,1,39,tzinfo=IST),env),"2026-12-24-20")
         api.assert_not_called()
         for utc in (2,8,14):
             h=(utc+6)%24

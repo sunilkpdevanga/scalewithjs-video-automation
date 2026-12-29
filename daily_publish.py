@@ -12,11 +12,15 @@ from youtube_stage import REPO,download,validate_inputs
 
 IST=timezone(timedelta(hours=5,minutes=30))
 
-def validate_release(record,now):
+def validate_release(record,now,*,active_run=False):
     slot=record['slot']
     manual=re.fullmatch(r'(\d{4}-\d{2}-\d{2}-\d{2})-manual-([1-9][0-9]*)',slot)
     start=datetime.strptime(manual[1] if manual else slot,'%Y-%m-%d-%H').replace(tzinfo=IST)
-    if (not manual and start.hour not in (8,14,20)) or not start<=now<start+timedelta(hours=4):
+    if (not manual and start.hour not in (8,14,20)) or now<start:
+        raise ValueError('Invalid or future IST slot')
+    # Historical approval files still expire. Same-run artifacts are bound
+    # to a specific Actions run, digest, commit and slot by scheduled_release.
+    if not active_run and now>=start+timedelta(hours=4):
         raise ValueError('Outside current IST release window')
     if record['channel']!=CHANNEL or record['visibility']!='public':
         raise ValueError('Unexpected destination')

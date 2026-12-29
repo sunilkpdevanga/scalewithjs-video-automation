@@ -154,15 +154,14 @@ def recovery_summary(rows):
 
 
 def worker_seconds(slot,now):
-    """Reserve 45 minutes for merge, final audit and publication in the original slot."""
+    """Bound actual CPU work independently of time spent waiting for GitHub."""
     from datetime import datetime,timezone,timedelta
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}(?:-manual-[1-9][0-9]*)?",slot):
         raise ValueError("Missing worker release slot")
     start=datetime.strptime(slot[:13],"%Y-%m-%d-%H").replace(tzinfo=timezone(timedelta(hours=5,minutes=30)))
-    remaining=int((start+timedelta(hours=4)-now).total_seconds())-45*60
-    if now<start or remaining<=0:
-        raise ValueError("No time for native render and audit in this slot")
-    return min(100*60,remaining)
+    if now<start:
+        raise ValueError("Future worker slot")
+    return 100*60
 
 def render_partition(out,index,count):
     from world_plates import motion_plan,_render_groups

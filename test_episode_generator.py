@@ -52,7 +52,7 @@ class ScheduledTests(unittest.TestCase):
             utc=int(cron.split()[1])
             now=datetime(2026,12,24,utc,48,tzinfo=timezone.utc)
             self.assertEqual(scheduled_slot(now,cron),now.astimezone(__import__('episode_generator').IST).strftime("%Y-%m-%d-%H"))
-            self.assertRaises(ValueError,scheduled_slot,now+timedelta(hours=3),cron)
+            self.assertEqual(scheduled_slot(now+timedelta(hours=9),cron),scheduled_slot(now,cron))
 
     def test_spoken_focus_and_packet_paths(self):
         from architecture import select,packet_progress,graph

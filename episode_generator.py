@@ -628,8 +628,9 @@ def scheduled_slot(now, cron):
     hour=SLOTS[cron]
     local=now.astimezone(IST)
     start=local.replace(hour=hour,minute=0,second=0,microsecond=0)
-    if not start<=local<start+timedelta(hours=2):
-        raise ValueError("Missed slot")
+    # GitHub can deliver a cron after midnight. Keep its original hour.
+    if start>local:
+        start-=timedelta(days=1)
     return start.strftime("%Y-%m-%d-%H")
 
 def run_slot(now, env):

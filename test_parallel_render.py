@@ -112,14 +112,14 @@ class DistributedRenderTests(unittest.TestCase):
         with self.assertRaises(ValueError):native_pose_schedule(shots,world,[50])
         with self.assertRaises(ValueError):native_pose_schedule(shots,world,[0,0])
 
-    def test_worker_reserves_time_for_audit(self):
+    def test_worker_budget_starts_at_render(self):
         from datetime import datetime,timezone,timedelta
         from parallel_render import worker_seconds
         start=datetime(2026,12,27,14,30,tzinfo=timezone.utc)
         slot="2026-12-27-20-manual-123"
         self.assertEqual(worker_seconds(slot,start),6000)
-        self.assertEqual(worker_seconds(slot,start+timedelta(hours=3)),900)
-        with self.assertRaises(ValueError):worker_seconds(slot,start+timedelta(hours=3,minutes=15))
+        self.assertEqual(worker_seconds(slot,start+timedelta(hours=3)),6000)
+        self.assertEqual(worker_seconds(slot[:13],start+timedelta(hours=18)),6000)
         with self.assertRaises(ValueError):worker_seconds("",start)
         with self.assertRaises(ValueError):worker_seconds(slot,start-timedelta(seconds=1))
 

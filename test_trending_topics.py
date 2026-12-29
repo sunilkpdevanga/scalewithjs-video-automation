@@ -271,10 +271,11 @@ class TrendingTests(unittest.TestCase):
                         self.assertIn(episode["title"],msg.get_content())
                 finally:os.chdir(cwd)
 
-    def test_same_slot_and_expiry(self):
+    def test_same_slot_even_after_midnight(self):
         start=datetime(2026,12,26,10,tzinfo=IST)
         self.assertEqual(retry_slot("2026-12-26-10",start+timedelta(hours=2)),"2026-12-26-10")
-        self.assertEqual(retry_slot("2026-12-26-10",start+timedelta(hours=2,minutes=30)),"")
+        self.assertEqual(retry_slot("2026-12-26-10",start+timedelta(hours=19)),"2026-12-26-10")
+        self.assertEqual(retry_slot("2026-12-26-10",start-timedelta(seconds=1)),"")
         with self.assertRaises(ValueError):retry_slot("not-a-slot",start)
 
     def test_failed_call_identity(self):
