@@ -45,29 +45,34 @@ def action_samples(shot, offset, fps, include_after=False, include_before=False,
                     covered.add(f)
     return samples
 
+def sample_phase(sample):
+    return sample.get("phase","onset" if sample["action"] else "midpoint")
+
+
 def preview_samples(shot,fps=24):
-    """Three representative frames plus a bounded representative cue pair."""
-    first,stop=shot["first"],shot["stop"]
-    length=stop-first
-    # Sample the same representative positions as the encoded-master audit.
-    positions={first+length//2:(None,"midpoint")}
-    if length>=4:
-        positions.update({first+length//4:(None,"early"),first+3*length//4:(None,"late")})
-    for action in shot.get("actions",[]):
-        onset=math.ceil(action["at"]*fps)
-        after=min(stop-1,onset+math.ceil(.28*fps))
-        if first<onset<after:
-            positions[onset-1]=(action,"before")
-            positions[after]=(action,"after")
-            break
-    # Device lifecycle cues are also native motion (not caption changes).
-    # Audit their actual onset and settled image before paying for full render.
-    if shot.get("display_cue",{}).get("family")=="lifecycle":
-        from native_screen import checkpoints
-        for onset in checkpoints(shot)[:4]:
-            for f in (onset,min(stop-1,onset+math.ceil(.20*fps))):
-                positions.setdefault(f,(None,"display"))
-    return [(f,*positions[f]) for f in sorted(positions)]
+    """Render unique frames but evaluate every comparison used by the master."""
+    samples=action_samples(shot,shot["first"],fps,include_after=True,include_before=True,multi=True)
+    # Multiple checks can share a frame but have different spoken contexts.
+    return sorted(((s["frame"],s["action"],sample_phase(s)) for s in samples),
+                  key=lambda item:item[0])
+
+
+def check_motion(image,action,phase,prior,verdict):
+    """Before frames are diagnostic unless blank. Require visible motion after a cue."""
+    from PIL import ImageChops,ImageStat
+    if phase not in {"before","after"}:
+        return None
+    key=(action["at"],action["kind"],action["object_id"])
+    if phase=="before":
+        prior[key]=visual_crop(image)
+        verdict["review_required"]=verdict["reason"]=="blank_visual_region"
+        verdict["diagnostic_only"]=not verdict["review_required"]
+    elif key in prior:
+        change=sum(ImageStat.Stat(ImageChops.difference(prior[key],visual_crop(image))).mean)/3
+        if change<.35:
+            verdict.update(review_required=True,reason="no_visible_action_change")
+        return change
+
 
 def flags(scores):
     if len(scores)<4 or not all(math.isfinite(score) for score in scores):
@@ -315,7 +320,6 @@ def extract_frames(video,frames,*,timeout=180):
     return result
 
 def audit(video,plan,fps,report,*,absolute_frames=False,include_after=True,multi=True):
-    from PIL import Image,ImageChops,ImageStat
     results=[];offset=0
     jobs=[]
     for shot in plan:
@@ -337,19 +341,8 @@ def audit(video,plan,fps,report,*,absolute_frames=False,include_after=True,multi
             image=images[sample["frame"]]
             absolute=shot.get("original_midpoint",shot["first"]+sample["frame"]-source_offset)
             verdict=evaluate_image(image,shot,narration,action,frame=absolute)
-            phase=sample.get("phase","onset" if action else "midpoint")
-            key=(action["at"],action["kind"],action["object_id"]) if action else None
-            change=None
-            if phase=="before":
-                prior[key]=visual_crop(image)
-                # The future action is not yet expected, but blank frames
-                # are still defects. Before evidence does not dilute gate counts.
-                verdict["review_required"]=verdict["reason"]=="blank_visual_region"
-                verdict["diagnostic_only"]=not verdict["review_required"]
-            elif phase=="after" and key in prior:
-                change=sum(ImageStat.Stat(ImageChops.difference(prior[key],visual_crop(image))).mean)/3
-                if change<.35:
-                    verdict.update(review_required=True,reason="no_visible_action_change")
+            phase=sample_phase(sample)
+            change=check_motion(image,action,phase,prior,verdict)
             results.append(dict(frame=sample["frame"],time_seconds=pos,subject=subject,narration=narration,
                 event_id=shot.get("event_id"),cut_first=shot["first"],cut_stop=shot["stop"],phase=phase,
                 pixel_change_from_before=change,visual_backend=shot.get("visual_backend","native"),

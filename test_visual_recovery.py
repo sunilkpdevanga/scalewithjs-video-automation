@@ -247,7 +247,7 @@ class RecoveryTests(unittest.TestCase):
     def test_preview_schedule_preserves_absolute_motion_evidence(self):
         from world_plates import preview_schedule
         from rendered_semantics import preview_samples
-        shots=[dict(first=0,stop=100,actions=[dict(at=1.2)]),dict(first=100,stop=200)]
+        shots=[dict(first=0,stop=100,actions=[dict(at=1.2,kind="send",object_id="server")]),dict(first=100,stop=200)]
         world=dict(actions=[dict(frame=100,end=180,grasp=True)])
         rows=preview_schedule(shots,world,24)
         for shot,frames in zip(shots,rows):
@@ -493,3 +493,56 @@ class PacketClockTests(unittest.TestCase):
                 "-map","0:v","-map","1:a:0","-c","copy",dst],check=True)
             for measure in (media_clock,raw_audio_hash,audio_hash):
                 self.assertEqual(measure(src,deadline),measure(dst,deadline))
+
+
+class SharedSamplingTests(unittest.TestCase):
+    def test_all_actions_and_colliding_phases_match_master(self):
+        from rendered_semantics import preview_samples,action_samples
+        shot=dict(first=794,stop=883,actions=[
+            dict(at=35.81854,kind="confirm",object_id="delivery"),
+            dict(at=36.2,kind="send",object_id="phone")],
+            display_cue=dict(family="chat",at=34.5,fps=24))
+        preview=preview_samples(shot)
+        master=action_samples(shot,794,24,include_after=True,include_before=True,multi=True)
+        expected=[(s["frame"],s["action"],s.get("phase","onset" if s["action"] else "midpoint"))
+                  for s in master]
+        self.assertCountEqual(preview,expected)
+        self.assertEqual({phase for f,_,phase in preview if f==860},{"late","onset"})
+        self.assertEqual(sum(phase=="after" for _,_,phase in preview),2)
+        self.assertIn((828,None,"display"),preview)
+
+    def test_no_motion_and_blank_frames_remain_blocking(self):
+        from rendered_semantics import check_motion
+        action=dict(at=.5,kind="send",object_id="phone")
+        img=Image.new("RGB",(80,120),"blue")
+        prior={}
+        before=dict(reason="blank_visual_region")
+        check_motion(img,action,"before",prior,before)
+        self.assertTrue(before["review_required"])
+        after=dict(reason="pass",review_required=False)
+        self.assertEqual(check_motion(img,action,"after",prior,after),0)
+        self.assertEqual(after["reason"],"no_visible_action_change")
+        self.assertTrue(after["review_required"])
+
+    def test_recheck_combined_plan_without_copying_shared_edits(self):
+        a,b,c=[dict(event("phone sends data",i,3*i),adaptive=True) for i in range(3)]
+        state=dict(events=[a,b,c])
+        calls=[]
+        def preview(out,state,deadline):
+            x,y,z=state["events"]
+            calls.append((x.get("native_camera"),y.get("native_camera"),z.get("detail")))
+            return [row(x,not x.get("native_camera"))]*3+[row(y,not y.get("native_camera"))]*3+[row(z,z!=c)]*3
+        def repair(events,failed,attempt,**kwargs):
+            revised=copy.deepcopy(events)
+            if attempt==1:
+                revised[0]["native_camera"]="detail"
+                revised[2]["detail"]="unwanted change"
+            else:
+                self.assertEqual({r["event_id"] for r in failed},{b["scene_id"]})
+                self.assertEqual(revised[2],c)
+                revised[1]["native_camera"]="tracking"
+            return revised,[dict(event_id=r["event_id"]) for r in failed]
+        with tempfile.TemporaryDirectory() as d,patch("visual_recovery.repair_plan",side_effect=repair),patch("visual_recovery.assign_cuts"):
+            preflight(Path(d),state,preview=preview)
+        self.assertEqual(len(calls),3)
+        self.assertEqual(calls[-1],("detail","tracking",c["detail"]))

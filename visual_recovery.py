@@ -195,11 +195,11 @@ def assign_cuts(events):
     return plan
 
 def preview_frames(out,state,deadline,*,cache=None,verdicts=None):
-    """Render three representative actual frames per scene; use same assets and theme."""
-    from PIL import Image,ImageChops,ImageStat
+    """Check every master cue against native preview pixels using the same assets and theme."""
+    from PIL import Image
     from architecture import event_frame
     from semantic_plan import cuts_for
-    from rendered_semantics import visual_crop,preview_samples
+    from rendered_semantics import check_motion,preview_samples
     if verdicts is None:verdicts={}
     from world_plates import _render_groups,motion_plan
     from subject_media import PREFIX,render_insert
@@ -232,12 +232,12 @@ def preview_frames(out,state,deadline,*,cache=None,verdicts=None):
             event=by_id[shot["event_id"]]
             first,stop=shot["first"],shot["stop"]
             samples=preview_samples(shot)
-            frames=[f for f,_,_ in samples]
+            frames=sorted({f for f,_,_ in samples})
             images={}
             native=event["shot"]=="real_world"
             prop=shot["subject"]
             if native and (prop in SOURCES or prop.startswith(PREFIX) and "recipe" not in records.get(prop,{})):
-                # Use the production media framing, with only three frames.
+                # Use the production media framing, once per distinct timestamp.
                 raw=work/f"media-{index}.rgb"
                 with raw.open("wb") as pipe:
                     if prop in SOURCES:film(work,prop,len(frames),1,pipe)
@@ -249,25 +249,24 @@ def preview_frames(out,state,deadline,*,cache=None,verdicts=None):
                         images[f]=Image.frombytes("RGB",(1080,1920),b).resize((224,398))
                 raw.unlink()
             prior={}
+            saved=set()
             for f,action,phase in samples:
                 if f in images:image=images[f]
                 elif native:
-                    with Image.open(work/f"preview-{f:06d}.png") as source:image=source.convert("RGB")
+                    with Image.open(work/f"preview-{f:06d}.png") as source:
+                        image=source.convert("RGB").resize((224,398),Image.Resampling.BICUBIC)
                 elif event["shot"]=="architecture":
                     image=event_frame(event,f/24,(224,398))
                 else:
                     raise ValueError(f"No preflight renderer for {event['shot']}")
+                images[f]=image
                 verdict=preview_verdict(image,shot,action,f,verdicts)
-                key=(action["at"],action["kind"],action["object_id"]) if action else None
-                if phase=="before":
-                    prior[key]=visual_crop(image)
-                    verdict["review_required"]=verdict["reason"]=="blank_visual_region"
-                    verdict["diagnostic_only"]=not verdict["review_required"]
-                elif phase=="after" and key in prior:
-                    change=sum(ImageStat.Stat(ImageChops.difference(prior[key],visual_crop(image))).mean)/3
-                    if change<.35:verdict.update(review_required=True,reason="no_visible_action_change")
+                change=check_motion(image,action,phase,prior,verdict)
                 result.append(dict(frame=f,time_seconds=f/24,event_id=shot["event_id"],
-                    cut_first=first,cut_stop=stop,subject=shot["subject"],phase=phase,**verdict))
+                    cut_first=first,cut_stop=stop,subject=shot["subject"],phase=phase,action=action,
+                    pixel_change_from_before=change,visual_backend=shot.get("visual_backend","native"),**verdict))
+                if f in saved:continue
+                saved.add(f)
                 # Keep actual small diagnostic samples, including rejected ones.
                 gallery=out/"semantic-previews"/f"attempt-{len(load_log(out)['attempts'])}";gallery.mkdir(parents=True,exist_ok=True)
                 image.save(gallery/f"{shot['event_id']}-{f:06d}.png")
@@ -280,6 +279,26 @@ def preview_frames(out,state,deadline,*,cache=None,verdicts=None):
 # One initial pass and up to three full scene corrections. Pool the
 # allowance so long shots can borrow time, without resetting on retries.
 PREFLIGHT_SECONDS = 300 * (1 + PREFLIGHT_ATTEMPTS)
+
+def retain_framing(best,trial,targets,trial_rows):
+    """Salvage isolated presentation changes, never scores or shared world edits."""
+    restored=copy.deepcopy(best)
+    keep=set()
+    improved=targets & clean_scenes(trial_rows)
+    fields={"native_camera","native_variant","native_primary","native_label","transfer_layout"}
+    def content(event):
+        return {k:v for k,v in event.items() if k not in fields|{"cuts","correction_attempt"}}
+    for old,new in zip(restored,trial):
+        eid=old.get("scene_id")
+        if (eid not in improved or not old.get("adaptive") or content(old)!=content(new)
+                or not any(old.get(k)!=new.get(k) for k in fields)):
+            continue
+        for key in fields|{"correction_attempt"}:
+            if key in new:old[key]=copy.deepcopy(new[key])
+            else:old.pop(key,None)
+        keep.add(eid)
+    return restored,keep
+
 
 def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
     deadline=time.monotonic()+seconds;log=load_log(out)
@@ -315,33 +334,47 @@ def preflight(out,state,*,preview=preview_frames,seconds=PREFLIGHT_SECONDS):
             return state
         # Keep the best independently evaluated scene graph. Shared native
         # world changes must not regress a previously clean scene.
+        retained=set()
         if best_rows is None or (clean_scenes(best_rows)<=clean_scenes(rows)
                                  and failure_rank(rows)<=failure_rank(best_rows)):
             best_events=copy.deepcopy(state["events"]);best_rows=rows
         else:
             print("Preflight correction regressed accepted scenes or failure count; restoring best plan",flush=True)
-            state["events"]=copy.deepcopy(best_events)
-            rows=best_rows;targets=repair_targets(rows)
+            targets=repair_targets(best_rows)
+            state["events"],retained=retain_framing(best_events,state["events"],targets,rows)
+            targets-=retained
+            rows=best_rows
         if stage_attempts(log,"preflight")>=PREFLIGHT_ATTEMPTS:break
         failed=[r for r in rows if not r.get("diagnostic_only") and r.get("event_id") in targets]
         changed=[]
         while stage_attempts(log,"preflight")<PREFLIGHT_ATTEMPTS:
             attempt=stage_attempts(log,"preflight")+1
-            revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
+            if failed:
+                revised,changed=repair_plan(state["events"],failed,attempt,native_first=bool(state.get("cinematic_policy")),pre_render=True)
+            else:
+                revised,changed=state["events"],[]
+            # The combined plan must pass a fresh full-timeline check. If it
+            # duplicates an earlier attempt, retry from the untouched baseline.
+            if retained and plan_signature(revised) in seen:
+                retained=set()
+                state["events"]=copy.deepcopy(best_events)
+                targets=repair_targets(best_rows)
+                failed=[r for r in best_rows if not r.get("diagnostic_only") and r.get("event_id") in targets]
+                continue
             # The same geometry can produce different pixels when the lens,
             # focal entity or framing changes. Deduplicate complete plans
             # across rollbacks, ignoring only retry counters and derived cuts.
             signature=plan_signature(revised)
-            if changed and signature not in seen:
+            if (changed or retained) and signature not in seen:
                 seen.add(signature)
                 break
             log["attempts"].append(dict(stage="preflight",attempt=attempt,scenes=[],skipped="repeated_or_unchanged_plan"))
             save_log(out,log)
             changed=[]
-        if not changed:break
+        if not changed and not retained:break
         (out/f"semantic-preview-rejected-{attempt}.json").write_text(json.dumps(rows,indent=2))
         state["events"]=revised;assign_cuts(revised)
-        log["attempts"].append(dict(stage="preflight",attempt=attempt,scenes=changed))
+        log["attempts"].append(dict(stage="preflight",attempt=attempt,scenes=changed,retained_framing=sorted(retained)))
         save_log(out,log)
         print(f"Preflight correction {attempt}/{MAX_ATTEMPTS}: {len(changed)} affected scenes",flush=True)
     log["preflight"]="rejected"
