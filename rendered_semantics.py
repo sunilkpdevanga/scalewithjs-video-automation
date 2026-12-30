@@ -1,6 +1,6 @@
 """Evidence-based multimodal semantic audit of actual encoded frames.
 
-SigLIP 2 is a review heuristic, not proof of technical facts. Subject, mechanism
+OpenCLIP is a review heuristic, not proof of technical facts. Subject, mechanism
 and unrelated/empty distractor comparisons are independent; retain scores,
 pixel diagnostics, absolute timestamps, and the unmodified rejection gate.
 """
@@ -81,7 +81,7 @@ def flags(scores):
     return dict(subject_margin=scores[0]-distractor,narration_margin=scores[1]-distractor,
                 review_required=min(scores[:2])<=distractor)
 
-VISUAL_MODEL="hf-hub:timm/ViT-B-16-SigLIP2"
+VISUAL_MODEL="hf-hub:laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
 
 
 @lru_cache(maxsize=1)
@@ -110,12 +110,11 @@ def score_frame(crop,prompts):
     with torch.inference_mode():
         image=model.encode_image(preprocess(crop).unsqueeze(0),normalize=True)
         text=text_features(tuple(prompts))
-        # Compare unsquashed SigLIP logits. Sigmoid is monotonic and rounding
-        # its tails can turn distinct scores into ties.
-        logits=(image @ text.T)*model.logit_scale.exp()+model.logit_bias
+        # Compare all prompts on the same scale without probability rounding.
+        logits=(image @ text.T)*model.logit_scale.exp()
         scores=logits[0].tolist()
         if len(scores)!=len(prompts):
-            raise ValueError("Missing SigLIP 2 comparison")
+            raise ValueError("Missing OpenCLIP comparison")
         return scores
 
 
