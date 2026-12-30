@@ -546,3 +546,21 @@ class SharedSamplingTests(unittest.TestCase):
             preflight(Path(d),state,preview=preview)
         self.assertEqual(len(calls),3)
         self.assertEqual(calls[-1],("detail","tracking",c["detail"]))
+
+
+class RenderedVerifierTests(unittest.TestCase):
+    def test_siglip_scores_are_relative_and_do_not_bypass_negative_prompts(self):
+        from rendered_semantics import VISUAL_MODEL
+        img=Image.effect_noise((224,398),64).convert("RGB")
+        shot=dict(subject="phone",words=[("phone",0)])
+        self.assertIn("SigLIP2",VISUAL_MODEL)
+        for winner,expected in [(-8,False),(-2,True),(-1,True)]:
+            with patch("rendered_semantics.score_frame",side_effect=lambda image,prompts:
+                    [-1,-2]+[winner]*(len(prompts)-2)) as score:
+                result=evaluate_image(img,shot)
+                self.assertEqual(result["visual_model"],VISUAL_MODEL)
+                self.assertEqual(result["review_required"],expected)
+                score.assert_called_once()
+        with patch("rendered_semantics.score_frame",side_effect=OSError("missing weights")):
+            with self.assertRaises(OSError):
+                evaluate_image(img,shot)

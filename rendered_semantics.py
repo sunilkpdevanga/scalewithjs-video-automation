@@ -1,6 +1,6 @@
 """Evidence-based multimodal semantic audit of actual encoded frames.
 
-CLIP is a review heuristic, not proof of technical facts. Subject, mechanism
+SigLIP 2 is a review heuristic, not proof of technical facts. Subject, mechanism
 and unrelated/empty distractor comparisons are independent; retain scores,
 pixel diagnostics, absolute timestamps, and the unmodified rejection gate.
 """
@@ -81,13 +81,46 @@ def flags(scores):
     return dict(subject_margin=scores[0]-distractor,narration_margin=scores[1]-distractor,
                 review_required=min(scores[:2])<=distractor)
 
+VISUAL_MODEL="hf-hub:timm/ViT-B-16-SigLIP2"
+
+
 @lru_cache(maxsize=1)
 def classifier():
-    from subject_media import classifier as load
-    return load()
+    """OpenCLIP for rendered frames only. Source-media screening has its own calibration."""
+    import open_clip
+    import torch
+    from runner_resources import cpu_threads
+    torch.set_num_threads(cpu_threads())
+    model,preprocess=open_clip.create_model_from_pretrained(VISUAL_MODEL,device="cpu")
+    tokenizer=open_clip.get_tokenizer(VISUAL_MODEL)
+    model.eval()
+    print(f"Rendered-frame verifier: OpenCLIP {VISUAL_MODEL} on CPU",flush=True)
+    return model,preprocess,tokenizer
+
+
+@lru_cache(maxsize=256)
+def text_features(prompts):
+    model,_,tokenizer=classifier()
+    return model.encode_text(tokenizer(list(prompts),context_length=model.context_length),normalize=True)
+
+
+def score_frame(crop,prompts):
+    import torch
+    model,preprocess,_=classifier()
+    with torch.inference_mode():
+        image=model.encode_image(preprocess(crop).unsqueeze(0),normalize=True)
+        text=text_features(tuple(prompts))
+        # Compare unsquashed SigLIP logits. Sigmoid is monotonic and rounding
+        # its tails can turn distinct scores into ties.
+        logits=(image @ text.T)*model.logit_scale.exp()+model.logit_bias
+        scores=logits[0].tolist()
+        if len(scores)!=len(prompts):
+            raise ValueError("Missing SigLIP 2 comparison")
+        return scores
+
 
 def visual_crop(image):
-    # Remove overlays at top/bottom that could let captions alone win CLIP.
+    # Remove overlays at top/bottom that could let captions alone win the comparison.
     w,h=image.size
     return image.crop((0,round(h*.20),w,round(h*.67)))
 
@@ -287,19 +320,14 @@ def evaluate_image(image,shot,narration=None,action=None,*,model=None,frame=None
     metrics=frame_metrics(crop,0)
     defect=not assess([metrics])["passed"]
     prompts=score_prompts(shot,narration,action,frame)
-    if model is None:
-        import torch
-        net,processor=classifier()
-        with torch.inference_mode():
-            scores=net(**processor(images=crop,text=prompts,padding=True,truncation=True,
-                     return_tensors="pt")).logits_per_image[0].tolist()
-    else:scores=model(crop,prompts)
+    scores=(score_frame if model is None else model)(crop,prompts)
     result=flags(scores)
     if defect:result["review_required"]=True
     result["reason"]=("blank_visual_region" if defect else
         "subject_mismatch" if result["subject_margin"]<=0 else
         "narration_mismatch" if result["narration_margin"]<=0 else "pass")
-    return dict(scores=scores,prompts=prompts,visual_metrics=metrics,**result)
+    return dict(scores=scores,prompts=prompts,visual_metrics=metrics,
+                visual_model=VISUAL_MODEL if model is None else "injected",**result)
 
 def extract_frames(video,frames,*,timeout=180):
     """Decode only requested absolute frame indices, preserving exact order."""
