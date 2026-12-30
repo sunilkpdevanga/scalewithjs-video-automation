@@ -118,6 +118,8 @@ def spoken_scene(words,narration,at,mentions):
     # networking relationship, not the chosen scene's proposed geometry.
     # Preserve the full clause and existing negative comparisons.
     tokens=set(clause.lower().split())
+    if "delivery" in tokens and tokens & {"checkmark","checkmarks"}:
+        return "3D chat conversation with message delivery status ticks. "+clause[:140]
     if {"http","caching"} <= tokens and tokens & {"stores","saves"}:
         return "3D illustration of a computer storing web data in a cache. "+clause[:140]
     if {"browser","request","server"} <= tokens and tokens & {"send","sends"}:
@@ -236,6 +238,10 @@ def score_prompts(shot,narration,action=None,frame=None):
                      "phone":"smartphone showing a video with a playback progress bar"}
             shapes=[screens.get(views.get(r["id"])) or packet_shapes.get(r.get("packet_view")) or service_descriptor(r) or DESCRIPTORS.get(r["kind"],r["name"]+" ("+physical[r["kind"]]+")" if r["kind"] in physical else r["name"]) for r in chosen]
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
+            local_words={w for w,_ in shot.get("words",[])}
+            if (local_words & {"checkmark","checkmarks"} and "delivery" in local_words
+                    and any(r["name"]=="delivery" and r["kind"]=="semantic_commerce" for r in chosen)):
+                intended="a chat display with conversation bubbles and a delivery status area"
             if shot.get("transfer_view"):
                 intended=("a computer browser connected to local cache storage beside a server rack"
                           if shot["transfer_view"]["reuse"] or shot["transfer_view"].get("store") else

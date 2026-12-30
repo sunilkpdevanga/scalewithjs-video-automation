@@ -473,3 +473,23 @@ class NativeRetryTests(unittest.TestCase):
             self.assertEqual(report["failure"]["type"],"TimeoutExpired")
 
 if __name__=="__main__":unittest.main()
+
+
+
+class PacketClockTests(unittest.TestCase):
+    def test_copy_preserves_partial_aac_packet_hidden_by_edit_list(self):
+        import subprocess, time
+        from visual_recovery import media_clock, original_audio_input, raw_audio_hash
+        from native_repair import audio_hash
+        with tempfile.TemporaryDirectory() as d:
+            src=Path(d)/"original.mp4"
+            dst=Path(d)/"muxed.mp4"
+            deadline=time.monotonic()+30
+            # 96 AAC frames plus the same 16-sample tail as run 52801837456.
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=64x64:r=24:d=2.1",
+                "-f","lavfi","-i","sine=frequency=330:sample_rate=48000",
+                "-af","atrim=end_sample=98320","-c:a","aac","-c:v","libx264",src],check=True)
+            subprocess.run(["ffmpeg","-v","error","-i",src,*original_audio_input(src,deadline),
+                "-map","0:v","-map","1:a:0","-c","copy",dst],check=True)
+            for measure in (media_clock,raw_audio_hash,audio_hash):
+                self.assertEqual(measure(src,deadline),measure(dst,deadline))

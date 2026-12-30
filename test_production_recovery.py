@@ -269,3 +269,17 @@ class CacheTransferTests(unittest.TestCase):
             first,last=location(10),location(23)
             self.assertEqual(last.x>first.x,outbound)
             self.assertEqual(last.z<first.z,store)
+
+    def test_delivery_checkmark_tracks_matching_receipt_only(self):
+        import math
+        from adaptive_storyboard import world
+        for phrase in ("the delivery checkmark appears when the matching receipt arrives",
+                       "a delivery truck arrives"):
+            words=event(phrase)["spoken"]
+            shot=dict(first=0,stop=60,words=words,native_primary="delivery",
+                      adaptive_entities=[dict(id="delivery",name="delivery",kind="semantic_commerce",at=.27)])
+            node=world([shot],24)["entities"][0]
+            if "checkmark" in phrase:
+                self.assertEqual(node["receipt_cues"],[(0,math.ceil(dict(words)["arrives"]*24))])
+            else:
+                self.assertNotIn("receipt_cues",node)
