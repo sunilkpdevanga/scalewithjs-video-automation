@@ -224,3 +224,62 @@ class ProductionRecovery(unittest.TestCase):
         self.assertEqual(chosen["narration_source"],"authored_catalog")
         trend.assert_not_called()
         random.assert_not_called()
+
+
+class CacheTransferTests(unittest.TestCase):
+    def test_cache_storage_and_browser_request_follow_spoken_verbs(self):
+        from transfer_story import direction
+        from cinematic_finish import world_camera
+        from rendered_semantics import spoken_scene
+        import math
+        for text,kind,verb in [
+                ("http caching stores reusable","semantic_record","stores"),
+                ("the browser sends the initial request to the server","semantic_interface","sends")]:
+            with self.subTest(text=text):
+                e=event(text)
+                e.update(native_primary="carried",adaptive_entities=[dict(id="carried",kind=kind)])
+                view=direction([e],0)
+                self.assertEqual(view["onset"],math.ceil(dict(e["spoken"])[verb]*24))
+                self.assertEqual(view["store"],verb=="stores")
+                self.assertEqual(view["outbound"],verb=="sends")
+                shot=dict(e,first=0,stop=48,transfer_view=view)
+                world=dict(entities=[dict(id="carried",position=[2,1,.85])])
+                start=world_camera(world,shot,0,{})
+                end=world_camera(world,shot,47,{})
+                self.assertEqual(start["entities"],["carried"])
+                self.assertNotEqual(start["location"],end["location"])
+                self.assertIn(text,spoken_scene(e["spoken"],text,None,lambda words:[]))
+                e["spoken"].insert(0,["not",0])
+                self.assertIsNone(direction([e],0))
+
+    def test_transfer_packets_move_in_the_spoken_direction(self):
+        from transfer_story import pose
+        from types import SimpleNamespace
+        class Packet(dict):
+            pass
+        for outbound,store in [(True,False),(False,True),(False,False)]:
+            view=dict(layout="rack",onset=10,reuse=False,outbound=outbound,store=store)
+            def location(frame):
+                packet=Packet(transfer_first=0,transfer_layout="rack",packet_index=0)
+                packet.location=SimpleNamespace(x=0,z=.49)
+                pose(packet,view,frame,0,48)
+                self.assertEqual(packet.hide_render,frame<10)
+                return packet.location
+            location(9)
+            first,last=location(10),location(23)
+            self.assertEqual(last.x>first.x,outbound)
+            self.assertEqual(last.z<first.z,store)
+
+    def test_delivery_checkmark_tracks_matching_receipt_only(self):
+        import math
+        from adaptive_storyboard import world
+        for phrase in ("the delivery checkmark appears when the matching receipt arrives",
+                       "a delivery truck arrives"):
+            words=event(phrase)["spoken"]
+            shot=dict(first=0,stop=60,words=words,native_primary="delivery",
+                      adaptive_entities=[dict(id="delivery",name="delivery",kind="semantic_commerce",at=.27)])
+            node=world([shot],24)["entities"][0]
+            if "checkmark" in phrase:
+                self.assertEqual(node["receipt_cues"],[(0,math.ceil(dict(words)["arrives"]*24))])
+            else:
+                self.assertNotIn("receipt_cues",node)

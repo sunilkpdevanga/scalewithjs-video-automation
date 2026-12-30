@@ -649,6 +649,17 @@ def world(plan,fps):
                 if "recipe" in item:entity["recipe"]=item["recipe"]
                 entities[eid]=entity
             elif entities[eid]["kind"]!=item["kind"]:raise ValueError("Native entity identity changed")
+            if (kind=="semantic_commerce" and item["name"]=="delivery"
+                    and any(w in {"checkmark","checkmarks"} for w,_ in shot["words"])):
+                # A chat receipt is not a shipping order. Reuse the same display
+                # across cuts and change state only at the spoken confirmation.
+                words=shot["words"]
+                cue=next((t for w,t in words if w=="arrives"),
+                         next((t for w,t in words if w in {"appears","confirm"}),None))
+                onset=math.ceil(cue*fps) if cue is not None else shot["first"]
+                if any(w in NEGATION and t<=onset/fps for w,t in words):
+                    onset=shot["stop"]
+                entities[eid].setdefault("receipt_cues",[]).append((shot["first"],onset))
             if item.get("packet_view"):
                 node=entities[eid]
                 node["packet_view"]=item["packet_view"]
@@ -726,3 +737,4 @@ def validate_events(events):
             if a["actor"] not in ids or a["target"] not in ids or not any(w==a["word"] and t==a["at"] for w,t in e["spoken"]):
                 raise ValueError("Ungrounded native action")
     return True
+

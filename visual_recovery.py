@@ -142,7 +142,10 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     concrete=not item["kind"].startswith("semantic_")
                     distance=min((abs(at-t) for t in frames),default=0)
                     return (item["id"] in actors, local, concrete, -distance)
-                if frames and entities and eid not in content_changes:
+                from transfer_story import direction
+                # A transfer rig is bound to its original primary entity.
+                # Reassigning it after rendering changes the frozen world.
+                if frames and entities and eid not in content_changes and not direction(revised,i):
                     ranked=sorted(entities,key=priority,reverse=True)
                     # Explore a different grounded focal entity on each retry.
                     # Keep the first repair focused on the highest-ranked actor.
@@ -355,6 +358,24 @@ def sha(path):
 def run(cmd,deadline,**kwargs):
     return subprocess.run(cmd,check=True,timeout=time_left(deadline),**kwargs)
 
+def original_audio_input(source,deadline):
+    """Keep the last partial AAC packet even when the MP4 edit rounds it away."""
+    # A 1 ms edit-list timescale can hide the last 16 samples at 48 kHz.
+    # Read only audio from a separate unedited input and restore encoder delay
+    # from the original first packet. Video still uses its normal edit list.
+    first=json.loads(subprocess.check_output([
+        "ffprobe","-v","error","-select_streams","a:0","-read_intervals","%+#1",
+        "-show_entries","packet=pts_time","-of","json",str(source)],
+        timeout=time_left(deadline)))["packets"][0]
+    return ["-threads","1","-itsoffset",first["pts_time"],"-ignore_editlist","1","-i",str(source)]
+
+
+def raw_audio_hash(source,deadline):
+    return subprocess.check_output(["ffmpeg","-v","error","-ignore_editlist","1",
+        "-i",str(source),"-map","0:a:0","-c:a","copy","-f","hash","-hash","sha256","-"],
+        timeout=time_left(deadline))
+
+
 def media_clock(path,deadline):
     """The master must preserve the exact video frame and audio packet clocks."""
     doc=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
@@ -441,6 +462,7 @@ def patch_master(out,state,events,changed,deadline):
         threads=str(cpu_threads())
         args=["ffmpeg","-y","-v","error","-threads","1","-i",str(source)]
         for _,_,p in clips:args+=["-threads","1","-i",str(p)]
+        args+=original_audio_input(source,deadline)
         filters=[];labels=[];cursor=0
         for j,(first,stop,_) in enumerate(clips,1):
             if first<cursor:raise ValueError("Overlapping correction ranges")
@@ -453,12 +475,14 @@ def patch_master(out,state,events,changed,deadline):
         # otherwise silently drop/duplicate a frame at -r 24. Reclock each
         # decoded frame by its sequential index on the original 24 fps grid.
         filters.append("".join(labels)+f"concat=n={len(labels)}:v=1:a=0,settb=1/24,setpts=N[v]")
-        run(args+["-filter_complex_threads","2","-filter_complex",";".join(filters),"-map","[v]","-map","0:a:0",
+        run(args+["-filter_complex_threads","2","-filter_complex",";".join(filters),"-map","[v]","-map",f"{len(clips)+1}:a:0",
                   "-c:a","copy","-c:v","libx264","-threads",threads,"-preset","veryfast","-crf","15",
                   "-pix_fmt","yuv420p","-r","24","-movflags","+faststart",str(path)],deadline)
         repaired_clock=media_clock(path,deadline)
         if repaired_clock!=original_clock:
             raise ValueError(f"Correction changed the master frame or audio packet clock: {original_clock} -> {repaired_clock}")
+        if raw_audio_hash(source,deadline)!=raw_audio_hash(path,deadline):
+            raise ValueError("Correction changed stored audio packets")
         if native and audio_hash(path,deadline)!=original_audio:
             raise ValueError("Native repair changed the original encoded narration/audio")
         digest=verify(out)
@@ -604,3 +628,4 @@ if __name__=="__main__":
     args=p.parse_args()
     if args.probe:raise SystemExit(probe(args.out))
     recover_and_audit(args.out,seconds=args.seconds)
+

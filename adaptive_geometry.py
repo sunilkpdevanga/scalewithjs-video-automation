@@ -361,6 +361,19 @@ def build(e,b,c,label,paint):
                     ang=k*math.tau/16
                     o=b("tyre tread",(x+.198*math.sin(ang),y,.205+.198*math.cos(ang)),(.025,.118,.014),tire,.002,role)
                     o.rotation_euler.y=ang
+    elif kind=="semantic_commerce" and e.get("receipt_cues"):
+        b("chat display",(0,0,.68),(1.32,.18,1.32),dark,.08)
+        b("glass",(0,-.098,.68),(1.22,.02,1.22),glass,.035)
+        label("conversation",(0,-.14,1.15),"WORK CHAT",.13,white)
+        for i,(x,z) in enumerate(((-.11,.90),(.11,.59))):
+            b("message bubble",(x,-.134,z),(.87,.04,.25),teal if i else white,.05)
+            for j in range(2):
+                b("message line",(x-.06*j,-.16,z+.045-.09*j),(.64-.12*j,.012,.035),dark,.005)
+        label("receipt",(0,-.14,.19),"DELIVERY",.10,white)
+        for i,x in enumerate((.15,.31)):
+            for a,h,length,angle in ((x,.34,.118,.72),(x+.10,.368,.20,-.84)):
+                o=b("delivery tick",(a,-.16,h),(length,.036,.046),teal,.009,"adaptive_receipt_"+str(i))
+                o.rotation_euler.y=angle
     elif kind=="semantic_commerce":
         for x in (-.67,.67):b("shelf upright",(x,0,.61),(.07,.72,1.18),metal)
         for z in (.08,.49,.93):b("inventory shelf",(0,0,z),(1.43,.72,.07),metal,.012)
@@ -432,6 +445,10 @@ def animate(o,p,e,world,states,active,frame):
         o["adaptive_rest_rotation"]=list(o.rotation_euler)
         o["adaptive_rest_scale"]=list(o.scale)
     o.rotation_euler=o["adaptive_rest_rotation"];o.scale=o["adaptive_rest_scale"]
+    if role.startswith("adaptive_receipt_"):
+        onset=next((t for first,t in reversed(e["receipt_cues"]) if first<=frame),None)
+        o.hide_render=onset is None or frame<onset+int(role[-1])*2
+        return True
     if role.startswith("adaptive_play_"):
         from story_beats import player_pose
         player_pose(o,e,frame)
@@ -562,3 +579,4 @@ def animate(o,p,e,world,states,active,frame):
         o.rotation_euler=(rotation@o.rotation_euler.to_matrix()).to_euler()
     if not state["visible"]:o.location.z-=15
     return True
+
