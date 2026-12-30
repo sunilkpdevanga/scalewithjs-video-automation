@@ -88,8 +88,8 @@ jobs:
           package_cache(root,archive_digest(root))
           PYTEST
           python -u retry_setup.py run --label 'Test Python packages' --attempt-seconds 60 --total-seconds 150 -- python -m pip install --timeout 30 --retries 2 'numpy<2' pillow
-          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5'
+          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torchvision==0.21.0 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -u retry_setup.py run --label 'Transformers' --attempt-seconds 115 --total-seconds 270 -- python -m pip install --timeout 30 --retries 2 'transformers<5' -r requirements-visual.txt
           python -m unittest test_thumbnail_seo test_preflight_reserve test_production_recovery test_actions test_episode_generator test_episode_policy test_catalog test_trending_topics test_media_runtime test_retry_setup test_subject_media test_assembly test_slot_guard test_upload_cooldown test_notify_stage test_narration_audio test_clean_voice test_photographic_materials test_cinematic_storyboard test_semantic_context test_premium_quality test_adaptive_storyboard test_narrative_world test_character_motion test_custom_motion test_narration_clock test_actor_direction test_native_screen test_cinematic_policy test_cinematic_finish test_context_storyboard test_editorial_sync test_visual_recovery test_native_repair test_narration_actions test_story_beats test_regression_100 test_entity_world test_video_ai test_hosted_render test_parallel_render test_runner_resources test_native_checkpoint -v
           python regression_100.py --report output/regression-100.json
           python catalog_index.py --exhaustive > output/catalog-integrity.json
@@ -196,8 +196,8 @@ jobs:
           system_pid=$!
           (
             set -euo pipefail
-            python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-            python -u retry_setup.py run --label 'Narration and visual Python packages' --attempt-seconds 150 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 kokoro==0.9.4 pillow 'transformers<5' 'numpy<2' 'spacy>=3.8,<3.9'
+            python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torchvision==0.21.0 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+            python -u retry_setup.py run --label 'Narration and visual Python packages' --attempt-seconds 150 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 kokoro==0.9.4 pillow 'transformers<5' -r requirements-visual.txt 'numpy<2' 'spacy>=3.8,<3.9'
             # Misaki requires en_core_web_sm. Install the compatible wheel directly,
             # avoiding spaCy's runtime compatibility-table request.
             python -u retry_setup.py run --label 'Narration language model' --attempt-seconds 70 --total-seconds 180 -- python -m pip install --timeout 30 --retries 2 https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
@@ -454,8 +454,8 @@ jobs:
         timeout-minutes: 12
         run: |
           set -euo pipefail
-          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -u retry_setup.py run --label 'Semantic audit Python packages' --attempt-seconds 120 --total-seconds 300 -- python -m pip install --timeout 30 --retries 2 pillow 'transformers<5' 'numpy<2'
+          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torchvision==0.21.0 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -u retry_setup.py run --label 'Semantic audit Python packages' --attempt-seconds 120 --total-seconds 300 -- python -m pip install --timeout 30 --retries 2 pillow 'transformers<5' -r requirements-visual.txt 'numpy<2'
           test -s output/closing.wav # generated once in the preparation job
       - name: Render and audit candidate
         env:
@@ -610,3 +610,4 @@ jobs:
           VIDEO_SHA256: ${{ needs.generate.outputs.sha256 }}
           MEDIA_RUNTIME_SHA256: ${{ needs.prepare.outputs.media_runtime_sha }}
         run: python3 generation_outcome.py
+

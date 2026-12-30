@@ -111,9 +111,9 @@ jobs:
         timeout-minutes: 12
         run: |
           # The public handoff re-audits actual master frames, using the same
-          # CPU-only CLIP dependencies as the generation job.
-          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -u retry_setup.py run --label 'Publish and audit Python packages' --attempt-seconds 120 --total-seconds 300 -- python -m pip install --timeout 30 --retries 2 pillow 'transformers<5' 'numpy<2' 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
+          # CPU-only OpenCLIP dependencies as the generation job.
+          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torchvision==0.21.0 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -u retry_setup.py run --label 'Publish and audit Python packages' --attempt-seconds 120 --total-seconds 300 -- python -m pip install --timeout 30 --retries 2 pillow 'transformers<5' -r requirements-visual.txt 'numpy<2' 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
       - name: Validate audited render from this run
         if: steps.upload_cooldown.outputs.allowed == 'true'
         env:
@@ -196,3 +196,4 @@ jobs:
           echo "### No publishable video — publication blocked" >> "$GITHUB_STEP_SUMMARY"
           echo "::error::Neither the primary video nor the bounded catalog fallback produced an audited artifact. Nothing published."
           exit 1
+
