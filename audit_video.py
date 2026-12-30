@@ -43,11 +43,8 @@ def audit(out):
     if review['topic'].get('slot'):
         if int(a['sample_rate']) != EXPORT_RATE:
             raise ValueError('Expected 48 kHz narration audio')
-        silence = subprocess.run(['ffmpeg','-v','info','-i',video,'-vn',
-            '-af',f'atrim=end={last},silencedetect=n=-43dB:d=0.65','-f','null','-'],
-            capture_output=True,text=True,check=True).stderr
-        if 'silence_start:' in silence:
-            raise ValueError('Narration has an extended quiet section')
+        from voice_master import check_narration_pauses
+        check_narration_pauses(video,last)
     # Recheck the actual assembled master at absolute scene timestamps.
     # Never infer semantic correctness from source geometry or captions alone.
     from semantic_plan import cuts_for

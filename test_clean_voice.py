@@ -78,3 +78,30 @@ class CleanVoice(unittest.TestCase):
             self.assertEqual((p/"voice.wav").read_bytes(),(p/"mix.wav").read_bytes())
 
 if __name__=="__main__":unittest.main()
+
+
+class NarrationPauseTests(unittest.TestCase):
+    def test_sentence_join_counts_existing_quiet_inside_word_clock(self):
+        for tail in (0, round(.31*SOURCE_RATE)):
+            with self.subTest(tail=tail):
+                x=np.zeros(2*SOURCE_RATE,dtype=np.float32)
+                x[4800:24000]=.1
+                words=[(3600,24000+tail,'focus')]
+                first,_=prepare_phrase(x,words,first=True)
+                second,mapped=prepare_phrase(x,words,previous=first)
+                start,end,_=mapped[0]
+                np.testing.assert_array_equal(second[start:end],x[3600:24000+tail])
+                pause=len(first)-1-np.flatnonzero(first)[-1]+np.flatnonzero(second)[0]
+                self.assertGreaterEqual(pause,.32*SOURCE_RATE)
+                self.assertLess(pause,.5*SOURCE_RATE)
+
+    def test_preflight_detects_long_pause_and_excludes_closing_card(self):
+        from voice_master import check_narration_pauses
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'voice.wav'
+            signal=CleanVoice().signal()
+            signal[SOURCE_RATE:2*SOURCE_RATE]=0
+            write_raw(path,signal)
+            check_narration_pauses(path,1)
+            with self.assertRaisesRegex(ValueError,'extended quiet section at'):
+                check_narration_pauses(path,4)
