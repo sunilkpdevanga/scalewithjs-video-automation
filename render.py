@@ -144,7 +144,7 @@ def tighten_phrase(audio, words, *, first=False):
 
     return np.concatenate(parts),[(translate(a),translate(b),word) for a,b,word in words]
 
-def prepare_phrase(audio, words, *, first=False):
+def prepare_phrase(audio, words, *, first=False, previous=None):
     """Preserve natural pauses, avoid chopping consonants at sentence seams.
     Only trim the exterior silence; carry exact word samples forward."""
     import numpy as np
@@ -152,8 +152,8 @@ def prepare_phrase(audio, words, *, first=False):
         raise ValueError("Invalid phrase timing")
     audible=np.flatnonzero(abs(audio)>.001)
     if not audible.size:raise ValueError("Silent narration phrase")
-    left=max(0,min(words[0][0],int(audible[0]))-round(.065*SOURCE_RATE))
-    right=min(len(audio),max(words[-1][1],int(audible[-1])+1)+round(.12*SOURCE_RATE))
+    left=max(0,min(words[0][0],int(audible[0]))-round(.04*SOURCE_RATE))
+    right=min(len(audio),max(words[-1][1],int(audible[-1])+1)+round(.04*SOURCE_RATE))
     # Join only at low energy, never taper a voiced phoneme.
     # The publication guard rejects sustained quiet. Remove only confirmed
     # near-zero samples in very long inter-word gaps, not breaths or phonemes.
@@ -167,7 +167,16 @@ def prepare_phrase(audio, words, *, first=False):
     n=min(round(.004*SOURCE_RATE),len(section)//2)
     if n and np.max(abs(section[:n]))<.004:section[:n]*=np.linspace(0,1,n)
     if n and np.max(abs(section[-n:]))<.004:section[-n:]*=np.linspace(1,0,n)
-    gap=0 if first else round(.23*SOURCE_RATE)
+    # Kokoro word timestamps can extend well into the trailing quiet.
+    # Count both natural tails toward one pause, preserving all word samples.
+    gap=0
+    if not first:
+        target=round(.32*SOURCE_RATE)
+        tail=0
+        if previous is not None:
+            active=np.flatnonzero(abs(previous[-target:])>.001)
+            tail=len(previous[-target:])-1-int(active[-1]) if active.size else target
+        gap=max(0,target-tail-(int(audible[0])-left))
     section=np.concatenate((np.zeros(gap,dtype=section.dtype),section))
     def mapped(t):return t-left+gap-sum(b-a for a,b in cuts if b<=t)
     return section,[(mapped(a),mapped(b),w) for a,b,w in words]
@@ -242,7 +251,7 @@ def narrate(out,scenes,short=True,speed=VOICE_SPEED,whole_sentences=False):
         while scene<i:
             edges.append(count)
             scene+=1
-        audio,words=prepare_phrase(audio,words,first=count==0)
+        audio,words=prepare_phrase(audio,words,first=count==0,previous=parts[-1] if parts else None)
         words=[(a+count,b+count,word) for a,b,word in words]
         parts.append(audio)
         cues.append((count,count+len(audio),words))
@@ -268,6 +277,9 @@ def narrate(out,scenes,short=True,speed=VOICE_SPEED,whole_sentences=False):
     write_raw(out/'raw.wav',np.concatenate(parts))
     evidence=master(out/'raw.wav',out/'voice.wav',expected_samples=count*2)
     (out/'voice-master.json').write_text(json.dumps(evidence,indent=2))
+    if whole_sentences:
+        from voice_master import check_narration_pauses
+        check_narration_pauses(out/'voice.wav',count/SOURCE_RATE)
     scale=1/SOURCE_RATE
     print(f'Narration audio encoding: {time.monotonic()-encode_start:.1f}s',flush=True)
     return [t*scale for t in edges],[(a*scale,b*scale,[(x*scale,y*scale,w) for x,y,w in p]) for a,b,p in cues]

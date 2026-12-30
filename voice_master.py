@@ -104,3 +104,15 @@ def master(source, dest, *, expected_samples=None, rate=SOURCE_RATE):
             if attempt or result["integrated_lufs"]>=-21:raise
             gain=min(35,gain+min(9,TARGET_LUFS-result["integrated_lufs"]))
     raise RuntimeError("Unreachable voice mastering state")
+
+
+def check_narration_pauses(media, end):
+    """Apply the same narration-only gate before Blender and after AAC encoding."""
+    log = subprocess.run([
+        'ffmpeg', '-v', 'info', '-i', media, '-vn',
+        '-af', f'atrim=end={end},silencedetect=n=-43dB:d=0.65', '-f', 'null', '-'],
+        capture_output=True, text=True, check=True).stderr
+    for line in log.splitlines():
+        if 'silence_start:' in line:
+            start = line.split('silence_start:', 1)[1].strip()
+            raise ValueError(f'Narration has an extended quiet section at {start}s')
