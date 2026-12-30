@@ -81,7 +81,9 @@ def flags(scores):
     return dict(subject_margin=scores[0]-distractor,narration_margin=scores[1]-distractor,
                 review_required=min(scores[:2])<=distractor)
 
-VISUAL_MODEL="hf-hub:laion/CLIP-ViT-B-32-laion2B-s34B-b79K"
+ARCHITECTURE="ViT-B-32-quickgelu"
+WEIGHTS="openai"
+VISUAL_MODEL=f"open_clip:{ARCHITECTURE}/{WEIGHTS}"
 
 
 @lru_cache(maxsize=1)
@@ -91,8 +93,9 @@ def classifier():
     import torch
     from runner_resources import cpu_threads
     torch.set_num_threads(cpu_threads())
-    model,preprocess=open_clip.create_model_from_pretrained(VISUAL_MODEL,device="cpu")
-    tokenizer=open_clip.get_tokenizer(VISUAL_MODEL)
+    model,_,preprocess=open_clip.create_model_and_transforms(
+        ARCHITECTURE,pretrained=WEIGHTS,device="cpu")
+    tokenizer=open_clip.get_tokenizer(ARCHITECTURE)
     model.eval()
     print(f"Rendered-frame verifier: OpenCLIP {VISUAL_MODEL} on CPU",flush=True)
     return model,preprocess,tokenizer

@@ -553,7 +553,7 @@ class RenderedVerifierTests(unittest.TestCase):
         from rendered_semantics import VISUAL_MODEL
         img=Image.effect_noise((224,398),64).convert("RGB")
         shot=dict(subject="phone",words=[("phone",0)])
-        self.assertIn("laion2B",VISUAL_MODEL)
+        self.assertTrue(VISUAL_MODEL.startswith("open_clip:"))
         for winner,expected in [(-8,False),(-2,True),(-1,True)]:
             with patch("rendered_semantics.score_frame",side_effect=lambda image,prompts:
                     [-1,-2]+[winner]*(len(prompts)-2)) as score:
