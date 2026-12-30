@@ -7,18 +7,30 @@ LAYOUTS = ("workstation", "rack", "inspection", "comparison")
 def direction(events, index, fps=24):
     event = events[index]
     items = event.get("adaptive_entities", [])
+    words = [(w.casefold(), t) for w, t in event.get("spoken", [])]
+    local = {w for w, _ in words}
+    # A split clause can still carry the image from the preceding sentence.
+    # Stage the operation at the spoken verb, keeping the persistent ID intact.
+    if (items and not local & {"never","not","cannot","blocked","failed","without"}
+            and not any(r.get("packet_view") for r in items)):
+        storage = {"http","caching"} <= local and bool(local & {"stores","saves"})
+        request = {"browser","request","server"} <= local and bool(local & {"sends","send"})
+        primary = next((r for r in items if r.get("id")==event.get("native_primary")), {})
+        if ((storage and primary.get("kind") in {"semantic_record","semantic_layer","semantic_interface"})
+                or (request and primary.get("kind")=="semantic_interface")):
+            onset = next(t for w,t in words if w in ({"stores","saves"} if storage else {"sends","send"}))
+            return dict(layout=event.get("transfer_layout",LAYOUTS[0]),
+                        onset=math.ceil(onset*fps),reuse=False,outbound=request,store=storage)
     if len(items) != 1 or items[0]["kind"] not in {
             "semantic_signal", "semantic_graph", "semantic_record", "semantic_layer"}:
         return None
     if items[0].get("packet_view") == "isolation":
         return None
-    words = [(w.casefold(), t) for w, t in event.get("spoken", [])]
     scope = event.get("continuity_id")
     context = [w.casefold() for e in events[max(0,index-2):index+1]
                if e.get("continuity_id") == scope for w, _ in e.get("spoken", [])]
     if set(context) & {"wifi","wireless","antenna","bluetooth","buffering","bitrate"}:
         return None
-    local = {w for w, _ in words}
     if not local & {"network","transfers","transfer","packets","packet","download","upload"}:
         return None
     actions = {"transfers","transfer","download","downloads","upload","uploads",
@@ -59,6 +71,7 @@ def build(view, b, label, paint):
     close=layout=="inspection"
     comparison=layout=="comparison"
     reuse=view["reuse"]
+    storage=view.get("store",False)
     x=-.44 if not close else -.32
     part("stand",(x,0,.34),(.1,.1,.42),edge)
     part("browser",(x,0,.74),(.55 if not close else .75,.25,.52),dark,.04)
@@ -66,7 +79,11 @@ def build(view, b, label, paint):
     part("tab",(x,-.151,.90),(.42,.013,.057),white)
     for i in range(3):
         part("browser control",(x-.17+i*.05,-.164,.90),(.027,.012,.027),dark)
-    title("BROWSER" if reuse else "CLIENT",x,.788)
+    title("HTTP" if storage else "BROWSER" if reuse or view["outbound"] else "CLIENT",x,.788)
+    if storage or reuse or view["outbound"]:
+        part("network panel",(0,.21,1.24),(1.4,.06,.24),dark,.025)
+        heading="HTTP CACHE" if storage else "LOCAL REUSE" if reuse else "WEB REQUEST"
+        title(heading,0,1.24,.128)
     part("response",(x,-.16,.641),(.37,.025,.126),cyan)["arrival"]=True
     for i in range(2 if rack else 1):
         sx=.48+i*.22 if rack else .52
@@ -77,9 +94,11 @@ def build(view, b, label, paint):
             part("drive",(sx,-.16,z),(width-.035,.02,.073),edge)
             part("status",(sx-.05,-.174,z),(.029,.008,.02),cyan)
         if not rack:title("SERVER",sx,1.015,.059)
-    if reuse:
+    if reuse or storage:
         part("local storage",(-.23,0,.28),(.44,.34,.21),dark,.028)
-        title("CACHE",-.23,.29)
+        title("CACHE",-.23,.29,.092)
+        if storage:
+            part("cached copy",(-.23,-.17,.185),(.36,.02,.035),gold)["arrival"]=True
     for i in range(3 if comparison else 1):
         z=.48+i*.124
         part("network link",(.165,-.09,z),(.62,.045,.029),edge if reuse else cyan)
@@ -105,8 +124,12 @@ def pose(o, view, frame, start, stop):
     if "packet_index" in o:
         u = min(1,max(0,t*1.45-o["packet_index"]*.21))
         o.hide_render = t < 0 or u >= 1
-        if view["reuse"]:
+        if view.get("store"):
+            o.location.x += .35-.58*u
+            o.location.z -= .11*u
+        elif view["reuse"]:
             o.location.x -= .23+.2*u
             o.location.z += -.11+.22*u
         else:
-            o.location.x += (.35-.53*u)*(-1 if view["outbound"] else 1)
+            o.location.x += (.35-.53*(1-u if view["outbound"] else u))
+

@@ -118,6 +118,12 @@ def spoken_scene(words,narration,at,mentions):
     # networking relationship, not the chosen scene's proposed geometry.
     # Preserve the full clause and existing negative comparisons.
     tokens=set(clause.lower().split())
+    if {"http","caching"} <= tokens and tokens & {"stores","saves"}:
+        return "3D illustration of a computer storing web data in a cache. "+clause[:140]
+    if {"browser","request","server"} <= tokens and tokens & {"send","sends"}:
+        return "3D illustration of a web browser sending a request to a computer server. "+clause[:140]
+    if tokens=={"network","transfers"}:
+        return "3D illustration of computer network connections for data transfer. "+clause[:140]
     if tokens & {"packet","packets"} and tokens & {"routes","route","routing","addresses","address","network"}:
         return "3D illustration of connected computer network nodes with data packets travelling along links. "+clause[:140]
     if "browser" in tokens and tokens & {"resolver","dns"}:
@@ -232,7 +238,7 @@ def score_prompts(shot,narration,action=None,frame=None):
             intended="a cinematic three dimensional technical scene showing "+", ".join(shapes)
             if shot.get("transfer_view"):
                 intended=("a computer browser connected to local cache storage beside a server rack"
-                          if shot["transfer_view"]["reuse"] else
+                          if shot["transfer_view"]["reuse"] or shot["transfer_view"].get("store") else
                           "a computer monitor linked to a network server rack with data packets")
             # Exact literal spoken evidence, not a proposed asset label or
             # planned geometry, must support the second independent positive.
@@ -345,3 +351,4 @@ def audit(video,plan,fps,report,*,absolute_frames=False,include_after=True,multi
     if not results:raise ValueError("No narrated rendered frames to evaluate")
     report.write_text(json.dumps(results,indent=2))
     return results
+

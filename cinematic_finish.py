@@ -57,6 +57,16 @@ def world_camera(world,shot,frame,theme):
     The lens, orbital path and focus plane are jointly selected. Bounding corners
     are projected analytically (including depth), not approximated by grid span.
     """
+    if shot.get("transfer_view"):
+        # Frame the actual transfer rig, not the carried document or distant
+        # entities referenced by the original cut. It has a fixed local origin.
+        eid=shot["native_primary"]
+        x,y,z=next(e["position"] for e in world["entities"] if e["id"]==eid)
+        u=smooth((frame-shot["first"])/max(1,shot["stop"]-shot["first"]-1))
+        target=(x,y,z+.70)
+        location=(x+.46-.82*u,y-3.78+.14*u,z+1.22)
+        return dict(style="tracking",target=target,location=location,lens=41,
+                    distance=math.dist(target,location),aperture=9.5,entities=[eid])
     result_target=None
     from narrative_world import position,physical_bounds
     if world.get("adaptive") and shot.get("native_variant","auto")=="auto":
@@ -459,3 +469,4 @@ def character_detail(eid,origin,paint):
     for z in (.96,1.06):
         ell("jacket button",(0,-.148,z),(.010,.005,.010),seam)
     return cloth,skin
+
