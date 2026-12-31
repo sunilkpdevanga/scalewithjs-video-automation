@@ -23,11 +23,13 @@ visuals.SceneAnimator on top).
 Scene library (mapped from topic category + keywords):
   server    API gateway / rack towers with blinking slots, packet arcs
   database  stacked-disc cylinder, query packets spiralling up
-  network   node graph with travelling packets (also AI layers)
+  network   node graph with travelling packets (also AI layers and
+            Microservices: services as nodes, calls as packets)
   code_city tapered code tower + window-lit city (JS/TS/React/facts)
   cache     glowing layered slabs, fast top-layer packet
   queue     conveyor pipeline with moving packages
-  browser   tilted browser slab + phone, moving cursor
+  browser   tilted browser slab + phone, moving cursor (also
+            Microfrontends: composed UI pieces inside one shell)
   security  shield + rotating vault ring
   cloud     cloud puffs raining data onto servers
   tower     generic hero tower (fallback world)
@@ -66,7 +68,9 @@ DIM_BY_KIND = {"hook": 0.20, "cta": 0.34, "diagram": 0.40,
 _CATEGORY_WORLD = {
     "JavaScript": "code_city", "TypeScript": "code_city",
     "React": "browser", "Next.js": "browser",
+    "Microfrontends": "browser",
     "Node.js": "server", "Backend": "server", "APIs": "server",
+    "Microservices": "network",
     "Databases": "database", "Security": "security",
     "Testing": "network", "Browser & Performance": "browser",
     "DevOps & Cloud": "cloud", "System Design": "network",
@@ -75,6 +79,14 @@ _CATEGORY_WORLD = {
 }
 
 _KEYWORD_WORLDS = (
+    # Architecture pillars before generic frontend/server words, so a
+    # microfrontend API story stays in the browser world and a
+    # microservices gateway story stays in the network world.
+    # (Haystack hyphens are folded to spaces: "single spa".)
+    (("microfrontend", "micro frontend", "module federation",
+      "single spa", "remote entry", "app shell"), "browser"),
+    (("microservice", "service mesh", "service discovery",
+      "saga pattern", "distributed tracing"), "network"),
     (("cache", "memo", "cdn"), "cache"),
     (("queue", "kafka", "job", "worker", "pipeline", "stream"), "queue"),
     (("database", "sql", "postgres", "index", "query", "pagination",

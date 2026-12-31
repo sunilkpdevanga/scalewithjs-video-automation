@@ -6,20 +6,26 @@ graceful failure everywhere. If nothing premium passes scoring, the caller
 falls back to the evergreen backup catalogue — trending can never fail a job.
 
 Sources (all unauthenticated, randomised pool — see pipeline.py):
-- Hacker News via the Algolia API (hn.algolia.com/api/v1), two
-  pillar queries (frontend/AI and backend/infra)
-- dev.to public API across twelve pillar tags (dev.to/api/articles)
+- Hacker News via the Algolia API (hn.algolia.com/api/v1), four
+  pillar queries (frontend/AI, backend/infra, open-source/tooling, and
+  microfrontends/microservices architecture)
+- dev.to public API across sixteen pillar tags (dev.to/api/articles),
+  including microfrontends and microservices
 - GitHub public repository search (api.github.com/search/repositories;
   unauthenticated search is rate-limited, so we make at most 2 calls/run)
 - Official RSS/Atom feeds: Node.js, React, TypeScript, Vercel, GitHub
-  Changelog, OpenAI, Cloudflare, Kubernetes, PostgreSQL. Feed URLs
+  Changelog, OpenAI, Cloudflare, Kubernetes, CNCF (cloud-native /
+  microservices), PostgreSQL. Feed URLs
   occasionally move; a dead feed is skipped silently and the
   remaining sources still work.
 
 The fetch is deliberately wide (200 quality candidates after scoring,
 dedupe and the score threshold; evergreen top-up only when trending
 falls short) so selection can weighted-randomise across sources
-instead of always taking the single top trending item.
+instead of always taking the single top trending item. Duplicate
+exclusion downstream is against published/uploaded channel videos
+only — generated-but-unpublished samples/artifacts never block a
+candidate.
 
 Candidates are scored on source quality, recency, pillar relevance,
 engagement and teachability, filtered for brand safety, de-duplicated, and
@@ -80,18 +86,21 @@ RSS_FEEDS = (
     ("OpenAI News", "https://openai.com/news/rss.xml"),
     ("Cloudflare Blog", "https://blog.cloudflare.com/rss/"),
     ("Kubernetes Blog", "https://kubernetes.io/feed.xml"),
+    ("CNCF Blog", "https://www.cncf.io/blog/feed/"),
     ("PostgreSQL News", "https://www.postgresql.org/news.rss"),
 )
 
 DEVTO_TAGS = ("javascript", "react", "node", "webdev", "ai",
               "typescript", "nextjs", "backend", "database",
               "security", "devops", "programming",
-              "machinelearning", "opensource")
+              "machinelearning", "opensource",
+              "microfrontends", "microservices")
 
 HN_QUERIES = (
     "javascript react node typescript AI developer programming",
     "backend database security devops system design API performance",
     "open source framework library runtime compiler testing cloud",
+    "microfrontends microservices module federation service mesh architecture",
 )
 
 # Quality pool target: selection weighted-randomises across up to
@@ -111,9 +120,25 @@ PILLAR_KEYWORDS = {
     "developer": 5, "programming": 6, "software": 5, "open source": 6,
     "framework": 6, "library": 5, "runtime": 7, "compiler": 6,
     "webassembly": 6, "graphql": 7, "websocket": 6, "serverless": 6,
+    "microfrontend": 10, "microfrontends": 10, "micro-frontend": 9,
+    "micro-frontends": 9, "module federation": 9, "single-spa": 8,
+    "microservice": 10, "microservices": 10, "service mesh": 8,
+    "service discovery": 7, "saga pattern": 7, "event-driven": 7,
+    "distributed tracing": 7, "observability": 6, "monorepo": 6,
+    "modular monolith": 7,
 }
 
 CATEGORY_HINTS = (
+    # Architecture pillars first: a React microfrontend / Node
+    # microservice story belongs to its architecture pillar, not the
+    # framework/backend pillar it happens to mention.
+    ("Microfrontends", ("microfrontend", "microfrontends",
+                        "micro-frontend", "micro-frontends",
+                        "module federation", "single-spa",
+                        "federated module", "remote entry")),
+    ("Microservices", ("microservice", "microservices", "service mesh",
+                       "service discovery", "saga pattern",
+                       "distributed tracing", "strangler fig")),
     ("React", ("react", "jsx", "hooks")),
     ("Next.js", ("next.js", "nextjs", "vercel")),
     ("TypeScript", ("typescript",)),
@@ -129,7 +154,7 @@ CATEGORY_HINTS = (
     ("Browser & Performance", ("browser", "performance", "webassembly", "css", "html")),
     ("APIs", ("api", "graphql", "websocket", "rest", "cors", "webhook")),
     ("Testing", ("testing", "test", "playwright", "vitest", "jest")),
-    ("Backend", ("backend", "server", "microservice", "caching", "queue",
+    ("Backend", ("backend", "server", "caching", "queue",
                  "rate limiting", "idempotency")),
     ("JavaScript", ("javascript", "ecmascript", "tc39", "closure",
                     "event loop", "debounce", "throttle")),
@@ -728,7 +753,14 @@ def _title_subject(candidate: Candidate, category: str) -> str:
               "websocket": "WebSockets", "devops": "DevOps",
               "typescript": "TypeScript", "javascript": "JavaScript",
               "postgres": "Postgres", "redis": "Redis",
-              "kubernetes": "Kubernetes", "docker": "Docker"}
+              "kubernetes": "Kubernetes", "docker": "Docker",
+              "microfrontend": "Microfrontends",
+              "microfrontends": "Microfrontends",
+              "micro-frontend": "Microfrontends",
+              "micro-frontends": "Microfrontends",
+              "microservice": "Microservices",
+              "microservices": "Microservices",
+              "single-spa": "single-spa"}
     framing = {"explained", "guide", "tutorial", "pattern", "patterns",
                "release", "developers", "developer", "practical",
                "deep", "dive", "best", "practices", "need", "know",

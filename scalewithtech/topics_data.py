@@ -491,6 +491,80 @@ export async function createPost(formData) {
         "sources": ["https://nextjs.org/docs/app/getting-started/metadata-and-og-images"],
         "tags": ["nextjs", "seo", "metadata", "open graph"],
     },
+    {
+        "slug": "nextjs-server-actions-validation-optimistic-ui",
+        "category": "Next.js",
+        "title": "Server Actions: Validation and Optimistic UI",
+        "hook": "Treat a Server Action like a public API endpoint: validate on the server, return errors as state, and update the UI optimistically.",
+        "points": [
+            "Client-side validation is only a convenience; the action must re-check every field because anyone can POST to it directly.",
+            "Returning an errors object lets useActionState show field messages without throwing away the user's input.",
+            "useOptimistic renders the expected result immediately and rolls back automatically if the action fails.",
+            "Authenticate and authorize inside the action, then revalidate the affected path or tag after a successful mutation.",
+        ],
+        "code": """"use server";
+import { revalidateTag } from "next/cache";
+export async function addComment(prev, formData) {
+  const text = String(formData.get("text") || "").trim();
+  if (text.length < 2) return { error: "Comment is too short" };
+  await saveComment(text); revalidateTag("comments");
+  return { error: null };
+}""",
+        "language": "javascript",
+        "misconception": "Hiding a form from logged-out users does not protect the action; the endpoint is still reachable by direct requests.",
+        "fact": "Server Actions support progressive enhancement, so forms can submit before client JavaScript finishes loading.",
+        "sources": ["https://nextjs.org/docs/app/getting-started/updating-data", "https://react.dev/reference/react/useOptimistic"],
+        "tags": ["nextjs", "server actions", "validation", "optimistic ui"],
+    },
+    {
+        "slug": "nextjs-middleware-edge-runtime",
+        "category": "Next.js",
+        "title": "Next.js Middleware and the Edge Runtime",
+        "hook": "Middleware runs before a route renders, close to the user, making it ideal for redirects and cheap request checks.",
+        "points": [
+            "Middleware intercepts matching requests before rendering, so it can redirect, rewrite, or set headers early.",
+            "A matcher limits middleware to relevant paths so static assets and images skip the extra work.",
+            "The edge runtime is a restricted environment without full Node.js APIs or direct database access.",
+            "Use middleware for optimistic session-cookie checks and redirects, then verify authorization again in server code.",
+        ],
+        "code": """import { NextResponse } from "next/server";
+export function middleware(request) {
+  if (!request.cookies.get("session")) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+  return NextResponse.next();
+}
+export const config = { matcher: ["/dashboard/:path*"] };""",
+        "language": "javascript",
+        "misconception": "Middleware is not a security boundary by itself; a cookie's presence proves nothing about who owns it.",
+        "fact": "Next.js middleware is built on standard web APIs such as Request, Response, and fetch.",
+        "sources": ["https://nextjs.org/docs/app/api-reference/file-conventions/middleware"],
+        "tags": ["nextjs", "middleware", "edge runtime", "redirects"],
+    },
+    {
+        "slug": "nextjs-isr-streaming-suspense",
+        "category": "Next.js",
+        "title": "ISR and Streaming: Fast Shell, Fresh Content",
+        "hook": "Incremental Static Regeneration serves a cached page instantly and refreshes it in the background, while streaming fills in slow sections as they finish.",
+        "points": [
+            "ISR caches a statically generated page and regenerates it after a revalidation interval or on demand.",
+            "The first visitor after expiry may still see the stale page while regeneration happens behind the scenes.",
+            "Suspense boundaries stream a static shell first, then swap in sections as their data resolves.",
+            "Combine both: cache the stable layout with ISR and stream personalized or slow parts per request.",
+        ],
+        "code": """import { Suspense } from "react";
+export const revalidate = 3600;
+export default function Page() {
+  return <main><h1>Latest lessons</h1>
+    <Suspense fallback={<p>Loading...</p>}><Recommendations /></Suspense>
+  </main>;
+}""",
+        "language": "jsx",
+        "misconception": "ISR does not make content real-time; it bounds staleness to the revalidation window you choose.",
+        "fact": "Streaming uses chunked transfer encoding so one HTTP response can deliver HTML in pieces over time.",
+        "sources": ["https://nextjs.org/docs/app/getting-started/fetching-data", "https://nextjs.org/docs/app/api-reference/file-conventions/loading"],
+        "tags": ["nextjs", "isr", "streaming", "suspense"],
+    },
     # --- Node.js ----------------------------------------------------------
     {
         "slug": "nodejs-non-blocking-io-model",
@@ -606,6 +680,79 @@ console.log("listening on", port);""",
         "fact": "Node.js has built-in support for loading .env files with the --env-file flag.",
         "sources": ["https://nodejs.org/api/process.html", "https://nodejs.org/api/cli.html"],
         "tags": ["nodejs", "configuration", "environment variables", "secrets"],
+    },
+    {
+        "slug": "nodejs-express-middleware-error-handling",
+        "category": "Node.js",
+        "title": "Express.js Middleware and Error Handling",
+        "hook": "In Express.js, middleware is a pipeline: each function can act, pass control with next, or hand an error to the error handler.",
+        "points": [
+            "Middleware runs in registration order, so body parsers and auth checks must come before the routes that need them.",
+            "Calling next passes control onward, while sending a response ends the request cycle.",
+            "Passing an error to next, or throwing in an async handler, skips ahead to error-handling middleware.",
+            "Express.js recognizes error handlers by their four arguments: err, req, res, and next, even when next is unused.",
+        ],
+        "code": """const express = require("express");
+const app = express();
+app.use(express.json());
+app.get("/users/:id", async (req, res, next) => {
+  try { res.json(await findUser(req.params.id)); } catch (err) { next(err); }
+});
+app.use((err, req, res, next) => res.status(500).json({ error: "server error" }));""",
+        "language": "javascript",
+        "misconception": "An error handler with three arguments is just regular middleware; Express.js only treats four-argument functions as error handlers.",
+        "fact": "Express.js is a minimal web framework for Node.js built around routing and middleware.",
+        "sources": ["https://expressjs.com/en/guide/using-middleware.html", "https://expressjs.com/en/guide/error-handling.html"],
+        "tags": ["nodejs", "express.js", "middleware", "error handling"],
+    },
+    {
+        "slug": "nodejs-express-routing-validation",
+        "category": "Node.js",
+        "title": "Express.js Routing and Request Validation",
+        "hook": "Routers keep an Express.js app organized, and validating input at the route boundary keeps bad data out of your business logic.",
+        "points": [
+            "express.Router groups related routes into modules you mount with app.use at a path prefix.",
+            "Route parameters such as :id arrive as strings, so convert and validate them before querying.",
+            "Validate body, query, and params against a schema and return 400 with field errors when input is invalid.",
+            "Order matters: register specific routes before catch-all patterns that would swallow them.",
+        ],
+        "code": """const express = require("express");
+const router = express.Router();
+router.post("/posts", (req, res) => {
+  const { title } = req.body || {};
+  if (typeof title !== "string" || !title.trim())
+    return res.status(400).json({ error: "title is required" });
+  return res.status(201).json({ title: title.trim() });
+});""",
+        "language": "javascript",
+        "misconception": "TypeScript types do not validate Express.js requests at runtime; req.body is whatever JSON the client sent.",
+        "fact": "Express.js routing matches paths with a pattern syntax that supports parameters, wildcards, and regular expressions.",
+        "sources": ["https://expressjs.com/en/guide/routing.html"],
+        "tags": ["nodejs", "express.js", "routing", "validation"],
+    },
+    {
+        "slug": "nodejs-express-auth-sessions",
+        "category": "Node.js",
+        "title": "Express.js Auth: Secure Session Cookies",
+        "hook": "Server-side sessions with hardened cookies remain a simple, revocable way to authenticate an Express.js app.",
+        "points": [
+            "Store session data on the server and send only an opaque, signed session ID in the cookie.",
+            "Set httpOnly so JavaScript cannot read the cookie, and sameSite to blunt cross-site request forgery.",
+            "Regenerate the session ID after login so a fixated pre-login ID cannot be reused by an attacker.",
+            "Use a production session store such as Redis, because the default in-memory store leaks and loses sessions on restart.",
+        ],
+        "code": """const session = require("express-session");
+app.use(session({
+  secret: process.env.SESSION_SECRET,
+  resave: false, saveUninitialized: false,
+  cookie: { httpOnly: true, sameSite: "lax",
+    secure: process.env.NODE_ENV === "production", maxAge: 86400000 },
+}));""",
+        "language": "javascript",
+        "misconception": "Signing a session cookie does not encrypt it; never store secrets or personal data inside the cookie itself.",
+        "fact": "The express-session middleware is maintained by the Express.js team as part of its middleware collection.",
+        "sources": ["https://expressjs.com/en/resources/middleware/session.html", "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"],
+        "tags": ["nodejs", "express.js", "authentication", "sessions"],
     },
     # --- Backend ----------------------------------------------------------
     {
@@ -1555,6 +1702,77 @@ function encode(id) {
         "sources": ["https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/301", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/302"],
         "tags": ["system design", "url shortener", "interviews", "caching"],
     },
+    {
+        "slug": "system-design-consistent-hashing",
+        "category": "System Design",
+        "title": "Consistent Hashing: Scaling Without Remapping All",
+        "hook": "Consistent hashing places nodes and keys on a ring, so adding a server moves only a small slice of keys.",
+        "points": [
+            "Hash each node and each key onto the same ring, and assign a key to the next node clockwise.",
+            "Adding or removing a node remaps only the keys in its arc, not the whole keyspace like modulo hashing.",
+            "Virtual nodes give each physical server many ring positions, smoothing load across uneven hardware.",
+            "Replication walks further around the ring to place copies on distinct physical nodes.",
+        ],
+        "code": """function owner(ring, keyHash) {
+  const sorted = [...ring].sort((a, b) => a.token - b.token);
+  const hit = sorted.find(node => node.token >= keyHash);
+  return (hit || sorted[0]).id;
+}
+console.log(owner([{ token: 10, id: "a" }, { token: 80, id: "b" }], 42));""",
+        "language": "javascript",
+        "misconception": "Consistent hashing does not eliminate data movement; it minimizes it when cluster membership changes.",
+        "fact": "Amazon's Dynamo paper popularized consistent hashing with virtual nodes for partitioned storage.",
+        "sources": ["https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf"],
+        "tags": ["system design", "consistent hashing", "sharding", "distributed systems"],
+    },
+    {
+        "slug": "system-design-saga-outbox-pattern",
+        "category": "System Design",
+        "title": "Saga and Outbox: Transactions Across Services",
+        "hook": "When one business operation spans services, sagas coordinate local transactions and the outbox guarantees events are not lost.",
+        "points": [
+            "A saga breaks a distributed transaction into local steps, each with a compensating action to undo it.",
+            "Choreographed sagas react to events, while orchestrated sagas use a coordinator to direct each step.",
+            "The transactional outbox writes the event in the same database transaction as the state change.",
+            "A relay publishes outbox rows at least once, so consumers must deduplicate with idempotency keys.",
+        ],
+        "code": """async function createOrder(db, order) {
+  await db.transaction(async tx => {
+    await tx.insert("orders", order);
+    await tx.insert("outbox", { type: "OrderCreated", orderId: order.id });
+  });
+}""",
+        "language": "javascript",
+        "misconception": "Publishing an event after committing the database change is not atomic; a crash between them loses the event.",
+        "fact": "Sagas were described in a 1987 paper as a way to manage long-lived transactions without holding locks.",
+        "sources": ["https://microservices.io/patterns/data/saga.html", "https://microservices.io/patterns/data/transactional-outbox.html"],
+        "tags": ["system design", "saga pattern", "outbox pattern", "microservices"],
+    },
+    {
+        "slug": "system-design-rate-limiting-load-balancing",
+        "category": "System Design",
+        "title": "Rate Limiting and Load Balancing at Scale",
+        "hook": "Load balancers spread traffic across healthy servers, and rate limiters decide how much traffic each client may send at all.",
+        "points": [
+            "Load balancers route by round robin, least connections, or hashing, and eject servers that fail health checks.",
+            "Layer 4 balancing forwards connections fast, while layer 7 can route by path, header, or cookie.",
+            "Distributed rate limits need shared state, typically counters in Redis updated atomically per client key.",
+            "Token bucket limits allow short bursts while enforcing a steady average rate, returning 429 when empty.",
+        ],
+        "code": """function takeToken(bucket, now, ratePerSec, capacity) {
+  const refill = ((now - bucket.updated) / 1000) * ratePerSec;
+  bucket.tokens = Math.min(capacity, bucket.tokens + refill);
+  bucket.updated = now;
+  if (bucket.tokens < 1) return false;
+  bucket.tokens -= 1;
+  return true;
+}""",
+        "language": "javascript",
+        "misconception": "Rate limiting per server instance multiplies the real limit by the instance count unless counters are shared.",
+        "fact": "HTTP 429 responses can carry a Retry-After header telling clients when to try again.",
+        "sources": ["https://docs.nginx.com/nginx/admin-guide/load-balancer/http-load-balancer/", "https://developers.cloudflare.com/waf/rate-limiting-rules/"],
+        "tags": ["system design", "rate limiting", "load balancing", "scaling"],
+    },
     # --- AI Engineering -----------------------------------------------------
     {
         "slug": "ai-llm-tokens-context-window",
@@ -1908,5 +2126,250 @@ console.log("A".codePointAt(0));""",
         "fact": "UTF-8 was designed by Ken Thompson and Rob Pike in 1992.",
         "sources": ["https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String", "https://www.unicode.org/standard/standard.html"],
         "tags": ["tech facts", "unicode", "utf-8", "encoding"],
+    },
+    # --- Microfrontends -------------------------------------------------------
+    {
+        "slug": "microfrontends-architecture-team-boundaries",
+        "category": "Microfrontends",
+        "title": "Microfrontends: Split by Domain, Not by Component",
+        "hook": "Microfrontends split a frontend by business domain so independent teams can build, test, and deploy their slice without waiting on each other.",
+        "points": [
+            "Each microfrontend owns a vertical slice of the product, such as checkout or search, end to end.",
+            "A lightweight shell or container app composes the slices and owns global concerns like navigation.",
+            "Boundaries should follow team and domain lines, not technical layers like shared buttons everywhere.",
+            "Independent deployment is the payoff, so slices must not require lockstep releases to work together.",
+        ],
+        "code": """const routes = [
+  { path: "/checkout", app: "checkout", entry: "https://cdn.example.com/checkout.js" },
+  { path: "/search", app: "search", entry: "https://cdn.example.com/search.js" },
+];
+function appFor(path) {
+  return routes.find(r => path.startsWith(r.path));
+}""",
+        "language": "javascript",
+        "misconception": "Microfrontends are not just components in a monorepo; without independent deployment they add cost without the benefit.",
+        "fact": "The term microfrontends extends microservices ideas to browser applications and was popularized by Thoughtworks' technology radar.",
+        "sources": ["https://martinfowler.com/articles/micro-frontends.html"],
+        "tags": ["microfrontends", "architecture", "frontend", "team boundaries"],
+    },
+    {
+        "slug": "microfrontends-module-federation-shared-deps",
+        "category": "Microfrontends",
+        "title": "Module Federation: Sharing Code at Runtime",
+        "hook": "Module Federation lets separately built apps load each other's modules in the browser and share one copy of React.",
+        "points": [
+            "A remote app exposes modules, and the host loads them at runtime from the remote's entry file.",
+            "Shared dependencies such as React are negotiated so a single compatible copy loads for all apps.",
+            "Marking a shared dependency as a singleton prevents duplicate framework instances breaking hooks and context.",
+            "Version ranges must be compatible, or federation falls back to loading separate copies with warnings.",
+        ],
+        "code": """const { ModuleFederationPlugin } = require("webpack").container;
+module.exports = {
+  plugins: [new ModuleFederationPlugin({
+    name: "checkout", filename: "remoteEntry.js",
+    exposes: { "./CheckoutApp": "./src/CheckoutApp" },
+    shared: { react: { singleton: true, requiredVersion: "^18.0.0" } },
+  })],
+};""",
+        "language": "javascript",
+        "misconception": "Module Federation is not an iframe; remotes run in the same page and share the DOM, globals, and CSS cascade.",
+        "fact": "Module Federation was introduced with webpack 5 to enable runtime code sharing between builds.",
+        "sources": ["https://webpack.js.org/concepts/module-federation/", "https://module-federation.io/"],
+        "tags": ["microfrontends", "module federation", "webpack", "shared dependencies"],
+    },
+    {
+        "slug": "microfrontends-runtime-composition-routing",
+        "category": "Microfrontends",
+        "title": "Composing Microfrontends: Mount, Route, Unmount",
+        "hook": "Runtime composition mounts the right microfrontend for the current route and cleanly unmounts it when the user navigates away.",
+        "points": [
+            "Client-side composition loads a slice's JavaScript when its route becomes active, keeping the initial bundle small.",
+            "Every slice needs mount and unmount lifecycle hooks so listeners, timers, and subscriptions are cleaned up.",
+            "The shell owns top-level routing and passes the active path down; slices manage their internal routes.",
+            "Server-side or edge composition can stitch HTML fragments together for faster first paint and SEO.",
+        ],
+        "code": """const apps = new Map();
+async function activate(name, container) {
+  const mod = await import(apps.get(name).entry);
+  await mod.mount(container);
+  return () => mod.unmount(container);
+}
+apps.set("search", { entry: "https://cdn.example.com/search.js" });""",
+        "language": "javascript",
+        "misconception": "Forgetting unmount cleanup leaks event listeners and intervals every time a user revisits a route.",
+        "fact": "single-spa is a popular framework that orchestrates microfrontend lifecycles based on the current URL.",
+        "sources": ["https://single-spa.js.org/docs/getting-started-overview", "https://martinfowler.com/articles/micro-frontends.html"],
+        "tags": ["microfrontends", "composition", "routing", "single-spa"],
+    },
+    {
+        "slug": "microfrontends-shared-state-communication",
+        "category": "Microfrontends",
+        "title": "Microfrontend Communication Without a Shared Store",
+        "hook": "Microfrontends should talk through URLs, props, and events, not by reaching into one giant shared state tree.",
+        "points": [
+            "The URL is the most robust shared state: deep-linkable, bookmarkable, and owned by the shell router.",
+            "Custom DOM events let one slice announce facts, such as cart updated, without importing another slice.",
+            "Pass data down through mount props or attributes instead of sharing mutable global objects.",
+            "A shared store couples release cycles, quietly turning independent slices back into a monolith.",
+        ],
+        "code": """function announceCartUpdated(count) {
+  window.dispatchEvent(new CustomEvent("cart:updated", {
+    detail: { count },
+  }));
+}
+window.addEventListener("cart:updated", e => {
+  document.querySelector("#cart-badge").textContent = e.detail.count;
+});""",
+        "language": "javascript",
+        "misconception": "Sharing a Redux store across microfrontends feels convenient but couples every team to one state shape and release train.",
+        "fact": "CustomEvent is a standard browser API for dispatching events with arbitrary detail payloads.",
+        "sources": ["https://developer.mozilla.org/en-US/docs/Web/API/CustomEvent", "https://martinfowler.com/articles/micro-frontends.html"],
+        "tags": ["microfrontends", "communication", "custom events", "state"],
+    },
+    {
+        "slug": "microfrontends-design-system-versioning-contracts",
+        "category": "Microfrontends",
+        "title": "Design Systems and Contracts for Microfrontends",
+        "hook": "A versioned design system plus contract tests keep independently deployed microfrontends looking and behaving like one product.",
+        "points": [
+            "Publish design system components as versioned packages so teams upgrade on their own schedule.",
+            "Scope CSS with prefixes, shadow DOM, or CSS modules so one slice cannot restyle another by accident.",
+            "Contract tests verify each slice still honors the mount props and events the shell expects.",
+            "Treat breaking changes like API changes: version them, announce them, and support old versions during migration.",
+        ],
+        "code": """class PriceTag extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = "<style>:host{font-weight:700}</style><slot></slot>";
+  }
+}
+customElements.define("price-tag", PriceTag);""",
+        "language": "javascript",
+        "misconception": "Forcing every team onto the latest design system version immediately destroys the independence microfrontends promise.",
+        "fact": "Web components, built on custom elements and shadow DOM, are framework-agnostic and natively supported by modern browsers.",
+        "sources": ["https://developer.mozilla.org/en-US/docs/Web/API/Web_components", "https://martinfowler.com/articles/micro-frontends.html"],
+        "tags": ["microfrontends", "design system", "web components", "contract testing"],
+    },
+    # --- Microservices --------------------------------------------------------
+    {
+        "slug": "microservices-service-boundaries-bounded-contexts",
+        "category": "Microservices",
+        "title": "Microservices: Draw Boundaries Around Domains",
+        "hook": "Good microservice boundaries follow business capabilities, so one team can change and deploy a service without coordinating with everyone else.",
+        "points": [
+            "Domain-driven design's bounded contexts give each service a model and vocabulary it fully owns.",
+            "Split by business capability such as billing or shipping, not by technical layer like controllers.",
+            "Services should be independently deployable, with their own data, scaling, and release cadence.",
+            "Start with a modular monolith when boundaries are unclear; extracting services later beats guessing wrong early.",
+        ],
+        "code": """const services = [
+  { name: "orders", owns: ["order", "order_items"], team: "commerce" },
+  { name: "billing", owns: ["invoice", "payment"], team: "payments" },
+  { name: "shipping", owns: ["shipment", "label"], team: "logistics" },
+];
+console.log(services.map(s => s.name).join(", "));""",
+        "language": "javascript",
+        "misconception": "More services is not more scalable; every boundary adds network calls, failure modes, and operational overhead.",
+        "fact": "The microservices style was popularized by a 2014 article by Martin Fowler and James Lewis.",
+        "sources": ["https://martinfowler.com/articles/microservices.html", "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices"],
+        "tags": ["microservices", "bounded contexts", "domain driven design", "architecture"],
+    },
+    {
+        "slug": "microservices-database-per-service",
+        "category": "Microservices",
+        "title": "Database per Service: Own Your Data",
+        "hook": "When services share one database, they share one fate; database per service keeps schemas and scaling independent.",
+        "points": [
+            "Each service owns its tables and exposes data only through its API or published events.",
+            "Private schemas let a team refactor storage without breaking other services' queries.",
+            "Cross-service joins disappear, replaced by API composition or read models fed by events.",
+            "Polyglot persistence becomes possible: relational for orders, search indexes for catalog, cache for sessions.",
+        ],
+        "code": """async function orderSummary(orderId, clients) {
+  const order = await clients.orders.getOrder(orderId);
+  const [payment, shipment] = await Promise.all([
+    clients.billing.getPayment(orderId),
+    clients.shipping.getShipment(orderId),
+  ]);
+  return { order, payment, shipment };
+}""",
+        "language": "javascript",
+        "misconception": "Sharing a database for convenience creates a distributed monolith that cannot deploy or scale independently.",
+        "fact": "Database per service is a core pattern in microservices architecture because data ownership defines service autonomy.",
+        "sources": ["https://microservices.io/patterns/data/database-per-service.html", "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices"],
+        "tags": ["microservices", "database per service", "data ownership", "api composition"],
+    },
+    {
+        "slug": "microservices-sync-vs-async-communication",
+        "category": "Microservices",
+        "title": "Sync vs Async Communication Between Services",
+        "hook": "Synchronous calls are simple but couple availability; asynchronous events decouple services at the cost of eventual consistency.",
+        "points": [
+            "REST and gRPC request-response suits queries that need an immediate answer.",
+            "Long synchronous call chains multiply latency and make every service's uptime your uptime.",
+            "Publishing events to a broker lets consumers process at their own pace and survive producer outages.",
+            "An API gateway gives clients one entry point for routing, authentication, and rate limiting.",
+        ],
+        "code": """async function placeOrder(broker, order) {
+  await saveOrder(order);
+  await broker.publish("orders", {
+    type: "OrderPlaced", orderId: order.id, total: order.total,
+  });
+  return { orderId: order.id, status: "accepted" };
+}""",
+        "language": "javascript",
+        "misconception": "Asynchronous messaging is not automatically reliable; without retries, deduplication, and dead-letter handling, events still get lost or doubled.",
+        "fact": "gRPC uses Protocol Buffers and HTTP/2 for strongly typed, high-performance service-to-service calls.",
+        "sources": ["https://grpc.io/docs/what-is-grpc/introduction/", "https://microservices.io/patterns/apigateway.html"],
+        "tags": ["microservices", "event driven", "api gateway", "grpc"],
+    },
+    {
+        "slug": "microservices-resilience-timeouts-circuit-breakers",
+        "category": "Microservices",
+        "title": "Microservice Resilience: Timeouts and Breakers",
+        "hook": "In a distributed system, failures are normal, so every call needs a timeout, bounded retries, and a circuit breaker.",
+        "points": [
+            "Set a timeout on every network call; waiting forever turns one slow service into a system-wide outage.",
+            "Retry only idempotent operations, with exponential backoff and jitter to avoid retry storms.",
+            "A circuit breaker stops calling a failing dependency and fails fast until it recovers.",
+            "Bulkheads isolate thread pools and connection pools so one dependency cannot exhaust all resources.",
+        ],
+        "code": """async function fetchWithTimeout(url, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.json();
+  } finally { clearTimeout(timer); } }""",
+        "language": "javascript",
+        "misconception": "Retrying every failure immediately makes overload worse; retries are extra load aimed at a struggling service.",
+        "fact": "The circuit breaker pattern for software was popularized by Michael Nygard's book Release It!",
+        "sources": ["https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker", "https://developer.mozilla.org/en-US/docs/Web/API/AbortController"],
+        "tags": ["microservices", "resilience", "circuit breaker", "timeouts"],
+    },
+    {
+        "slug": "microservices-observability-distributed-tracing",
+        "category": "Microservices",
+        "title": "Observability: Tracing Requests Across Services",
+        "hook": "When one request crosses ten services, distributed tracing stitches its journey back into a single timeline.",
+        "points": [
+            "Propagate a correlation or trace ID through every hop, including queues and background jobs.",
+            "Structured logs with service name, trace ID, and severity make cross-service search possible.",
+            "Metrics track the golden signals: latency, traffic, errors, and saturation per service.",
+            "OpenTelemetry standardizes traces, metrics, and logs so instrumentation survives vendor changes.",
+        ],
+        "code": """function logEvent(service, traceId, message) {
+  console.log(JSON.stringify({
+    ts: new Date().toISOString(),
+    service, traceId, message,
+  }));
+}
+logEvent("orders", "req-42", "order placed");""",
+        "language": "javascript",
+        "misconception": "Logging into each service separately is not observability if you cannot follow one request across all of them.",
+        "fact": "OpenTelemetry is a CNCF project that provides vendor-neutral APIs and SDKs for telemetry data.",
+        "sources": ["https://opentelemetry.io/docs/", "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices"],
+        "tags": ["microservices", "observability", "distributed tracing", "opentelemetry"],
     },
 ]

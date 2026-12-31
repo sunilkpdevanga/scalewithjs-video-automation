@@ -467,17 +467,21 @@ def upload_video(video_path: Path, thumbnail_path: Path, captions_path: Path,
 WEBSITE_URL = "https://scalewithtech.page.dev"
 CHANNEL_URL = "https://www.youtube.com/@ScaleWithTech"
 
-# All 16 content pillars, sensibly grouped so a viewer bingeing one
+# All 18 content pillars, sensibly grouped so a viewer bingeing one
 # subject finds one obvious list (Node.js/Backend/APIs share a home;
-# Browser & Performance reads better as Web Performance).
+# Browser & Performance reads better as Web Performance;
+# Microfrontends and Microservices each get their own architecture
+# list so the two series binge independently).
 PLAYLIST_BY_CATEGORY = {
     "JavaScript": "JavaScript | ScaleWithTech",
     "TypeScript": "TypeScript | ScaleWithTech",
     "React": "React | ScaleWithTech",
     "Next.js": "Next.js | ScaleWithTech",
+    "Microfrontends": "Microfrontends | ScaleWithTech",
     "Node.js": "Node.js & Backend | ScaleWithTech",
     "Backend": "Node.js & Backend | ScaleWithTech",
     "APIs": "Node.js & Backend | ScaleWithTech",
+    "Microservices": "Microservices | ScaleWithTech",
     "Databases": "Databases | ScaleWithTech",
     "Security": "Security | ScaleWithTech",
     "Testing": "Testing | ScaleWithTech",
@@ -499,6 +503,14 @@ _PLAYLIST_BLURBS = {
     SHORTS_PLAYLIST: (
         "Daily 60-second tech lessons: one sharp idea per Short, "
         "explained clearly."),
+    "Microfrontends | ScaleWithTech": (
+        "Microfrontends, Composed: independently deployed frontend "
+        "pieces — module federation, app shells, shared dependencies "
+        "and composition — taught as one coherent product."),
+    "Microservices | ScaleWithTech": (
+        "Microservices in Production: service boundaries, contracts, "
+        "resilience, observability and distributed data, without the "
+        "distributed-monolith trap."),
 }
 
 

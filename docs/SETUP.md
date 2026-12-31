@@ -352,7 +352,7 @@ nothing to configure.
 
 | Video | Playlist(s) |
 | --- | --- |
-| Long-form | Its category list — e.g. `JavaScript \| ScaleWithTech`, `React \| ScaleWithTech`, `Node.js & Backend \| ScaleWithTech` (Node.js/Backend/APIs grouped), `System Design \| ScaleWithTech`, `AI Engineering \| ScaleWithTech`; all 16 pillars are mapped |
+| Long-form | Its category list — e.g. `JavaScript \| ScaleWithTech`, `React \| ScaleWithTech`, `Node.js & Backend \| ScaleWithTech` (Node.js/Backend/APIs grouped), `System Design \| ScaleWithTech`, `AI Engineering \| ScaleWithTech`; all 18 pillars are mapped |
 | Coding-demo long-form | Its category list **plus** `Coding Demos \| ScaleWithTech` |
 | Short | `Shorts \| ScaleWithTech` |
 

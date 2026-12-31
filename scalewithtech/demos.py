@@ -2172,6 +2172,280 @@ console.log("buckets tracked:", buckets.size,
         tags=("rate limiting", "api", "backend", "security"),
         thumbnail="ONE CLIENT, WHOLE BUDGET",
     ),
+    DemoLesson(
+        slug="demo-microservices-saga-outbox",
+        category="System Design",
+        title="Microservices Saga + Outbox: Build It From Scratch",
+        hook="Commit the order, crash before publishing the event, "
+             "and every downstream service waits forever.",
+        problem="Across services there is no single transaction. "
+                "We will build its two replacements: a transactional "
+                "outbox so events are never lost, and a saga with "
+                "compensations for when a step fails.",
+        filename="saga.js",
+        blocks=(
+            _b("Write the order and outbox together", """
+const ordersDb = { orders: new Map(), outbox: [] };
+
+function placeOrder(id, amount) {
+  const order = { id, amount, status: "PENDING" };
+  // One local transaction: both writes, or neither.
+  ordersDb.orders.set(id, order);
+  ordersDb.outbox.push({
+    eventId: "evt-" + id, type: "OrderPlaced", id, amount,
+  });
+  return order;
+}""",
+               "The order and its event commit in one local "
+               "transaction, or not at all. Publishing to a broker "
+               "after the database write is a dual write: crash "
+               "between them and the event is lost."),
+            _b("Relay publishes, consumers dedupe", """
+const processed = new Set();
+function onOrderPlaced(event) {
+  if (processed.has(event.eventId)) {
+    return "duplicate ignored: " + event.eventId;
+  }
+  processed.add(event.eventId);
+  return "saga started for " + event.id;
+}
+function relayOutbox() {
+  const results = [];
+  for (const event of ordersDb.outbox.splice(0)) {
+    results.push(onOrderPlaced(event));
+    results.push(onOrderPlaced(event)); // redelivery
+  }
+  return results;
+}""",
+               "A relay publishes outbox rows after commit. "
+               "Delivery is at least once, never exactly once, so "
+               "consumers dedupe by event id — that idempotency key "
+               "makes redelivery safe, not a double charge."),
+            _b("Saga steps compensate in reverse", """
+const inventory = { reserved: new Set() };
+const payments = { charged: new Set() };
+function runSaga(order, paymentOk) {
+  inventory.reserved.add(order.id);
+  if (!paymentOk) {
+    inventory.reserved.delete(order.id); // compensate
+    order.status = "CANCELLED";
+    return order.id +
+      ": payment failed, reservation released";
+  }
+  payments.charged.add(order.id);
+  order.status = "CONFIRMED";
+  return order.id + ": confirmed";
+}""",
+               "Each step is a local transaction in its own "
+               "service. Payment failure triggers a compensation "
+               "that semantically undoes the reservation. States "
+               "like PENDING stay visible; design honestly for them."),
+            _b("Run the happy path and the failure", """
+const first = placeOrder("order-1", 499);
+console.log("placed:", first.id, first.status);
+console.log(relayOutbox().join(" | "));
+console.log(runSaga(first, true));
+const second = placeOrder("order-2", 999);
+console.log("redelivery deduped:", relayOutbox()[1]);
+console.log(runSaga(second, false));
+console.log("reserved left:",
+  [...inventory.reserved].join(","));
+console.log("charged:", [...payments.charged].join(","));""",
+               "The first order confirms. The second fails "
+               "payment, compensation releases its reservation, "
+               "and only the confirmed order stays reserved and "
+               "charged. No lost event, no phantom charge."),
+        ),
+        output=(
+            "placed: order-1 PENDING",
+            "saga started for order-1 | duplicate ignored: evt-order-1",
+            "order-1: confirmed",
+            "redelivery deduped: duplicate ignored: evt-order-2",
+            "order-2: payment failed, reservation released",
+            "reserved left: order-1",
+            "charged: order-1",
+        ),
+        edges=(
+            _e("Crash before relay loses nothing", """
+placeOrder("order-3", 149);
+console.log("pending in outbox:", ordersDb.outbox.length);
+console.log(relayOutbox()[0]);""",
+               ("pending in outbox: 1",
+                "saga started for order-3"),
+               "Crash after commit, before relay: the event still "
+               "sits in the outbox table, and the relay picks it "
+               "up on restart. An in-memory publish would simply "
+               "have vanished."),
+            _e("Compensation must be idempotent", """
+console.log("compensate again:", runSaga(second, false));
+console.log("charged still:",
+  [...payments.charged].join(","));""",
+               ("compensate again: order-2: payment failed, "
+                "reservation released",
+                "charged still: order-1"),
+               "Retries can run a compensation twice, so repeating "
+               "it must change nothing. Releasing a released "
+               "reservation is a no-op, and charges stay untouched."),
+        ),
+        pitfalls=(
+            "Dual-writing to the database and broker, losing events on crash",
+            "Boundaries by technical layer, building a distributed monolith",
+            "Treating compensation as rollback and hiding pending states",
+        ),
+        checklist=(
+            "One service owns its data outright",
+            "Write events to a transactional outbox",
+            "Make consumers idempotent by event id",
+            "Design compensations and pending states",
+        ),
+        payoff="Local transactions, an outbox that cannot lose "
+               "events, and compensations that tell the truth. "
+               "That is consistency across services, designed "
+               "rather than assumed.",
+        fact="The saga pattern dates to a 1987 paper by "
+             "Garcia-Molina and Salem, decades before microservices "
+             "made it a household name in backend design.",
+        sources=("https://microservices.io/patterns/data/saga.html",
+                 "https://microservices.io/patterns/data/transactional-outbox.html"),
+        tags=("microservices", "saga", "outbox", "system design",
+              "backend"),
+        thumbnail="NO DUAL WRITE EVER",
+    ),
+    DemoLesson(
+        slug="demo-microfrontend-event-bus",
+        category="JavaScript",
+        title="Microfrontends: Shared State and an Event Bus, Live",
+        hook="Two remotes, one page, and a cart that must stay in "
+             "sync without either team importing the other's code.",
+        problem="Microfrontends deploy independently, but the user "
+                "sees one page. We will build the contract that "
+                "connects them: one shared event bus, a tiny shared "
+                "store, and cleanup when a remote unmounts.",
+        filename="event-bus.js",
+        blocks=(
+            _b("One shared bus for every remote", """
+function createEventBus() {
+  const listeners = new Map();
+  return {
+    on(event, fn) {
+      const set = listeners.get(event) || new Set();
+      set.add(fn);
+      listeners.set(event, set);
+      return () => set.delete(fn); // unsubscribe
+    },
+    emit(event, payload) {
+      let delivered = 0;
+      for (const fn of [...(listeners.get(event) || [])]) {
+        try { fn(payload); delivered++; }
+        catch { console.log("listener failed, host survives"); }
+      }
+      return delivered;
+    },
+  };
+}""",
+               "Subscribe, emit, unsubscribe — deliberately tiny. "
+               "Under module federation the bus must be a shared "
+               "singleton, or two bundled copies never hear each "
+               "other. Throwing listeners are isolated from the host."),
+            _b("A tiny shared store with subscribe", """
+function createStore(initial) {
+  let state = { ...initial };
+  const subscribers = new Set();
+  return {
+    get: () => state,
+    set(patch) {
+      state = { ...state, ...patch };
+      for (const fn of subscribers) fn(state);
+    },
+    subscribe(fn) {
+      subscribers.add(fn);
+      return () => subscribers.delete(fn);
+    },
+  };
+}""",
+               "Share only what crosses remotes, like the header "
+               "cart count; local state stays private. One global "
+               "store for everything rebuilds the monolith, plus "
+               "version skew."),
+            _b("Host and remote talk through events", """
+const bus = createEventBus();
+const cart = createStore({ items: 0, total: 0 });
+cart.subscribe((s) =>
+  console.log("header: items=" + s.items +
+    " total=" + s.total));
+const off = bus.on("cart:add", ({ price }) => {
+  const s = cart.get();
+  cart.set({ items: s.items + 1, total: s.total + price });
+});
+console.log("remote emits cart:add");
+bus.emit("cart:add", { sku: "book", price: 499 });
+bus.emit("cart:add", { sku: "pen", price: 99 });""",
+               "Checkout never imports the header. It emits a "
+               "namespaced event, the host updates the store, the "
+               "header re-renders. Event name plus payload shape "
+               "are the contract both teams version."),
+            _b("Unmount cleans up its listeners", """
+off();
+const delivered =
+  bus.emit("cart:add", { sku: "mug", price: 299 });
+console.log("after unmount, delivered:", delivered);
+console.log("cart unchanged:",
+  cart.get().items, cart.get().total);""",
+               "Unmount means unsubscribe. Skip it and remounts "
+               "stack handlers — one click adds the item three "
+               "times. Lifecycle cleanup is part of the contract."),
+        ),
+        output=(
+            "remote emits cart:add",
+            "header: items=1 total=499",
+            "header: items=2 total=598",
+            "after unmount, delivered: 0",
+            "cart unchanged: 2 598",
+        ),
+        edges=(
+            _e("A broken remote cannot break the host", """
+bus.on("cart:add", () => { throw new Error("remote bug"); });
+const heard = bus.on("cart:add", () =>
+  console.log("healthy listener still ran"));
+console.log("delivered:",
+  bus.emit("cart:add", { price: 1 }));
+heard();""",
+               ("listener failed, host survives",
+                "healthy listener still ran",
+                "delivered: 1"),
+               "The throwing remote degrades itself, not the page: "
+               "healthy listeners still run. Error isolation at "
+               "the boundary is what makes independent deploys safe."),
+            _e("Unknown events are ignored, not fatal", """
+console.log("unknown event delivered:",
+  bus.emit("cart:add:v2", { price: 1 }));""",
+               ("unknown event delivered: 0",),
+               "An event version the host does not know is simply "
+               "not delivered. Namespace and version events, and "
+               "host and remotes deploy in any order."),
+        ),
+        pitfalls=(
+            "Each remote bundling its own bus copy, so events never cross",
+            "One global store coupling every remote like a monolith",
+            "Skipping unmount cleanup, stacking duplicate handlers",
+        ),
+        checklist=(
+            "Share the bus as a singleton",
+            "Namespace and version every event",
+            "Keep shared state minimal and explicit",
+            "Unsubscribe everything on unmount",
+        ),
+        payoff="One shared bus, a minimal store, and clean "
+               "unmounts. Remotes stay independent, and the page "
+               "still behaves like one product.",
+        fact="Microfrontends entered the ThoughtWorks Technology "
+             "Radar in 2016, borrowing the microservices idea of "
+             "independent teams and deploys for the browser.",
+        sources=("https://webpack.js.org/concepts/module-federation/",),
+        tags=("microfrontends", "module federation", "event bus",
+              "javascript", "frontend"),
+        thumbnail="ONE BUS, EVERY REMOTE",
+    ),
 )
 
 

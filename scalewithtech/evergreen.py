@@ -1,17 +1,21 @@
 """Inexhaustible evergreen backup catalogue (fully offline, embedded).
 
 Layers, in selection order (see pipeline.py):
-1. Trending topics from free public sources (trending.py).
-2. This evergreen engine: several hundred concept entries with real
-   definitions/pitfalls/facts (concepts_data.py), combinatorially expanded
-   by editorial angle x level x focus into a virtual catalogue of tens of
-   thousands of distinct episodes.
-3. The 80 hand-curated seed topics (topics_data.py), interleaved into the
+1. Trending topics from free public sources (trending.py): a
+   200-candidate quality pool, quality-weighted random selection,
+   evergreen top-up only when trending falls short. Duplicate
+   exclusion is against published/uploaded channel videos only —
+   generated-but-unpublished samples/artifacts never count.
+2. This evergreen engine: 360 concept entries across the 18 pillars
+   with real definitions/pitfalls/facts (concepts_data.py),
+   combinatorially expanded by editorial angle x level x focus into a
+   virtual catalogue of tens of thousands of distinct episodes.
+3. The 99 hand-curated seed topics (topics_data.py), interleaved into the
    backup rotation so the premium seeds keep appearing with rotating angles.
 
-Maths: concepts x 10 angles x 3 levels x 6 focuses. With ~320 concepts
-that is ~57,600 distinct combinations per format — at 3 Shorts/day, over
-50 years before a combination repeats, and the trending layer means most
+Maths: 360 concepts x 10 angles x 3 levels x 6 focuses = 64,800
+distinct combinations per format — at 3 Shorts/day, over 59 years
+before a combination repeats, and the trending layer means most
 days use a fresh topic anyway. Selection is a deterministic hash
 permutation over the virtual space (Feistel + cycle-walking), so episodes
 never repeat within the space and re-runs are reproducible.
@@ -39,8 +43,10 @@ _CATEGORY_APPLICATION = {
     "TypeScript": "In a TypeScript codebase, {name} is where type safety either protects you or quietly stops helping",
     "React": "In React, {name} shapes how components render, update and stay predictable as an app grows",
     "Next.js": "In Next.js, {name} affects what runs on the server, what ships to the browser, and how fast pages feel",
+    "Microfrontends": "In a microfrontend system, {name} decides whether independently deployed UI pieces compose into one fast, coherent product or fight each other in the browser",
     "Node.js": "On the server with Node.js, {name} influences throughput, reliability and how failures behave under load",
     "Backend": "In backend engineering, {name} is a design decision with consequences for correctness, scale and operability",
+    "Microservices": "In a microservices system, {name} decides whether independently deployed services stay loosely coupled and observable or fail together as one distributed monolith",
     "Databases": "With databases, {name} decides whether queries stay fast and data stays correct as tables grow",
     "APIs": "In API design, {name} determines whether clients can evolve safely or break with every release",
     "Security": "For security, {name} is about safe defaults: the protection must hold even when developers are in a hurry",

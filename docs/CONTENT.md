@@ -10,7 +10,7 @@ Each topic is a dict with:
 | Field | Notes |
 | --- | --- |
 | `slug` | Unique kebab-case id, used in `--topic` and the duplicate marker |
-| `category` | One of the existing categories (drives the on-screen chip) |
+| `category` | One of the 18 pillar categories, incl. `Microfrontends` and `Microservices` (drives the on-screen chip, series and playlist) |
 | `title` | Teaching title, ≤ 70 chars, no clickbait |
 | `hook` | One true, punchy sentence; the first two seconds of the Short |
 | `points` | Exactly 4 accurate learning points, each self-contained |
@@ -43,10 +43,15 @@ stock is designed for decades, not weeks:
 
 1. **Trending pool** (`scalewithtech/trending.py`): wide fetch of latest
    premium tech topics from free public sources — Hacker News (Algolia,
-   3 pillar queries × 100), dev.to (14 tags × 100), GitHub repository
-   search (2 × 100), and 9 official RSS feeds (Node.js, React,
-   TypeScript, Vercel, GitHub Changelog, OpenAI, Cloudflare, Kubernetes,
-   PostgreSQL). Candidates are scored (source quality, recency, pillar
+   4 pillar queries × 100, incl. a microfrontends/microservices
+   architecture query), dev.to (16 tags × 100, incl. `microfrontends`
+   and `microservices`), GitHub repository search (2 × 100), and 10
+   official RSS feeds (Node.js, React, TypeScript, Vercel, GitHub
+   Changelog, OpenAI, Cloudflare, Kubernetes, CNCF, PostgreSQL).
+   Microfrontends/microservices also carry top pillar-keyword weights
+   (module federation, single-spa, service mesh, saga pattern, …) and
+   category hints that outrank framework/backend mentions, so an
+   architecture story files under its architecture pillar. Candidates are scored (source quality, recency, pillar
    relevance, engagement, teachability; threshold 68), brand-safety
    filtered (no politics, crypto, gossip, layoffs, rumours/leaks,
    clickbait), English-only (non-English titles/descriptions rejected
@@ -55,10 +60,11 @@ stock is designed for decades, not weeks:
    needs a canonical lesson, a strong concept match, or strong pillar
    relevance with teaching framing — Short #7 zapflow regression),
    de-duplicated, capped at 200, and checked against
-   uploaded videos only (published/uploaded fingerprint/topic/title
-   repeats excluded; generated-but-unpublished samples never count,
-   advancing through the drawn order). Selection is weighted-random by
-   quality: scheduled seed = date+slot (reproducible per slot), manual
+   published/uploaded videos only (published/uploaded
+   fingerprint/topic/title repeats excluded; generated-but-unpublished
+   samples/artifacts never count as duplicates, advancing through the
+   drawn order). Selection is quality-weighted random from the
+   200-candidate pool: scheduled seed = date+slot (reproducible per slot), manual
    reruns rotate by `GITHUB_RUN_NUMBER` so pressing Run again never
    regenerates the same video. Pool size, trending/top-up counts and
    selected rank/score are logged and recorded in `result.json`. The
@@ -69,21 +75,24 @@ stock is designed for decades, not weeks:
    how to evaluate it, the trap". Bounded (~35s parallel budget), no
    keys, and any failure falls through to backup top-up.
 2. **Evergreen backup** (`scalewithtech/evergreen.py` +
-   `concepts_data.py`): several hundred concept entries (definition,
-   pitfall, fact, official source) across the 16 pillars, combinatorially
-   expanded by 10 angles × 3 levels × 6 focuses = **50,000+ distinct
-   combinations per format**. At 3 Shorts/day that is 40+ years before a
-   combination repeats; long-form draws from the same space with a
-   different offset. Deterministic hash permutation = no repeats within
-   the space, reproducible re-runs.
-3. **Curated seeds** (`topics_data.py`, schema above): the 80 hand-written
+   `concepts_data.py`): 360 concept entries (definition, pitfall, fact,
+   official source) across the 18 pillars (incl. Microfrontends and
+   Microservices), combinatorially expanded by 10 angles × 3 levels ×
+   6 focuses = **64,800 distinct combinations per format**
+   (360×10×3×6). At 3 Shorts/day that is 59+ years before a combination
+   repeats; long-form draws from the same space with a different
+   offset. Deterministic hash permutation = no repeats within the
+   space, reproducible re-runs.
+3. **Curated seeds** (`topics_data.py`, schema above): the 99 hand-written
    premium topics, interleaved into the backup rotation (every fourth
    backup slot) with rotating angles per cycle.
 
-**Uniqueness is enforced against the channel itself**: marker +
-fingerprint + topic tags on every upload; pre-generation check advances
-past repeats automatically; upload-time gate refuses marker/fingerprint/
-topic+format+angle/title-similarity repeats. A returning topic always
+**Uniqueness is enforced against published/uploaded channel videos
+only**: marker + fingerprint + topic tags on every upload;
+pre-generation check advances past repeats automatically; upload-time
+gate refuses marker/fingerprint/topic+format+angle/title-similarity
+repeats. Generated-but-unpublished samples/artifacts are never
+duplicates and never block a topic. A returning topic always
 arrives from a new angle with a new title, script and visual variant.
 
 ## Rotation

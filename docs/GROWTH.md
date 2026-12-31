@@ -20,10 +20,10 @@ especially in India and the global English-speaking dev market.
 | Pillar | Series | Job |
 | --- | --- | --- |
 | JavaScript core | JS in 60 Seconds | Search + Shorts discovery |
-| Frontend | React Patterns, Next.js in Production | Practitioner value, saves |
+| Frontend | React Patterns, Next.js in Production, Microfrontends, Composed | Practitioner value, saves |
 | Backend & data | Node.js Deep Dives, Backend Engineering, Database Decisions, API Design Daily | Senior signal, sponsorship fit |
 | Quality & safety | Security in Practice, Testing That Pays, Web Performance Lab | Trust, share-worthiness |
-| Architecture | System Design Daily, Ship It: DevOps & Cloud | Interview + senior audience |
+| Architecture | System Design Daily, Microservices in Production, Ship It: DevOps & Cloud | Interview + senior audience |
 | AI | AI Engineering, Honestly | Trend capture without hype |
 | Career & facts | Developer Career Moves, Tech Facts Worth Knowing | Broad reach, comments |
 
@@ -56,12 +56,16 @@ click (playlist), and every description/end card points there.
   a person builds the brand.
 
 This cadence is aggressive by design. Protect it with the quality gates,
-the uniqueness gate (no repeat videos/content, checked against the
-channel's own uploads) and `PAUSE_PUBLISHING`; if retention or
-subscribers-per-1k-views fall for two straight weeks, cut to 1–2 Shorts/day
-rather than lowering quality. Content supply is not the constraint:
-trending topics are pulled daily from free sources, backed by a 50,000+
-combination evergreen catalogue. Mind YouTube Data API quota (~2,060 units
+the uniqueness gate (no repeat videos/content, checked only against
+published/uploaded channel videos — generated-but-unpublished
+samples/artifacts never count as duplicates) and `PAUSE_PUBLISHING`;
+if retention or subscribers-per-1k-views fall for two straight weeks,
+cut to 1–2 Shorts/day rather than lowering quality. Content supply is
+not the constraint: every run quality-weighted-randomly selects from a
+200-candidate pool of trending topics pulled daily from free sources
+(18 pillars, incl. microfrontends/microservices), backed by 99
+hand-curated seed topics and a 64,800-combination evergreen catalogue
+per format (360 concepts × 10 angles × 3 levels × 6 focuses). Mind YouTube Data API quota (~2,060 units
 per publish including thumbnail/captions/history scan, 10,000/day default;
 a full 3-Shorts + 1-long day fits): quota errors keep the artifact and
 defer publishing instead of retrying blindly. Running cost stays zero by

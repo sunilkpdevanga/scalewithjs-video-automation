@@ -75,11 +75,17 @@ def rotation_pick(fmt: str, on: date, slot: int = 0, attempt: int = 0) -> Rotati
     topics = _permutation(all_topics())
     offset = 0 if fmt == "short" else len(topics) // 2
     steps_per_day = 3 if fmt == "short" else 1
-    steps = (on - EPOCH).days * steps_per_day + slot + attempt
+    days = (on - EPOCH).days
+    steps = days * steps_per_day + slot + attempt
     # Cycle counts topic occurrences, not permutation position, so every
     # topic's first appearance (either format) is cycle 0 / "core".
     cycle = steps // len(topics)
-    index = (steps + offset) % len(topics)
+    # Slot-strided index: with 99 topics and 3 slots/day a plain step
+    # revisits only 33 topics per slot. Advancing one per day with slots
+    # a third of the catalogue apart visits every topic per slot-cycle
+    # while keeping the three daily slots distinct.
+    slot_stride = len(topics) // 3 if fmt == "short" else 0
+    index = (days + slot * slot_stride + attempt + offset) % len(topics)
     return RotationPick(topic=topics[index], cycle=cycle,
                         angle=angle_for_cycle(cycle), attempt=attempt)
 

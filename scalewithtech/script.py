@@ -1481,6 +1481,117 @@ CANONICAL_LESSONS += (
         "AbortController cancels the underlying fetch, saving bandwidth "
         "that ignoring responses still spends.",
     ),
+    _lesson(
+        "microfrontends", "Microfrontends",
+        ("microfrontend", "micro-frontend", "module federation",
+         "federated module", "shared dependencies", "remote entry"),
+        "Microfrontends: Module Federation Without the Version Skew Trap",
+        "One remote ships a second copy of React, and hooks break in "
+        "the host that never changed.",
+        "A checkout team deploys its remote independently — the whole "
+        "point of microfrontends — but the remote bundles its own React "
+        "while the host provides another. Components from the remote "
+        "now call hooks on a different React instance, and the page "
+        "fails with an invalid hook call that neither team reproduced "
+        "alone.",
+        ("Module federation lets a host load a remote's exposed modules "
+         "at runtime from its remote entry, so each team deploys on its "
+         "own schedule instead of rebuilding one giant bundle.",
+         "Shared dependencies are negotiated at load time: mark React "
+         "as a singleton so host and remotes agree on one copy, with a "
+         "required version range each side can actually satisfy.",
+         "Boundaries follow teams and domains, and remotes talk "
+         "through a small contract — exposed components, props, and "
+         "namespaced events — never by importing each other's internals "
+         "or sharing one global store."),
+        "The host loads checkout's remote entry, federation resolves "
+        "the shared React singleton once, and checkout deploys a fix "
+        "that evening without the host rebuilding or redeploying at all.",
+        "new ModuleFederationPlugin({\n"
+        "  name: \"host\",\n"
+        "  remotes: {\n"
+        "    checkout: \"checkout@https://cdn.example.com/\" +\n"
+        "      \"checkout/remoteEntry.js\",\n"
+        "  },\n"
+        "  shared: {\n"
+        "    react: { singleton: true,\n"
+        "             requiredVersion: \"^18.0.0\" },\n"
+        "  },\n"
+        "});",
+        "javascript",
+        ("The remote entry is fetched at runtime, so checkout ships "
+         "independently; the host only knows the exposed contract.",
+         "singleton plus requiredVersion is the guardrail: one React "
+         "copy, and a loud warning instead of silent version skew."),
+        ("Sharing React without the singleton flag, so two copies load "
+         "and hooks break across the boundary.",
+         "Coupling remotes through one global store or internal "
+         "imports, recreating the monolith with network latency.",
+         "No fallback when a remote is down or slow, so one team's "
+         "outage blanks the whole page."),
+        ("Mark framework deps as singletons",
+         "Expose components, never internals",
+         "Version the event and props contract",
+         "Render a fallback if a remote fails"),
+        "Independent deploys, one shared framework copy, no skew.",
+        "Microfrontends entered the ThoughtWorks Technology Radar in "
+        "2016, borrowing the microservices idea for the browser.",
+    ),
+    _lesson(
+        "microservices", "Microservices",
+        ("microservice", "microservices", "saga pattern",
+         "transactional outbox", "outbox pattern", "service boundary",
+         "service boundaries"),
+        "Microservices: Sagas and the Outbox Pattern, Without Lost Events",
+        "Commit the order, crash before publishing, and downstream "
+        "services never hear about it.",
+        "An order service writes to its database, then publishes an "
+        "OrderPlaced event. Crash between those two writes and the "
+        "order exists while inventory and payment never start — a dual "
+        "write with no transaction spanning both systems. Across "
+        "services there is no single commit to hide behind, so "
+        "consistency has to be designed, not assumed.",
+        ("Service boundaries follow business capabilities, and each "
+         "service owns its data; other services ask through APIs or "
+         "events instead of reaching into its tables.",
+         "A saga replaces one distributed transaction with local "
+         "transactions per step, plus compensating actions that "
+         "semantically undo earlier steps when a later step fails.",
+         "The transactional outbox writes the event into an outbox "
+         "table in the same local transaction as the order; a relay "
+         "publishes it afterwards, at least once, so consumers dedupe "
+         "by event id."),
+        "Order placed, inventory reserved, payment declined: the saga "
+        "runs its compensation, releases the reservation, and marks "
+        "the order cancelled — visible intermediate states, no lost "
+        "event, no phantom charge.",
+        "await db.transaction(async (tx) => {\n"
+        "  await tx.insert(\"orders\", order);\n"
+        "  await tx.insert(\"outbox\", {\n"
+        "    eventId: order.id,\n"
+        "    type: \"OrderPlaced\",\n"
+        "    payload: order,\n"
+        "  });\n"
+        "}); // relay publishes from outbox later",
+        "javascript",
+        ("Both inserts commit together or not at all, so the event "
+         "can never be lost after the order is saved.",
+         "The relay may publish twice after a crash, which is why "
+         "consumers treat the event id as an idempotency key."),
+        ("Dual-writing to the database and the broker, losing events "
+         "whenever the process crashes between the two writes.",
+         "Boundaries drawn by technical layer instead of capability, "
+         "producing a distributed monolith of chatty synchronous calls.",
+         "Treating compensation as rollback: intermediate states are "
+         "visible to users and must be designed for, not hidden."),
+        ("One service owns its data outright",
+         "Write events to a transactional outbox",
+         "Make consumers idempotent by event id",
+         "Design compensations and pending states"),
+        "Local transactions, honest compensation, no lost events.",
+        "The saga pattern dates to a 1987 paper by Garcia-Molina and "
+        "Salem, decades before microservices made it fashionable.",
+    ),
 )
 
 
@@ -1514,6 +1625,8 @@ BAD_CODE = {
     'load-balancing': 'const sessions = {}; // in-memory: dies on instance two',
     'webhooks': 'app.post("/webhook", async (req, res) => {\n  await fulfil(req.body); // unverified, duplicates included\n  res.end();\n});',
     'debounce-throttle': 'input.oninput = e => fetchResults(e.target.value);\n// one request per keystroke',
+    'microfrontends': 'import { cartStore } from "checkout/src/internal/store";\n// host coupled to remote internals',
+    'microservices': 'await db.insert("orders", order);\nawait bus.publish("OrderPlaced", order); // crash = lost event',
 }
 
 
@@ -1747,6 +1860,16 @@ _CATEGORY_CODE = {
     "Next.js": ("export default async function Page() {\n"
                 "  const data = await loadData();\n"
                 "  return renderPage(data);\n}", "javascript"),
+    "Microfrontends": (
+        "const Checkout = React.lazy(() =>\n"
+        "  import(\"checkout/Checkout\"));\n"
+        "// remote loaded at runtime; react shared\n"
+        "// as a singleton via module federation", "javascript"),
+    "Microservices": (
+        "await db.transaction(async (tx) => {\n"
+        "  await tx.insert(\"orders\", order);\n"
+        "  await tx.insert(\"outbox\", event);\n"
+        "}); // relay publishes the event later", "javascript"),
 }
 
 
@@ -2135,10 +2258,15 @@ def _false_belief(lesson: _Lesson) -> str:
         if new != inverted:
             inverted = new
             break
+    suffix = ""
     if inverted == clause and clause:
         first = clause.split()[0].lower().strip(".,")
         if first.endswith("ing") and len(first) > 4:
-            inverted = clause + " is safe"
+            # Keep "is safe" outside the word cap: capping the joined
+            # string used to drop it, leaving the hook stating the
+            # mistake itself — verbatim the pitfall sentence the trap
+            # scene later repeats (Short #11 reducer repeat).
+            suffix = " is safe"
         elif not re.search(r"\b(is|are|was|were|does|do|can|will|"
                            r"means|makes|keeps|handles)\b",
                            clause, re.IGNORECASE):
@@ -2147,8 +2275,9 @@ def _false_belief(lesson: _Lesson) -> str:
         clause = re.split(r"\s+(?:that|which|who)\s+", inverted,
                           maxsplit=1)[0]
         inverted = clause if len(clause.split()) >= 5 else inverted
-    belief = (_complete_phrase(_cap_words(_sentence(inverted), 11))
-              + ".") if inverted else \
+    cap = 11 - len(suffix.split())
+    belief = (_complete_phrase(_cap_words(_sentence(inverted), cap))
+              + suffix + ".") if inverted else \
         f"{lesson.name} takes care of itself."
     return belief[:1].upper() + belief[1:]
 
@@ -2169,6 +2298,54 @@ def _code_filename(lesson: _Lesson, topic: Topic, language: str) -> str:
                  if w not in ("the", "a", "an", "and", "of", "in")]
         base = "-".join(words[:2]) or "main"
     return f"{base}.{ext}"
+
+
+def _trap_for_short(lesson: _Lesson, belief: str,
+                    spoken: tuple[str, ...] = ()) -> tuple[str, str]:
+    """(source, narration sentence) for the Short trap scene.
+
+    Evergreen topics carry misconception == pitfall, so the hook's
+    false belief and the trap can cap to the identical sentence
+    (Short #11: the mutating-reducer sentence spoken twice, failing
+    repeated-sentence QA). Dedupe here, at generation: prefer a form
+    clearly distinct from the belief — the full pitfall, whose
+    consequence tail separates correction from myth — and never a
+    verbatim/near-duplicate of the belief or of a sentence already
+    spoken (points, the no-code fact scene, the code walkthrough).
+    A pitfall that merely echoes the myth's wording while correcting
+    it ("Assuming ... never ...") still beats falling back to the
+    fact, which the fact scene may already have spoken.
+    """
+    candidates = [*lesson.pitfalls, lesson.fact, lesson.example,
+                  *lesson.checklist]
+    for candidate in candidates:
+        full = _sentence(candidate)
+        forms = [_cap_words(full, 15)]
+        if len(full.split()) <= 20 and full not in forms:
+            forms.append(full)
+        usable = [form for form in forms
+                  if len(form.split()) >= 5
+                  and all(_similar(form, said) < 0.9
+                          for said in spoken
+                          if len(said.split()) >= 5)]
+        for form in usable:
+            if _similar(form, belief) < 0.65:
+                return candidate, form
+        if usable:
+            best = min(usable, key=lambda f: _similar(f, belief))
+            if _similar(best, belief) < 0.9:
+                return candidate, best
+    fallback = (f"That assumption breaks {lesson.name} in production, "
+                f"silently, until real users report it")
+    return fallback, _sentence(fallback)
+
+
+def _already_spoken(scenes: list[Scene], sentence: str) -> bool:
+    """True if a capped padding sentence would repeat narration."""
+    return any(_similar(sentence, spoken) >= 0.75
+               for scene in scenes
+               for spoken in _sentences(scene.narration)
+               if len(spoken.split()) >= 5)
 
 
 def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
@@ -2229,11 +2406,13 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             kind="fact", heading="Worth knowing",
             body=_bullet(lesson.fact, 10),
             narration="Worth knowing. " + _cap_words(lesson.fact, 17)))
+    spoken = tuple(sentence for scene in scenes
+                   for sentence in _sentences(scene.narration))
+    trap_source, trap_sentence = _trap_for_short(lesson, belief, spoken)
     scenes.append(Scene(
         kind="pitfall", heading="The trap",
-        body=_bullet(lesson.pitfalls[0], 11),
-        narration=spec["pitfall_lead"]
-        + _cap_words(lesson.pitfalls[0], 15)))
+        body=_bullet(trap_source, 11),
+        narration=spec["pitfall_lead"] + trap_sentence))
     scenes.append(Scene(
         kind="recap", heading="Recap", bullets=chips,
         narration=_cap_words(_sentences(lesson.payoff)[0], 14)
@@ -2258,8 +2437,10 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 _sentence(lesson.points[i]), cap)
     if script.word_count > 118:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
-        pitfall.narration = spec["pitfall_lead"] + _cap_words(
-            lesson.pitfalls[0], 10)
+        trimmed = _cap_words(_sentence(trap_source), 10)
+        # Never trim the trap back into the hook's belief sentence.
+        if _similar(trimmed, belief) < 0.75:
+            pitfall.narration = spec["pitfall_lead"] + trimmed
     if script.word_count > 118:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         recap.narration = _cap_words(_sentences(lesson.payoff)[0], 10) \
@@ -2273,23 +2454,34 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         hook.narration = (f"MYTH. {belief} Wrong. "
                           f"{_cap_words(lesson.hook, 8)} "
                           "Number three breaks production.")
-    # Pad to >=112 with real content (fact, then second pitfall).
+    # Pad to >=112 with real content (fact, then second pitfall),
+    # skipping any candidate already spoken (e.g. when the trap had
+    # to fall back to the fact) so padding cannot repeat a sentence.
     if script.word_count < 112:
-        scenes.insert(len(scenes) - 2, Scene(
-            kind="fact", heading="Worth knowing",
-            body=_bullet(lesson.fact, 10),
-            narration="Worth knowing. " + _cap_words(
-                lesson.fact, max(5, 114 - script.word_count - 2))))
+        fact_sentence = _cap_words(
+            lesson.fact, max(5, 114 - script.word_count - 2))
+        if not _already_spoken(scenes, fact_sentence):
+            scenes.insert(len(scenes) - 2, Scene(
+                kind="fact", heading="Worth knowing",
+                body=_bullet(lesson.fact, 10),
+                narration="Worth knowing. " + fact_sentence))
     if script.word_count < 112:
-        extra = (lesson.pitfalls[1] if len(lesson.pitfalls) > 1
-                 else lesson.checklist[0])
         pitfall_scene = next(sc for sc in scenes if sc.kind == "pitfall")
-        pitfall_scene.narration += " " + _cap_words(
-            _sentence(extra), max(6, 115 - script.word_count))
+        for extra in [*lesson.pitfalls[1:], *lesson.checklist,
+                      lesson.example]:
+            extra_sentence = _cap_words(
+                _sentence(extra), max(6, 115 - script.word_count))
+            if not _already_spoken(scenes, extra_sentence):
+                pitfall_scene.narration += " " + extra_sentence
+                break
     if script.word_count < 112:
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        recap.narration += " " + _cap_words(
-            _sentence(lesson.example), max(6, 115 - script.word_count))
+        for extra in [lesson.example, lesson.fact, *lesson.checklist]:
+            extra_sentence = _cap_words(
+                _sentence(extra), max(6, 115 - script.word_count))
+            if not _already_spoken(scenes, extra_sentence):
+                recap.narration += " " + extra_sentence
+                break
     return script
 
 

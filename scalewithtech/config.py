@@ -12,15 +12,17 @@ YOUTUBE_HANDLE = "@ScaleWithTech"
 INSTAGRAM_HANDLE = "@scalewithtech.daily"
 BRAND_TAGLINE = "Tech, explained clearly."
 
-# Series/playlist thinking: every topic belongs to a bingeable series so a
-# viewer who likes one video has an obvious next click.
+# Series/playlist thinking (18 pillars): every topic belongs to a
+# bingeable series so a viewer who likes one video has an obvious next click.
 SERIES_BY_CATEGORY = {
     "JavaScript": "JS in 60 Seconds",
     "TypeScript": "TypeScript, Properly",
     "React": "React Patterns",
     "Next.js": "Next.js in Production",
+    "Microfrontends": "Microfrontends, Composed",
     "Node.js": "Node.js Deep Dives",
     "Backend": "Backend Engineering",
+    "Microservices": "Microservices in Production",
     "Databases": "Database Decisions",
     "APIs": "API Design Daily",
     "Security": "Security in Practice",

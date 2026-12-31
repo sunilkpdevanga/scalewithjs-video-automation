@@ -88,12 +88,13 @@ class FakeYouTube:
 
 
 class TestPlaylistMapping(unittest.TestCase):
-    def test_all_16_pillars_covered(self):
+    def test_all_18_pillars_covered(self):
         pillars = {
             "JavaScript", "TypeScript", "React", "Next.js", "Node.js",
             "Backend", "Databases", "APIs", "Security", "Testing",
             "Browser & Performance", "DevOps & Cloud", "System Design",
-            "AI Engineering", "Career", "Tech Facts"}
+            "AI Engineering", "Career", "Tech Facts",
+            "Microfrontends", "Microservices"}
         self.assertEqual(set(youtube.PLAYLIST_BY_CATEGORY), pillars)
 
     def test_grouping(self):

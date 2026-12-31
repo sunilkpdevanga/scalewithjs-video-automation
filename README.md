@@ -1,9 +1,11 @@
 # ScaleWithTech Video Automation
 
 Premium, reliable automation for the **ScaleWithTech** YouTube channel:
-Shorts three times a day and long-form lessons four times a week teaching JavaScript, TypeScript, React,
-Next.js, Node.js and backend libraries, databases, APIs, security, testing,
-system design, AI engineering, and interesting tech facts.
+Shorts three times a day and long-form lessons four times a week teaching
+the 18 pillars: JavaScript, TypeScript, React, Next.js, microfrontends,
+Node.js and backend libraries, microservices, databases, APIs, security,
+testing, browser performance, DevOps & cloud, system design, AI
+engineering, developer career, and interesting tech facts.
 
 This is a from-scratch rebuild. The previous platform (a year of work) is
 preserved on the `archive/scalewithjs-v1-2026-12-31` branch. This version
@@ -30,7 +32,7 @@ short) and weighted-randomly selects from it (see below).
 ```mermaid
 flowchart LR
     A[Trending topics<br/>free public sources] --> B[Script<br/>curated / evergreen]
-    A2[Evergreen backup<br/>50k+ combinations] --> B
+    A2[Evergreen backup<br/>64,800 combinations/format] --> B
     B --> C[Script QA<br/>words, code syntax]
     C --> D[Voice<br/>Kokoro blend / edge-tts fallback]
     D --> E[Captions<br/>timed from audio]
@@ -41,19 +43,23 @@ flowchart LR
 ```
 
 - **Content never runs out**: every run gathers a **200-candidate quality
-  pool** — wide trending fetch from free public sources (Hacker News ×3
-  queries, dev.to ×14 tags, GitHub search, 9 official RSS feeds; parallel,
-  ~35s budget, zero paid), scored for relevance/recency/engagement,
-  brand-safety filtered, deduped — then **quality-weighted random
-  selection** (scheduled seed = date+slot, reproducible; manual reruns
-  rotate by run number so the same video never regenerates; published
-  fingerprint/topic repeats are excluded). Evergreen top-up only when
-  trending < 200 after the quality gate: (1) *evergreen
-  backup* — several hundred concept entries combinatorially expanded by
-  angle × level × focus into 50,000+ distinct episodes (at 3 Shorts/day,
-  40+ years before a combination repeats); (2) the 80 hand-curated seed
-  topics interleaved into the backup rotation. Any trending failure simply
-  falls back — a job never fails for lack of a topic.
+  pool** — wide trending fetch from free public sources (Hacker News ×4
+  pillar queries incl. microfrontends/microservices, dev.to ×16 tags incl.
+  `microfrontends`/`microservices`, GitHub search, 10 official RSS feeds
+  incl. CNCF; parallel, ~35s budget, zero paid), scored for
+  relevance/recency/engagement, brand-safety filtered, deduped — then
+  **quality-weighted random selection** from the 200-candidate pool
+  (scheduled seed = date+slot, reproducible; manual reruns rotate by run
+  number so the same video never regenerates; duplicates are checked
+  against published/uploaded channel videos only — generated-but-
+  unpublished samples/artifacts never count). Evergreen top-up only when
+  trending < 200 after the quality gate: (1) *evergreen backup* — 360
+  concept entries across the 18 pillars combinatorially expanded by
+  10 angles × 3 levels × 6 focuses into **64,800 distinct combinations
+  per format** (360×10×3×6; at 3 Shorts/day, 59+ years before a
+  combination repeats); (2) the 99 hand-curated seed topics interleaved
+  into the backup rotation. Any trending failure simply falls back — a
+  job never fails for lack of a topic.
 - **No repeats, ever**: every upload carries marker + content-fingerprint +
   topic tags. Before generation, published/uploaded channel videos only are checked
   (generated-but-unpublished samples/artifacts never count as duplicates)
@@ -83,7 +89,8 @@ flowchart LR
   code tower/city, cache layers, queue conveyor, browser slab,
   security shield, cloud) with an orbiting push-in camera and a
   dawn → sunset → night lighting arc, mapped from topic category +
-  keywords. Deterministic software renderer (`scene3d.py`, numpy +
+  keywords (microfrontends → browser/code-city world, microservices →
+  network/server world). Deterministic software renderer (`scene3d.py`, numpy +
   Pillow, no new deps, zero paid); text/captions stay native
   1440p-class over a readability scrim; code/demo/recap scenes keep
   the 2D background; any 3D failure falls back to 2D. `SWT_NO_3D=1`

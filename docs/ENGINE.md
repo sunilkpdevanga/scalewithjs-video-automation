@@ -422,10 +422,14 @@ duplicate the on-screen card text.
 Long-form remains calm and pleasant — do not make it brisk.
 
 Topic pool (invariant): every auto run curates **200 quality
-candidates** — wide trending fetch (HN 3×100, dev.to 14 tags×100,
-GitHub 2×100, 9 RSS×50; parallel, ~35s budget, zero paid), scored
-(threshold 68), brand-safety filtered, deduped; evergreen/curated
-top-up **only when trending < 200** after the quality gate.
+candidates** — wide trending fetch (HN 4×100 incl. a
+microfrontends/microservices architecture query, dev.to 16 tags×100
+incl. `microfrontends`/`microservices`, GitHub 2×100, 10 RSS×50 incl.
+CNCF; parallel, ~35s budget, zero paid), scored (threshold 68),
+brand-safety filtered, deduped; evergreen/curated top-up **only when
+trending < 200** after the quality gate. Backup stock: 99 hand-curated
+seed topics + 360 evergreen concepts across the 18 pillars × 10 angles
+× 3 levels × 6 focuses = **64,800 combinations per format**.
 Quality gate includes English-only (stopword/diacritic/script
 heuristics on title+description), rejection of product/repo
 marketing announcements without a teachable concept (canonical
@@ -536,7 +540,12 @@ slabs, fast top-layer hits, slow miss sinking), `queue` (conveyor
 pipeline, moving packages), `browser` (tilted browser slab + phone,
 sweeping cursor), `security` (shield + vault ring + orbit rings),
 `cloud` (puffs raining data onto servers), `tower` (generic spire
-fallback). Every world: seeded city ring with twinkling windows,
+fallback). Category mapping covers all 18 pillars — notably
+Microfrontends → `browser` (composed UI in one shell; code-city
+family) and Microservices → `network` (services as nodes; server
+family), with architecture keywords (module federation, single-spa,
+service mesh, saga pattern, …) overriding generic frontend/server
+words. Every world: seeded city ring with twinkling windows,
 ground blueprint grid, ambient particles, continuous orbiting
 push-in camera (seeded direction/phase, ~0.52 rad sweep per scene),
 lighting arc by video progress (dawn teal -> sunset amber -> night
@@ -558,7 +567,7 @@ animated flow so no frame is static (freeze QA §9 still enforced).
 - Fallback: world construction or render failure disables 3D for the
   scene and renders the exact 2D path; a render never fails over 3D.
   `SWT_NO_3D=1` disables globally.
-- Coverage: `tests/test_scene3d.py` (all-16-pillar + keyword mapping,
+- Coverage: `tests/test_scene3d.py` (all-18-pillar + keyword mapping,
   text-dense kinds stay 2D, camera orbit/push-in, lighting arc,
   determinism, every world moves + non-blank, animator integration,
   failure fallback). Previews: `3d-preview/` beside the repo

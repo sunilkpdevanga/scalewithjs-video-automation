@@ -8,6 +8,7 @@ EXPECTED_CATEGORIES = {
     "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Backend",
     "Databases", "APIs", "Security", "Testing", "Browser & Performance",
     "DevOps & Cloud", "System Design", "AI Engineering", "Career", "Tech Facts",
+    "Microfrontends", "Microservices",
 }
 
 
