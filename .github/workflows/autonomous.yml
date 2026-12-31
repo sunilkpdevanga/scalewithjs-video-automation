@@ -1,203 +1,47 @@
-name: ScaleWithJS daily Short
-run-name: ${{ github.event_name == 'schedule' && format('IST slot {0}', github.event.schedule) || github.event.pull_request.title || github.event.head_commit.message || 'ScaleWithJS manual video' }}
-on:
+name: ScaleWithTech bootstrap (one-time main replacement)
+# One-time migration: replaces the entire main branch contents with the new
+# ScaleWithTech system staged under new-system/, then deletes itself as part
+# of that replacement. The old platform is preserved on the
+# archive/scalewithjs-v1-2026-12-31 branch. Only runs for the explicit
+# [swt-bootstrap] commit pushed by the repository owner.
+"on":
   push:
     branches: [main]
-    paths: ['queue/slots/*.txt', 'queue/render-check.txt']
-  workflow_dispatch:
-    inputs:
-      validate_only:
-        description: Render and audit the complete video without uploading to YouTube
-        type: boolean
-        default: false
-  pull_request:
+    paths: ['new-system/**', '.github/workflows/autonomous.yml']
 permissions:
-  contents: read
-  actions: read
+  contents: write
 concurrency:
-  group: scale-short-${{ github.ref }}${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]') && '-check' || '' }}
-  queue: max
-env:
-  SCALEWORLD_RENDER_PROFILE: hosted
-  SCALEWORLD_CYCLES_DEVICE: CPU
-  SCALEWORLD_CYCLES_DENOISE: '1'
-  OMP_NUM_THREADS: '2'
+  group: swt-bootstrap
+  cancel-in-progress: false
 jobs:
-  primary:
-    name: Primary cinematic attempt
-    if: vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1))
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/cinematic-attempt.yml
-    with:
-      mode: auto
-      regression_only: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]') && !startsWith(github.event.head_commit.message, '[render-check] full ') }}
-      validate_only: ${{ (github.event_name == 'workflow_dispatch' && inputs.validate_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) }}
-    secrets: inherit
-  fallback:
-    name: Random catalog cinematic fallback
-    needs: primary
-    if: always() && (!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full '))) && !cancelled() && github.event_name != 'pull_request' && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && needs.primary.outputs.artifact == '' && (needs.primary.outputs.generation_outcome == 'REJECTED' || needs.primary.outputs.generation_outcome == 'FAILED') && needs.primary.outputs.fallback_eligible == 'true' && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random') && needs.primary.outputs.slot != '' && needs.primary.outputs.catalog_id != ''
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/cinematic-attempt.yml
-    with:
-      mode: random
-      validate_only: ${{ (github.event_name == 'workflow_dispatch' && inputs.validate_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) }}
-      video_slot: ${{ needs.primary.outputs.slot }}
-      excluded_id: ${{ needs.primary.outputs.catalog_id }}
-    secrets: inherit
-  publish:
-    name: 4. Public YouTube upload and email
-    permissions:
-      contents: read
-      actions: write
-    needs: [primary, fallback]
-    if: always() && !cancelled() && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && !(github.event_name == 'workflow_dispatch' && inputs.validate_only) && vars.ZERO_SPEND_BUDGET_CONFIRMED == 'true' && vars.FREE_ACTIONS_CONFIRMED != 'false' && ((github.event_name == 'pull_request' && needs.primary.result == 'success' && needs.primary.outputs.generation_outcome == 'SKIPPED' && needs.primary.outputs.generation_reason == 'test_only') || (github.event_name != 'pull_request' && vars.PAUSE_PUBLIC_SHORTS != 'true' && github.run_attempt == 1 && ((needs.primary.result == 'success' && needs.primary.outputs.generation_outcome == 'PASSED' && needs.primary.outputs.artifact != '') || (needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != ''))))
+  replace-main:
+    name: Replace main with ScaleWithTech system
+    if: contains(github.event.head_commit.message, '[swt-bootstrap]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    env:
-      ARTIFACT_ID: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.artifact || needs.primary.outputs.artifact }}
-      VIDEO_SLOT: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.slot || needs.primary.outputs.slot }}
-      RENDER_SHA256: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.sha256 || needs.primary.outputs.sha256 }}
-      MEDIA_RUNTIME_SHA256: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && needs.fallback.outputs.media_runtime_sha || needs.primary.outputs.media_runtime_sha }}
-      MEDIA_RUNTIME_MODE: ${{ needs.fallback.result == 'success' && needs.fallback.outputs.generation_outcome == 'PASSED' && needs.fallback.outputs.artifact != '' && 'random' || 'auto' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Configure actual runner CPU allocation
+      - name: Replace main contents with staged new system
         run: |
-          python runner_resources.py | tee -a "$GITHUB_ENV"
-          echo "Runner CPU allocation: $(python -c 'from runner_resources import cpu_threads; print(cpu_threads())') threads" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/download-artifact@v4
-        if: github.event_name == 'pull_request'
-        with:
-          name: test-only
-          path: handoff
-      - name: Verify handoff and simulate publication without credentials
-        if: github.event_name == 'pull_request'
-        run: |
-          python -u retry_setup.py run --label 'Cover test dependencies' --attempt-seconds 45 --total-seconds 95 -- python -m pip install --timeout 25 --retries 1 pillow
-          test "$(cat handoff/contract.txt)" = "$GITHUB_SHA"
-          python -m unittest test_release_path test_daily_public test_youtube test_scheduled_release test_upload_cooldown test_thumbnail_seo -v
-      - name: Check YouTube cooldown after saving the verified video
-        id: upload_cooldown
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python upload_cooldown.py
-      - uses: actions/download-artifact@v4
-        if: steps.upload_cooldown.outputs.allowed == 'true'
-        with:
-          name: media-runtime-${{ env.MEDIA_RUNTIME_MODE }}-${{ github.run_id }}
-          path: media-runtime
-      - name: Activate and verify the prepared FFmpeg runtime (no apt)
-        if: steps.upload_cooldown.outputs.allowed == 'true'
-        timeout-minutes: 3
-        run: python -u progress_runner.py media_runtime.py activate media-runtime
-      - name: Install dependencies
-        if: steps.upload_cooldown.outputs.allowed == 'true'
-        timeout-minutes: 12
-        run: |
-          # The public handoff re-audits actual master frames, using the same
-          # CPU-only OpenCLIP dependencies as the generation job.
-          python -u retry_setup.py run --label 'CPU Torch' --attempt-seconds 145 --total-seconds 330 -- python -m pip install --timeout 30 --retries 2 torchvision==0.21.0 torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -u retry_setup.py run --label 'Publish and audit Python packages' --attempt-seconds 120 --total-seconds 300 -- python -m pip install --timeout 30 --retries 2 pillow 'transformers<5' -r requirements-visual.txt 'numpy<2' 'google-api-python-client>=2.160,<3' 'google-auth>=2.38,<3'
-      - name: Validate audited render from this run
-        if: steps.upload_cooldown.outputs.allowed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python scheduled_release.py check
-      - name: Publish the audited video on ScaleWithJS
-        if: steps.upload_cooldown.outputs.allowed == 'true'
-        env:
-          YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
-        id: release
-        run: |
-          status=0
-          python -I youtube_interest.py --uploads-only || status=$?
-          if [[ "$status" == 75 ]]; then
-            echo "::warning::YouTube authorization unavailable. Audited video retained for manual review."
-            echo "auth_deferred=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$status" != 0 ]]; then exit "$status"; fi
-          CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py scheduled_release.py publish
-
-      - name: Record YouTube channel upload cooldown
-        if: steps.release.outputs.upload_deferred == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: youtube-channel-upload-limit
-          path: youtube-upload-limit.json
-          if-no-files-found: error
-          retention-days: 2
-
-      - name: Link saved video if publication is deferred or unconfirmed
-        if: always() && github.event_name != 'pull_request' && env.ARTIFACT_ID != '' && steps.release.outputs.video_id == ''
-        run: |
-          {
-            echo "### Public upload unconfirmed"
-            echo "Check channel history for duplicates before any manual upload."
-            echo "[Download verified video](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID) within 24 hours and extract **short.mp4**, **thumbnail.jpg** and **upload-metadata.json**."
-            echo "Check YouTube Studio for an existing upload before uploading manually. A channel upload limit may also apply in Studio."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Record verified production receipt
-        if: steps.release.outputs.video_id != ''
-        env:
-          VIDEO_ID: ${{ steps.release.outputs.video_id }}
-          THUMBNAIL_STATUS: ${{ steps.release.outputs.thumbnail_status }}
-        run: |
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          record=json.loads(Path('verified-record.json').read_text())
-          receipt=dict(run_id=os.environ['GITHUB_RUN_ID'],commit=os.environ['GITHUB_SHA'],video_id=os.environ['VIDEO_ID'],slot=record['slot'],sha256=record['sha256'],visibility='public',thumbnail_status=os.environ['THUMBNAIL_STATUS'],topic_source=record['episode']['topic_source'],catalog_id=record['episode']['catalog_id'],title=record['episode']['title'])
-          Path('production-receipt.json').write_text(json.dumps(receipt,indent=2))
-          PY
-      - uses: actions/upload-artifact@v4
-        if: steps.release.outputs.video_id != ''
-        with:
-          name: production-receipt-${{ github.run_id }}
-          path: production-receipt.json
-          retention-days: 30
-      - name: Email public receipt
-        if: steps.release.outputs.video_id != ''
-        continue-on-error: true
-        env:
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          RESULT_ID: ${{ steps.release.outputs.video_id }}
-          VIDEO_FORMAT: ${{ steps.release.outputs.video_format }}
-          THUMBNAIL_STATUS: ${{ steps.release.outputs.thumbnail_status }}
-        run: python notify_stage.py public
-
-      - name: Delete verified runtime artifact after publication or deferral
-        if: steps.release.outputs.video_id != '' || steps.release.outputs.upload_deferred == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"media-runtime-$MEDIA_RUNTIME_MODE-$GITHUB_RUN_ID\") | .id" | while read -r id; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-          done
-
-  exhausted:
-    name: No publishable fallback
-    needs: [primary, fallback]
-    if: always() && !cancelled() && ((!(github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check]')) && (needs.primary.outputs.topic_source == 'trending' || needs.primary.outputs.topic_source == 'catalog_random')) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')) || (github.event_name == 'workflow_dispatch' && inputs.validate_only)) && needs.primary.result != 'skipped' && needs.primary.outputs.artifact == '' && needs.fallback.outputs.artifact == '' && (needs.primary.outputs.generation_outcome == 'REJECTED' || needs.primary.outputs.generation_outcome == 'FAILED' || needs.primary.result == 'failure' || (github.event_name == 'workflow_dispatch' && inputs.validate_only) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[render-check] full ')))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 1
-    steps:
-      - run: |
-          echo "### No publishable video — publication blocked" >> "$GITHUB_STEP_SUMMARY"
-          echo "::error::Neither the primary video nor the bounded catalog fallback produced an audited artifact. Nothing published."
-          exit 1
-
+          set -euo pipefail
+          test -f new-system/.github/workflows/shorts.yml
+          test -f new-system/.github/workflows/long-form.yml
+          test -f new-system/README.md
+          rm -rf /tmp/swt-new
+          mkdir -p /tmp/swt-new
+          cp -a new-system/. /tmp/swt-new/
+          git rm -r --quiet .
+          cp -a /tmp/swt-new/. .
+          git add -A
+          echo "Workflows after replacement:"
+          ls -1 .github/workflows/
+          test "$(ls -1 .github/workflows/ | wc -l)" = "2"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit \
+            -m "Rebuild ScaleWithTech video automation from scratch" \
+            -m "Premium Shorts (3/day) and long-form (4/week) teaching videos with trending-first topics, evergreen backup, uniqueness checks against uploaded videos, unique animation per video, and zero paid credits by default. Exactly two workflows: shorts.yml and long-form.yml, both scheduled and manually runnable." \
+            -m "Old ScaleWithJS platform preserved on archive/scalewithjs-v1-2026-12-31."
+          git push origin HEAD:main
