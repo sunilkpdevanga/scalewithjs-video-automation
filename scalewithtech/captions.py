@@ -68,6 +68,23 @@ def build_captions(scenes: list[Scene], scene_durations: list[float],
     return captions
 
 
+def slice_captions(captions: list[Caption], start: float, end: float) -> list[Caption]:
+    """Captions overlapping [start, end), re-based to start at 0 and clamped.
+
+    Lets long-form burn ASS captions during each segment's only encode
+    instead of re-encoding the whole video afterwards.
+    """
+    sliced: list[Caption] = []
+    for cap in captions:
+        if cap.end <= start or cap.start >= end:
+            continue
+        new_start = max(cap.start, start) - start
+        new_end = min(cap.end, end) - start
+        if new_end > new_start:
+            sliced.append(Caption(new_start, new_end, cap.text, cap.scene_index))
+    return sliced
+
+
 def _srt_time(seconds: float) -> str:
     ms = int(round(seconds * 1000))
     h, ms = divmod(ms, 3_600_000)

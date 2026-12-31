@@ -100,7 +100,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Failed: {exc}", file=sys.stderr)
         return 1
     print(json.dumps({k: result[k] for k in
-                      ("format", "topic", "title", "word_count", "published")
+                      ("format", "topic", "topic_source", "angle", "title",
+                       "word_count", "fingerprint", "published")
                       if k in result}, indent=2))
     return 0
 

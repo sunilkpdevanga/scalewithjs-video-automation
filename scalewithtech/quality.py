@@ -72,13 +72,23 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     add("video_codec", video.get("codec_name") == "h264", str(video.get("codec_name")))
     add("audio_stream", bool(audio), str(audio.get("codec_name", "missing")))
 
-    black = parse_black_duration(_ffmpeg_stderr(
-        ["-i", str(path), "-vf", "blackdetect=d=1.0:pix_th=0.10", "-an", "-f", "null", "-"]))
+    # One downsampled decode pass for both black-frame and volume checks
+    # (was two full-resolution decodes of the whole video).
+    if audio:
+        filter_complex = ("[0:v]scale=320:-2,blackdetect=d=1.0:pix_th=0.10[v];"
+                          "[0:a]volumedetect[a]")
+        qa_args = ["-i", str(path), "-filter_complex", filter_complex,
+                   "-map", "[v]", "-map", "[a]", "-f", "null", "-"]
+    else:
+        qa_args = ["-i", str(path), "-vf",
+                   "scale=320:-2,blackdetect=d=1.0:pix_th=0.10",
+                   "-an", "-f", "null", "-"]
+    qa_stderr = _ffmpeg_stderr(qa_args)
+    black = parse_black_duration(qa_stderr)
     add("no_long_black_frames", black <= max(2.0, duration * 0.05),
         f"{black:.1f}s black")
 
-    mean_db, peak_db = parse_volume(_ffmpeg_stderr(
-        ["-i", str(path), "-af", "volumedetect", "-vn", "-f", "null", "-"]))
+    mean_db, peak_db = parse_volume(qa_stderr)
     if silent:
         add("audio_level", True, "silent test mode")
     else:

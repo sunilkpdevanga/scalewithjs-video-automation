@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 
 USER_AGENT = "ScaleWithTech-VideoAutomation/1.0 (+https://www.youtube.com/@ScaleWithTech)"
 DEFAULT_BUDGET_SECONDS = 25.0
-SCORE_THRESHOLD = 55.0
+SCORE_THRESHOLD = 68.0
 MAX_CANDIDATE_AGE_DAYS = 45
 
 RSS_FEEDS = (
@@ -97,6 +97,10 @@ BLOCKLIST = (
     "you won't believe", "you wont believe", "shocking", "secret trick",
     "doctors hate", "miracle", "scam", "fraud", "lawsuit", "arrested",
     "divorce", "dating", "horoscope",
+    # Marketing / non-teaching noise that often rides trending lists.
+    "prompt gallery", "image prompts", "office in", "opening an",
+    "we're hiring", "we are hiring", "join our team", "discount",
+    "free trial", "sign up now", "limited time", "buy now",
 )
 
 
@@ -310,7 +314,7 @@ def is_brand_safe(candidate: Candidate) -> bool:
 
 _SOURCE_QUALITY = {"Node.js Blog": 30, "React Blog": 30, "Vercel Blog": 28,
                    "GitHub Changelog": 28, "OpenAI News": 28,
-                   "GitHub": 22, "Hacker News": 20, "dev.to": 16}
+                   "GitHub": 16, "Hacker News": 20, "dev.to": 12}
 
 
 def score_candidate(candidate: Candidate, now: datetime | None = None) -> float:
@@ -344,7 +348,7 @@ def score_candidate(candidate: Candidate, now: datetime | None = None) -> float:
             relevance += weight
         elif re.search(pattern, body_text):
             relevance += weight // 2
-    relevance = min(relevance, 35)
+    relevance = min(relevance, 28)
     score += relevance
     reasons.append(f"pillar relevance +{relevance}")
 

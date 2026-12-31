@@ -12,7 +12,9 @@ import asyncio
 import logging
 import shutil
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .config import DEFAULT_VOICE
@@ -73,7 +75,8 @@ def estimate_seconds(text: str, words_per_minute: float = 152.0) -> float:
 
 
 def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
-                     silent: bool = False, skip_edge: bool = False) -> str:
+                     silent: bool = False, skip_edge: bool = False,
+                     edge_dead: threading.Event | None = None) -> str:
     """Synthesize one scene; returns which engine was used."""
     spoken = clean_narration(text)
     if silent:
@@ -81,6 +84,8 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
         return "silent"
     last_error: Exception | None = None
     for attempt in range(0 if skip_edge else 3):
+        if edge_dead is not None and edge_dead.is_set():
+            break  # another scene proved edge-tts is down; don't retry
         try:
             mp3 = dst_wav.with_suffix(".mp3")
             _edge_tts(spoken, mp3, voice, rate)
@@ -109,22 +114,37 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
 def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
                       voice: str = DEFAULT_VOICE, silent: bool = False
                       ) -> tuple[list[Path], list[float], str]:
+    """Synthesize all scenes in parallel (network-bound edge-tts).
+
+    Order and durations are preserved by index. A shared edge_dead event
+    means one edge-tts outage costs at most one scene's retries, not
+    every scene's.
+    """
     workdir.mkdir(parents=True, exist_ok=True)
     rate = "+9%" if fmt == "short" else "+2%"
-    paths: list[Path] = []
-    durations: list[float] = []
-    engines: set[str] = set()
-    edge_dead = False  # one outage should not cost 3 retries per scene
-    for i, scene in enumerate(scenes):
+    edge_dead = threading.Event()
+    lock = threading.Lock()
+    results: list[tuple[Path, float, str] | None] = [None] * len(scenes)
+
+    def work(i: int, scene: Scene) -> None:
         dst = workdir / f"scene-{i:02d}.wav"
         engine = synthesize_scene(scene.narration, dst, voice, rate,
-                                  silent=silent, skip_edge=edge_dead)
+                                  silent=silent, skip_edge=edge_dead.is_set(),
+                                  edge_dead=edge_dead)
         if engine != "edge-tts" and not silent:
-            edge_dead = True
-        engines.add(engine)
-        paths.append(dst)
-        durations.append(probe_duration(dst))
-        log.info("Scene %d/%d voiced (%.1fs)", i + 1, len(scenes), durations[-1])
+            with lock:
+                edge_dead.set()
+        results[i] = (dst, probe_duration(dst), engine)
+        log.info("Scene %d/%d voiced (%.1fs)", i + 1, len(scenes), results[i][1])
+
+    workers = min(6, max(len(scenes), 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(work, i, scene) for i, scene in enumerate(scenes)]
+        for future in as_completed(futures):
+            future.result()
+    paths = [r[0] for r in results if r is not None]
+    durations = [r[1] for r in results if r is not None]
+    engines = {r[2] for r in results if r is not None}
     return paths, durations, "+".join(sorted(engines))
 
 

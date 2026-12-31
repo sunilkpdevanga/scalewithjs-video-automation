@@ -439,53 +439,85 @@ def render_scene_base(scene: Scene, spec: FormatSpec, topic: Topic,
     return img
 
 
-def draw_caption(draw: ImageDraw.ImageDraw, spec: FormatSpec, text: str, scale: float) -> None:
-    """Burned caption pill in the Shorts-safe zone."""
+def caption_overlay(spec: FormatSpec, text: str, scale: float):
+    """Caption pill as a cropped RGBA overlay + paste position (cacheable).
+
+    The Short producer caches one overlay per caption phrase instead of
+    re-wrapping/re-drawing text on every frame.
+    """
     if not text:
-        return
+        return None
     fnt = font("bold", int(52 * scale))
     margin = int(spec.width * 0.08)
-    lines = wrap(draw, text, fnt, spec.width - margin * 2 - int(60 * scale))[:3]
+    # Measure with a throwaway draw context.
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    lines = wrap(probe, text, fnt, spec.width - margin * 2 - int(60 * scale))[:3]
     line_h = int(66 * scale)
     box_h = line_h * len(lines) + int(44 * scale)
-    y1 = int(spec.height * 0.90)
-    y0 = y1 - box_h
-    _rounded(draw, [margin, y0, spec.width - margin, y1], int(30 * scale),
+    box_w = spec.width - margin * 2
+    overlay = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay, "RGBA")
+    _rounded(draw, [0, 0, box_w - 1, box_h - 1], int(30 * scale),
              fill=(5, 8, 18, 215), outline=_c()["cyan"] + (160,),
              width=max(int(2 * scale), 1))
-    y = y0 + int(22 * scale)
+    y = int(22 * scale)
     for line in lines:
-        draw.text((spec.width // 2, y), line, font=fnt, fill=(255, 255, 255), anchor="ma")
+        draw.text((box_w // 2, y), line, font=fnt, fill=(255, 255, 255), anchor="ma")
         y += line_h
+    y1 = int(spec.height * 0.90)
+    return overlay, (margin, y1 - box_h)
+
+
+def draw_caption(draw: ImageDraw.ImageDraw, spec: FormatSpec, text: str, scale: float) -> None:
+    """Burned caption pill in the Shorts-safe zone."""
+    result = caption_overlay(spec, text, scale)
+    if result is None:
+        return
+    overlay, (x, y) = result
+    draw._image.paste(overlay, (x, y), overlay)  # noqa: SLF001 - same-package helper
+
+
+def progress_strip(spec: FormatSpec, variant: Variant | None = None) -> Image.Image:
+    """Full-width 8px progress fill, pre-rendered once per video.
+
+    Per frame the producer pastes a crop of this strip; the gradient is
+    mapped across the full width so colours stay fixed as it fills.
+    """
+    v = _resolve(variant)
+    colors = _c(v)
+    strip = Image.new("RGB", (spec.width, 8), colors["cyan"])
+    draw = ImageDraw.Draw(strip)
+    if v.progress_style == "segmented":
+        segment = max(spec.width // 24, 24)
+        x = 0
+        i = 0
+        while x < spec.width:
+            color = colors["cyan"] if i % 2 == 0 else colors["violet"]
+            draw.rectangle([x, 0, min(x + segment - 6, spec.width), 8], fill=color)
+            if x + segment - 6 < spec.width:
+                draw.rectangle([x + segment - 6, 0, min(x + segment, spec.width), 8],
+                               fill=(30, 42, 80))
+            x += segment
+            i += 1
+    elif v.progress_style != "solid":  # gradient
+        steps = 64
+        for i in range(steps):
+            x0 = spec.width * i // steps
+            x1 = spec.width * (i + 1) // steps + 1
+            draw.rectangle([x0, 0, x1, 8],
+                           fill=_lerp(colors["cyan"], colors["violet"], i / steps))
+    return strip
 
 
 def draw_progress(draw: ImageDraw.ImageDraw, spec: FormatSpec, fraction: float,
                   variant: Variant | None = None) -> None:
-    v = _resolve(variant)
-    colors = _c(v)
     fraction = min(max(fraction, 0.0), 1.0)
     draw.rectangle([0, 0, spec.width, 8], fill=(30, 42, 80))
     filled = int(spec.width * fraction)
-    if v.progress_style == "solid":
-        draw.rectangle([0, 0, filled, 8], fill=colors["cyan"])
-    elif v.progress_style == "segmented":
-        segment = max(spec.width // 24, 24)
-        x = 0
-        i = 0
-        while x < filled:
-            color = colors["cyan"] if i % 2 == 0 else colors["violet"]
-            draw.rectangle([x, 0, min(x + segment - 6, filled), 8], fill=color)
-            x += segment
-            i += 1
-    else:  # gradient
-        steps = 32
-        for i in range(steps):
-            x0 = filled * i // steps
-            x1 = filled * (i + 1) // steps + 1
-            if x1 <= x0:
-                continue
-            draw.rectangle([x0, 0, x1, 8],
-                           fill=_lerp(colors["cyan"], colors["violet"], i / steps))
+    if filled > 0:
+        strip = progress_strip(spec, variant)
+        draw._image.paste(strip.crop((0, 0, filled, 8)), (0, 0))  # noqa: SLF001
+
 
 def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
                      variant: Variant | None = None) -> Image.Image:
