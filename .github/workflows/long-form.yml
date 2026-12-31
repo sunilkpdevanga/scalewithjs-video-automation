@@ -48,6 +48,11 @@ jobs:
       YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       GITHUB_RUN_ID: ${{ github.run_id }}
+      # Manual reruns rotate topics by run number; scheduled
+      # slots stay deterministic (pipeline.manual_run_offset).
+      GITHUB_EVENT_NAME: ${{ github.event_name }}
+      GITHUB_RUN_NUMBER: ${{ github.run_number }}
+      GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
       GITHUB_SERVER_URL: ${{ github.server_url }}
       # Owner email notifications (docs/SETUP.md section 7): mail after
       # generation and after YouTube publishing (with link). Optional:
