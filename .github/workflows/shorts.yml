@@ -55,6 +55,16 @@ jobs:
     timeout-minutes: 45
     env:
       YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+      # Instagram Reels dual-publish (optional: absent secrets = graceful
+      # skip, YouTube unaffected). See docs/SETUP.md.
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      # Optional: token expiry date (repo variable, e.g. 2027-03-01) so
+      # runs warn <7 days before expiry; IG_APP_ID/IG_APP_SECRET enable
+      # a refresh attempt for that run (cannot write back to secrets).
+      IG_TOKEN_EXPIRES_AT: ${{ vars.IG_TOKEN_EXPIRES_AT }}
+      IG_APP_ID: ${{ secrets.IG_APP_ID }}
+      IG_APP_SECRET: ${{ secrets.IG_APP_SECRET }}
       PAUSE_PUBLISHING: ${{ vars.PAUSE_PUBLISHING }}
     steps:
       - uses: actions/checkout@v4
@@ -146,6 +156,13 @@ jobs:
                                + (" (duplicate prevented)" if published.get("duplicate") else ""))
               else:
                   lines.append("- **YouTube:** not published (artifact only)")
+              ig = r.get("instagram") or {}
+              ig_line = f"- **Instagram:** {ig.get('status', 'unknown')}"
+              if ig.get("permalink"):
+                  ig_line += f" — {ig['permalink']}"
+              elif ig.get("reason"):
+                  ig_line += f" — {ig['reason']}"
+              lines.append(ig_line)
           else:
               lines.append("Generation did not complete; see the failed step above.")
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
