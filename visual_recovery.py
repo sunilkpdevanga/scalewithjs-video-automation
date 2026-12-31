@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import time
 from rendered_semantics import SemanticFailure
+from story_audit import StoryFailure
 
 MAX_ATTEMPTS=3
 PREFLIGHT_ATTEMPTS=MAX_ATTEMPTS
@@ -48,7 +49,7 @@ def repair_targets(rows):
     total=Counter(r.get("event_id") for r in checked)
     counts=Counter(r.get("event_id") for r in failures)
     targets={r.get("event_id") for r in failures
-             if r.get("reason")=="blank_visual_region" or r.get("visual_backend")=="wan"}
+             if r.get("reason") in {"blank_visual_region","repeated_story_layout"} or r.get("visual_backend")=="wan"}
     targets.update(k for k,n in counts.items() if total[k]>=2 and n*2>total[k])
     excess=len(failures)-max(2,len(checked)//4)-sum(counts[k] for k in targets)
     for k in sorted(counts,key=lambda k:(counts[k],counts[k]/total[k]),reverse=True):
@@ -124,7 +125,10 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     if layout is None:continue
                     event["transfer_layout"]=layout
                     content_changes.add(eid)
-            camera=("establish","detail","tracking")[(attempt-1)%3]
+            # Stagger repeated compositions instead of moving all cuts to the same lens.
+            repeat = any(r.get("event_id")==eid and r.get("reason")=="repeated_story_layout" for r in failed)
+            variant = (attempt-1 + (len(changed) if repeat else 0)) % 3
+            camera=("establish","detail","tracking")[variant]
             if camera==event.get("native_camera"):
                 camera=("detail" if camera!="detail" else "tracking")
             event["native_camera"]=camera
@@ -163,7 +167,7 @@ def repair_plan(events,failed,attempt,*,native_first=False,pre_render=False):
                     event["native_camera"]="tracking"
                     event["native_variant"]="action"
                 else:
-                    event["native_variant"]=("hero","relationship","inspection")[(attempt-1)%3]
+                    event["native_variant"]=("hero","relationship","inspection")[variant]
             event["correction_attempt"]=attempt
             changed.append(dict(event_id=eid,first=math.ceil(event["start"]*24),
                 stop=math.ceil(event["end"]*24),reasons=["transfer_mesh_"+layout] if layout else ["grounded_entity_action_regeneration"] if eid in content_changes else ["native_scene_reframe"] if event.get("adaptive") else ["native_camera_reframe"],entities=[r["id"] for r in event.get("adaptive_entities",[])] or [event["native_primary"]]))
@@ -563,7 +567,12 @@ def probe(out):
         if not possible:
             log.update(result="rejected",failure_reason="no_remaining_safe_repair")
             save_log(out,log);raise
-        log["pending_master_sha256"]=sha(out/"short.mp4")
+        # A failed story gate follows a passing semantic report. Re-audit
+        # that master instead of treating its passing report as failed.
+        if isinstance(error,StoryFailure):
+            log.pop("pending_master_sha256",None)
+        else:
+            log["pending_master_sha256"]=sha(out/"short.mp4")
         save_log(out,log)
         return 75
     log.update(result="passed",final_sha256=sha(out/"short.mp4"))
@@ -605,7 +614,8 @@ def recover_and_audit(out,*,audit=None,patch=patch_master,seconds=480):
             return log
         except SemanticFailure as error:
             rows=error.rows
-            current_clean=clean_scenes(rows)
+            current_clean=clean_scenes(json.loads((out/"semantic-master.json").read_text())
+                                       if isinstance(error,StoryFailure) else rows)
             if native and not accepted<=current_clean:
                 log["failure_reason"]="master_repair_regressed_accepted_scene"
                 break

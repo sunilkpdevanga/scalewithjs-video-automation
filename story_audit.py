@@ -1,6 +1,14 @@
 """Inspect the visible action area, excluding subtitles, watermark and end card."""
 import json
 import subprocess
+from rendered_semantics import SemanticFailure
+
+
+class StoryFailure(SemanticFailure):
+    """Only measured repeats can request a native camera repair."""
+    def __init__(self, rows):
+        self.rows = rows
+        ValueError.__init__(self, "Repetitive or idle story footage; retain for review only")
 
 
 def inspect_video(path,seconds,events=()):
@@ -40,5 +48,19 @@ def gate(out,events):
     result=inspect_video(out/"short.mp4",events[-1]["end"],events)
     (out/"story-audit.json").write_text(json.dumps(result,indent=2))
     print("Visible story audit",result["repeated"],"repeats,",result["idle_seconds"],"idle seconds")
+    if result["rejected"] and result["idle_seconds"] == 0:
+        rows = []
+        for shot in result["shots"]:
+            if "repeat_of" not in shot:
+                continue
+            # mid indexes the 4 Hz sample used for the actual comparison.
+            at = shot["mid"] / 4
+            event = next((e for e in events if e["start"] <= at < e["end"]), None)
+            if event and event.get("scene_id"):
+                rows.append(dict(event_id=event["scene_id"], frame=shot["mid"] * 6,
+                                 review_required=True, reason="repeated_story_layout",
+                                 repeat_of=shot["repeat_of"]))
+        if rows:
+            raise StoryFailure(rows)
     if result["rejected"]:
         raise ValueError("Repetitive or idle story footage; retain for review only")
