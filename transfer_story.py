@@ -16,7 +16,13 @@ def direction(events, index, fps=24):
         storage = {"http","caching"} <= local and bool(local & {"stores","saves"})
         request = {"browser","request","server"} <= local and bool(local & {"sends","send"})
         primary = next((r for r in items if r.get("id")==event.get("native_primary")), {})
-        if ((storage and primary.get("kind") in {"semantic_record","semantic_layer","semantic_interface"})
+        if ({"cached","fresh"} <= local and local & {"response","responses"}
+                and local & {"reduce","reduces","avoid","avoids"}
+                and primary.get("kind") in {"semantic_record","cache"}):
+            onset = next(t for w,t in words if w in {"reduce","reduces","avoid","avoids"})
+            return dict(layout=event.get("transfer_layout",LAYOUTS[0]),
+                        onset=math.ceil(onset*fps),reuse=True,outbound=False,store=False)
+        if ((storage and primary.get("kind") in {"cache","semantic_record","semantic_layer","semantic_interface"})
                 or (request and primary.get("kind")=="semantic_interface")):
             onset = next(t for w,t in words if w in ({"stores","saves"} if storage else {"sends","send"}))
             return dict(layout=event.get("transfer_layout",LAYOUTS[0]),

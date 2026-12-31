@@ -270,6 +270,37 @@ class CacheTransferTests(unittest.TestCase):
             self.assertEqual(last.x>first.x,outbound)
             self.assertEqual(last.z<first.z,store)
 
+    def test_split_chat_acknowledgement_and_shipping_receipts(self):
+        from adaptive_storyboard import bind_receipt_views,world
+        import math
+        for context in ("phone in work chat","a parcel leaves the warehouse"):
+            events=[event(context),event("delivery receipts record when a receiving",1,2),
+                    event("device acknowledges a message",2,4)]
+            for e in events[1:]:
+                e["adaptive_entities"]=[dict(id="receipt",name="delivery receipts",kind="semantic_commerce",at=2)]
+            if "warehouse" in context:
+                events[-1]["spoken"]=event("driver acknowledges a shipment",2,4)["spoken"]
+            bind_receipt_views(events)
+            shots=[dict(first=i*48,stop=(i+1)*48,words=e["spoken"],native_primary="receipt",
+                        adaptive_entities=e["adaptive_entities"]) for i,e in enumerate(events) if i]
+            node=world(shots,24)["entities"][0]
+            if "warehouse" in context:
+                self.assertNotIn("receipt_cues",node)
+            else:
+                self.assertEqual(node["receipt_cues"],[(48,144),(96,math.ceil(dict(shots[-1]["words"])["acknowledges"]*24))])
+
+    def test_cache_reuse_on_first_half_of_split_clause(self):
+        from transfer_story import direction
+        import math
+        def cut(text,kind):
+            return dict(event(text),native_primary="x",adaptive_entities=[dict(id="x",kind=kind)])
+        e=cut("fresh cached responses can reduce repeated","semantic_record")
+        view=direction([e],0)
+        self.assertTrue(view["reuse"])
+        self.assertEqual(view["onset"],math.ceil(dict(e["spoken"])["reduce"]*24))
+        self.assertTrue(direction([cut("http caching stores reusable responses in","cache")],0)["store"])
+        self.assertIsNone(direction([cut("fresh cached responses cannot reduce repeated","semantic_record")],0))
+
     def test_delivery_checkmark_tracks_matching_receipt_only(self):
         import math
         from adaptive_storyboard import world
