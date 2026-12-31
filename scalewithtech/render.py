@@ -1,17 +1,26 @@
 """Video rendering — fully animated, Pillow frames piped to ffmpeg.
 
-Shorts (1080x1920@30) and long-form (1920x1080@24) both render real
+Shorts (1440x2560@30) and long-form (2560x1440@24) both render real
 animated frames (visuals.SceneAnimator): kinetic type, staggered cards,
 animated diagrams/code, counters, living background, karaoke caption
 pills, glowing progress, and push/wipe transitions between scenes.
 No static slides, no slow-zoom filler.
 
-Speed on free 4-vCPU GitHub runners is preserved:
-- Long-form renders per-scene segments in parallel (4 workers), each
-  segment encoded once at final quality; concat + audio mux is stream
-  copy, so there is no second full re-encode (single encode).
-- Shorts pipe frames to one superfast encode with 3 encoder threads
-  while Pillow composites on the main thread.
+Highest quality (user direction 2027-01-01): native 1440p-class
+masters (Short 1440x2560, long 2560x1440) so YouTube serves the
+1440p VP9 tier; file size is deliberately not capped. Encode is
+libx264 veryfast crf17 (measured locally: faster/medium crf16 cost
+~2x the encode time for no visible gain on this dark neon content;
+superfast crf16 bloated bitrate ~2x).
+
+Speed on free 4-vCPU GitHub runners: both formats shard scenes into
+~4-6s chunks rendered+encoded in parallel by a process pool of
+min(40, cpu*4) workers (16 on the standard runner), each ffmpeg
+pinned to 1 thread; concat + audio mux is stream copy (single
+encode). Honest limit: 16-40 workers on 4 vCPU do not linearly
+speed up — they hide Pillow/ffmpeg/IO stalls and balance chunk
+sizes; total CPU is the bound. SWT_RENDER_WORKERS overrides,
+SWT_RENDER_POOL=thread forces threads.
 - Preview renders at half resolution / reduced fps with identical
   layout proportions (animators are built at preview size directly).
 """
@@ -23,12 +32,15 @@ import math
 import os
 import subprocess
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (ProcessPoolExecutor, ThreadPoolExecutor,
+                                as_completed)
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from . import visuals
 from .captions import Caption, slice_captions
-from .config import TRANSITION_SECONDS, FormatSpec, Variant, transition_direction
+from .config import (FormatSpec, Variant, scene_gap_seconds,
+                     transition_direction, transition_seconds)
 from .models import Scene, Topic
 from .tts import SCENE_GAP_SECONDS, probe_duration
 
@@ -122,11 +134,12 @@ def _pipe_frames(cmd: list[str], frames, label: str) -> int:
     return written
 
 
-def _scene_starts(durations: list[float]) -> list[float]:
+def _scene_starts(durations: list[float],
+                  gap: float = SCENE_GAP_SECONDS) -> list[float]:
     starts, cursor = [], 0.0
     for duration in durations:
         starts.append(cursor)
-        cursor += duration + SCENE_GAP_SECONDS
+        cursor += duration + gap
     return starts
 
 
@@ -172,195 +185,222 @@ def _caption_at(captions: list[Caption], t: float):
 
 
 def _scene_frame(animator, t: float, global_t: float, captions, progress,
-                 prev_frame, direction: str, variant):
+                 prev_frame, direction: str, variant, fmt: str = "short"):
     text, cap_progress, cap_age = _caption_at(captions, t)
     frame = animator.frame(t, global_t=global_t, caption_text=text,
                            caption_progress=cap_progress, caption_age=cap_age,
                            progress=progress)
-    if prev_frame is not None and t < TRANSITION_SECONDS:
+    # Gentle long-form transitions (0.75s) vs punchy Shorts (0.45s).
+    trans = transition_seconds(fmt)
+    if prev_frame is not None and t < trans:
         frame = visuals.transition_frame(prev_frame, frame,
-                                         t / TRANSITION_SECONDS,
-                                         direction, variant)
+                                         t / trans, direction, variant)
     return frame
 
 
-def render_short(scenes: list[Scene], durations: list[float], captions: list[Caption],
-                 topic: Topic, spec: FormatSpec, audio: Path, out: Path,
-                 preview: bool = False, variant: Variant | None = None) -> Path:
-    if variant is not None:
-        visuals.set_active_variant(variant)
-    render_spec = _preview_spec(spec, preview)
-    width, height, fps = render_spec.width, render_spec.height, render_spec.fps
-    starts = _scene_starts(durations)
-    total = starts[-1] + durations[-1] if durations else 0.0
-
-    animators = [make_scene_renderer(scene, render_spec, topic, i,
-                                       len(scenes), durations[i], variant)
-                 for i, scene in enumerate(scenes)]
-    local_captions = [slice_captions(captions, starts[i],
-                                     starts[i] + durations[i]
-                                     + SCENE_GAP_SECONDS)
-                      for i in range(len(scenes))]
-    # Settled final frame of each scene, for push/wipe transitions.
-    settled = [animator.frame(durations[i], global_t=starts[i] + durations[i],
-                              progress=(starts[i] + durations[i]) / total)
-               for i, animator in enumerate(animators)]
-
-    # Exact frame count for the narration length; audio is padded
-    # (apad) and output capped with -t instead of -shortest, which
-    # made ffmpeg exit at audio end while frames were still being
-    # written (BrokenPipeError, GitHub run 53026579413).
-    frame_count = max(math.ceil(total * fps), 1)
-    loop = _background_loop()
-    cmd = ["ffmpeg", "-y", "-v", "error",
-           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
-           "-r", str(fps), "-i", "-"]
-    if loop is not None:
-        cmd += ["-stream_loop", "-1", "-i", str(loop), "-i", str(audio),
-                "-filter_complex",
-                _blend_filter(width, height, fps) + ";[2:a]apad[aout]",
-                "-map", "[vout]", "-map", "[aout]"]
-    else:
-        cmd += ["-i", str(audio), "-filter:a", "apad"]
-    cmd += ["-c:v", "libx264", "-preset", "superfast", "-crf", "19",
-            "-threads", "3",
-            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
-            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-            "-t", f"{frame_count / fps:.3f}",
-            "-movflags", "+faststart", str(out)]
-
-    def frames():
-        scene_index = 0
-        for frame_no in range(frame_count):
-            t = frame_no / fps
-            while (scene_index + 1 < len(starts)
-                   and starts[scene_index + 1] <= t):
-                scene_index += 1
-            local_t = t - starts[scene_index]
-            # During the inter-scene gap the previous scene holds (its
-            # background keeps moving) until the transition pushes in.
-            if frame_no % (fps * 10) == 0:
-                log.info("Short render %.0f%%",
-                         100 * frame_no / max(frame_count, 1))
-            yield _scene_frame(
-                animators[scene_index], local_t, t,
-                local_captions[scene_index],
-                min(t / total, 1.0) if total else 0.0,
-                settled[scene_index - 1] if scene_index > 0 else None,
-                transition_direction(scene_index, variant), variant)
-
-    _pipe_frames(cmd, frames(), "short render")
-    return out
+# Highest-quality encode (see module docstring): native 1440p-class,
+# veryfast crf17, no maxrate/size cap.
+ENCODER_PRESET = "veryfast"
+ENCODER_CRF = "17"
+CHUNK_SECONDS = {"short": 4.0, "long": 6.0}
 
 
-def _render_long_segment(job: dict) -> Path:
-    """Render + encode one long-form scene segment (the video's only
-    encode for that scene; concat/mux later is stream copy).
+def render_workers() -> int:
+    """Parallel chunk workers: min(40, cpu*4), env-overridable.
 
-    Animated Pillow frames pipe into ffmpeg pinned to 1 thread; four
-    segments run in parallel on the 4-vCPU runner. The segment opens
-    with a push/wipe transition from the previous scene's settled
-    frame, so concatenated segments transition seamlessly.
+    The user asked for 20-40 workers; on the 4-vCPU GitHub runner
+    that is 16 by default (40 would mostly oversubscribe). Workers
+    hide stalls and balance chunks; CPU remains the bound.
     """
+    raw = os.environ.get("SWT_RENDER_WORKERS", "").strip()
+    if raw:
+        try:
+            return max(1, min(40, int(raw)))
+        except ValueError:
+            pass
+    return min(40, (os.cpu_count() or 4) * 4)
+
+
+def _chunk_jobs(scenes, durations, captions, topic, spec, variant,
+                workdir: Path, stills: bool = False) -> tuple[list, float]:
+    gap = scene_gap_seconds(spec.name)
+    starts = _scene_starts(durations, gap)
+    total = starts[-1] + durations[-1] if durations else 0.0
+    chunk_len = CHUNK_SECONDS.get(spec.name, 6.0)
+    jobs: list[dict] = []
+    for i, (scene, duration) in enumerate(zip(scenes, durations)):
+        scene_seconds = duration + (gap if i + 1 < len(scenes) else 0.0)
+        offset = 0.0
+        part = 0
+        while offset < scene_seconds - 1e-9:
+            seconds = min(chunk_len, scene_seconds - offset)
+            start = starts[i] + offset
+            jobs.append({
+                "scene": scene,
+                "prev_scene": scenes[i - 1] if i and part == 0 else None,
+                "prev_duration": durations[i - 1] if i else 0.0,
+                "spec": spec, "topic": topic, "index": i,
+                "total": len(scenes), "duration": duration,
+                "chunk_offset": offset, "chunk_seconds": seconds,
+                "start": start, "scene_start": starts[i],
+                "total_duration": max(total, 0.1),
+                "captions": slice_captions(captions, start,
+                                           start + seconds),
+                "variant": variant,
+                "direction": transition_direction(i, variant),
+                "still": (workdir / f"still-{i:02d}.jpg"
+                          if stills and offset + seconds
+                          >= scene_seconds - 1e-9 else None),
+                "segment": workdir / f"segment-{len(jobs):04d}.mp4",
+            })
+            offset += seconds
+            part += 1
+    return jobs, total
+
+
+def _render_chunk(job: dict) -> Path:
+    """Render + encode one chunk (the video's only encode for it)."""
+    if job["variant"] is not None:
+        visuals.set_active_variant(job["variant"])
     spec: FormatSpec = job["spec"]
     animator = make_scene_renderer(job["scene"], spec, job["topic"],
-                                     job["index"], job["total"],
-                                     job["duration"], job["variant"])
-    # Poster still of the settled scene (QA / debugging), JPEG q95.
-    settled = animator.frame(job["duration"],
-                             global_t=job["start"] + job["duration"],
-                             progress=job["progress_end"])
-    settled.save(job["still"], quality=95)
+                                   job["index"], job["total"],
+                                   job["duration"], job["variant"])
+    if job.get("still") is not None:
+        settled = animator.frame(
+            job["duration"],
+            global_t=job["scene_start"] + job["duration"],
+            progress=(job["scene_start"] + job["duration"])
+            / job["total_duration"])
+        settled.save(job["still"], quality=95)
     prev_frame = None
     if job["prev_scene"] is not None:
         prev_animator = make_scene_renderer(
             job["prev_scene"], spec, job["topic"], job["index"] - 1,
             job["total"], job["prev_duration"], job["variant"])
         prev_frame = prev_animator.frame(
-            job["prev_duration"], global_t=job["start"],
-            progress=job["start"] / job["total_duration"])
+            job["prev_duration"], global_t=job["scene_start"],
+            progress=job["scene_start"] / job["total_duration"])
     fps = spec.fps
-    segment_seconds = job["duration"] + SCENE_GAP_SECONDS
-    frame_count = max(math.ceil(segment_seconds * fps), fps)
+    frame_count = max(math.ceil(job["chunk_seconds"] * fps), 1)
     loop = _background_loop()
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{spec.width}x{spec.height}", "-r", str(fps), "-i", "-"]
     if loop is not None:
-        # Offset into the loop by scene start so segments join into
-        # one continuous background motion across the concat.
+        # Offset into the loop by chunk start so chunks join into one
+        # continuous background motion across the concat.
         cmd += ["-stream_loop", "-1", "-ss", f"{job['start'] % 10:.3f}",
                 "-i", str(loop),
                 "-filter_complex",
                 _blend_filter(spec.width, spec.height, fps),
                 "-map", "[vout]"]
-    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-            "-threads", "1",
+    cmd += ["-c:v", "libx264", "-preset", ENCODER_PRESET,
+            "-crf", ENCODER_CRF, "-threads", "1",
             "-pix_fmt", "yuv420p", "-profile:v", "high",
-            "-r", str(fps), str(job["segment"])]
+            "-level", "5.1", "-r", str(fps), str(job["segment"])]
+
     def frames():
         for frame_no in range(frame_count):
             t = frame_no / fps
+            local_t = job["chunk_offset"] + t
             global_t = job["start"] + t
             yield _scene_frame(
-                animator, t, global_t, job["captions"],
+                animator, local_t, global_t, job["captions"],
                 min(global_t / job["total_duration"], 1.0),
-                prev_frame, job["direction"], job["variant"])
+                prev_frame, job["direction"], job["variant"], spec.name)
 
-    _pipe_frames(cmd, frames(), f"long segment {job['index']}")
+    _pipe_frames(cmd, frames(),
+                 f"{spec.name} chunk scene {job['index']}")
     return job["segment"]
 
 
-def render_long(scenes: list[Scene], durations: list[float], captions: list[Caption],
-                topic: Topic, spec: FormatSpec, audio: Path, out: Path,
+# Backwards-compatible alias (long-form segment = chunk).
+_render_long_segment = _render_chunk
+
+
+def _run_chunk_jobs(jobs: list[dict], label: str) -> None:
+    workers = min(render_workers(), max(len(jobs), 1))
+    pool_cls = (ThreadPoolExecutor
+                if os.environ.get("SWT_RENDER_POOL") == "thread"
+                else ProcessPoolExecutor)
+    log.info("%s: %d chunks, %d workers (%s)", label, len(jobs),
+             workers, pool_cls.__name__)
+    try:
+        with pool_cls(max_workers=workers) as pool:
+            futures = [pool.submit(_render_chunk, job) for job in jobs]
+            done = 0
+            for future in as_completed(futures):
+                future.result()  # propagate the first failure
+                done += 1
+                if done % 10 == 0 or done == len(jobs):
+                    log.info("%s chunks %d/%d rendered", label, done,
+                             len(jobs))
+    except (BrokenProcessPool, OSError, RuntimeError) as exc:
+        if pool_cls is ThreadPoolExecutor:
+            raise
+        # Process pool unavailable (restricted sandbox): threads still
+        # parallelise ffmpeg encodes; Pillow partly releases the GIL.
+        log.warning("process pool failed (%s); retrying with threads",
+                    exc)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_render_chunk, job) for job in jobs]
+            for future in as_completed(futures):
+                future.result()
+
+
+def _concat_mux(jobs: list[dict], audio: Path, out: Path,
+                workdir: Path, total: float) -> Path:
+    listing = workdir / "segments.txt"
+    listing.write_text("".join(f"file '{job['segment'].name}'\n"
+                               for job in jobs), encoding="utf-8")
+    # Concat + audio mux in one pass, video stream copied (no
+    # re-encode). Audio padded (apad) and capped with -t, never
+    # -shortest (BrokenPipeError, GitHub run 53026579413).
+    _ffmpeg(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+             "-i", str(listing), "-i", str(audio),
+             "-map", "0:v", "-map", "1:a",
+             "-c:v", "copy", "-filter:a", "apad",
+             "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+             "-t", f"{total:.3f}",
+             "-movflags", "+faststart", str(out)], timeout=3600)
+    return out
+
+
+def render_short(scenes: list[Scene], durations: list[float],
+                 captions: list[Caption], topic: Topic,
+                 spec: FormatSpec, audio: Path, out: Path,
+                 preview: bool = False,
+                 variant: Variant | None = None) -> Path:
+    if variant is not None:
+        visuals.set_active_variant(variant)
+    render_spec = _preview_spec(spec, preview)
+    workdir = out.parent / f".segments-{out.stem}"
+    workdir.mkdir(parents=True, exist_ok=True)
+    try:
+        jobs, total = _chunk_jobs(scenes, durations, captions, topic,
+                                  render_spec, variant, workdir)
+        _run_chunk_jobs(jobs, "Short render")
+        return _concat_mux(jobs, audio, out, workdir, total)
+    finally:
+        for leftover in workdir.glob("*"):
+            leftover.unlink(missing_ok=True)
+        workdir.rmdir()
+
+
+def render_long(scenes: list[Scene], durations: list[float],
+                captions: list[Caption], topic: Topic,
+                spec: FormatSpec, audio: Path, out: Path,
                 workdir: Path, preview: bool = False,
                 variant: Variant | None = None) -> Path:
     if variant is not None:
         visuals.set_active_variant(variant)
     render_spec = _preview_spec(spec, preview)
     workdir.mkdir(parents=True, exist_ok=True)
-    starts = _scene_starts(durations)
-    total = starts[-1] + durations[-1] if durations else 0.0
-
-    jobs: list[dict] = []
-    for i, (scene, duration) in enumerate(zip(scenes, durations)):
-        seg_captions = slice_captions(
-            captions, starts[i], starts[i] + duration + SCENE_GAP_SECONDS)
-        jobs.append({
-            "scene": scene, "prev_scene": scenes[i - 1] if i else None,
-            "prev_duration": durations[i - 1] if i else 0.0,
-            "topic": topic, "spec": render_spec, "index": i,
-            "total": len(scenes), "duration": duration, "start": starts[i],
-            "total_duration": max(total, 0.1),
-            "progress_end": (starts[i] + duration) / max(total, 0.1),
-            "captions": seg_captions, "variant": variant,
-            "direction": transition_direction(i, variant),
-            "still": workdir / f"still-{i:02d}.jpg",
-            "segment": workdir / f"segment-{i:02d}.mp4",
-        })
-
-    # Parallel segment renders (4 workers x 1 ffmpeg thread each).
-    segment_paths: list[Path] = [job["segment"] for job in jobs]
-    done = 0
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(_render_long_segment, job) for job in jobs]
-        for future in as_completed(futures):
-            future.result()  # propagate the first failure
-            done += 1
-            log.info("Long segments %d/%d rendered", done, len(jobs))
-
-    listing = workdir / "segments.txt"
-    listing.write_text("".join(f"file '{p.name}'\n" for p in segment_paths),
-                       encoding="utf-8")
-    # Concat + audio mux in one pass, video stream copied (no re-encode).
-    _ffmpeg(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
-             "-i", str(listing), "-i", str(audio),
-             "-map", "0:v", "-map", "1:a",
-             "-c:v", "copy", "-filter:a", "apad",
-             "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-             "-t", f"{total:.3f}",
-             "-movflags", "+faststart", str(out)], timeout=3600)
-    return out
+    jobs, total = _chunk_jobs(scenes, durations, captions, topic,
+                              render_spec, variant, workdir, stills=True)
+    _run_chunk_jobs(jobs, "Long render")
+    return _concat_mux(jobs, audio, out, workdir, total)
 
 
 def render_video(scenes, durations, captions, topic, spec, audio, out, workdir,
@@ -372,8 +412,9 @@ def render_video(scenes, durations, captions, topic, spec, audio, out, workdir,
                        workdir, preview=preview, variant=variant)
 
 
-def chapter_markers(scenes: list[Scene], durations: list[float]) -> list[tuple[float, str]]:
-    starts = _scene_starts(durations)
+def chapter_markers(scenes: list[Scene], durations: list[float],
+                    fmt: str = "long") -> list[tuple[float, str]]:
+    starts = _scene_starts(durations, scene_gap_seconds(fmt))
     markers: list[tuple[float, str]] = []
     seen: set[str] = set()
     for scene, start in zip(scenes, starts):

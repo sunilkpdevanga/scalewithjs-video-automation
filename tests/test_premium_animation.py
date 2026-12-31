@@ -211,7 +211,7 @@ class TestThumbnailAndBase(unittest.TestCase):
                       "Semantics In Extremely Deep Detail: The Complete Guide")
         self.assertEqual(
             visuals.render_thumbnail(TOPIC, SHORT, long_title, VARIANT).size,
-            (1080, 1920))
+            (1440, 2560))
         self.assertEqual(
             visuals.render_thumbnail(TOPIC, LONG, long_title, VARIANT).size,
             (1280, 720))

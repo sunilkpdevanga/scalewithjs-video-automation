@@ -23,18 +23,18 @@ class TestVisuals(unittest.TestCase):
         topic = all_topics()[0]
         script = build_long(topic)
         image = visuals.render_scene_base(script.scenes[1], LONG, topic, 1, len(script.scenes))
-        self.assertEqual(image.size, (1920, 1080))
+        self.assertEqual(image.size, (2560, 1440))
         thumb = visuals.render_thumbnail(topic, LONG, script.title)
         self.assertEqual(thumb.size, (1280, 720))
         cover = visuals.render_thumbnail(topic, SHORT, script.title)
-        self.assertEqual(cover.size, (1080, 1920))
+        self.assertEqual(cover.size, (1440, 2560))
 
     def test_code_scene(self):
         topic = all_topics()[0]
         scene = Scene(kind="code", heading="Code", narration="Look at this.",
                       code="const answer = 42;\nconsole.log(answer);")
         image = visuals.render_scene_base(scene, SHORT, topic, 0, 1)
-        self.assertEqual(image.size, (1080, 1920))
+        self.assertEqual(image.size, (1440, 2560))
 
 
 class TestQualityParsing(unittest.TestCase):

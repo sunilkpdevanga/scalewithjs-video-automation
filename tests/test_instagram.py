@@ -122,7 +122,7 @@ class TestCoverCentreCrop(unittest.TestCase):
     def test_cover_renders_at_master_size(self):
         cover = visuals.render_thumbnail(
             TOPIC, SHORT, "Stop Skipping Rows: Cursor Pagination", VARIANT)
-        self.assertEqual(cover.size, (1080, 1920))
+        self.assertEqual(cover.size, (1440, 2560))
 
 
 class TestInstagramCaption(unittest.TestCase):

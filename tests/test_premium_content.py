@@ -116,12 +116,15 @@ class TestCursorPaginationLesson(unittest.TestCase):
         self.assertLessEqual(len(hook.split(".")[0].split()), 18)
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
-        self.assertTrue(1200 <= script.word_count <= 1600,
-                        script.word_count)
+        # Tiered duration: deep concepts run 12-20 min.
+        band = (1600, 2600) if script.duration_tier == "deep" \
+            else (1200, 1600)
+        self.assertTrue(band[0] <= script.word_count <= band[1],
+                        (script.duration_tier, script.word_count))
 
     def test_short_script_word_count_and_qa(self):
         script = build_short(self.topic)
-        self.assertTrue(108 <= script.word_count <= 126,
+        self.assertTrue(100 <= script.word_count <= 110,
                         script.word_count)
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
@@ -245,11 +248,14 @@ class TestWordCounts(unittest.TestCase):
     def test_sample_topics_long_and_short_ranges(self):
         for topic in all_topics()[::13]:
             short = build_short(topic)
-            self.assertTrue(108 <= short.word_count <= 126,
+            self.assertTrue(100 <= short.word_count <= 110,
                             (topic.slug, short.word_count))
             long = build_long(topic)
-            self.assertTrue(1200 <= long.word_count <= 1600,
-                            (topic.slug, long.word_count))
+            band = (1600, 2600) if long.duration_tier == "deep" \
+                else (1200, 1600)
+            self.assertTrue(band[0] <= long.word_count <= band[1],
+                            (topic.slug, long.duration_tier,
+                             long.word_count))
             self.assertTrue(qa_script(long, topic)["passed"], topic.slug)
             self.assertTrue(qa_script(short, topic)["passed"], topic.slug)
 

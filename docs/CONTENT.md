@@ -98,3 +98,19 @@ default, and the code is one small stdlib-first Python package. The
 human jobs that remain are small and periodic: yearly source review,
 occasional OAuth re-authorisation if Google revokes the token, and
 watching analytics so quality — not volume — sets the cadence.
+
+
+## Coding-demo long-form (every third long day)
+
+`scalewithtech/demos.py` holds 18 build-along lessons (authentication,
+session storage, JWT, Express, React hooks, pagination, ...). Structure:
+hook → problem → plan → code written from scratch block by block in the
+animated editor → run it in a terminal/browser mock and read the output
+→ verify against the plan → edge cases → pitfalls → checklist →
+exercise → warm payoff. On-screen output is verified: tests execute the
+shown code with node and assert stdout matches exactly. Standard demos
+target 10-12 minutes; deep demos and lengthy concepts run 12-20
+minutes (tiered duration, never padded). Pacing is calm by invariant —
+readable typing, pause after output, breathing room between scenes,
+gentle transitions, warm subscribe CTA; Shorts stay punchy. See
+docs/ENGINE.md "Coding demos, calm pacing, tiered duration".

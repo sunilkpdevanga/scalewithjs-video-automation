@@ -47,23 +47,23 @@ def good_long_scenes():
 
 
 class TestVoiceProfiles(unittest.TestCase):
-    def test_house_voice_is_deep_resonant_indian_male(self):
-        # User choice style 1: premium, subtle, deep resonant.
+    def test_house_voice_is_smooth_seasoned_male(self):
+        # User choice style 3: smooth, seasoned, mature, confident.
         short = tts.voice_profile("short")
         long = tts.voice_profile("long")
-        self.assertEqual(short.voice, "en-IN-PrabhatNeural")
-        self.assertEqual(long.voice, "en-IN-PrabhatNeural")
+        self.assertEqual(short.voice, "en-US-ChristopherNeural")
+        self.assertEqual(long.voice, "en-US-ChristopherNeural")
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("+6%", "-4Hz", "+3%"))
+                         ("+8%", "-2Hz", "+3%"))
         self.assertEqual((long.rate, long.pitch, long.volume),
-                         ("+2%", "-4Hz", "+2%"))
+                         ("+3%", "-2Hz", "+2%"))
 
     def test_config_default_resolves_to_house_voice(self):
         # CLI passes the config default when the user chose nothing.
-        self.assertEqual(tts.resolve_voice("short", "en-IN-PrabhatNeural"),
-                         "en-IN-PrabhatNeural")
+        self.assertEqual(tts.resolve_voice("short", "en-US-ChristopherNeural"),
+                         "en-US-ChristopherNeural")
         self.assertEqual(tts.resolve_voice("long", None),
-                         "en-IN-PrabhatNeural")
+                         "en-US-ChristopherNeural")
 
     def test_explicit_voice_kept_with_subtle_prosody(self):
         profile = tts.voice_profile("short", "en-GB-RyanNeural")
@@ -312,7 +312,7 @@ class TestVideoQaIntegration(unittest.TestCase):
             path.write_bytes(b"\0" * 200_000)
             info = {"streams": [
                         {"codec_type": "video", "codec_name": "h264",
-                         "width": 1080, "height": 1920},
+                         "width": 1440, "height": 2560},
                         {"codec_type": "audio", "codec_name": "aac"}],
                     "format": {"duration": duration}}
             with mock.patch.object(quality, "probe", return_value=info), \

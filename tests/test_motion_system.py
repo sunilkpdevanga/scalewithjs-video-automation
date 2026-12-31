@@ -95,7 +95,7 @@ class TestFreezeQaThresholds(unittest.TestCase):
             path.write_bytes(b"\0" * 200_000)
             info = {"streams": [
                         {"codec_type": "video", "codec_name": "h264",
-                         "width": 1080, "height": 1920},
+                         "width": 1440, "height": 2560},
                         {"codec_type": "audio", "codec_name": "aac"}],
                     "format": {"duration": "50"}}
             with mock.patch.object(quality, "probe", return_value=info), \

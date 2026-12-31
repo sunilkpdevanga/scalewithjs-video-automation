@@ -25,7 +25,7 @@ class Caption:
     scene_index: int
 
 
-def split_phrases(text: str) -> list[str]:
+def split_phrases(text: str, max_words: int = MAX_PHRASE_WORDS) -> list[str]:
     """Split narration into caption-sized phrases on natural boundaries."""
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     phrases: list[str] = []
@@ -34,7 +34,7 @@ def split_phrases(text: str) -> list[str]:
         current: list[str] = []
         for word in words:
             candidate = " ".join([*current, word])
-            if current and (len(candidate) > MAX_PHRASE_CHARS or len(current) >= MAX_PHRASE_WORDS):
+            if current and (len(candidate) > MAX_PHRASE_CHARS or len(current) >= max_words):
                 phrases.append(" ".join(current))
                 current = [word]
             else:
@@ -48,12 +48,18 @@ def split_phrases(text: str) -> list[str]:
 
 
 def build_captions(scenes: list[Scene], scene_durations: list[float],
-                   gap: float = 0.25) -> list[Caption]:
-    """Allocate each scene's measured audio duration across its phrases."""
+                   gap: float = 0.25, fmt: str = "short") -> list[Caption]:
+    """Allocate each scene's measured audio duration across phrases.
+
+    Calm long-form pacing: shorter caption phrases (6 words) so text
+    never rushes; Shorts keep 8-word punchy phrases.
+    """
+    from .config import CAPTION_MAX_WORDS_BY_FORMAT
+    max_words = CAPTION_MAX_WORDS_BY_FORMAT.get(fmt, MAX_PHRASE_WORDS)
     captions: list[Caption] = []
     cursor = 0.0
     for index, (scene, duration) in enumerate(zip(scenes, scene_durations)):
-        phrases = split_phrases(scene.narration)
+        phrases = split_phrases(scene.narration, max_words)
         if not phrases:
             cursor += duration + gap
             continue

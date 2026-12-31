@@ -343,6 +343,32 @@ password changes or the app password is revoked, mail reports
 `failed` with the SMTP error while videos keep publishing; fix by
 creating a fresh app password and updating the secret.
 
+## 8. Automatic YouTube playlists (no setup needed)
+
+Every **public** publish is filed into a playlist automatically, so
+videos are never scattered. Playlists are created (public, with a
+channel/website description) on first use and reused after that;
+nothing to configure.
+
+| Video | Playlist(s) |
+| --- | --- |
+| Long-form | Its category list — e.g. `JavaScript \| ScaleWithTech`, `React \| ScaleWithTech`, `Node.js & Backend \| ScaleWithTech` (Node.js/Backend/APIs grouped), `System Design \| ScaleWithTech`, `AI Engineering \| ScaleWithTech`; all 16 pillars are mapped |
+| Coding-demo long-form | Its category list **plus** `Coding Demos \| ScaleWithTech` |
+| Short | `Shorts \| ScaleWithTech` |
+
+Private/unlisted previews are never filed. A cheap duplicate check
+(`playlistItems.list` filtered by video, ~1 unit) prevents double
+inserts, so re-runs/backfills are safe. Playlist failure is fail-soft:
+the video stays published, and the status (with playlist links) is
+reported in `result.json`, the job summary and the publish email.
+Opt out with repo variable `SWT_PLAYLISTS=0` (all) or
+`SWT_SHORTS_PLAYLIST=0` (Shorts only) if ever needed.
+
+Quota: `playlists.list` ~1 unit once per run, `playlists.insert`
+~50 (first use only), `playlistItems.insert` ~50 per playlist —
+about **52 units per Short** and **52-102 per long-form** on top of
+the upload cost below.
+
 ## Running costs & limits
 
 **Default cost per video: zero.** Every component is free:
@@ -366,8 +392,9 @@ these are the external ones, and how the design handles each:
 1. **YouTube Data API quota** (default 10,000 units/day, resets midnight
    Pacific). Estimated cost per publish: `videos.insert` ~1,600 +
    `thumbnails.set` ~50 + `captions.insert` ~400 + uniqueness history scan
-   ~9 (capped at 200 uploads, fetched once per run) ≈ **2,060 units**. A
-   full day (3 Shorts + 1 long-form) ≈ 8,240 units — inside the default
+   ~9 (capped at 200 uploads, fetched once per run) + automatic
+   playlist filing ~52-102 (section 8) ≈ **2,110-2,160 units**. A
+   full day (3 Shorts + 1 long-form) ≈ 8,500 units — inside the default
    quota, with headroom. If quota is ever exhausted (other API use,
    retries), the pipeline keeps the artifact, reports clearly, and never
    retries the insert blindly; publish manually after reset or request a

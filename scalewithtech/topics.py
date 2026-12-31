@@ -39,6 +39,10 @@ def get_topic(slug: str) -> Topic:
     for topic in all_topics():
         if topic.slug == slug:
             return topic
+    from .demos import get_demo
+    demo = get_demo(slug)
+    if demo is not None:
+        return demo.topic()
     raise KeyError(f"Unknown topic slug: {slug!r}. Run `python -m scalewithtech topics`.")
 
 

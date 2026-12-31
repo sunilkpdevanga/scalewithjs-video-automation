@@ -358,6 +358,32 @@ blend-filter contract, freeze thresholds) and
 `tests/test_sample3_visual_regressions.py` (layout/label defects).
 
 
+## Resolution, encode quality, parallelism (invariants)
+
+User direction (2027-01-01): highest quality and size, no reduction
+("2040p" — interpreted as 1440p-class). Masters render natively at
+**1440x2560 Shorts / 2560x1440 long-form** (visuals are scale-aware,
+design units at 1080) so YouTube serves the 1440p VP9 tier instead of
+1080p AVC; Instagram downscales the Reel master. Encode: libx264
+**veryfast crf17**, AAC 256k, no maxrate and **no QA file-size cap**
+(size reported, warn-only >900MB). Measured locally on sample5
+content: faster/medium crf16 cost ~2x encode time vs veryfast crf17
+for no visible gain on dark neon frames; superfast crf16 bloated
+bitrate ~2x. Frame cost at 1440p ~23-27ms vs ~13-15ms at 1080p.
+
+Parallelism: both formats shard scenes into ~4s (Short) / ~6s (long)
+chunks, rendered+encoded by a process pool of
+`min(40, cpu*4)` workers (16 on the 4-vCPU GitHub runner;
+`SWT_RENDER_WORKERS` overrides, `SWT_RENDER_POOL=thread` forces
+threads), each ffmpeg pinned to 1 thread, stream-copy concat/mux.
+Honest limit: 20-40 workers on 4 vCPU do not linearly speed up —
+they hide Pillow/ffmpeg/IO stalls and balance chunk sizes; total CPU
+is the bound (measured locally, 12.5s full-res Short: 16 process
+workers 56s, 4 workers 50s, 16 threads 50s — oversubscription
+slightly hurts on few-chunk renders; long-form's ~110 chunks use
+the pool better). Do not drop resolution/CRF or add size caps without
+user approval.
+
 ## Music engine (invariant — preserve in future work)
 
 Original composed synth bed (`scalewithtech/music.py`), free synthesis
@@ -370,9 +396,61 @@ Seamless 4-bar loops (delay tails wrap), energy arc across loops,
 soft-clipped peak-normalised bed, sidechain ducking + presence-band EQ
 under narration, loudnorm -14 LUFS in the final mix. Bed volume is
 deliberately low (user choice): Short 0.10, long 0.08 before ducking —
-narration clearly dominant, music as background only. House voice:
-en-IN-PrabhatNeural, deep resonant Indian male, premium/subtle
-(Short +6% rate / -4Hz pitch / +3% volume; long +2% / -4Hz / +2%).
-Short scripts target 108-126 words to land 45-58s at that pace.
+narration clearly dominant, music as background only. House voice (user-approved style 3, smooth seasoned mature confident;
+Prabhat auditioned and rejected): en-US-ChristopherNeural
+(Short +8% rate / -2Hz pitch / +3% volume; long +3% / -2Hz / +2%).
+Short scripts target 100-110 words (~118 wpm effective) to land
+48-56s, hard QA fail over 60s.
 Do not replace with a static drone or copyrighted audio, and do not
 raise music volume or voice pitch/rate without user approval.
+
+## Coding demos, calm pacing, tiered duration (invariants)
+
+User direction (2027-01-01): long-form regularly includes coding
+videos — write code from scratch on screen, then run it and show the
+output. Nothing rushed: a calm, pleasant experience that earns
+subscriptions. Lengthy concepts may run 15-20 minutes.
+
+- **Coding demos** (`scalewithtech/demos.py`, 18 lessons: website
+  authentication, sessionStorage vs localStorage vs cookies, JWT,
+  password hashing, fetch CRUD, form validation, debounce, todo app,
+  Express REST API, React hooks, array methods, async/await, error
+  handling, file upload, pagination, search/filter, dark mode, rate
+  limiter). Every third long-form day is a demo (`demos.is_demo_day`);
+  other days stay trending-first, evergreen/curated backup untouched,
+  uniqueness advance falls through to trending/backup candidates.
+  Manual `--topic demo-...` works any day. Paid-LLM scripts never
+  replace a demo.
+- **Accuracy contract**: on-screen output is the actual stdout of the
+  shown code. `DemoLesson.runnable_js` = shown code + minimal harness
+  stubs + driver; edge snippets run after it in the same scope.
+  `tests/test_coding_demos.py` executes every demo with node and
+  asserts stdout equals the displayed output exactly. Never hand-edit
+  output lines without re-running.
+- **Demo scenes**: `demo_code` (cumulative file in a scrolling editor
+  window, new block types in character-by-character at readable speed
+  across ~55% of the scene, then holds; settled lines dim above) and
+  `demo_output` (animated terminal or browser mock; output lines
+  arrive one by one, then a breathing hold with resting cursor).
+  Structure: hook → problem → plan → write blocks → re-hook → run →
+  verify against plan → edge cases → pitfalls → fact → production-
+  ready → checklist → exercise → warm payoff. Series: "Build It Live".
+- **Calm long-form pacing** (do not speed up without user approval):
+  inter-scene gap 0.65s (Shorts 0.25s), transitions 0.75s gentle
+  push/wipe (Shorts 0.45s), reveals finish by ~60% of each scene so
+  the settled state holds (Shorts 72%), caption phrases ≤6 words
+  (Shorts 8), code typing readable with pause after output, warm
+  non-pushy subscribe CTA ("warmly invited… no pressure"). Shorts
+  stay punchy. Constants: `config.SCENE_GAP_BY_FORMAT`,
+  `TRANSITION_SECONDS_BY_FORMAT`, `REVEAL_SPAN_BY_FORMAT`,
+  `CAPTION_MAX_WORDS_BY_FORMAT`.
+- **Tiered long duration** by concept complexity, never padded:
+  standard lessons ~9-12 min (1,420-1,520 words); deep tier 12-20 min
+  for lengthy concepts (extra worked-example / trade-offs / failure-
+  mode scenes, 1,950-2,500 words) and meatier coding demos
+  (`script.DEEP_DEMO_SLUGS`); standard demos target 10-12 min.
+  `script.duration_tier_for` decides deterministically; QA bounds are
+  tier-aware (`quality.LONG_TARGET` 480-720s standard,
+  `LONG_DEEP_TARGET` 600-1200s deep — rushed/too-short still fails,
+  >20 min still fails). Chapters come from scene chapter labels, so
+  deep/demo episodes get fuller chapter lists automatically.

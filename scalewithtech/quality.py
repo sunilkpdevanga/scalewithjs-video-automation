@@ -100,7 +100,8 @@ _STAKES_WORDS = (
 # hard fail (it stops being a Short). Long-form must be a real 8-12 min.
 SHORT_TARGET = (45.0, 58.0)
 SHORT_HARD_MAX = 60.0
-LONG_TARGET = (480.0, 720.0)
+LONG_TARGET = (480.0, 720.0)        # standard tier ~9-12 min
+LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 12-20 min
 
 
 def _check(name: str, ok: bool, detail: str, warn: bool = False) -> dict:
@@ -224,7 +225,7 @@ def qa_script_content(script=None, *, script_text: str | None = None,
     # (d) Technical long-form must actually show code.
     if fmt == "long" and technical:
         has_code = any(
-            str(_scene_field(s, "kind", "")) == "code"
+            str(_scene_field(s, "kind", "")) in ("code", "demo_code")
             and len([ln for ln in str(_scene_field(s, "code", "") or "")
                      .splitlines() if ln.strip()]) >= 2
             for s in scene_list)
@@ -262,7 +263,8 @@ def qa_script_content(script=None, *, script_text: str | None = None,
                          if c.get("level") == "warn"]}
 
 
-def duration_check(duration: float, spec: FormatSpec) -> dict:
+def duration_check(duration: float, spec: FormatSpec,
+                   duration_tier: str = "standard") -> dict:
     """(f) Duration gate for the format (non-preview renders)."""
     if spec.is_short:
         low, high = SHORT_TARGET
@@ -277,7 +279,8 @@ def duration_check(duration: float, spec: FormatSpec) -> dict:
                           warn=True)
         return _check("duration", duration >= low,
                       f"{duration:.1f}s (target {low:.0f}-{high:.0f}s)")
-    low, high = LONG_TARGET
+    low, high = (LONG_DEEP_TARGET if duration_tier == "deep"
+                 else LONG_TARGET)
     return _check("duration", low <= duration <= high,
                   f"{duration:.1f}s (target {low / 60:.0f}-"
                   f"{high / 60:.0f} min)")
@@ -367,7 +370,8 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
              script=None, script_text: str | None = None,
              scenes: list | None = None, voice_engine: str | None = None,
              publishing: bool = False,
-             technical: bool = False) -> dict:
+             technical: bool = False,
+             duration_tier: str = "standard") -> dict:
     checks: list[dict] = []
 
     def add(name: str, ok: bool, detail: str, warn: bool = False) -> None:
@@ -392,7 +396,7 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     else:
         add("resolution", (width, height) == (spec.width, spec.height),
             f"{width}x{height} (expected {spec.width}x{spec.height})")
-        checks.append(duration_check(duration, spec))
+        checks.append(duration_check(duration, spec, duration_tier))
     add("video_codec", video.get("codec_name") == "h264", str(video.get("codec_name")))
     add("audio_stream", bool(audio), str(audio.get("codec_name", "missing")))
 
@@ -439,7 +443,9 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     # (i) Caption coverage.
     coverage = caption_coverage(captions, duration)
     add("caption_coverage", coverage >= 0.55, f"{coverage:.0%} of runtime captioned")
-    add("file_size", size_mb <= (250 if spec.is_short else 1800), f"{size_mb:.1f} MB")
+    # Highest quality/size by user direction: size is reported,
+    # never a failure (1440p masters are deliberately large).
+    add("file_size", True, f"{size_mb:.1f} MB (no cap)", warn=size_mb > 900)
 
     # (g) Voice engine gate.
     engine_check = voice_engine_check(voice_engine, publishing, silent)

@@ -76,7 +76,7 @@ post every Reel, reply to everything. Do not redesign anything. Learn which
 **Days 31–60 — double down.** Shift manual topic picks toward the winning
 series, remake the best Short as a long-form lesson, A/B test titles/
 thumbnails on long-form (YouTube Test & Compare where available).
-**Days 61–90 — package.** Build playlists per series, channel trailer from
+**Days 61–90 — package.** Category playlists build themselves (every public video is auto-filed by pillar; coding demos and Shorts get their own lists — docs/SETUP.md section 8); add a channel trailer from
 best clips, first lead magnet (free cheat-sheet PDF from checklist cards),
 email list capture in descriptions. Review: kill or fix the weakest series.
 

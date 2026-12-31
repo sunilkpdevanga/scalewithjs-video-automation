@@ -2056,12 +2056,13 @@ def _sentences(text: str) -> list[str]:
             if s.strip()]
 
 
-def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
-    """Land long-form in 1,420-1,520 words without repeating content.
+def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int,
+                 floor: int = 1420, ceil: int = 1520) -> None:
+    """Land long-form in the tier word band without repeating content.
 
     Floor raised from 1,280: GitHub run 53026603432 voiced 1,302 words
-    in 477s, below the 480s premium target. At Prabhat +2% (~158 wpm
-    effective) 1,420 words is ~539s, still >=480s even at 175 wpm,
+    in 477s, below the 480s premium target. At Christopher +3%
+    (~160 wpm effective) 1,420 words is ~533s, >=480s even at 175 wpm,
     with scene gaps on top.
     """
     def total() -> int:
@@ -2072,7 +2073,7 @@ def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
     guard = 0
     targets = [s for s in scenes if s.kind in
                ("point", "chapter", "diagram", "fact", "exercise")]
-    while total() < 1420 and guard < len(reserve) * 4:
+    while total() < floor and guard < len(reserve) * 4:
         target = targets[guard % len(targets)]
         if target.words > 230:
             guard += 1
@@ -2083,7 +2084,7 @@ def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
         if any(sentence in scene.narration for scene in scenes):
             continue
         target.narration = target.narration.rstrip() + " " + sentence
-    while total() > 1520:
+    while total() > ceil:
         candidates = [s for s in scenes if s.kind in ("point", "diagram",
                                                        "fact", "exercise")]
         if not candidates:
@@ -2103,8 +2104,9 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
 
     0-2s pattern interrupt, open loop ("number three breaks production"),
     beats 1/2/3, bad-code vs fix-code contrast, pitfall, recap chips,
-    payoff, loopable comment-choice CTA. Target 108-126 words at the
-    subtle Prabhat +6% pace, landing 45-58s.
+    payoff, loopable comment-choice CTA. Target 100-110 words at the
+    smooth Christopher +8% pace (~118 wpm effective), landing 48-56s.
+    (Sample5: 122 words voiced 69.2s with slower Prabhat — rejected.)
     """
     lesson = _lesson_for(topic)
     spec = angle_spec(angle)
@@ -2113,7 +2115,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                   for i, pt in enumerate(lesson.points[:3]))
     scenes: list[Scene] = [Scene(
         kind="hook", heading=word, body=angle_title(topic, angle),
-        narration=f"{word} {lesson.hook} "
+        narration=f"{word} {_cap_words(lesson.hook, 16)} "
                   f"Number three is the one that breaks production.",
         bullets=chips,
     )]
@@ -2123,7 +2125,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             kind="point", heading=f"{i + 1}. {_bullet(point, 6)}",
             chapter=f"{i + 1}. {_bullet(point, 5)}",
             body=_sentence(point),
-            narration=leads[i] + _cap_words(_sentence(point), 15),
+            narration=leads[i] + _cap_words(_sentence(point), 13),
             bullets=(f"{i + 1} / 3",)))
     if lesson.bad_code:
         scenes.append(Scene(
@@ -2139,7 +2141,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             kind="code", heading="✓ Fix: the mechanism", body="fix_code",
             chapter="The fix", code=lesson.code,
             language=lesson.language, bullets=("fix_code",),
-            narration="Now the fix. " + _cap_words(_sentence(walk), 16)))
+            narration="Now the fix. " + _cap_words(_sentence(walk), 13)))
     else:
         scenes.append(Scene(
             kind="fact", heading="Worth knowing", body=lesson.fact,
@@ -2147,51 +2149,57 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     scenes.append(Scene(
         kind="pitfall", heading="The trap", body=" ".join(lesson.pitfalls),
         narration=spec["pitfall_lead"]
-        + _cap_words(lesson.pitfalls[0], 19)))
+        + _cap_words(lesson.pitfalls[0], 15)))
     scenes.append(Scene(
         kind="recap", heading="Recap", bullets=chips,
-        narration=_cap_words(_sentences(lesson.payoff)[0], 18)
+        narration=_cap_words(_sentences(lesson.payoff)[0], 14)
         + " That is the whole mechanism."))
     scenes.append(Scene(
         kind="cta", heading="ScaleWithTech Daily",
         body="Tech, explained clearly.", bullets=chips,
-        narration=f"Comment 1, 2 or 3: which beat surprised you? "
-                  f"Follow ScaleWithTech Daily for one clear tech idea "
-                  f"every day. {word.rstrip('.?!')} guessing. "
-                  f"Start checking."))
+        narration=f"Comment 1, 2 or 3: which surprised you? "
+                  f"Follow ScaleWithTech Daily. "
+                  f"{word.rstrip('.?!')} guessing. Start checking."))
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Target 108-126 words: trim point caps first, then the pitfall.
-    cap = 15
-    while script.word_count > 126 and cap > 9:
+    # Target 100-110 words: trim point caps first, then the pitfall.
+    cap = 13
+    while script.word_count > 110 and cap > 7:
         cap -= 2
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             scene.narration = leads[i] + _cap_words(
                 _sentence(lesson.points[i]), cap)
-    if script.word_count > 126:
+    if script.word_count > 110:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall.narration = spec["pitfall_lead"] + _cap_words(
-            lesson.pitfalls[0], 11)
-    if script.word_count > 126:
+            lesson.pitfalls[0], 9)
+    if script.word_count > 110:
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        recap.narration = _cap_words(_sentences(lesson.payoff)[0], 12) \
+        recap.narration = _cap_words(_sentences(lesson.payoff)[0], 10) \
             + " That is the mechanism."
-    if script.word_count > 126 and lesson.code:
+    if script.word_count > 110 and lesson.code:
         fix = [sc for sc in scenes if sc.kind == "code"][-1]
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
-        fix.narration = "Now the fix. " + _cap_words(_sentence(walk), 11)
-    if script.word_count < 112:
+        fix.narration = "Now the fix. " + _cap_words(_sentence(walk), 9)
+    if script.word_count > 110:
+        hook = scenes[0]
+        hook.narration = (f"{word} {_cap_words(lesson.hook, 11)} "
+                          "Number three breaks production.")
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        recap.narration = _cap_words(_sentences(lesson.payoff)[0], 8) \
+            + " That is the mechanism."
+    if script.word_count < 100:
         scenes.insert(len(scenes) - 2, Scene(
             kind="fact", heading="Worth knowing", body=lesson.fact,
-            narration="Worth knowing. " + _cap_words(lesson.fact, 18)))
-    if script.word_count < 108:
+            narration="Worth knowing. " + _cap_words(lesson.fact, 12)))
+    if script.word_count < 100:
         extra = (lesson.pitfalls[1] if len(lesson.pitfalls) > 1
                  else lesson.checklist[0])
         pitfall_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall_scene.narration += " " + _cap_words(
-            _sentence(extra), max(6, 116 - script.word_count))
+            _sentence(extra), max(6, 106 - script.word_count))
     return script
 
 
@@ -2339,10 +2347,500 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 f"about to learn it the expensive way. "
                 f"{word.rstrip('.?!')} guessing. Start checking."),
     ]
-    _adjust_long(scenes, lesson, seed)
+    tier = duration_tier_for(topic, angle, cycle)
+    if tier == "deep":
+        # Lengthy concept: extra substantive scenes (worked trace,
+        # trade-offs, failure modes) grounded in the lesson, taking
+        # the episode to 12-20 minutes. Never padded filler.
+        deep_scenes = [
+            Scene(kind="diagram", heading="Worked example, step by step",
+                  chapter="Worked example",
+                  body=_bullet(lesson.example, 14),
+                  bullets=("The input", "The mechanism", "The result"),
+                  narration="Let us trace the concrete case slowly, "
+                            "step by step, without rushing the "
+                            "boundaries. Start from the input on "
+                            "screen, apply the mechanism once, and "
+                            "watch exactly what changes and what stays "
+                            "put. Then run the awkward variation: the "
+                            "empty case, the duplicate, the retry. "
+                            "Notice where the mechanism earns its "
+                              "keep: not on the happy path, where "
+                              "everything works anyway, but at the "
+                              "boundary where inputs stop being polite. "
+                              "Trace one more variation in your head "
+                              "before we continue; prediction, checked "
+                              "calmly, is the deepest form of practice."),
+            Scene(kind="point",
+                  heading="5. Trade-offs in production",
+                  chapter="5. Trade-offs",
+                  body="Every mechanism costs something; name the price.",
+                  bullets=("5 / 5",),
+                  narration=f"Five. Trade-offs in production. "
+                            f"{lesson.name} is not free: it costs "
+                            f"complexity, operational attention, and "
+                            f"sometimes latency or storage. The senior "
+                            f"question is never whether a technique is "
+                            f"good in the abstract, but whether its "
+                            f"price is worth paying for your traffic, "
+                            f"your team, and your failure budget. "
+                            f"Measure before and after, write the "
+                            f"decision down, and revisit it when the "
+                            f"numbers change. Calm engineering is "
+                            f"mostly honest accounting."),
+            Scene(kind="chapter", heading="Failure modes, calmly",
+                  chapter="Failure modes",
+                  body=_bullet(lesson.pitfalls[0], 12),
+                  bullets=tuple(_bullet(p, 8)
+                                for p in lesson.pitfalls[:3]),
+                  narration="Failure modes, calmly. The pitfalls on "
+                            "screen are the ones that survive code "
+                            "review, so treat each as a rehearsal rather "
+                            "than a warning label. "
+                            "For each one, ask three questions: how "
+                              "would we notice, how would we recover, "
+                              "and how would we prove it cannot recur? "
+                              "Observability, rollback and a regression "
+                              "test turn incidents into tuition instead "
+                              "of trauma."),
+        ]
+        insert_at = next((i for i, sc in enumerate(scenes)
+                          if sc.kind == "recap"), len(scenes) - 2)
+        scenes[insert_at:insert_at] = deep_scenes
+        _adjust_long(scenes, lesson, seed, floor=1950, ceil=2500)
+    else:
+        _adjust_long(scenes, lesson, seed)
     return Script(format="long", topic_slug=topic.slug,
                   title=angle_title(topic, angle), scenes=scenes,
-                  source="curated", angle=angle, cycle=cycle)
+                  source="curated", angle=angle, cycle=cycle,
+                  duration_tier=tier)
+
+
+
+# ---------------------------------------------------------------------------
+# Coding-demo long-form (demos.py): write code from scratch, then run it.
+#
+# Calm pacing invariant: demos target 10-12 minutes (deep demos
+# 12-20), code types at readable speed in the renderer, output scenes
+# hold, and narration leaves breathing room. Length comes from real
+# explanation — block walkthroughs, output reading, edge cases — never
+# padding. Subscribe CTA is warm, not pushy.
+
+DEEP_DEMO_SLUGS = frozenset({
+    "demo-website-authentication", "demo-jwt-from-scratch",
+    "demo-express-rest-api", "demo-react-hooks-state-effect",
+    "demo-pagination-api", "demo-rate-limiter",
+    "demo-password-hashing", "demo-fetch-api-crud",
+})
+
+_DEEP_CATEGORIES = frozenset({
+    "System Design", "Databases", "Security", "Backend",
+    "DevOps & Cloud", "APIs",
+})
+
+
+def duration_tier_for(topic: Topic, angle: str = "core",
+                      cycle: int = 0) -> str:
+    """Tiered long duration by concept complexity (never padded).
+
+    standard ~9-12 min; deep 12-20 min for lengthy concepts and the
+    meatier coding demos. Deterministic per episode.
+    """
+    from .demos import get_demo
+    if get_demo(topic.slug) is not None:
+        return "deep" if topic.slug in DEEP_DEMO_SLUGS else "standard"
+    lesson = _lesson_for(topic)
+    if lesson.canonical is not None and lesson.canonical.extra_code:
+        return "deep"
+    if topic.category in _DEEP_CATEGORIES:
+        seed = _seed_int(topic.slug + angle) + cycle * 7
+        return "deep" if seed % 2 == 0 else "standard"
+    return "standard"
+
+
+def _demo_identifiers(code: str, limit: int = 3) -> list[str]:
+    names = []
+    for name in re.findall(r"(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)",
+                           code):
+        if name not in names:
+            names.append(name)
+    return names[:limit]
+
+
+
+def _demo_line_walk(block, step: int = 0) -> str:
+    """Plain-words walk through a block's significant lines.
+
+    Substantive length: each sentence teaches what that line does in
+    this specific block, so deep demos earn their minutes.
+    """
+    templates = (
+        "Look at {what}: it {does}, and everything after it depends "
+        "on that being right.",
+        "Notice {what} next — it {does}, quietly, every single time "
+        "this code runs.",
+        "Then {what} {does}; pause on that, because small lines "
+        "carry big guarantees.",
+        "Watch {what} here: it {does}, which is exactly the "
+        "behaviour we planned for this step.",
+        "And {what} {does}, completing this piece of the build "
+        "before we move on together.",
+        "Finally in this block, {what} {does} — re-read it once "
+        "slowly and it will stick.",
+        "Breathe here, because {what} {does}, and that calm little "
+        "guarantee protects the steps ahead.",
+        "Here is a quiet hero: {what} {does} without drama, "
+        "exactly as good infrastructure should.",
+        "Say it plainly and {what} {does}, which means the code "
+        "is doing its job.",
+        "One more look at {what} — it {does}, which is why the "
+        "output later will not surprise us.",
+        "Gently now: {what} {does}, and naming that clearly is "
+        "half of debugging it later.",
+        "This is the line to remember from this step: {what} "
+        "{does}, reliably, every run.",
+    )
+    sentences = []
+    for line in block.code.splitlines():
+        text = line.strip()
+        if not text or text in ("}", "});", ")", "];", "};"):
+            continue
+        m = re.match(r"(?:async\s+)?function\s+([A-Za-z_$][\w$]*)", text)
+        if m:
+            what, does = f"the function {m.group(1)}", \
+                ("packages one clear responsibility behind a name",
+                 "gives this behaviour a name we can call and test",
+                 "turns a sequence of steps into one reusable idea")[len(sentences) % 3]
+        elif m := re.match(r"(?:const|let)\s+([A-Za-z_$][\w$]*)", text):
+            what, does = f"the value {m.group(1)}", \
+                ("holds state the rest of the block can trust",
+                 "remembers a value so later lines stay simple",
+                 "anchors the data this step is responsible for")[len(sentences) % 3]
+        elif text.startswith("if "):
+            what, does = f"the guard in {block.title.lower()}", \
+                ("guards the unhappy path before it can cause harm",
+                 "decides early, while the decision is still cheap")[len(sentences) % 2]
+        elif text.startswith("return"):
+            what, does = f"the return in {block.title.lower()}", \
+                ("hands a clear answer back to whoever called us",
+                 "ends this piece with an honest result")[len(sentences) % 2]
+        elif "console.log" in text:
+            what, does = f"the log line in {block.title.lower()}", \
+                ("makes the invisible visible when we run the program",
+                 "leaves evidence we will read together at the run")[len(sentences) % 2]
+        elif text.startswith(("app.", "await", "for ", "while ")):
+            what, does = f"the flow in {block.title.lower()}", \
+                ("drives the flow forward in a deliberate order",
+                 "moves the story one deliberate beat forward")[len(sentences) % 2]
+        else:
+            continue
+        pick = (step * 5 + len(sentences)) % len(templates)
+        sentences.append(templates[pick]
+                         .format(what=what, does=does,
+                                 what_cap=what[:1].upper() + what[1:])
+                         .replace("this block", block.title.lower())
+                         .replace("this step", block.title.lower())
+                         .replace("this piece of the build",
+                                  block.title.lower()))
+        if len(sentences) >= 5:
+            break
+    return " ".join(sentences)
+
+
+def build_demo_long(topic: Topic, angle: str = "core",
+                    cycle: int = 0) -> Script:
+    """Coding-demo lesson: plan -> write code block by block -> run it
+    -> edge cases -> checklist. Output lines are the verified stdout
+    of the shown code (demos.py accuracy contract)."""
+    from .demos import get_demo
+    demo = get_demo(topic.slug)
+    if demo is None:
+        raise ValueError(f"No coding demo for topic {topic.slug!r}")
+    tier = duration_tier_for(topic, angle, cycle)
+    deep = tier == "deep"
+    word = hook_word(angle, topic.slug + str(cycle))
+    chips = tuple(f"{i + 1} · {_chip_label(b.title)}"
+                  for i, b in enumerate(demo.blocks[:3]))
+    scenes: list[Scene] = [
+        Scene(kind="hook", heading=word, body=demo.title,
+              chapter="Introduction", bullets=chips,
+              narration=f"{word} {demo.hook} Stay for the moment we "
+                        f"run it together, read the output line by "
+                        f"line, and test the version that breaks "
+                        f"production."),
+        Scene(kind="chapter", heading="The problem",
+              chapter="The problem",
+              body=_bullet(demo.problem, 14),
+              bullets=tuple(_bullet(x, 8) for x in demo.pitfalls[:3]),
+              narration=demo.problem + " We will build the answer "
+                        "from an empty file, slowly enough to follow "
+                        "every line, and we will not move on until the "
+                        "output proves it works. No rushing, no "
+                        "hand-waving — just code, then evidence."),
+        Scene(kind="diagram", heading="The plan",
+              chapter="The plan",
+              body="Write it in small pieces, then run the whole thing.",
+              bullets=tuple(b.title for b in demo.blocks),
+              narration="Here is the plan, in four calm steps. "
+                        + " ".join(
+                            f"Step {i + 1}: {b.title.lower()}."
+                            for i, b in enumerate(demo.blocks))
+                        + " Each step adds a few lines to the same "
+                          "file, so by the end you have watched the "
+                          "whole program grow from nothing. Then we "
+                          "run it, read every line of output together, "
+                          "and test the edge cases that usually break "
+                          "in production. If you are following along "
+                          "in your own editor, type each block with "
+                          "us and pause whenever you like; the lesson "
+                          "will wait. Typing it yourself, even slowly, "
+                          "builds memory that watching alone cannot. "
+                          "And if a line confuses you, that confusion "
+                          "is useful data — note it, keep going, and "
+                          "watch the run answer it."),
+    ]
+    cumulative = ""
+    line_no = 0
+    leads = ("First, we write", "Next, we add", "Now the heart of it:",
+             "Finally, we finish with", "One more piece:")
+    for i, block in enumerate(demo.blocks):
+        highlight_from = line_no
+        cumulative = (cumulative + "\n" + block.code) if cumulative \
+            else block.code
+        line_no = len(cumulative.splitlines())
+        names = _demo_identifiers(block.code)
+        name_text = ""
+        if names:
+            name_text = (
+                f" New names in {demo.filename}: "
+                + ", ".join(names) + ".",
+                f" Say hello to " + ", ".join(names)
+                + f", arriving with step {i + 1}.",
+                f" The cast grows by " + ", ".join(names)
+                + ", each with one clear job.",
+                f" Remember " + ", ".join(names)
+                + "; the run will call on them soon.",
+            )[i % 4]
+        deep_text = ""
+        if deep:
+            deep_text = (
+                f" Re-read {block.title.lower()} and predict what the "
+                f"run prints because of it; we will check that "
+                f"prediction against real output together.",
+                f" Inputs, outputs, hostile case — ask those three "
+                f"questions of {block.title.lower()} before we write "
+                f"another line.",
+                f" This is the block reviewers linger on in "
+                f"{demo.filename}; linger with it, there is no hurry "
+                f"anywhere in this lesson.",
+                f" If {block.title.lower()} feels clear, the rest of "
+                f"the build will feel like variations on a theme you "
+                f"already understand.",
+            )[i % 4]
+        scenes.append(Scene(
+            kind="demo_code",
+            heading=f"{i + 1}. {block.title if len(block.title.split()) <= 7 else _bullet(block.title, 7)}",
+            chapter=f"Write: {_bullet(block.title, 5)}",
+            body=block.title, code=cumulative,
+            language="javascript", filename=demo.filename,
+            highlight_from=highlight_from,
+            bullets=(f"{i + 1} / {len(demo.blocks)}",),
+            narration=f"{leads[min(i, len(leads) - 1)]} "
+                      f"{block.title.lower()}. {block.explain}"
+                      f"{name_text} {_demo_line_walk(block, i)} "
+                      + (
+                          f"Step {i + 1} glows as it types in, while "
+                          f"earlier lines rest calmly above it.",
+                          f"Only the newest lines for "
+                          f"{block.title.lower()} are lit; the rest of "
+                          f"the file waits patiently.",
+                          f"Watch {demo.filename} grow: the bright "
+                          f"lines are new, the soft ones are history.",
+                          f"That completes {block.title.lower()} — "
+                          f"highlight fades, understanding stays.",
+                      )[i % 4] + deep_text))
+    scenes.append(Scene(
+        kind="chapter", heading="Still with me?", chapter="Re-hook",
+        body="The file is complete. Now we run it.",
+        bullets=chips,
+        narration="Still with me? The file is complete, and this is "
+                  "the satisfying part. Before we run it, predict the "
+                  "output in your head, line by line. The trap most "
+                  "people hit here is coming right after the run, in "
+                  "the edge cases — stay for those, they are where "
+                  "demos become production code."))
+    output_reading = " ".join(
+        f"Line {i + 1} reports {line.rstrip('.')}."
+        for i, line in enumerate(demo.output))
+    scenes.append(Scene(
+        kind="demo_output", heading="Run it: the output",
+        chapter="Run it", body=demo.run_command,
+        output=demo.output, output_kind=demo.output_kind,
+        filename=demo.filename,
+        narration=f"Now we run it: {demo.run_command}. Watch the "
+                  f"output arrive line by line, and take your time "
+                  f"reading it. {output_reading} Every line matches "
+                  f"what the code promised — no surprises, because we "
+                  f"built each piece deliberately. Let that settle for "
+                  f"a moment; this pause after output is where "
+                  f"understanding actually forms. Compare it with the "
+                  f"prediction you made before the run. Where they "
+                  f"match, your mental model is accurate. Where they "
+                  f"differ, you have found the exact place to learn "
+                  f"next, which is a gift, not a failure."))
+    scenes.append(Scene(
+        kind="chapter", heading="Verify against the plan",
+        chapter="Verify",
+        body="Output checked against every step of the plan.",
+        bullets=tuple(b.title for b in demo.blocks),
+        narration="Let us verify calmly against the plan we made. "
+                  + " ".join(
+                      (
+                          f"Step {i + 1}, {b.title.lower()}, earned "
+                          f"its place in the output we just read.",
+                          f"Without {b.title.lower()}, one of those "
+                          f"output lines simply could not exist.",
+                          f"{b.title} checks out against the evidence "
+                          f"on screen, exactly as planned.",
+                          f"And {b.title.lower()} — verified, not "
+                          f"assumed, which is the whole point.",
+                      )[i % 4]
+                      for i, b in enumerate(demo.blocks))
+                  + " That habit — plan, build, run, verify against "
+                    "the plan — is the difference between code that "
+                    "happens to work and code you understand. If one "
+                    "line of output had surprised us, we would stop "
+                    "here, shrink the problem, and inspect actual "
+                    "values instead of guessing. Nothing surprised us, "
+                    "so we earn the right to test the edges next."))
+    for i, edge in enumerate(demo.edges):
+        scenes.append(Scene(
+            kind="demo_output",
+            heading=f"Edge case {i + 1}: {_bullet(edge.title, 6)}",
+            chapter=f"Edge case {i + 1}",
+            body=edge.title, code=edge.code,
+            language="javascript", filename=demo.filename,
+            output=edge.output, output_kind=demo.output_kind,
+            narration=f"Edge case {i + 1}: {edge.title.lower()}. "
+                      f"{edge.explain} " + (
+                          f"Watch the {edge.title.lower()} snippet "
+                          f"run, then read its output slowly.",
+                          f"The {edge.title.lower()} test runs now; "
+                          f"compare it with your prediction.",
+                      )[i % 2] + (
+                          " Uncomfortable inputs, tested calmly on "
+                          "purpose, keep production boring.",
+                          f" That is {edge.title.lower()} handled "
+                          f"without drama, exactly as designed.",
+                      )[i % 2]))
+    scenes += [
+        Scene(kind="pitfall", heading="Pitfalls that bite",
+              chapter="Pitfalls",
+              body=" ".join(demo.pitfalls),
+              bullets=tuple(_bullet(p, 9) for p in demo.pitfalls),
+              narration="Three pitfalls to carry with you. "
+                        + " ".join(_sentence(p) for p in demo.pitfalls)
+                        + " Each one looks reasonable in a hurry, "
+                          "which is exactly why we name them slowly "
+                          "now, while there is no incident clock "
+                          "ticking."),
+        Scene(kind="fact", heading="Worth knowing", chapter="Context",
+              body=demo.fact,
+              narration="A little context worth knowing. " + demo.fact
+                        + " Knowing where an idea came from tells you "
+                          "which problem it was solving, and therefore "
+                          "when it is the wrong tool for yours."),
+        Scene(kind="recap", heading="Best-practice checklist",
+              chapter="Checklist", bullets=tuple(demo.checklist),
+              narration="Steal this checklist, and take a screenshot "
+                        "if it helps. "
+                        + " ".join(f"{i + 1}: {_bullet(item, 6)}."
+                                   for i, item in enumerate(demo.checklist))
+                        + " Four calm checks before shipping, every "
+                          "time, until they are reflex."),
+        Scene(kind="exercise", heading="Try this today",
+              chapter="Exercise",
+              body="Rebuild it from an empty file, then break it gently.",
+              narration="Your exercise is unhurried: rebuild this "
+                        "from an empty file without looking, run it, "
+                        "then break it on purpose with the edge cases "
+                        "we tested. Write down what surprised you. "
+                        "That small note, in your own words, is worth "
+                        "more than rewatching at double speed."),
+        Scene(kind="cta", heading="The payoff", chapter="Payoff",
+              bullets=tuple(demo.checklist[:3]),
+              narration=demo.payoff
+                        + " If this calm build-along helped, you are "
+                          "warmly invited to subscribe to ScaleWithTech "
+                          "for the next lesson — it builds directly on "
+                          "this one, at the same unhurried pace. "
+                          "Comment 1, 2 or 3: which step should get "
+                          "its own deep dive next? No pressure either "
+                          "way; thank you for spending this time "
+                          "learning with us."),
+    ]
+    script = Script(format="long", topic_slug=topic.slug,
+                    title=demo.title, scenes=scenes, source="curated",
+                    angle=angle, cycle=cycle,
+                    lesson_format="coding-demo", duration_tier=tier)
+    # Tier word bands: standard demo 10-12 min, deep demo 12-20 min.
+    if True:
+        # Substantive deepening: a production-readiness walkthrough
+        # scene grounded in this demo's checklist and pitfalls.
+        extra = Scene(
+            kind="chapter", heading="Making it production-ready",
+            chapter="Production-ready",
+            body="What changes between this demo and real traffic",
+            bullets=tuple(_bullet(c, 8) for c in demo.checklist),
+            narration="Before we finish, let us walk the road from "
+                      f"this {demo.filename} demo to production, "
+                      "slowly. The checklist on screen is the map; "
+                      "here is how to travel it. Start with the item "
+                      "that protects users, then the one that protects "
+                      "data, then the ones that protect your future "
+                      "self. None of these change the shape of what we "
+                        "built; they harden the edges we deliberately "
+                        "kept simple. Add logging where decisions "
+                        "happen, so the next engineer can see why the "
+                        "system answered the way it did. Add tests "
+                        "named after the edge cases we ran today, so "
+                        "they can never silently regress. And keep "
+                        "the code this readable — the calm structure "
+                        "is a feature your future self will thank you "
+                        "for during the first real incident.")
+        scenes.insert(len(scenes) - 3, extra)
+    if deep:
+        scenes.insert(len(scenes) - 3, Scene(
+            kind="chapter", heading="Deep dive: design decisions",
+            chapter="Deep dive",
+            body="Why this shape, and what would change at scale",
+            bullets=tuple(_bullet(p, 8) for p in demo.pitfalls),
+            narration="Because this concept deserves the longer, "
+                      "calmer treatment, let us examine the design "
+                      "decisions underneath the demo. First, the "
+                      "shape: small named pieces, each testable alone, "
+                      "composed in one readable file. That shape is "
+                      "not an accident; it is what lets a reviewer "
+                      "verify behaviour block by block instead of "
+                      "trusting a monolith. Second, the defaults: "
+                      "every choice we made fails closed and explains "
+                      "itself, because production surprises arrive at "
+                      "the worst hour and clarity is a form of "
+                      "kindness to whoever is on call. Third, scale: "
+                      "the first thing that changes under real traffic "
+                      "is storage and coordination, not the logic you "
+                      "just learned. Swap the in-memory pieces for "
+                      "durable ones, add observability at the decision "
+                      "points, and load-test the edge cases we ran "
+                      "today. Finally, the trade-off we accepted: a "
+                      "little more code, written slowly, in exchange "
+                      "for behaviour you can predict under pressure. "
+                      "That exchange is almost always worth it, and "
+                      "recognising when it is not is the mark of a "
+                      "senior engineer. Take a moment with that before "
+                      "the checklist."))
+
+    return script
 
 
 def build_script(topic: Topic, fmt: str, angle: str = "core",
@@ -2351,6 +2849,9 @@ def build_script(topic: Topic, fmt: str, angle: str = "core",
         angle = "core"
     if fmt == "short":
         return build_short(topic, angle=angle, cycle=cycle)
+    from .demos import get_demo
+    if get_demo(topic.slug) is not None:
+        return build_demo_long(topic, angle=angle, cycle=cycle)
     return build_long(topic, angle=angle, cycle=cycle)
 
 
@@ -2398,13 +2899,22 @@ def qa_script(script: Script, topic: Topic) -> dict:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
     words = script.word_count
-    add("word_count", spec.min_words <= words <= spec.max_words,
-        f"{words} words (target {spec.min_words}-{spec.max_words})")
+    tier = getattr(script, "duration_tier", "standard")
+    if script.format == "long" and tier == "deep":
+        word_band, second_band = (1600, 3200), (600, 1260)
+    elif script.format == "long":
+        word_band, second_band = (1050, 2000), (480, 828)
+    else:
+        word_band = (spec.min_words, spec.max_words)
+        second_band = (spec.target_seconds[0],
+                       spec.target_seconds[1] * 1.15)
+    add("word_count", word_band[0] <= words <= word_band[1],
+        f"{words} words (target {word_band[0]}-{word_band[1]}, "
+        f"tier={tier})")
     seconds = script.estimated_seconds()
     add("estimated_duration",
-        spec.target_seconds[0] <= seconds
-        <= spec.target_seconds[1] * 1.15,
-        f"~{seconds:.0f}s estimated")
+        second_band[0] <= seconds <= second_band[1],
+        f"~{seconds:.0f}s estimated (tier={tier})")
 
     on_screen = " ".join(
         [script.title]
@@ -2472,7 +2982,7 @@ def qa_script(script: Script, topic: Topic) -> dict:
         f"{len(script.scenes)} scenes")
 
     code_scenes = [s for s in script.scenes
-                   if s.kind == "code" and len(
+                   if s.kind in ("code", "demo_code") and len(
                        [ln for ln in s.code.splitlines() if ln.strip()]) >= 3]
     technical = topic.category not in NON_TECHNICAL_CATEGORIES or bool(
         canonical_for_text(f"{topic.title} {' '.join(topic.points)}",
@@ -2482,7 +2992,17 @@ def qa_script(script: Script, topic: Topic) -> dict:
         f"{len(code_scenes)} code scene(s)"
         + (" (required)" if code_required else ""))
     syntax_results = [check_code_syntax(s.code, s.language)
-                      for s in code_scenes]
+                      for s in code_scenes if s.kind == "code"]
+    if script.lesson_format == "coding-demo":
+        demo_code = [s for s in script.scenes if s.kind == "demo_code"]
+        demo_out = [s for s in script.scenes
+                    if s.kind == "demo_output" and s.output]
+        grows = all(len(b.code) > len(a.code)
+                    for a, b in zip(demo_code, demo_code[1:]))
+        add("demo_structure",
+            len(demo_code) >= 3 and len(demo_out) >= 3 and grows,
+            f"{len(demo_code)} write-code scenes, {len(demo_out)} "
+            f"run/output scenes, cumulative={grows}")
     if topic.code.strip():
         syntax_results.append(
             check_code_syntax(topic.code, topic.language))

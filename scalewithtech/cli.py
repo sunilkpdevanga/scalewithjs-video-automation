@@ -74,7 +74,12 @@ def main(argv: list[str] | None = None) -> int:
         topics = all_topics()
         for topic in topics:
             print(f"{topic.slug:42s} {topic.category:24s} {topic.title}")
-        print(f"\n{len(topics)} topics")
+        from .demos import all_demos
+        demos = all_demos()
+        for demo in demos:
+            print(f"{demo.slug:42s} {'Coding Demo':24s} {demo.title}")
+        print(f"\n{len(topics)} topics + {len(demos)} coding demos "
+              f"(long-form, every third day)")
         return 0
 
     slot = args.slot

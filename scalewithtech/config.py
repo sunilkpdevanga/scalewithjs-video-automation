@@ -63,7 +63,7 @@ ANGLE_IDS = ("core", "common-mistake", "interview", "real-world",
              "security", "career")
 
 DEFAULT_CHANNEL_ID = "UCwfSYCXcMwT0FKEsp-TW_bw"
-DEFAULT_VOICE = "en-IN-PrabhatNeural"  # house voice, style 1 deep resonant
+DEFAULT_VOICE = "en-US-ChristopherNeural"  # house voice, style 3 smooth seasoned
 
 
 @dataclass(frozen=True)
@@ -81,8 +81,10 @@ class FormatSpec:
         return self.name == "short"
 
 
-SHORT = FormatSpec("short", 1080, 1920, 30, 100, 165, (35, 60))
-LONG = FormatSpec("long", 1920, 1080, 24, 1050, 1750, (480, 720))
+# Native 1440p-class masters (user: highest quality/size, "2040p"):
+# YouTube serves 1440p VP9 tier; Instagram downscales the Reel.
+SHORT = FormatSpec("short", 1440, 2560, 30, 100, 165, (35, 60))
+LONG = FormatSpec("long", 2560, 1440, 24, 1050, 3200, (480, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
 
 
@@ -193,11 +195,11 @@ DEFAULT_VARIANT = variant_for_seed("scalewithtech|default")
 # text auto-fits (shrinks/wraps) inside its box instead of overflowing or
 # being truncated.
 #
-# DUAL-PLATFORM (Shorts): one 1080x1920 master is published to BOTH YouTube
+# DUAL-PLATFORM (Shorts): one 1440x2560 master is published to BOTH YouTube
 # Shorts and Instagram Reels (@scalewithtech.daily), so key content (hook,
 # code, bullets, captions, CTA) must clear the UNION of both platforms' UI:
 #
-#   Instagram Reels UI (approx., fraction of 1080x1920):
+#   Instagram Reels UI (approx., fraction of frame):
 #     right rail (like/comment/share/save/profile) right 18%, lower half
 #       -> x >= 0.82 * W (=886), y >= 0.50 * H (=960)
 #     bottom caption/profile/audio area           bottom 22%
@@ -220,7 +222,24 @@ DEFAULT_VARIANT = variant_for_seed("scalewithtech|default")
 # both platforms' rails/bottom UI and is gone. Long-form is YouTube-only
 # and keeps its wider geometry.
 
-TRANSITION_SECONDS = 0.45        # push/wipe between scenes
+# Calm long-form pacing invariant (user, 2027-01-01): nothing rushed,
+# a pleasant experience that earns subscriptions. Long-form gets a
+# longer inter-scene breath, gentler transitions and a longer settled
+# hold after reveals; Shorts stay punchy. Do not speed long-form up
+# without user approval.
+TRANSITION_SECONDS = 0.45        # Shorts push/wipe between scenes
+TRANSITION_SECONDS_BY_FORMAT = {"short": 0.45, "long": 0.75}
+SCENE_GAP_BY_FORMAT = {"short": 0.25, "long": 0.65}
+REVEAL_SPAN_BY_FORMAT = {"short": 0.72, "long": 0.60}
+CAPTION_MAX_WORDS_BY_FORMAT = {"short": 8, "long": 6}
+
+
+def scene_gap_seconds(fmt: str) -> float:
+    return SCENE_GAP_BY_FORMAT.get(fmt, 0.25)
+
+
+def transition_seconds(fmt: str) -> float:
+    return TRANSITION_SECONDS_BY_FORMAT.get(fmt, TRANSITION_SECONDS)
 
 # Platform UI footprints (fractions), documented above.
 IG_RIGHT_RAIL_FRACTION = 0.18
@@ -251,8 +270,8 @@ FOOTER_CENTER_FRACTION = {"short": 0.956, "long": 0.95}
 HEADER_CENTER_FRACTION = {"short": 0.054, "long": 0.059}
 
 # Cover/thumbnail key-content box (Shorts): the Instagram profile grid
-# centre-crops a 1080x1920 cover to 1:1 (y 420..1500) and feed previews to
-# 4:5 (y 285..1635). Logo + key text + chips live inside this box, which is
+# centre-crops a 9:16 cover to 1:1 and feed previews to 4:5
+# (fractions scale with the 1440x2560 master). Logo + key text + chips live inside this box, which is
 # inside BOTH crops and inside the union-safe right edge, so the cover
 # reads correctly in the grid, in feed, and during Reel playback.
 COVER_KEY_BOX_FRACTIONS = (SHORT_SAFE_LEFT_FRACTION, 0.235,
@@ -279,7 +298,7 @@ def cover_key_box(width: int, height: int) -> tuple[int, int, int, int]:
             int(width * fx1), int(height * fy1))
 # Entrance timing: elements stagger across this share of the scene so a
 # long scene keeps revealing content instead of going static after 2s.
-REVEAL_SPAN_FRACTION = 0.72
+REVEAL_SPAN_FRACTION = 0.72  # Shorts; long-form uses REVEAL_SPAN_BY_FORMAT
 
 
 def transition_direction(index: int, variant: Variant | None = None) -> str:

@@ -17,7 +17,7 @@ is never truncated with "...".
 
 Performance: each animated element is pre-rendered once as a sprite;
 per-frame work is compositing sprites plus a few dynamic accents, so
-both Shorts (1080x1920@30) and long-form (1920x1080@24, rendered as
+both Shorts (1440x2560@30) and long-form (2560x1440@24, rendered as
 parallel per-scene segments in render.py) stay fast on free CPU runners.
 A deterministic per-video variant (config.Variant) rotates palette,
 glow placement, pattern, card accent and progress style by seed.
@@ -39,6 +39,7 @@ from .config import (BRAND_HANDLE, BRAND_NAME, CAPTION_BOTTOM_FRACTIONS,
                      CONTENT_TOP_FRACTION, DEFAULT_VARIANT,
                      FOOTER_CENTER_FRACTION, HEADER_CENTER_FRACTION,
                      IG_BOTTOM_FRACTION, IG_RIGHT_RAIL_FRACTION,
+                     REVEAL_SPAN_BY_FORMAT,
                      INSTAGRAM_HANDLE, REVEAL_SPAN_FRACTION, FormatSpec,
                      Variant, cover_key_box, transition_direction)
 from .models import Scene, Topic
@@ -1074,7 +1075,8 @@ def _code_line_sprite(line: str, number: int, width: int, fnt, line_h: int,
 
 
 def prepare_code(code: str, box: tuple, scale: float,
-                 variant: Variant, filename: str = "main.js") -> dict:
+                 variant: Variant, filename: str = "main.js",
+                 line_offset: int = 0) -> dict:
     """Panel + per-line sprites. Font shrinks so every line fits the panel
     width and height; over-long lines wrap with a continuation indent."""
     colors = _c(variant)
@@ -1111,7 +1113,7 @@ def prepare_code(code: str, box: tuple, scale: float,
         wrapped: list[tuple[int, str]] = []
         for i, line in enumerate(raw_lines):
             if len(line) <= max_chars:
-                wrapped.append((i + 1, line))
+                wrapped.append((i + 1 + line_offset, line))
             else:
                 indent = line[:len(line) - len(line.lstrip())]
                 rest = line
@@ -1119,10 +1121,10 @@ def prepare_code(code: str, box: tuple, scale: float,
                 while len(rest) > max_chars:
                     cut = rest.rfind(" ", 0, max_chars)
                     cut = cut if cut > max_chars * 0.5 else max_chars
-                    wrapped.append((i + 1 if first else 0, rest[:cut]))
+                    wrapped.append((i + 1 + line_offset if first else 0, rest[:cut]))
                     rest = indent + "  " + rest[cut:].lstrip()
                     first = False
-                wrapped.append((i + 1 if first else 0, rest))
+                wrapped.append((i + 1 + line_offset if first else 0, rest))
         line_h = int(size * 1.5)
         # Every wrapped line must also fit by measured width (a long
         # unbreakable token can pass the char count yet overflow).
@@ -1616,8 +1618,15 @@ class SceneAnimator:
 
     # -- timing helpers -----------------------------------------------------
     def _spread(self, i: int, n: int, base: float = 0.45,
-                span_fraction: float = REVEAL_SPAN_FRACTION) -> float:
-        """Start time for item i of n, spread across the scene duration."""
+                span_fraction: float | None = None) -> float:
+        """Start time for item i of n, spread across the scene duration.
+
+        Calm long-form pacing: reveals finish by ~60% of the scene so
+        the settled state holds and breathes; Shorts reveal later.
+        """
+        if span_fraction is None:
+            span_fraction = REVEAL_SPAN_BY_FORMAT.get(
+                self.spec.name, REVEAL_SPAN_FRACTION)
         end = max(self.duration * span_fraction, base + 0.4)
         if n <= 1:
             return base
@@ -1774,9 +1783,12 @@ class SceneAnimator:
         kind = scene.kind
         if kind == "hook":
             self._build_hook(x0, y0, x1, y1)
-        elif kind == "code":
+        elif kind in ("code", "demo_code"):
             top = self._heading_block(scene.heading or "See it in code", y0)
             self._build_code((x0, top, x1, y1))
+        elif kind == "demo_output":
+            top = self._heading_block(scene.heading or "Run it", y0)
+            self._build_demo_output((x0, top, x1, y1))
         elif kind == "pitfall" and not scene.bullets and len(scene.body or "") > 170:
             # Dense trap paragraph -> one card per sentence, large type,
             # filling the content box instead of a wall of small text.
@@ -2217,16 +2229,44 @@ class SceneAnimator:
         slug_words = [w for w in self.topic.slug.split("-") if w]
         base_name = "-".join(slug_words[1:3]) if len(slug_words) > 2 else \
             (slug_words[-1] if slug_words else "main")
-        prepared = prepare_code(code_text, box, scale, self.variant,
-                                filename=f"{base_name}.{ext}")
+        is_demo = self.scene.kind == "demo_code"
+        line_offset = 0
+        highlight_from = 0
+        if is_demo:
+            # Scrolling editor: cumulative file, readable window —
+            # a few settled lines above the block being typed.
+            all_lines = code_text.splitlines()
+            window = 11
+            highlight_from = max(self.scene.highlight_from, 0)
+            line_offset = max(0, min(highlight_from - 2,
+                                     max(len(all_lines) - window, 0)))
+            code_text = "\n".join(all_lines[line_offset:
+                                            line_offset + window])
+            highlight_from -= line_offset
+        prepared = prepare_code(
+            code_text, box, scale, self.variant,
+            filename=self.scene.filename or f"{base_name}.{ext}",
+            line_offset=line_offset)
         self._code = prepared
+        prepared["demo"] = is_demo
+        prepared["highlight_from"] = highlight_from
         lines = prepared["lines"]
         n = len(lines)
         for i, line in enumerate(lines):
-            # First line is pre-filled (fully entered at t=0) so the
-            # editor never appears empty at scene start (sample3).
-            line["start"] = -0.45 if i == 0 else self._spread(
-                i, n, base=0.45, span_fraction=0.68)
+            if is_demo and i < highlight_from:
+                line["start"] = -1.0  # already written, settled
+            elif is_demo:
+                # Calm readable typing: new block spreads across
+                # ~55% of the scene, then holds for breathing room.
+                new_i = i - highlight_from
+                new_n = max(n - highlight_from, 1)
+                line["start"] = self._spread(
+                    new_i, new_n, base=0.6, span_fraction=0.55)
+            else:
+                # First line pre-filled so editor never appears empty.
+                line["start"] = -0.45 if i == 0 else self._spread(
+                    i, n, base=0.45, span_fraction=0.68)
+            line["is_new"] = bool(is_demo and i >= highlight_from)
         panel = prepared["panel"]
         mode_text = f"{self.scene.heading} {self.scene.body} {' '.join(self.scene.bullets)}".lower()
         code_mode = "bad" if ("bad" in mode_text or "✗" in self.scene.heading) else \
@@ -2306,12 +2346,29 @@ class SceneAnimator:
                 [hx0, active["y"] + 3, hx0 + int(7 * scale),
                  active["y"] + active["h"] - 3], radius=int(3 * scale),
                 fill=_rgba(self.colors["cyan"], 255))
-            for line in lines_:
+            for idx, line in enumerate(lines_):
                 if t < line["start"]:
                     continue
                 entrance = clamp01((t - line["start"]) / 0.4)
                 sprite = line["sprite"] if line is active else line["dim"]
-                if entrance < 1:
+                if _prep.get("demo") and line.get("is_new"):
+                    # Character typing: reveal the line left-to-right
+                    # over the gap until the next line starts.
+                    nxt = (lines_[idx + 1]["start"]
+                           if idx + 1 < len(lines_)
+                           else line["start"] + 1.2)
+                    type_p = clamp01((t - line["start"])
+                                     / max(nxt - line["start"], 0.3))
+                    if type_p < 1:
+                        cut = max(int(sprite.width
+                                      * (0.18 + 0.82 * type_p)), 4)
+                        piece = sprite.crop((0, 0, cut, sprite.height))
+                        img.paste(piece, (int(line["x"]), int(line["y"])),
+                                  piece)
+                        continue
+                    img.paste(sprite, (int(line["x"]), int(line["y"])),
+                              sprite)
+                elif entrance < 1:
                     # Slide in from the LEFT: sliding from the right
                     # pushed long lines past the panel's right edge
                     # mid-entrance (the clipped-code bug).
@@ -2331,6 +2388,137 @@ class SceneAnimator:
                                 active["y"] + active["h"] * 0.78],
                                fill=_rgba(self.colors["cyan"], 235))
         self.under.append(draw_code)
+
+    def _build_demo_output(self, box):
+        """Animated terminal / browser mock showing verified output.
+
+        Lines arrive one by one at a calm pace, then hold — the pause
+        after output is part of the lesson. Edge-case scenes show the
+        small snippet above its output.
+        """
+        scale = self.scale
+        scene = self.scene
+        x0, y0, x1, y1 = box
+        browser = scene.output_kind == "browser"
+        # Optional snippet (edge cases) occupies the top third.
+        out_box = box
+        if scene.code:
+            split = y0 + int((y1 - y0) * 0.42)
+            self._build_code((x0, y0, x1, split))
+            out_box = (x0, split + int(24 * scale), x1, y1)
+        ox0, oy0, ox1, oy1 = out_box
+        w, h = int(ox1 - ox0), int(oy1 - oy0)
+        panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(panel, "RGBA")
+        _rounded(draw, [1, 1, w - 2, h - 2], int(28 * scale),
+                 fill=(8, 12, 10, 245) if not browser else (16, 18, 24, 245),
+                 outline=_rgba(self.colors["green"] if not browser
+                               else self.colors["cyan"], 220),
+                 width=max(int(2 * scale), 1))
+        chrome_h = int(76 * scale)
+        for i, color in enumerate([(255, 95, 86), (255, 189, 46),
+                                   (39, 201, 63)]):
+            cx = int((44 + i * 44) * scale)
+            cy = int(38 * scale)
+            r = int(12 * scale)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=_rgba(color, 255))
+        title = ("localhost:3000 — " + (scene.filename or "app")
+                 if browser else
+                 "$ " + (scene.body if not scene.code
+                         else "node " + (scene.filename or "main.js")))
+        fit = fit_single_line(title, w * 0.72, int(30 * scale),
+                              int(20 * scale), kind="mono")
+        if browser:
+            _rounded(draw, [int(190 * scale), int(14 * scale),
+                            w - int(36 * scale), int(62 * scale)],
+                     int(24 * scale), fill=(26, 28, 36, 255),
+                     outline=_rgba(self.colors["muted"], 120),
+                     width=max(int(2 * scale), 1))
+            draw.text((int(224 * scale), int(38 * scale)), title,
+                      font=fit["font"], fill=(235, 240, 235, 255),
+                      anchor="lm")
+        else:
+            draw.text((int(190 * scale), int(38 * scale)), title,
+                      font=fit["font"],
+                      fill=_rgba(self.colors["green"], 255), anchor="lm")
+        lines = list(scene.output) or ["(no output)"]
+        inner_h = h - chrome_h - int(36 * scale)
+        size = int(38 * scale)
+        while size > 16:
+            fnt = font("mono", size)
+            if (len(lines) * int(size * 1.55) <= inner_h and all(
+                    _text_w("  " + ln, fnt) <= w - int(90 * scale)
+                    for ln in lines)):
+                break
+            size -= 2
+        fnt = font("mono", size)
+        line_h = int(size * 1.55)
+        if lines and len(lines) * line_h < inner_h:
+            line_h = min(int(inner_h / len(lines)), int(size * 2.0))
+        sprites = []
+        for i, text in enumerate(lines):
+            sprite = Image.new("RGBA", (w - int(48 * scale), line_h),
+                               (0, 0, 0, 0))
+            sdraw = ImageDraw.Draw(sprite, "RGBA")
+            is_ui = text.startswith("UI:")
+            prompt = "› " if browser else "  "
+            color = (self.colors["cyan"] if is_ui else
+                     self.colors["green"] if not browser else
+                     (235, 240, 235))
+            sdraw.text((int(10 * scale), line_h / 2), prompt + text,
+                       font=fnt, fill=_rgba(color, 255), anchor="lm")
+            sprites.append({
+                "sprite": sprite,
+                "x": ox0 + int(24 * scale),
+                "y": oy0 + chrome_h + i * line_h,
+                "start": self._spread(i, len(lines), base=0.7,
+                                      span_fraction=0.5),
+                "text": text,
+            })
+        self._demo_output = {"panel": panel, "x": ox0, "y": oy0,
+                             "lines": sprites, "browser": browser}
+
+        def draw_output(img, t, _panel=panel, _sprites=sprites):
+            img.paste(_panel, (int(ox0), int(oy0)), _panel)
+            draw2 = ImageDraw.Draw(img, "RGBA")
+            revealed = [sp for sp in _sprites if t >= sp["start"]]
+            for sp in revealed:
+                p = clamp01((t - sp["start"]) / 0.45)
+                sprite = sp["sprite"]
+                if p < 1:  # type in left-to-right, calmly
+                    cut = max(int(sprite.width * (0.15 + 0.85 * p)), 4)
+                    piece = sprite.crop((0, 0, cut, sprite.height))
+                    img.paste(piece, (int(sp["x"]), int(sp["y"])), piece)
+                else:
+                    img.paste(sprite, (int(sp["x"]), int(sp["y"])),
+                              sprite)
+            # Blinking cursor under the last revealed line; after the
+            # final line it rests there during the breathing hold.
+            if revealed and int(t / 0.6) % 2 == 0:
+                last = revealed[-1]
+                cy = last["y"] + line_h + int(6 * scale)
+                if cy < oy1 - int(30 * scale):
+                    draw2.rectangle(
+                        [ox0 + int(36 * scale), cy,
+                         ox0 + int(36 * scale) + max(int(12 * scale), 3),
+                         cy + int(26 * scale)],
+                        fill=_rgba(self.colors["green"]
+                                   if not browser
+                                   else self.colors["cyan"], 220))
+            # Gentle pulse on the newest line so the eye rests there.
+            if revealed:
+                last = revealed[-1]
+                pulse = 0.5 + 0.5 * math.sin(t * 3.0)
+                _rounded(draw2, [ox0 + int(12 * scale), last["y"] + 2,
+                                 ox1 - int(12 * scale),
+                                 last["y"] + line_h - 2],
+                         int(12 * scale),
+                         outline=_rgba(self.colors["cyan"],
+                                       int(40 + 60 * pulse)),
+                         width=max(int(2 * scale), 1))
+        self.under.append(draw_output)
+
 
     def _handle_chip(self, y, start=1.0):
         scale = self.scale
@@ -2542,18 +2730,18 @@ def cover_title(title: str, max_words: int = 5) -> str:
 
 
 def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
-    """1080x1920 Short/Reel cover whose logo + key text survive the
+    """1440x2560 Short/Reel cover whose logo + key text survive the
     Instagram profile-grid centre crop.
 
     The grid centre-crops to 1:1 (y 420..1500), feed previews to 4:5
     (y 285..1635); Reel playback overlays the right rail + bottom UI.
     So the whole lockup (logo, accent bar, huge title, category chip,
     roadmap chips) is stacked inside config.cover_key_box
-    (x 76..864, y 451..1469) — inside both crops and the union-safe
+    (scaled key box) — inside both crops and the union-safe
     right edge. Only decorative background bleeds outside it.
     """
-    width, height = 1080, 1920
-    scale = 1.0
+    width, height = 1440, 2560
+    scale = width / 1080.0
     img = background(width, height, v)
     colors = _c(v)
     kx0, ky0, kx1, ky1 = cover_key_box(width, height)
@@ -2562,41 +2750,41 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     short_title = cover_title(title)
 
     # Measure the stack first, then centre it in the key box.
-    logo_h = 76
-    gap_logo = 44
-    bar_h = 12
-    gap_bar = 34
-    title_max_h = 500
-    fit = fit_text(short_title, key_w, title_max_h, 148, 46,
+    logo_h = int(76 * scale)
+    gap_logo = int(44 * scale)
+    bar_h = int(12 * scale)
+    gap_bar = int(34 * scale)
+    title_max_h = int(500 * scale)
+    fit = fit_text(short_title, key_w, title_max_h, int(148*scale), int(46*scale),
                    line_spacing=1.12, max_lines=4)
-    gap_chip = 40
-    chip_h = 74
-    gap_chips = 24
-    chips_h = 88
+    gap_chip = int(40 * scale)
+    chip_h = int(74 * scale)
+    gap_chips = int(24 * scale)
+    chips_h = int(88 * scale)
     stack_h = (logo_h + gap_logo + bar_h + gap_bar + fit["height"]
                + gap_chip + chip_h + gap_chips + chips_h)
     y = ky0 + max((ky1 - ky0 - stack_h) // 2, 0)
 
     draw = ImageDraw.Draw(img, "RGBA")
     # Logo lockup: play mark + brand + daily handle.
-    logo_r = 34
+    logo_r = int(34 * scale)
     cx, cy = kx0 + logo_r, y + logo_h // 2
     draw.ellipse([cx - logo_r, cy - logo_r, cx + logo_r, cy + logo_r],
                  outline=colors["cyan"], width=6)
     draw.polygon([(cx - logo_r * 0.35, cy - logo_r * 0.45),
                   (cx - logo_r * 0.35, cy + logo_r * 0.45),
                   (cx + logo_r * 0.55, cy)], fill=colors["cyan"])
-    brand_x = cx + logo_r + 22
-    brand = fit_single_line(BRAND_NAME, kx1 - brand_x, 52, 30)
-    draw.text((brand_x, cy - 26), BRAND_NAME, font=brand["font"],
+    brand_x = cx + logo_r + int(22 * scale)
+    brand = fit_single_line(BRAND_NAME, kx1 - brand_x, int(52*scale), int(30*scale))
+    draw.text((brand_x, cy - int(26*scale)), BRAND_NAME, font=brand["font"],
               fill=colors["ink"], anchor="lm")
-    handle = fit_single_line(INSTAGRAM_HANDLE, kx1 - brand_x, 34, 22,
+    handle = fit_single_line(INSTAGRAM_HANDLE, kx1 - brand_x, int(34*scale), int(22*scale),
                              kind="regular")
-    draw.text((brand_x, cy + 30), INSTAGRAM_HANDLE, font=handle["font"],
+    draw.text((brand_x, cy + int(30*scale)), INSTAGRAM_HANDLE, font=handle["font"],
               fill=colors["muted"], anchor="lm")
     y += logo_h + gap_logo
 
-    bar = accent_bar_sprite(250, scale, v)
+    bar = accent_bar_sprite(int(250*scale), scale, v)
     img.paste(bar, (kx0, y), bar)
     y += bar_h + gap_bar
 
@@ -2622,7 +2810,7 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     y += chip_h + gap_chips
 
     chips = ("3 key ideas", "Real code", "The trap")
-    gap = 20
+    gap = int(20 * scale)
     chip_w = (key_w - gap * 2) // 3
     for i, text in enumerate(chips):
         sprite = _chip_sprite(text, chip_w, chips_h, scale, v)

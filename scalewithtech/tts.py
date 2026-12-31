@@ -5,10 +5,10 @@ Fallback: espeak-ng (offline, robotic but dependable).
 Last resort / test mode: generated silence of the estimated duration, so a
 voice outage can never break the whole pipeline.
 
-House voice (user choice 2027-01-01, style 1): en-IN-PrabhatNeural —
-Indian English male, deep resonant, premium and subtle. Shorts run a
-little brisker (+6% rate, -4Hz pitch, +3% volume); long-form is calm
-and clear for a ten-minute walkthrough (+2%, -4Hz, +2%). edge-tts does not accept
+House voice (user choice 2027-01-01, style 3 smooth seasoned mature
+confident; Prabhat was auditioned and rejected): en-US-ChristopherNeural
+— deep, smooth male. Shorts run a little brisker (+8% rate, -2Hz pitch,
++3% volume); long-form is calm and clear (+3%, -2Hz, +2%). edge-tts does not accept
 arbitrary SSML (the library escapes the text into its own SSML), so emphasis
 is expressed through prosody the voice *does* honour: punctuation pauses
 (em-dashes around **emphasised** words, ellipses for beats) plus the
@@ -58,14 +58,14 @@ class VoiceProfile:
     volume: str  # edge-tts prosody volume, e.g. "+5%"
 
 
-# Deep resonant Indian male, premium/subtle (user-selected style 1).
-# Shorts slightly brisker; long-form calm. Do not raise pitch/rate back
-# to presenter-style without user approval.
+# Smooth seasoned mature confident male (user-selected style 3).
+# Shorts slightly brisker; long-form calm. Do not change voice or raise
+# pitch/rate back to presenter-style without user approval.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile("en-IN-PrabhatNeural", rate="+6%", pitch="-4Hz",
-                          volume="+3%"),
-    "long": VoiceProfile("en-IN-PrabhatNeural", rate="+2%", pitch="-4Hz",
-                         volume="+2%"),
+    "short": VoiceProfile("en-US-ChristopherNeural", rate="+8%",
+                          pitch="-2Hz", volume="+3%"),
+    "long": VoiceProfile("en-US-ChristopherNeural", rate="+3%",
+                         pitch="-2Hz", volume="+2%"),
 }
 HOUSE_VOICE = VOICE_PROFILES["short"].voice
 ENERGETIC_VOICE = HOUSE_VOICE  # legacy alias
@@ -102,7 +102,7 @@ def _pitch_for(voice: str, rate: str) -> str:
     for profile in VOICE_PROFILES.values():
         if profile.voice == voice and profile.rate == rate:
             return profile.pitch
-    return "-4Hz"
+    return "-2Hz"
 
 
 def _volume_for(voice: str, rate: str) -> str:
@@ -285,7 +285,7 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
     spoken = prepare_narration(text)
     pitch = pitch or _pitch_for(voice, rate)
     volume = volume or _volume_for(voice, rate)
-    # Prabhat base pace estimate; silence/fallback timing only.
+    # Christopher base pace estimate; silence/fallback timing only.
     wpm = 150.0 * (1 + _rate_percent(rate) / 100)
     if silent:
         _silence(dst_wav, estimate_seconds(spoken, wpm))

@@ -183,7 +183,7 @@ scripts, synthesised music and free trending sources cost nothing per
 video, and no paid credits or new auth tokens are needed to keep running.
 The real external limits nobody can guarantee away are documented in
 [docs/SETUP.md](docs/SETUP.md#running-costs--limits): YouTube Data API
-daily quota (~2,060 units per publish incl. thumbnail/captions/history
+daily quota (~2,110-2,160 units per publish incl. thumbnail/captions/history/playlist
 scan vs 10,000/day default — a full 3-Shorts + 1-long day fits, with
 graceful deferral if quota is ever hit), possible OAuth re-authorisation
 if the refresh token is revoked, and platform policy changes over decades.

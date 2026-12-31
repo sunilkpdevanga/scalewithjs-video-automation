@@ -100,10 +100,15 @@ def _lesson_bullets(script: Script, topic: Topic) -> list[str]:
 SHORTS_SERIES = "ScaleWithTech Daily"
 
 
+DEMO_SERIES = "Build It Live"
+
+
 def series_name(script: Script, topic: Topic) -> str:
     """Consistent series naming: Daily Shorts, named long-form series."""
     if script.format == "short":
         return SHORTS_SERIES
+    if getattr(script, "lesson_format", "") == "coding-demo":
+        return DEMO_SERIES
     return series_for(topic.category)
 
 
@@ -141,6 +146,10 @@ _THUMBNAIL_TEXT = {
 
 def thumbnail_text(script: Script, topic: Topic) -> str:
     """<=5 words, distinct from the title, stakes-first."""
+    from .demos import get_demo
+    demo = get_demo(topic.slug)
+    if demo is not None and demo.thumbnail:
+        return demo.thumbnail
     lesson = canonical_for_text(
         f"{topic.title} {' '.join(topic.points)}",
         title_text=topic.title)
@@ -216,6 +225,9 @@ def build_tags(script: Script, topic: Topic, on: date, slot: int = 0) -> list[st
                   *[t.lower() for t in topic.tags],
                   "javascript", "web development", "programming tutorial",
                   "software engineering", "coding"]
+    if getattr(script, "lesson_format", "") == "coding-demo":
+        candidates[3:3] = ["coding demo", "code along", "build it live",
+                           "live coding tutorial"]
     if script.format == "short":
         candidates.insert(3, "shorts")
     total = 0
@@ -352,6 +364,8 @@ def build_metadata(script: Script, topic: Topic, on: date,
         "series": series_name(script, topic),
         "thumbnail_text": thumbnail_text(script, topic),
         "topic_source": topic.origin,
+        "lesson_format": getattr(script, "lesson_format", "standard"),
+        "duration_tier": getattr(script, "duration_tier", "standard"),
         "source_name": topic.source_name,
         "source_url": topic.source_url,
         "youtube_handle": BRAND_HANDLE,

@@ -1,6 +1,6 @@
 """Instagram Reels publishing via the official Meta Graph API.
 
-The same 1080x1920 master that goes to YouTube Shorts is published as a
+The same 1440x2560 master that goes to YouTube Shorts is published as a
 Reel on @scalewithtech.daily. Design rules:
 
 - Gated on env secrets IG_USER_ID + IG_ACCESS_TOKEN. Absent either, this

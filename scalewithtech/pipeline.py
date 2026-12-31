@@ -32,10 +32,10 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import (evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
+from . import (demos, evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
                notify, quality, render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
-from .config import FORMATS, variant_for_seed, variant_seed
+from .config import FORMATS, scene_gap_seconds, variant_for_seed, variant_seed
 from .models import Topic
 from .topics import get_topic, rotation_pick
 
@@ -87,6 +87,43 @@ def instagram_step(fmt: str, publish: str | None, youtube_status: str,
                           f"({type(exc).__name__}: {exc})"}
 
 
+def playlist_step(fmt: str, publish: str | None, youtube_status: str,
+                  video_id: str | None, category: str | None,
+                  is_coding_demo: bool = False, adder=None,
+                  env: dict | None = None) -> dict:
+    """File a published video into its category playlist(s). Never raises.
+
+    Policy: only a successful PUBLIC YouTube release is filed (a
+    private/unlisted preview must not surface in a public playlist).
+    Long-form goes to its category playlist (coding demos also to
+    "Coding Demos"); Shorts go to "Shorts". Playlists are created on
+    first use. Failure is reported in result.json / summary / publish
+    email and never fails the publish.
+    """
+    if not publish:
+        return {"status": "skipped", "playlists": [],
+                "reason": "publishing not requested (artifact/preview only)"}
+    if publish != "public":
+        return {"status": "skipped", "playlists": [],
+                "reason": f"YouTube visibility is {publish!r}; playlists "
+                          "are public, so only public releases are filed"}
+    if youtube_status != "published" or not video_id:
+        return {"status": "skipped", "playlists": [],
+                "reason": f"YouTube publishing did not succeed "
+                          f"(status: {youtube_status})"}
+    add = adder
+    if add is None:
+        from .youtube import add_video_to_playlists as add
+    try:
+        return add(video_id, fmt, category=category,
+                   is_coding_demo=is_coding_demo, env=env)
+    except Exception as exc:  # noqa: BLE001 - playlists never fail a run
+        log.error("Playlist step failed unexpectedly: %s", exc)
+        return {"status": "failed", "playlists": [],
+                "reason": f"unexpected playlist error "
+                          f"({type(exc).__name__}: {exc})"}
+
+
 @dataclass
 class Candidate:
     topic: Topic
@@ -103,6 +140,16 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
         return [Candidate(get_topic(topic_slug), pick.angle, pick.cycle, "manual")]
 
     candidates: list[Candidate] = []
+    if fmt == "long" and source in ("auto", "backup") \
+            and demos.is_demo_day(on):
+        # Every third long-form day is a coding demo (write code from
+        # scratch, run it, read output). Other days stay trending-
+        # first; uniqueness advance can still fall through to the
+        # trending/backup candidates appended below.
+        for attempt in range(3):
+            demo, cycle = demos.demo_pick(on, attempt=attempt)
+            candidates.append(Candidate(
+                demo.topic(), "core", cycle, "coding-demo"))
     if source in ("auto", "trending"):
         for topic in trending.trending_topics(fetcher=trending_fetcher):
             candidates.append(Candidate(topic, "core", 0, "trending"))
@@ -222,7 +269,7 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
              variant.palette.name, variant.pattern, variant.progress_style)
 
     script = (llm.maybe_llm_script(topic, fmt, angle=angle, cycle=cycle)
-              if use_llm else None) \
+              if use_llm and topic.origin != "coding-demo" else None) \
         or script_mod.build_script(topic, fmt, angle=angle, cycle=cycle)
     if max_scenes:
         script.scenes = script.scenes[:max_scenes]
@@ -255,10 +302,14 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         json.dumps(meta, indent=2), encoding="utf-8")
 
     result: dict = {"format": fmt, "date": on.isoformat(), "slot": slot,
-                    "topic": topic.slug, "topic_source": candidate.source_kind,
+                    "topic": topic.slug, "category": topic.category,
+                    "topic_origin": topic.origin,
+                    "topic_source": candidate.source_kind,
                     "source_name": topic.source_name,
                     "source_url": topic.source_url,
                     "angle": angle, "cycle": cycle,
+                    "lesson_format": script.lesson_format,
+                    "duration_tier": script.duration_tier,
                     "fingerprint": meta["fingerprint"],
                     "marker": meta["marker"],
                     "variant": variant.to_dict(),
@@ -271,6 +322,10 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                                 "visibility": publish},
                     "instagram": {"platform": "instagram",
                                   "status": "skipped",
+                                  "reason": "not attempted yet"},
+                    # Automatic category playlist filing (youtube.py);
+                    # filled in after a successful public publish.
+                    "playlists": {"status": "skipped", "playlists": [],
                                   "reason": "not attempted yet"},
                     # Owner email notifications (notify.py); filled in
                     # after generation / after publishing. Always
@@ -285,6 +340,8 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "youtube_token_health": youtube_token_health}
     if dry_run:
         result["instagram"] = {"platform": "instagram", "status": "skipped",
+                               "reason": "dry run"}
+        result["playlists"] = {"status": "skipped", "playlists": [],
                                "reason": "dry run"}
         for event in result["email_notifications"].values():
             event["reason"] = "dry run (no video generated)"
@@ -302,17 +359,18 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         silent=silent)
     result["voice_engine"] = engine
     result["voice"] = profile.voice
-    captions = build_captions(script.scenes, durations)
+    gap = scene_gap_seconds(fmt)  # calm long-form breathing room
+    captions = build_captions(script.scenes, durations, gap=gap, fmt=fmt)
     captions_path = out_dir / "captions.srt"
     captions_path.write_text(to_srt(captions), encoding="utf-8")
 
-    voice_wav = tts.concat_audio(scene_paths, workdir / "voice.wav")
+    voice_wav = tts.concat_audio(scene_paths, workdir / "voice.wav", gap=gap)
     # SFX from scene timings + sidechain-ducked music; both fail-soft
     # inside mix_final_audio, so they can never break the render.
-    sfx_events = tts.plan_sfx_events(script.scenes, durations)
+    sfx_events = tts.plan_sfx_events(script.scenes, durations, gap=gap)
     # Music riser lands on the payoff scene; seed = visual variant seed so
     # each video's track is unique but reproducible.
-    starts = tts.scene_starts(durations)
+    starts = tts.scene_starts(durations, gap)
     payoff_at = next((starts[i] for i, sc in enumerate(script.scenes)
                       if i > 0 and sc.kind in ("pitfall", "fact", "recap",
                                                "cta")), None)
@@ -365,7 +423,8 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                                 preview=preview, silent=silent,
                                 script=script, voice_engine=engine,
                                 publishing=bool(publish),
-                                technical=technical)
+                                technical=technical,
+                                duration_tier=script.duration_tier)
     result["video_qa"] = video_qa
     result["video"] = str(video_path)
     result["thumbnail"] = str(thumbnail_path)
@@ -432,6 +491,22 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
             result["youtube"] = {"status": "auth_failed",
                                  "visibility": publish, "error": str(exc)}
             log.error("YouTube publishing failed: %s", exc)
+
+    # Automatic playlists: file the published video by category so
+    # the channel is never scattered (JavaScript in one list, React
+    # in another, coding demos in theirs, Shorts in theirs). Runs
+    # before the publish email so the mail can carry playlist links;
+    # fail-soft, never affects the publish itself.
+    result["playlists"] = playlist_step(
+        fmt, publish, result["youtube"]["status"],
+        result["youtube"].get("video_id"), topic.category,
+        is_coding_demo=(topic.origin == "coding-demo"
+                        or candidate.source_kind == "coding-demo"
+                        or topic.slug.startswith("demo-")))
+    log.info("Playlists: %s — %s", result["playlists"].get("status"),
+             ", ".join(f"{e.get('title')}: {e.get('status')}"
+                       for e in result["playlists"].get("playlists", []))
+             or result["playlists"].get("reason", ""))
 
     # Dual-platform: Shorts also go to Instagram Reels. Independent of
     # the YouTube outcome above (see instagram_step policy); its result

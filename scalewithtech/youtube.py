@@ -19,6 +19,15 @@ Uniqueness: every upload carries marker + content-fingerprint + topic tags
 against the channel's recent uploads (capped, quota-aware) both before
 generation (pipeline pre-check, so a repeat topic is skipped) and again at
 upload time (final gate). A flagged episode is never inserted.
+
+Playlists: every published video is filed automatically so the channel
+is never scattered — long-form into its category playlist (coding demos
+also into "Coding Demos"), Shorts into "Shorts". Playlists are created
+(public) on first use and reused after that. Playlist work is fail-soft:
+it runs after a successful publish and can never fail the publish.
+Quota: playlists.list / playlistItems.list ~1 unit, playlists.insert /
+playlistItems.insert ~50 units each — roughly 52 units per Short and
+52-102 per long-form (see docs/SETUP.md).
 """
 
 from __future__ import annotations
@@ -415,4 +424,220 @@ def upload_video(video_path: Path, thumbnail_path: Path, captions_path: Path,
     except Exception as exc:  # noqa: BLE001
         result["captions"] = f"failed ({type(exc).__name__}); burned captions remain"
         log.warning("Caption insert failed for %s: %s", video_id, type(exc).__name__)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Automatic category playlists (videos are never left scattered)
+# ---------------------------------------------------------------------------
+
+WEBSITE_URL = "https://scalewithtech.page.dev"
+CHANNEL_URL = "https://www.youtube.com/@ScaleWithTech"
+
+# All 16 content pillars, sensibly grouped so a viewer bingeing one
+# subject finds one obvious list (Node.js/Backend/APIs share a home;
+# Browser & Performance reads better as Web Performance).
+PLAYLIST_BY_CATEGORY = {
+    "JavaScript": "JavaScript | ScaleWithTech",
+    "TypeScript": "TypeScript | ScaleWithTech",
+    "React": "React | ScaleWithTech",
+    "Next.js": "Next.js | ScaleWithTech",
+    "Node.js": "Node.js & Backend | ScaleWithTech",
+    "Backend": "Node.js & Backend | ScaleWithTech",
+    "APIs": "Node.js & Backend | ScaleWithTech",
+    "Databases": "Databases | ScaleWithTech",
+    "Security": "Security | ScaleWithTech",
+    "Testing": "Testing | ScaleWithTech",
+    "Browser & Performance": "Web Performance | ScaleWithTech",
+    "DevOps & Cloud": "DevOps & Cloud | ScaleWithTech",
+    "System Design": "System Design | ScaleWithTech",
+    "AI Engineering": "AI Engineering | ScaleWithTech",
+    "Career": "Developer Career | ScaleWithTech",
+    "Tech Facts": "Tech Facts | ScaleWithTech",
+}
+CODING_DEMOS_PLAYLIST = "Coding Demos | ScaleWithTech"
+SHORTS_PLAYLIST = "Shorts | ScaleWithTech"
+FALLBACK_PLAYLIST = "Tech Lessons | ScaleWithTech"
+
+_PLAYLIST_BLURBS = {
+    CODING_DEMOS_PLAYLIST: (
+        "Hands-on coding demos: real features built from scratch, "
+        "line by line, then run live so you see the actual output."),
+    SHORTS_PLAYLIST: (
+        "Daily 60-second tech lessons: one sharp idea per Short, "
+        "explained clearly."),
+}
+
+
+def playlist_titles_for(fmt: str, category: str | None,
+                        is_coding_demo: bool = False) -> list[str]:
+    """Playlist titles a published video belongs in (ordered, unique).
+
+    Long-form: its category playlist, plus Coding Demos for demo
+    lessons. Shorts: the Shorts playlist only (one 50-unit insert per
+    Short keeps a 3-Shorts day quota-safe; category bingeing is a
+    long-form behaviour). Unknown categories fall back to Tech Lessons
+    so a video is never left unfiled.
+    """
+    if fmt == "short":
+        return [SHORTS_PLAYLIST]
+    titles = [PLAYLIST_BY_CATEGORY.get(category or "", FALLBACK_PLAYLIST)]
+    if is_coding_demo and CODING_DEMOS_PLAYLIST not in titles:
+        titles.append(CODING_DEMOS_PLAYLIST)
+    return titles
+
+
+def playlist_description(title: str) -> str:
+    """Public playlist description: what it is, channel, website."""
+    subject = title.split(" | ")[0]
+    blurb = _PLAYLIST_BLURBS.get(
+        title,
+        f"Premium {subject} lessons from ScaleWithTech — calm, clear "
+        "teaching with real code, real examples and no filler. "
+        "New lessons are added automatically as they publish.")
+    return (f"{blurb}\n\n"
+            f"ScaleWithTech on YouTube: {CHANNEL_URL}\n"
+            f"Website: {WEBSITE_URL}\n"
+            "Tech, explained clearly.")
+
+
+def _playlists_enabled(fmt: str, env: dict | None = None) -> tuple[bool, str]:
+    env = os.environ if env is None else env
+    off = {"0", "false", "no", "off"}
+    if (env.get("SWT_PLAYLISTS") or "").strip().lower() in off:
+        return False, "disabled via SWT_PLAYLISTS"
+    if fmt == "short" and \
+            (env.get("SWT_SHORTS_PLAYLIST") or "").strip().lower() in off:
+        return False, "Shorts playlist disabled via SWT_SHORTS_PLAYLIST"
+    return True, ""
+
+
+def _my_playlists(youtube) -> dict[str, str]:
+    """{normalised title: playlist id} for the channel (paginated).
+
+    playlists.list costs ~1 quota unit per page; a channel has a
+    handful of playlists, so this is one cheap call per run.
+    """
+    found: dict[str, str] = {}
+    page_token = None
+    while True:
+        page = youtube.playlists().list(
+            part="snippet", mine=True, maxResults=50,
+            pageToken=page_token).execute()
+        for item in page.get("items", []):
+            title = (item.get("snippet") or {}).get("title", "")
+            if title and item.get("id"):
+                found.setdefault(title.strip().lower(), item["id"])
+        page_token = page.get("nextPageToken")
+        if not page_token:
+            return found
+
+
+def _ensure_playlist(youtube, title: str,
+                     cache: dict[str, str]) -> tuple[str, bool]:
+    """(playlist_id, created) — reuse by exact title, else create public."""
+    key = title.strip().lower()
+    if key in cache:
+        return cache[key], False
+    response = youtube.playlists().insert(
+        part="snippet,status",
+        body={"snippet": {"title": title,
+                          "description": playlist_description(title),
+                          "defaultLanguage": "en"},
+              "status": {"privacyStatus": "public"}}).execute()
+    playlist_id = response["id"]
+    cache[key] = playlist_id
+    log.info("Created playlist %r (%s)", title, playlist_id)
+    return playlist_id, True
+
+
+def _playlist_contains(youtube, playlist_id: str, video_id: str) -> bool:
+    """Cheap duplicate check (~1 unit) before a 50-unit insert."""
+    page = youtube.playlistItems().list(
+        part="contentDetails", playlistId=playlist_id,
+        videoId=video_id, maxResults=1).execute()
+    return bool(page.get("items"))
+
+
+def add_video_to_playlists(video_id: str, fmt: str,
+                           category: str | None = None,
+                           is_coding_demo: bool = False,
+                           service=None, env: dict | None = None,
+                           cache: dict[str, str] | None = None) -> dict:
+    """File a published video into its playlist(s). Never raises.
+
+    Returns a status dict for result.json / summary / publish email:
+    overall status added | partial | failed | skipped, per-playlist
+    entries (added | created_and_added | already_present | failed),
+    and the estimated quota spent. ``cache`` (title -> id) may be
+    shared across calls within one run; the channel's playlist list
+    is fetched once and merged into it.
+    """
+    titles = playlist_titles_for(fmt, category, is_coding_demo)
+    result: dict = {"status": "skipped", "video_id": video_id,
+                    "playlists": [], "quota_estimate": 0}
+    enabled, reason = _playlists_enabled(fmt, env)
+    if not enabled:
+        result["reason"] = reason
+        return result
+    if not video_id:
+        result["reason"] = "no video_id (publish did not succeed)"
+        return result
+    quota = 0
+    try:
+        youtube = service if service is not None else _service()
+        cache = {} if cache is None else cache
+        if not cache.get("_listed"):
+            cache.update(_my_playlists(youtube))
+            cache["_listed"] = "1"
+            quota += 1  # playlists.list
+        for title in titles:
+            entry: dict = {"title": title, "status": "failed"}
+            try:
+                playlist_id, created = _ensure_playlist(youtube, title, cache)
+                if created:
+                    quota += 50  # playlists.insert
+                entry["playlist_id"] = playlist_id
+                entry["url"] = ("https://www.youtube.com/playlist?list="
+                                f"{playlist_id}")
+                quota += 1  # playlistItems.list duplicate check
+                if _playlist_contains(youtube, playlist_id, video_id):
+                    entry["status"] = "already_present"
+                else:
+                    youtube.playlistItems().insert(
+                        part="snippet",
+                        body={"snippet": {
+                            "playlistId": playlist_id,
+                            "resourceId": {"kind": "youtube#video",
+                                           "videoId": video_id}}}).execute()
+                    quota += 50  # playlistItems.insert
+                    entry["status"] = ("created_and_added" if created
+                                       else "added")
+                log.info("Playlist %r: %s (video %s)", title,
+                         entry["status"], video_id)
+            except Exception as exc:  # noqa: BLE001 - fail-soft per playlist
+                entry["error"] = f"{type(exc).__name__}: {exc}"
+                if is_quota_error(exc):
+                    entry["error"] = ("YouTube quota reached; video is "
+                                      "published, add it to the playlist "
+                                      "manually or next run backfills it")
+                log.warning("Playlist %r failed for %s: %s", title,
+                            video_id, entry["error"])
+            result["playlists"].append(entry)
+    except Exception as exc:  # noqa: BLE001 - never fail the publish
+        result["status"] = "failed"
+        result["reason"] = f"{type(exc).__name__}: {exc}"
+        result["quota_estimate"] = quota
+        log.warning("Playlist step failed for %s: %s", video_id,
+                    result["reason"])
+        return result
+    result["quota_estimate"] = quota
+    ok = [e for e in result["playlists"] if e["status"] != "failed"]
+    if ok and len(ok) == len(result["playlists"]):
+        result["status"] = "added"
+    elif ok:
+        result["status"] = "partial"
+    else:
+        result["status"] = "failed"
+        result["reason"] = "every playlist insert failed (see entries)"
     return result

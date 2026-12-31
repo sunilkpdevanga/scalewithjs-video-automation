@@ -200,6 +200,17 @@ def build_published_email(result: dict, env: dict | None = None) -> tuple[str, s
     visibility = youtube.get("visibility")
     if visibility:
         lines.append(f"Visibility: {visibility}")
+    playlists = result.get("playlists") or {}
+    for entry in playlists.get("playlists") or []:
+        line = f"Playlist: {entry.get('title')} ({entry.get('status')})"
+        if entry.get("url"):
+            line += f" — {entry['url']}"
+        elif entry.get("error"):
+            line += f" — {entry['error']}"
+        lines.append(line)
+    if not playlists.get("playlists") and playlists.get("reason"):
+        lines.append(f"Playlist: {playlists.get('status', 'skipped')} "
+                     f"— {playlists['reason']}")
     instagram = result.get("instagram") or {}
     if result.get("format") == "short":
         ig_line = f"Instagram (@scalewithtech.daily): {instagram.get('status', 'unknown')}"
