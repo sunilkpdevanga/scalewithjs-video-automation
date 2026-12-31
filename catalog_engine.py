@@ -87,6 +87,11 @@ def check_copy(row, lines):
         if not line or re.search(r"[.!?]\s+\S",line) or re.search(
                 r"\b(?:a|an|the|and|or|because|which|your|our|their|its)[.!?,]*$",line,re.I):
             raise ValueError("Use one complete sentence per beat, without dangling words or a second question")
+    text=" ".join(lines)
+    if re.search(r"\b(?:blurry|blurred|pixelated|out of focus)\s+(?:audio|sound|speech)\b|\b(?:audio|sound|speech)\s+(?:looks?|appears?|turns?|becomes?|is)\s+(?:blurry|blurred|pixelated)\b",text,re.I):
+        raise ValueError("Describe audible effects such as playback pauses or reduced audio detail. Reserve blurry imagery for video")
+    if row["feature"].lower()=="stream quality" and re.search(r"\bdecision[- ]making process\b",text,re.I):
+        raise ValueError("Replace abstract decision making process with the player selecting a segment using measured bandwidth")
     if "hallucination" in row["feature"].lower():
         text=" ".join(lines).lower()
         if not (re.search(r"\b(?:sources?|evidence|references?|citations?|documents?|original text|passages?)\b",text)
@@ -332,6 +337,10 @@ def draft(row,proof,slot,infer,deadline=None,*,trend=None):
              "Use these only as grammatical examples, not as facts for unrelated topics. "
              "At least half the beats must name concrete supported mechanisms and several must depict a real change. "
              "Avoid unsupported novel objects, vague pronouns and abstract fragments.")
+    if row["feature"].lower()=="stream quality":
+        prompt+=(" Show the player measuring connection speed, selecting a bitrate and requesting a segment. "
+                 "Keep each subject and action together in a short sentence. Avoid unexplained acronym lists. "
+                 "For podcasts describe audible effects like pauses or lost detail.")
     raw=validated_narration(row,prompt,schema,infer,KEYS,deadline,check=check)
     # No alternate hook may turn the single opening question into a story.
     raw.pop("hook_options",None)

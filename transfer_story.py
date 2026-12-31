@@ -16,6 +16,17 @@ def direction(events, index, fps=24):
         storage = {"http","caching"} <= local and bool(local & {"stores","saves"})
         request = {"browser","request","server"} <= local and bool(local & {"sends","send"})
         primary = next((r for r in items if r.get("id")==event.get("native_primary")), {})
+        # A destination can land just across the editorial cut.
+        following = events[index+1] if index+1 < len(events) else {}
+        tail = [w for w,_ in words]
+        if (tail[-3:]==["request","to","the"] and "app" in local
+                and primary.get("kind") in {"semantic_interface","semantic_record"}
+                and following.get("continuity_id")==event.get("continuity_id")
+                and [w.lower() for w,_ in following.get("spoken",[])[:1]]==["server"]):
+            cue=next((t for w,t in words if w in {"send","sends"} and tail.index("app")<tail.index(w)<len(tail)-3),None)
+            if cue is not None:
+                return dict(layout=event.get("transfer_layout",LAYOUTS[0]),
+                            onset=math.ceil(cue*fps),reuse=False,outbound=True,store=False,app=True)
         if ({"cached","fresh"} <= local and local & {"response","responses"}
                 and local & {"reduce","reduces","avoid","avoids"}
                 and primary.get("kind") in {"semantic_record","cache"}):
@@ -85,10 +96,10 @@ def build(view, b, label, paint):
     part("tab",(x,-.151,.90),(.42,.013,.057),white)
     for i in range(3):
         part("browser control",(x-.17+i*.05,-.164,.90),(.027,.012,.027),dark)
-    title("HTTP" if storage else "BROWSER" if reuse or view["outbound"] else "CLIENT",x,.788)
+    title("APP" if view.get("app") else "HTTP" if storage else "BROWSER" if reuse or view["outbound"] else "CLIENT",x,.788)
     if storage or reuse or view["outbound"]:
         part("network panel",(0,.21,1.24),(1.4,.06,.24),dark,.025)
-        heading="HTTP CACHE" if storage else "LOCAL REUSE" if reuse else "WEB REQUEST"
+        heading="APP REQUEST" if view.get("app") else "HTTP CACHE" if storage else "LOCAL REUSE" if reuse else "WEB REQUEST"
         title(heading,0,1.24,.128)
     part("response",(x,-.16,.641),(.37,.025,.126),cyan)["arrival"]=True
     for i in range(2 if rack else 1):
