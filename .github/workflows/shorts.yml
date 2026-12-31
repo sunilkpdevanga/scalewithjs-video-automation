@@ -40,6 +40,12 @@ on:
         type: choice
         options: [auto, trending, backup]
         default: auto
+      voice:
+        description: "Voice (kokoro blend = house default; others = edge-tts auditions)"
+        required: false
+        type: choice
+        options: [kokoro, eric, andrew, brian, guy, christopher]
+        default: kokoro
 
 permissions:
   contents: read
@@ -89,6 +95,10 @@ jobs:
       MAIL_FROM: ${{ vars.MAIL_FROM || secrets.MAIL_FROM || 'sunilkpdevanga@gmail.com' }}
       MAIL_TO: ${{ vars.MAIL_TO || secrets.MAIL_TO || 'sunilkpdevanga@gmail.com' }}
       PAUSE_PUBLISHING: ${{ vars.PAUSE_PUBLISHING }}
+      # House voice Kokoro blend by default (scheduled too); manual
+      # edge-tts auditions via workflow_dispatch voice choice.
+      SWT_VOICE: ${{ inputs.voice || 'kokoro' }}
+      SWT_KOKORO_DIR: ~/.cache/scalewithtech/kokoro
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,6 +124,27 @@ jobs:
 
       - name: Install Python dependencies
         run: pip install -q -r requirements.txt
+
+      # House voice: Kokoro-82M blend (60% am_onyx + 40% am_michael),
+      # Apache-2.0, offline CPU. Model+voices (~116MB) cached between
+      # runs; pinned release + sha256. Any failure -> edge-tts fallback
+      # in code, so this step must never fail the job.
+      - name: Cache Kokoro voice model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/scalewithtech/kokoro
+          key: kokoro-v1.0-int8-6e742170
+
+      - name: Download Kokoro voice model (if not cached)
+        continue-on-error: true
+        run: |
+          dir="$HOME/.cache/scalewithtech/kokoro"
+          mkdir -p "$dir"
+          base="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+          [ -s "$dir/kokoro-v1.0.int8.onnx" ] || curl -fsSL -o "$dir/kokoro-v1.0.int8.onnx" "$base/kokoro-v1.0.int8.onnx"
+          [ -s "$dir/voices-v1.0.bin" ] || curl -fsSL -o "$dir/voices-v1.0.bin" "$base/voices-v1.0.bin"
+          echo "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb  $dir/kokoro-v1.0.int8.onnx" | sha256sum -c -
+          echo "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  $dir/voices-v1.0.bin" | sha256sum -c -
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
@@ -167,7 +198,8 @@ jobs:
                         + (f" ({r.get('source_name')}: {r.get('source_url')})"
                            if r.get('source_url') else ""),
                         f"- **Script:** {r.get('script_source')}, {r.get('word_count')} words",
-                        f"- **Voice:** {r.get('voice_engine')}"]
+                        f"- **Voice:** {r.get('voice_choice')} "
+                        f"({r.get('voice')}, engine {r.get('voice_engine')})"]
               qa = r.get("video_qa") or {}
               lines.append(f"- **QA:** {'passed' if qa.get('passed') else 'FAILED'} "
                            f"({qa.get('duration_seconds')}s, {qa.get('size_mb')} MB)")
