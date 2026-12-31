@@ -233,6 +233,89 @@ class TestTrending(unittest.TestCase):
         self.assertEqual(trending.trending_topics(fetcher=lambda: []), [])
 
 
+class TestTrendingQualityGates(unittest.TestCase):
+    """Short #7 regression: Portuguese zapflow repo became a Short."""
+
+    ZAPFLOW_TITLE = ("zapflow: \U0001f916 Seu WhatsApp virou CRM. "
+                     "Gr\u00e1tis e open source: atendimento, funil "
+                     "Kanban, Pix, age")
+    ZAPFLOW_SUMMARY = ("Seu WhatsApp virou CRM. Gr\u00e1tis e open "
+                       "source: atendimento, funil Kanban, Pix, "
+                       "agendamento")
+
+    def _zapflow(self):
+        cand = candidate(self.ZAPFLOW_TITLE, self.ZAPFLOW_SUMMARY,
+                         source="GitHub", engagement=5000,
+                         tags=("javascript",))
+        cand.url = "https://github.com/matheusmongarde/zapflow"
+        return cand
+
+    def test_zapflow_portuguese_repo_rejected_everywhere(self):
+        cand = self._zapflow()
+        self.assertFalse(trending.candidate_is_english(cand))
+        self.assertGreaterEqual(trending.marketing_signals(cand), 2)
+        self.assertIsNone(trending.teachability(cand))
+        self.assertFalse(trending.summary_is_usable(cand))
+        self.assertFalse(trending.is_brand_safe(cand))
+        self.assertIsNone(trending.topic_from_candidate(cand))
+        self.assertEqual(trending.rank_candidates([cand], now=NOW), [])
+        self.assertEqual(
+            trending.trending_pool(fetcher=lambda: [self._zapflow()]), [])
+
+    def test_pool_still_200_via_topup_when_trending_rejected(self):
+        candidates = pipeline._candidates(
+            "short", DAY, 0, None, "auto",
+            trending_fetcher=lambda: [self._zapflow()])
+        self.assertEqual(len(candidates), 200)
+        self.assertTrue(all(c.source_kind in ("curated", "evergreen")
+                            for c in candidates))
+        self.assertNotIn("zapflow", " ".join(
+            c.topic.title.lower() for c in candidates))
+
+    def test_english_product_marketing_without_concept_rejected(self):
+        cand = candidate(
+            "zapflow: Your WhatsApp turned into a CRM. Free and open "
+            "source: support, Kanban funnel, payments, scheduling",
+            "Free and open source WhatsApp CRM for teams with Kanban "
+            "funnel, payments and scheduling included",
+            source="GitHub", engagement=5000, tags=("javascript",))
+        self.assertTrue(trending.candidate_is_english(cand))
+        self.assertGreaterEqual(trending.marketing_signals(cand), 2)
+        self.assertIsNone(trending.teachability(cand))
+        self.assertIsNone(trending.topic_from_candidate(cand))
+
+    def test_non_english_summary_rejected_even_with_english_title(self):
+        cand = candidate(
+            "React hooks guide for developers",
+            "Aprenda como usar hooks para construir interfaces "
+            "modernas com exemplos praticos para voce agora",
+            source="dev.to", tags=("react",))
+        self.assertFalse(trending.candidate_is_english(cand))
+        self.assertIsNone(trending.topic_from_candidate(cand))
+
+    def test_accented_name_does_not_reject_english_lesson(self):
+        cand = candidate(
+            "How Jose built a React performance guide for developers",
+            "How React rendering works, why memoization helps, and "
+            "what developers should measure before optimizing",
+            tags=("react",))
+        self.assertTrue(trending.candidate_is_english(cand))
+        self.assertIsNotNone(trending.topic_from_candidate(cand))
+
+    def test_trending_title_always_rewritten_never_copied(self):
+        cand = candidate(
+            "TypeScript 6 release: what developers need to know",
+            "TypeScript brings faster builds and stricter checks "
+            "for teams shipping large applications",
+            tags=("typescript",))
+        topic = trending.topic_from_candidate(cand)
+        self.assertIsNotNone(topic)
+        self.assertNotEqual(topic.title, cand.title)
+        self.assertNotIn("need to know", topic.title)
+        self.assertIn("TypeScript", topic.title)
+
+
+
 class TestEvergreen(unittest.TestCase):
     def test_virtual_catalogue_is_huge(self):
         concepts = evergreen.all_concepts()

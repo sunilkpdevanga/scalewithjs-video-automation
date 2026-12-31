@@ -49,7 +49,12 @@ stock is designed for decades, not weeks:
    PostgreSQL). Candidates are scored (source quality, recency, pillar
    relevance, engagement, teachability; threshold 68), brand-safety
    filtered (no politics, crypto, gossip, layoffs, rumours/leaks,
-   clickbait), de-duplicated, capped at 200, and checked against
+   clickbait), English-only (non-English titles/descriptions rejected
+   by stopword/diacritic/script heuristics), product/repo marketing
+   announcements without a teachable concept rejected (a candidate
+   needs a canonical lesson, a strong concept match, or strong pillar
+   relevance with teaching framing — Short #7 zapflow regression),
+   de-duplicated, capped at 200, and checked against
    uploaded videos only (published/uploaded fingerprint/topic/title
    repeats excluded; generated-but-unpublished samples never count,
    advancing through the drawn order). Selection is weighted-random by
@@ -57,7 +62,9 @@ stock is designed for decades, not weeks:
    reruns rotate by `GITHUB_RUN_NUMBER` so pressing Run again never
    regenerates the same video. Pool size, trending/top-up counts and
    selected rank/score are logged and recorded in `result.json`. The
-   episode is grounded only in the fetched title/summary, cites the
+   episode title is always generated in channel voice from the
+   concept, never copied from the source headline. The episode is
+   grounded only in the fetched title/summary, cites the
    source in the description, and teaches "what it is, why it matters,
    how to evaluate it, the trap". Bounded (~35s parallel budget), no
    keys, and any failure falls through to backup top-up.

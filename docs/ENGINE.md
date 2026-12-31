@@ -414,7 +414,13 @@ Topic pool (invariant): every auto run curates **200 quality
 candidates** — wide trending fetch (HN 3×100, dev.to 14 tags×100,
 GitHub 2×100, 9 RSS×50; parallel, ~35s budget, zero paid), scored
 (threshold 68), brand-safety filtered, deduped; evergreen/curated
-top-up **only when trending < 200** after the quality gate. Selection
+top-up **only when trending < 200** after the quality gate.
+Quality gate includes English-only (stopword/diacritic/script
+heuristics on title+description), rejection of product/repo
+marketing announcements without a teachable concept (canonical
+lesson, strong concept match, or strong pillar relevance + teaching
+framing required), and channel-voice generated titles — the source
+headline is never copied (Short #7 zapflow regression). Selection
 is quality-weighted random (Efraimidis-Spirakis): scheduled seed =
 date+slot (reproducible, slots distinct), manual `workflow_dispatch`
 rotates the drawn order by `GITHUB_RUN_NUMBER` (+ attempt) so pressing

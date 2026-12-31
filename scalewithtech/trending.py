@@ -31,6 +31,14 @@ evergreen concept — never in summary garbage. Titles are rewritten into
 channel voice from the concept, not copied from the source headline. A
 candidate whose summary is unusable and which maps to no concept is
 skipped, so the evergreen backup takes the slot instead.
+
+Quality gates (Short #7 regression): English only — non-English
+titles/descriptions are rejected by stopword/diacritic/script
+heuristics; product/repo marketing announcements without a teachable
+concept are rejected; a candidate needs a canonical lesson, a strong
+concept match, or strong pillar relevance with teaching framing.
+Topic titles are always generated in channel voice from the concept —
+the source headline is never copied.
 """
 
 from __future__ import annotations
@@ -41,21 +49,19 @@ import logging
 import math
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from xml.etree import ElementTree
 
 from .metadata import normalise_text
 from .models import Topic
-from .script import canonical_for_text, extract_concept_keywords, \
-    rewrite_channel_title
-from .topics import (clean_lesson_text, has_first_person_voice,
-                     is_first_person_title, is_junk_text,
-                     match_concept_entry)
+from .script import canonical_for_text, extract_concept_keywords
+from .topics import clean_lesson_text, is_junk_text, match_concept_entry
 from .youtube import title_similarity
 
 log = logging.getLogger(__name__)
@@ -344,19 +350,201 @@ def fetch_all(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> list[Candidate]
 # Scoring and safety
 
 
+# --------------------------------------------------------------------------
+# Language / marketing / teachability gates
+
+# Distinctive non-English stopwords (PT/ES/FR/DE/IT/NL/ID). Ambiguous
+# short words shared with English ("a", "no", "in") are excluded.
+_NON_ENGLISH_STOPWORDS = frozenset("""
+seu sua seus suas virou atendimento funil agendamento para com uma como
+mais sem ao aos das dos pelo pela isso agora novo nova voce muito tambem
+quando onde porque entao foi sao esta este esse essa meu minha quer
+precisa el la los las una con sin mas nuevo nueva ahora tu sus cuando
+donde tambien muy esto quieres necesitas herramienta gratuito le les des
+une pour avec sans comment nouveau nouvelle gratuit votre vous mais dans
+sur chez tres aussi quand pourquoi outil der die das und fur mit ohne wie
+neue neuer kostenlos ihre sie aber auch wenn warum werkzeug jetzt il lo
+gli per senza nuovo gratuito vostro anche quando perche strumento ora
+het een voor zonder hoe nieuwe uw maar ook wanneer waarom yang untuk
+dengan tanpa bagaimana baru anda tetapi juga ketika mengapa sekarang alat
+""".split())
+
+_ENGLISH_STOPWORDS = frozenset("""
+the a an and or of to in for with without how why what when where your
+you this that from into using use build learn guide explained free open
+source developers developer release patterns best practices deep dive
+""".split())
+
+
+def _fold(text: str) -> str:
+    """Lowercase + strip diacritics for language heuristics."""
+    decomposed = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def is_english_text(text: str) -> bool:
+    """Heuristic English check for a title or description.
+
+    Rejects clearly non-English text: foreign stopwords outnumbering
+    English ones, several diacritic-bearing words with foreign
+    stopwords, or a mostly non-Latin script. A lone accented name or
+    loanword does not reject an otherwise English text.
+    """
+    raw = text or ""
+    letters = [c for c in raw if c.isalpha()]
+    if letters:
+        latin = sum(1 for c in letters
+                    if unicodedata.name(c, "").startswith("LATIN"))
+        if latin / len(letters) < 0.9:
+            return False
+    tokens = re.findall(r"[a-zà-ÿ']+", raw.lower())
+    if not tokens:
+        return True
+    folded = [_fold(t) for t in tokens]
+    foreign = sum(1 for t in folded if t in _NON_ENGLISH_STOPWORDS)
+    english = sum(1 for t in folded if t in _ENGLISH_STOPWORDS)
+    diacritic_words = sum(1 for t in tokens if _fold(t) != t)
+    if foreign >= 2 and foreign > english:
+        return False
+    if foreign >= 4:
+        return False
+    if diacritic_words >= 2 and foreign >= 1 and english <= foreign + 1:
+        return False
+    return True
+
+
+def candidate_is_english(candidate: Candidate) -> bool:
+    return (is_english_text(candidate.title)
+            and is_english_text(candidate.summary))
+
+
+# Product/repo marketing signals. One signal can be a real lesson
+# ("free open source React hooks, explained"); stacked signals with no
+# canonical concept are a product announcement, not teaching.
+_MARKETING_PATTERNS = (
+    r"\b(free|gratis|gratuito|gratuit|kostenlos)\b[^.]{0,30}\bopen source\b",
+    r"\ball[- ]in[- ]one\b",
+    r"\b(turn|transform) your\b",
+    r"\b(crm|whatsapp|sales funnel|marketing automation|kanban)\b",
+    r"\b(platform|tool|app|dashboard|solution) for\b",
+    r"\b(pricing|sign up|get started|download now|try it (now|free)|"
+    r"book a demo|join the waitlist)\b",
+    r"^\s*(introducing|announcing|launching|meet)\b",
+    r"\bfor (teams|businesses|startups|agencies|creators)\b",
+)
+
+
+def marketing_signals(candidate: Candidate) -> int:
+    text = _fold(f"{candidate.title} {candidate.summary}")
+    signals = sum(1 for pattern in _MARKETING_PATTERNS
+                  if re.search(pattern, text))
+    if any(ord(c) > 0x2500 for c in candidate.title):  # emoji in headline
+        signals += 1
+    if ":" in candidate.title and candidate.title.count(",") >= 2:
+        signals += 1  # feature-list headline: "name: a, b, c"
+    return signals
+
+
+_TEACHING_FRAMING_RE = re.compile(
+    r"\b(how|why|explained|guide|tutorial|patterns?|best practices|"
+    r"deep dive|internals|under the hood|trade-?offs?|mistakes?|avoid|"
+    r"fix|need to know|release notes|what'?s new|migration|walkthrough|"
+    r"from scratch|step by step)\b")
+
+
+def _pillar_relevance(candidate: Candidate) -> int:
+    title_text = candidate.title.lower()
+    body_text = f"{candidate.summary} {' '.join(candidate.tags)}".lower()
+    relevance = 0
+    for keyword, weight in PILLAR_KEYWORDS.items():
+        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?![a-z0-9])"
+        if re.search(pattern, title_text):
+            relevance += weight
+        elif re.search(pattern, body_text):
+            relevance += weight // 2
+    return min(relevance, 28)
+
+
+def _strong_concept(context: str):
+    """Evergreen concept the text is actually about, not a keyword graze.
+
+    "open source" in a Portuguese CRM repo description grazes the
+    "Open Source Contribution" concept (2 of 3 name words); that must
+    not rescue a marketing announcement. Require full name coverage,
+    or at least 3 matched name words at >=75% coverage.
+    """
+    concept = match_concept_entry(context)
+    if concept is None:
+        return None
+    stop = {"the", "a", "an", "and", "or", "of", "to", "in", "for",
+            "with", "on", "how", "why", "what", "when", "versus", "vs",
+            "basics", "basic", "explained", "guide", "using", "use",
+            "used", "your", "you"}
+    name_words = {w for w in re.findall(r"[a-z0-9]+", concept.name.lower())
+                  if len(w) > 2 and w not in stop}
+    words = {w for w in re.findall(r"[a-z0-9]+", context.lower())
+             if len(w) > 2}
+    if not name_words:
+        return None
+    hits = len(name_words & words)
+    coverage = hits / len(name_words)
+    if coverage >= 1.0 or (hits >= 3 and coverage >= 0.75):
+        return concept
+    return None
+
+
+def teachability(candidate: Candidate) -> str | None:
+    """Why this candidate can be taught, or None to reject it.
+
+    Acceptable grounding, strongest first: a canonical lesson, a
+    strong evergreen-concept match, or strong pillar relevance with
+    explicit teaching framing. GitHub repo candidates are product
+    announcements by default, so they additionally need zero stacked
+    marketing signals on the framing path.
+    """
+    context = (f"{candidate.title} {candidate.summary} "
+               f"{' '.join(candidate.tags)}")
+    if canonical_for_text(context, title_text=candidate.title) is not None:
+        return "canonical"
+    if _strong_concept(context) is not None:
+        return "concept"
+    relevance = _pillar_relevance(candidate)
+    framing = bool(_TEACHING_FRAMING_RE.search(
+        _fold(f"{candidate.title} {candidate.summary}")))
+    # Strong pillar: broad relevance, or a headline pillar keyword
+    # (TypeScript/React/Node...) carrying the title.
+    title_pillar = max(
+        (weight for keyword, weight in PILLAR_KEYWORDS.items()
+         if re.search(r"(?<![a-z0-9])" + re.escape(keyword)
+                      + r"(?![a-z0-9])", candidate.title.lower())),
+        default=0)
+    strong_pillar = relevance >= 14 or (title_pillar >= 9
+                                        and relevance >= 10)
+    if strong_pillar and framing:
+        if candidate.source == "GitHub" and marketing_signals(candidate):
+            return None
+        return "pillar-framing"
+    return None
+
+
+
 def summary_is_usable(candidate: Candidate) -> bool:
     """True when a real lesson can be built from this candidate.
 
-    Either the summary survives junk filtering as teachable text, or the
-    title/summary/tags map to a canonical or evergreen concept whose
-    lesson we can teach properly. AI-disclosure-only summaries with no
-    concept are unusable and the candidate is skipped.
+    English only, no stacked product-marketing signals without a
+    canonical concept, and teachable grounding (canonical lesson,
+    strong concept match, or strong pillar relevance with teaching
+    framing). A long cleaned summary alone is no longer enough —
+    that is how a Portuguese WhatsApp-CRM repo became a Short.
     """
-    context = f"{candidate.title} {candidate.summary} " \
-              f"{' '.join(candidate.tags)}"
-    if canonical_for_text(context, title_text=candidate.title) is not None:
-        return True
-    if match_concept_entry(context) is not None:
+    if not candidate_is_english(candidate):
+        return False
+    grounding = teachability(candidate)
+    if grounding is None:
+        return False
+    if grounding != "canonical" and marketing_signals(candidate) >= 2:
+        return False
+    if grounding in ("canonical", "concept"):
         return True
     cleaned = clean_lesson_text(candidate.summary)
     return len(cleaned.split()) >= 8 and not is_junk_text(cleaned)
@@ -365,6 +553,8 @@ def summary_is_usable(candidate: Candidate) -> bool:
 def is_brand_safe(candidate: Candidate) -> bool:
     text = f"{candidate.title} {candidate.summary}".lower()
     if any(term in text for term in BLOCKLIST):
+        return False
+    if not candidate_is_english(candidate):
         return False
     if not summary_is_usable(candidate):
         return False
@@ -405,16 +595,8 @@ def score_candidate(candidate: Candidate, now: datetime | None = None) -> float:
         score += 6; reasons.append("undated +6")
 
     title_text = candidate.title.lower()
-    body_text = f"{candidate.summary} {' '.join(candidate.tags)}".lower()
-    relevance = 0
-    for keyword, weight in PILLAR_KEYWORDS.items():
-        # Word-boundary matching: "ai" must not match "bakery"/"regional".
-        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?![a-z0-9])"
-        if re.search(pattern, title_text):
-            relevance += weight
-        elif re.search(pattern, body_text):
-            relevance += weight // 2
-    relevance = min(relevance, 28)
+    # Word-boundary matching inside: "ai" must not match "bakery".
+    relevance = _pillar_relevance(candidate)
     score += relevance
     reasons.append(f"pillar relevance +{relevance}")
 
@@ -494,21 +676,113 @@ def _first_sentence(text: str, limit: int = 220) -> str:
     return match[0].strip() if match else text
 
 
+_CHANNEL_TITLE_TEMPLATES = (
+    "{subject} Explained: The Mechanism and the Trap",
+    "How {subject} Actually Works — and Where It Breaks",
+    "{subject}: What Developers Get Wrong",
+    "The {subject} Mental Model Every Developer Needs",
+    "{subject} Deep Dive: Internals, Trade-offs, Failure Modes",
+    "Stop Guessing {subject}: A Practical Walkthrough",
+    "{subject} in Practice: Patterns That Hold Up",
+    "Why {subject} Behaves That Way Under the Hood",
+)
+
+_CHANNEL_TITLE_SUFFIXES = (
+    "", " in Production", " for Real Projects",
+    " Without the Guesswork", " Step by Step", " With Real Examples",
+)
+
+
+def _channel_title(candidate: Candidate, subject: str) -> str:
+    """Channel-voice title generated from the concept, never copied.
+
+    The source headline is untrusted marketing/blog text; even a clean
+    English one is rewritten into a ScaleWithTech lesson title.
+    Template and suffix rotate deterministically by source URL+title
+    so a pool full of same-subject candidates does not share one
+    identical title (which pool dedupe would collapse).
+    """
+    subject = " ".join((subject or "Tech").split()).strip(" :-")
+    digest = hashlib.sha256(
+        f"{candidate.url}|{candidate.title}".encode()).digest()
+    title = _CHANNEL_TITLE_TEMPLATES[digest[0] % len(_CHANNEL_TITLE_TEMPLATES)] \
+        .format(subject=subject)
+    suffix = _CHANNEL_TITLE_SUFFIXES[digest[1] % len(_CHANNEL_TITLE_SUFFIXES)]
+    if suffix and suffix.strip().lower() not in title.lower():
+        title = f"{title}{suffix}"
+    if title.lower() == " ".join(candidate.title.split()).lower():
+        title = f"{title} — ScaleWithTech"
+    return title[:100].rstrip()
+
+
+def _title_subject(candidate: Candidate, category: str) -> str:
+    """Specific concept subject: headline pillar + its qualifier word.
+
+    "react hooks pattern explained" -> "React Hooks";
+    "TypeScript 6 release" -> "TypeScript 6". Qualifiers keep
+    same-pillar pool candidates distinct without copying the headline.
+    """
+    pretty = {"next.js": "Next.js", "nextjs": "Next.js", "node": "Node.js",
+              "api": "API", "sql": "SQL", "ai": "AI", "llm": "LLM",
+              "css": "CSS", "html": "HTML", "graphql": "GraphQL",
+              "websocket": "WebSockets", "devops": "DevOps",
+              "typescript": "TypeScript", "javascript": "JavaScript",
+              "postgres": "Postgres", "redis": "Redis",
+              "kubernetes": "Kubernetes", "docker": "Docker"}
+    framing = {"explained", "guide", "tutorial", "pattern", "patterns",
+               "release", "developers", "developer", "practical",
+               "deep", "dive", "best", "practices", "need", "know",
+               "what", "how", "why", "using", "with", "for", "the",
+               "and", "your", "you", "from", "into", "works", "work"}
+    title_folded = _fold(candidate.title)
+    hits = [(m.start(), keyword) for keyword in PILLAR_KEYWORDS
+            for m in [re.search(r"(?<![a-z0-9])" + re.escape(keyword)
+                                + r"(?![a-z0-9])", title_folded)] if m]
+    if not hits:
+        summary_hits = [keyword for keyword in PILLAR_KEYWORDS
+                        if re.search(r"(?<![a-z0-9])" + re.escape(keyword)
+                                     + r"(?![a-z0-9])",
+                                     _fold(candidate.summary))]
+        if summary_hits:
+            best = max(summary_hits, key=lambda k: PILLAR_KEYWORDS[k])
+            return pretty.get(best, best.title())
+        return category
+    hits.sort(key=lambda item: (-PILLAR_KEYWORDS[item[1]], item[0]))
+    start, keyword = hits[0]
+    subject = pretty.get(keyword, keyword.title())
+    rest = title_folded[start + len(keyword):].strip(" :-")
+    tokens = re.findall(r"[a-z0-9][a-z0-9.+#-]*", rest)
+    for token in tokens[:3]:
+        if token.isdigit():  # version: TypeScript 6
+            subject = f"{subject} {token}"
+            break
+        if len(token) >= 4 and token not in framing \
+                and token not in PILLAR_KEYWORDS:
+            subject = f"{subject} {pretty.get(token, token.title())}"
+            break
+    return subject
+
 def topic_from_candidate(candidate: Candidate) -> Topic | None:
     """Build a real lesson Topic from a trending candidate, or None.
 
     Grounding order: (1) canonical lesson for the extracted concept,
     (2) matching evergreen concept, (3) cleaned summary sentences.
     Junk summary text never becomes a learning point, and the title is
-    generated in channel voice from the concept — a first-person blog
-    headline is never copied. Returns None when nothing teachable can
-    be grounded; the caller then uses the evergreen backup.
+    always generated in channel voice from the concept — the source
+    headline is never copied, clean or otherwise. Non-English and
+    product-marketing candidates are rejected here too, so direct
+    callers get the same gates as the pool. Returns None when nothing
+    teachable can be grounded; the caller then uses the backup.
     """
+    if not summary_is_usable(candidate):
+        log.info("Trending candidate skipped (language/marketing/"
+                 "teachability gate): %s", candidate.title)
+        return None
     category = infer_category(candidate)
     context = (f"{candidate.title} {candidate.summary} "
                f"{' '.join(candidate.tags)}")
     canonical = canonical_for_text(context, title_text=candidate.title)
-    concept = None if canonical else match_concept_entry(context)
+    concept = None if canonical else _strong_concept(context)
     cleaned_summary = clean_lesson_text(candidate.summary)
     summary_ok = len(cleaned_summary.split()) >= 8
 
@@ -523,16 +797,15 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
                 if infer_category(candidate) != "Tech Facts" else "Backend"
     elif concept is not None:
         category = concept.category
-        title = rewrite_channel_title(candidate.title, context, category)
-        if is_first_person_title(title) or has_first_person_voice(title):
-            title = f"{concept.name} Explained: The Mechanism and the Trap"
+        title = _channel_title(candidate, concept.name)
         hook = (f"Get {concept.name} wrong and the failure hides until "
                 f"real users arrive.")
         points = (concept.definition,)
         misconception = concept.pitfall
         fact = concept.fact
     elif summary_ok:
-        title = rewrite_channel_title(candidate.title, context, category)
+        title = _channel_title(candidate,
+                               _title_subject(candidate, category))
         hook = (f"{title.split(':')[0]} — the mechanism matters more "
                 f"than the headline.")
         points = tuple(
@@ -555,7 +828,8 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
     tags = tuple(dict.fromkeys(
         [t.lower() for t in candidate.tags[:3]]
         + [k for k in keywords[:3]] + ["trending"]))
-    digest = hashlib.sha256(candidate.url.encode()).hexdigest()[:6]
+    digest = hashlib.sha256(
+        f"{candidate.url}|{candidate.title}".encode()).hexdigest()[:6]
     return Topic(
         slug=(f"trend-{canonical.key}-{digest}" if canonical is not None
               else f"trend-{_slugify(title)}-{digest}"),
@@ -606,11 +880,28 @@ def trending_pool(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
         return []
     pool: list[TrendingTopic] = []
     seen_slugs: set[str] = set()
+    seen_titles: set[str] = set()
     for candidate in rank_candidates(candidates):
         topic = topic_from_candidate(candidate)
         if topic is None or topic.slug in seen_slugs:
             continue
+        # Same-concept candidates share a generated title; vary the
+        # suffix so pool title-dedupe does not collapse real trending
+        # candidates into backup top-up.
+        title_key = " ".join(topic.title.lower().split())
+        if title_key in seen_titles:
+            for suffix in _CHANNEL_TITLE_SUFFIXES[1:] + \
+                    (" — Part 2", " — The Practical Cut",
+                     " — Developer Edition"):
+                varied = f"{topic.title}{suffix}"[:100].rstrip()
+                if " ".join(varied.lower().split()) not in seen_titles:
+                    topic = replace(topic, title=varied)
+                    title_key = " ".join(varied.lower().split())
+                    break
+            else:
+                continue
         seen_slugs.add(topic.slug)
+        seen_titles.add(title_key)
         pool.append(TrendingTopic(topic=topic, score=candidate.score,
                                   rank=len(pool) + 1,
                                   source=candidate.source))
