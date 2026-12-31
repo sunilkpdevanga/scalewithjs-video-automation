@@ -19,7 +19,9 @@ Speed on free 4-vCPU GitHub runners is preserved:
 from __future__ import annotations
 
 import logging
+import math
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -36,6 +38,55 @@ def _ffmpeg(cmd: list[str], timeout: int = 3600) -> None:
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed: {(proc.stderr or '')[-800:]}")
+
+
+def _pipe_frames(cmd: list[str], frames, label: str) -> int:
+    """Pipe raw frames to ffmpeg; surface the real ffmpeg error.
+
+    GitHub run 53026579413 died with a bare BrokenPipeError: ffmpeg had
+    already exited (``-shortest`` ended encoding when the audio stream
+    finished, while Python still had ~0.5s of frames to write) and its
+    stderr was never read. Drain stderr on a thread (a full stderr
+    pipe can also deadlock/block ffmpeg), catch BrokenPipeError, and
+    fail with ffmpeg's own message + frames delivered.
+    """
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    stderr_chunks: list[bytes] = []
+
+    def _drain() -> None:
+        if proc.stderr is not None:
+            stderr_chunks.append(proc.stderr.read() or b"")
+
+    drain = threading.Thread(target=_drain, daemon=True)
+    drain.start()
+    written = 0
+    broken = False
+    try:
+        for frame in frames:
+            try:
+                proc.stdin.write(frame.tobytes())
+            except (BrokenPipeError, OSError):
+                broken = True
+                break
+            written += 1
+    finally:
+        try:
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            broken = True
+    returncode = proc.wait()
+    drain.join(timeout=10)
+    if proc.stderr is not None:
+        proc.stderr.close()
+    stderr = b"".join(stderr_chunks).decode(errors="replace")
+    if broken or returncode != 0:
+        raise RuntimeError(
+            f"ffmpeg {label} failed after {written} frames "
+            f"(exit {returncode}): {stderr[-800:] or 'no stderr'}")
+    return written
 
 
 def _scene_starts(durations: list[float]) -> list[float]:
@@ -122,20 +173,24 @@ def render_short(scenes: list[Scene], durations: list[float], captions: list[Cap
                               progress=(starts[i] + durations[i]) / total)
                for i, animator in enumerate(animators)]
 
+    # Exact frame count for the narration length; audio is padded
+    # (apad) and output capped with -t instead of -shortest, which
+    # made ffmpeg exit at audio end while frames were still being
+    # written (BrokenPipeError, GitHub run 53026579413).
+    frame_count = max(math.ceil(total * fps), 1)
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
            "-r", str(fps), "-i", "-", "-i", str(audio),
+           "-filter:a", "apad",
            "-c:v", "libx264", "-preset", "superfast", "-crf", "19",
            "-threads", "3",
            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-           "-shortest", "-movflags", "+faststart", str(out)]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
-    frame_count = int(total * fps) + fps // 2
-    scene_index = 0
-    try:
+           "-t", f"{frame_count / fps:.3f}",
+           "-movflags", "+faststart", str(out)]
+
+    def frames():
+        scene_index = 0
         for frame_no in range(frame_count):
             t = frame_no / fps
             while (scene_index + 1 < len(starts)
@@ -144,20 +199,17 @@ def render_short(scenes: list[Scene], durations: list[float], captions: list[Cap
             local_t = t - starts[scene_index]
             # During the inter-scene gap the previous scene holds (its
             # background keeps moving) until the transition pushes in.
-            frame = _scene_frame(
+            if frame_no % (fps * 10) == 0:
+                log.info("Short render %.0f%%",
+                         100 * frame_no / max(frame_count, 1))
+            yield _scene_frame(
                 animators[scene_index], local_t, t,
                 local_captions[scene_index],
                 min(t / total, 1.0) if total else 0.0,
                 settled[scene_index - 1] if scene_index > 0 else None,
                 transition_direction(scene_index, variant), variant)
-            proc.stdin.write(frame.tobytes())
-            if frame_no % (fps * 10) == 0:
-                log.info("Short render %.0f%%", 100 * frame_no / max(frame_count, 1))
-    finally:
-        proc.stdin.close()
-    stderr = proc.stderr.read().decode() if proc.stderr else ""
-    if proc.wait() != 0:
-        raise RuntimeError(f"ffmpeg short render failed: {stderr[-800:]}")
+
+    _pipe_frames(cmd, frames(), "short render")
     return out
 
 
@@ -189,7 +241,7 @@ def _render_long_segment(job: dict) -> Path:
             progress=job["start"] / job["total_duration"])
     fps = spec.fps
     segment_seconds = job["duration"] + SCENE_GAP_SECONDS
-    frame_count = max(int(segment_seconds * fps), fps)
+    frame_count = max(math.ceil(segment_seconds * fps), fps)
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{spec.width}x{spec.height}", "-r", str(fps), "-i", "-",
@@ -197,24 +249,16 @@ def _render_long_segment(job: dict) -> Path:
            "-threads", "1",
            "-pix_fmt", "yuv420p", "-profile:v", "high",
            "-r", str(fps), str(job["segment"])]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
-    try:
+    def frames():
         for frame_no in range(frame_count):
             t = frame_no / fps
             global_t = job["start"] + t
-            frame = _scene_frame(
+            yield _scene_frame(
                 animator, t, global_t, job["captions"],
                 min(global_t / job["total_duration"], 1.0),
                 prev_frame, job["direction"], job["variant"])
-            proc.stdin.write(frame.tobytes())
-    finally:
-        proc.stdin.close()
-    stderr = proc.stderr.read().decode() if proc.stderr else ""
-    if proc.wait() != 0:
-        raise RuntimeError(
-            f"ffmpeg long segment {job['index']} failed: {stderr[-800:]}")
+
+    _pipe_frames(cmd, frames(), f"long segment {job['index']}")
     return job["segment"]
 
 
@@ -263,9 +307,10 @@ def render_long(scenes: list[Scene], durations: list[float], captions: list[Capt
     _ffmpeg(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
              "-i", str(listing), "-i", str(audio),
              "-map", "0:v", "-map", "1:a",
-             "-c:v", "copy",
+             "-c:v", "copy", "-filter:a", "apad",
              "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-             "-shortest", "-movflags", "+faststart", str(out)], timeout=3600)
+             "-t", f"{total:.3f}",
+             "-movflags", "+faststart", str(out)], timeout=3600)
     return out
 
 

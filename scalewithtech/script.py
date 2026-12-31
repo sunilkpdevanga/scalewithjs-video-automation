@@ -1930,6 +1930,30 @@ _RESERVE = (
     "And keep the blast radius small: feature flags, gradual rollouts, "
     "and per-tenant limits mean a wrong assumption about {name} affects "
     "a slice of traffic while you learn, not every customer at once.",
+    "Probe {name} at its limits: zero items, maximum size, duplicate "
+    "delivery, and a clock that jumps. Boundary behaviour is where "
+    "the design either proves itself or confesses.",
+    "Observability is part of {name}, not an afterthought. If you "
+    "cannot see the decision in a log line or a metric, you will debug "
+    "it from user reports, which is the most expensive telemetry there is.",
+    "Write the rollback before the rollout for {name}. Knowing exactly "
+    "how to undo the change is what makes trying it in production a "
+    "controlled experiment instead of a leap.",
+    "Documentation earns its keep with {name}: one short example of "
+    "correct use and one of the classic mistake prevent more incidents "
+    "than a long specification nobody opens during an outage.",
+    "Performance work on {name} starts with a profile, not a hunch. "
+    "Measure where the time actually goes, fix the largest term, and "
+    "measure again before touching anything else.",
+    "Security review for {name} asks who can trigger it, what they can "
+    "reach, and what happens when the input is hostile. Answer those "
+    "three questions explicitly and most surprises disappear.",
+    "Migration is the hidden cost of {name}: existing data, old "
+    "clients, and in-flight work all have to cross the bridge while "
+    "traffic keeps flowing, so plan the crossing before building it.",
+    "And remember the maintenance tail of {name}. Every mechanism you "
+    "add is a promise to future developers; keep the promise small, "
+    "named clearly, and covered by a test that fails when it breaks.",
 )
 
 _CTAS_SHORT = (
@@ -1980,7 +2004,13 @@ def _sentences(text: str) -> list[str]:
 
 
 def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
-    """Land long-form in 1,220-1,520 words without repeating content."""
+    """Land long-form in 1,420-1,520 words without repeating content.
+
+    Floor raised from 1,280: GitHub run 53026603432 voiced 1,302 words
+    in 477s (en-US-GuyNeural +6% speaks ~165 wpm), below the 480s
+    premium target. 1,420 words is ~516s at 165 wpm and still >=480s
+    at 175 wpm, with scene gaps on top.
+    """
     def total() -> int:
         return sum(s.words for s in scenes)
 
@@ -1989,9 +2019,9 @@ def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
     guard = 0
     targets = [s for s in scenes if s.kind in
                ("point", "chapter", "diagram", "fact", "exercise")]
-    while total() < 1280 and guard < len(reserve):
+    while total() < 1420 and guard < len(reserve) * 4:
         target = targets[guard % len(targets)]
-        if target.words > 175:
+        if target.words > 230:
             guard += 1
             continue
         sentence = reserve[idx % len(reserve)]
@@ -2310,8 +2340,8 @@ def qa_script(script: Script, topic: Topic) -> dict:
         f"{words} words (target {spec.min_words}-{spec.max_words})")
     seconds = script.estimated_seconds()
     add("estimated_duration",
-        spec.target_seconds[0] * 0.8 <= seconds
-        <= spec.target_seconds[1] * 1.25,
+        spec.target_seconds[0] <= seconds
+        <= spec.target_seconds[1] * 1.15,
         f"~{seconds:.0f}s estimated")
 
     on_screen = " ".join(

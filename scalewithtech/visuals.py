@@ -373,7 +373,7 @@ def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
                 if x + bw > w * 0.92:
                     break
                 color = bar_colors[(ci + r + seg) % len(bar_colors)]
-                draw.rounded_rectangle([x, y, x + bw, y + int(13 * scale)],
+                _rounded(draw, [x, y, x + bw, y + int(13 * scale)],
                                        radius=int(6 * scale),
                                        fill=_rgba(color, 125))
                 x += bw + int(16 * scale)
@@ -449,8 +449,26 @@ def background(width: int, height: int, variant: Variant | None = None) -> Image
 # ---------------------------------------------------------------------------
 # Chrome: header / footer / accent bar (sprites, auto-fit)
 
-def _rounded(draw, box, radius, **kwargs):
-    draw.rounded_rectangle(box, radius=max(int(radius), 1), **kwargs)
+def _rounded(draw, box, radius=None, **kwargs):
+    """Guarded rounded_rectangle: never raise on degenerate geometry.
+
+    Layout math can produce inverted/tiny boxes (e.g. the long-form
+    exercise scene, where a 430px reserve inside a 643px content box
+    left a 37px panel and an accent bar of [1, 24, 10, 13] — the
+    y1 >= y0 crash in GitHub run 53026603432). Normalise corner order,
+    skip boxes too small to see, and clamp the radius to the box.
+    """
+    radius = kwargs.pop('radius', radius) or 1
+    x0, y0, x1, y1 = (float(v) for v in box)
+    if x1 < x0:
+        x0, x1 = x1, x0
+    if y1 < y0:
+        y0, y1 = y1, y0
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return
+    radius = max(1, min(int(radius), int((x1 - x0) // 2),
+                        int((y1 - y0) // 2)))
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, **kwargs)
 
 
 def header_sprite(spec: FormatSpec, topic: Topic, variant: Variant) -> Image.Image:
@@ -755,7 +773,7 @@ def bullet_card_sprite(card: dict, scale: float, variant: Variant) -> Image.Imag
              fill=(16, 16, 20, 232), outline=_rgba(colors["panel_edge"], 255),
              width=max(int(2 * scale), 1))
     accent = colors["cyan"] if card["index"] % 2 == 0 else colors["violet"]
-    draw.rounded_rectangle([1, int(18 * scale), int(9 * scale), h - int(18 * scale)],
+    _rounded(draw, [1, int(18 * scale), int(9 * scale), h - int(18 * scale)],
                            radius=int(4 * scale), fill=_rgba(accent, 255))
     # Marker ring (check / number / dot drawn dynamically, animated).
     cx, cy, r = int(58 * scale), h // 2, int(24 * scale)
@@ -891,7 +909,7 @@ def diagram_box_sprite(box: dict, scale: float, variant: Variant) -> Image.Image
     _rounded(draw, [2, 2, w - 3, h - 3], int(28 * scale),
              fill=(16, 16, 20, 235), outline=_rgba(accent, 255),
              width=max(int(3 * scale), 2))
-    draw.rounded_rectangle([int(24 * scale), 2, w - int(24 * scale),
+    _rounded(draw, [int(24 * scale), 2, w - int(24 * scale),
                             int(12 * scale)], radius=int(5 * scale),
                            fill=_rgba(accent, 255))
     # Step number chip.
@@ -1307,7 +1325,7 @@ def _draw_caption_on(draw, lay: dict, scale: float, progress: float,
             frac = spoken - int(spoken)
             uy = word["y"] + lay["font_size"] * 1.08
             underline_w = max(word["w"] * frac, 10 * scale)
-            draw.rounded_rectangle(
+            _rounded(draw, 
                 [word["x"], uy, word["x"] + underline_w,
                  uy + max(int(6 * scale), 3)],
                 radius=max(int(3 * scale), 1),
@@ -1855,9 +1873,16 @@ class SceneAnimator:
             match = re.fullmatch(r"(\d+)\s*/\s*(\d+)", bullet.strip())
             if match:
                 fraction = (int(match.group(1)), int(match.group(2)))
-        bottom_reserve = int(230 * scale) if stat else int(170 * scale)
+        # Reserves must fit the content box: long-form content is only
+        # 643px tall, so a fixed 430px exercise reserve left a 37px
+        # body panel (GitHub run 53026603432 crash). Cap every reserve
+        # at a fraction of the content height and always leave a
+        # readable body band.
+        content_h = y1 - y0
+        bottom_reserve = int(min((230 if stat else 170) * scale,
+                                 content_h * 0.30))
         if kind == "exercise":
-            bottom_reserve = int(430 * scale)
+            bottom_reserve = int(min(430 * scale, content_h * 0.42))
         body_top = y0 + label_h + int(86 * scale)
         body_bottom = y1 - bottom_reserve
         self._ring(x1 - int(110 * scale), (body_top + body_bottom) / 2,
@@ -1870,16 +1895,16 @@ class SceneAnimator:
         centered_top = body_top + max((body_bottom - body_top - probe["height"]) / 2, 0)
         # Glass panel behind the body fills the middle of the safe zone
         # so short point scenes don't leave a large empty band.
-        panel_h = min(body_bottom - body_top,
+        panel_h = max(min(body_bottom - body_top,
                       max(probe["height"] + int(150 * scale),
-                          int((y1 - y0) * 0.42)))
+                          int((y1 - y0) * 0.42))), int(60 * scale))
         panel_y = body_top + max((body_bottom - body_top - panel_h) / 2, 0)
         panel = Image.new("RGBA", (int(x1 - x0), int(panel_h)), (0, 0, 0, 0))
         pdraw = ImageDraw.Draw(panel, "RGBA")
         _rounded(pdraw, [1, 1, panel.width - 2, panel.height - 2],
                  int(30 * scale), fill=(14, 14, 18, 165),
                  outline=_rgba(accent, 120), width=max(int(2 * scale), 1))
-        pdraw.rounded_rectangle(
+        _rounded(pdraw, 
             [1, int(24 * scale), int(10 * scale), panel.height - int(24 * scale)],
             radius=int(5 * scale), fill=_rgba(accent, 235))
         self.elements.append({"sprite": panel, "x": x0, "y": panel_y,
@@ -1920,7 +1945,8 @@ class SceneAnimator:
                 draw_stat(img, _stat, _box, scale, self.variant, p)
             self.over.append(draw_counter)
         elif kind == "exercise":
-            self._streak_calendar((x0, y1 - int(400 * scale), x1, y1))
+            cal_h = min(int(400 * scale), bottom_reserve - int(16 * scale))
+            self._streak_calendar((x0, y1 - cal_h, x1, y1))
         else:
             self._equalizer(x0, y1 - int(120 * scale))
         if kind == "pitfall":
@@ -2027,7 +2053,7 @@ class SceneAnimator:
                 bx = _x + i * (bar_w + gap)
                 color = _lerp(self.colors["cyan"], self.colors["violet"],
                               i / bars)
-                draw.rounded_rectangle([bx, _y + max_h - h, bx + bar_w,
+                _rounded(draw, [bx, _y + max_h - h, bx + bar_w,
                                         _y + max_h], radius=bar_w // 2,
                                        fill=_rgba(color, 190))
         self.under.append(draw_eq)
@@ -2189,7 +2215,7 @@ class SceneAnimator:
             _rounded(draw, [hx0, active["y"] + 3, hx1,
                             active["y"] + active["h"] - 3],
                      int(12 * scale), fill=_rgba(self.colors["cyan"], 34))
-            draw.rounded_rectangle(
+            _rounded(draw, 
                 [hx0, active["y"] + 3, hx0 + int(7 * scale),
                  active["y"] + active["h"] - 3], radius=int(3 * scale),
                 fill=_rgba(self.colors["cyan"], 255))
