@@ -419,7 +419,9 @@ is quality-weighted random (Efraimidis-Spirakis): scheduled seed =
 date+slot (reproducible, slots distinct), manual `workflow_dispatch`
 rotates the drawn order by `GITHUB_RUN_NUMBER` (+ attempt) so pressing
 "Run workflow" again always generates a different topic/video.
-Uniqueness vs published uploads (marker/fingerprint/topic/title)
+Uniqueness vs published/uploaded videos ONLY (marker/fingerprint/
+topic/title; generated-but-unpublished samples/artifacts are never
+duplicates and must not be excluded — manual rotation varies reruns)
 advances through the drawn order; pool size + selected rank/score are
 logged and in `result.json` (`topic_pool`). Explicit `--topic` stays
 exact (only visual/music seed varies by run). Coding-demo days keep

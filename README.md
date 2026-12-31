@@ -55,7 +55,9 @@ flowchart LR
   topics interleaved into the backup rotation. Any trending failure simply
   falls back — a job never fails for lack of a topic.
 - **No repeats, ever**: every upload carries marker + content-fingerprint +
-  topic tags. Before generation, recent uploads are checked and a repeat
+  topic tags. Before generation, published/uploaded channel videos only are checked
+  (generated-but-unpublished samples/artifacts never count as duplicates)
+  and a repeat
   candidate is automatically skipped for the next one; at upload time the
   gate re-checks marker, fingerprint, topic+format+angle and title
   similarity (≥85%) and refuses repeats. When a topic returns after a

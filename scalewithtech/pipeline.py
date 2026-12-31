@@ -17,9 +17,14 @@ quality-weighted random selection. Scheduled slots seed the draw by
 date+slot (reproducible); manual reruns seed/rotate by run number so
 the same video never regenerates. Manual --topic overrides exactly.
 
-Uniqueness: when publishing is intended and YouTube credentials are
-available, recent uploads are fetched once (quota-aware cap) and candidates
-are checked before generation — a repeat advances to the next candidate.
+Uniqueness: ONLY published/uploaded YouTube videos count as duplicates
+(user clarification 2027-01-01). Generated-but-unpublished samples/
+artifacts are never excluded and no generated-history registry is kept;
+manual rotation (not exclusion) is what varies publish-off reruns. When
+publishing is intended and YouTube credentials are available, channel
+uploads are fetched once (quota-aware cap) and candidates are checked
+before generation — a repeat of an uploaded video advances to the next
+candidate.
 The upload-time gate re-checks marker/fingerprint/topic/title similarity
 and refuses repeats. Every video also gets a deterministic visual variant
 seeded by format+slug+date+slot+angle.
@@ -385,7 +390,7 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
             try:
                 from .youtube import fetch_channel_uploads
                 channel_id, uploads = fetch_channel_uploads()
-                log.info("Uniqueness pre-check: %d recent uploads fetched",
+                log.info("Uniqueness pre-check: %d published/uploaded videos fetched",
                          len(uploads))
             except Exception as exc:  # noqa: BLE001 - gate re-checks at upload
                 log.warning("Upload-history pre-check unavailable (%s); "

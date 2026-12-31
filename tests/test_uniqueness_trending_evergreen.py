@@ -516,5 +516,47 @@ class TestTopicPool200(unittest.TestCase):
         self.assertGreater(report["selected"]["score"], 0)
 
 
+class TestOnlyPublishedUploadedAreDuplicates(unittest.TestCase):
+    """User clarification: duplicate exclusion ONLY for published/
+    uploaded videos — generated-but-unpublished samples never block."""
+
+    def _meta(self):
+        candidates = pipeline._candidates("short", DAY, 0, None, "backup")
+        first = candidates[0]
+        script = build_script(first.topic, "short", angle=first.angle,
+                              cycle=first.cycle)
+        return candidates, meta.build_metadata(script, first.topic, DAY)
+
+    def test_generated_sample_record_never_blocks(self):
+        _candidates, data = self._meta()
+        for state in ("generated", "not_published", "artifact_only"):
+            record = upload(tags=data["tags"], title=data["title"])
+            record.update(state=state, published=False)
+            record.pop("video_id", None)
+            verdict = youtube.check_uniqueness([record], data)
+            self.assertTrue(verdict["unique"], (state, verdict))
+            self.assertEqual(verdict["checked_uploads"], 0)
+
+    def test_uploaded_record_still_blocks(self):
+        _candidates, data = self._meta()
+        record = upload(tags=data["tags"], title=data["title"])
+        record.update(upload_status="processed",
+                      privacy_status="public")
+        verdict = youtube.check_uniqueness([record], data)
+        self.assertFalse(verdict["unique"])
+
+    def test_publish_off_selection_ignores_generated_history(self):
+        # No upload history is fetched/used for publish-off samples, so
+        # the drawn head is selected even if it was generated before;
+        # manual rotation, not exclusion, varies reruns.
+        candidates, _data = self._meta()
+        for uploads in (None, []):
+            chosen, report = pipeline._select_candidate(
+                candidates, "short", DAY, 0, uploads,
+                manual=False, allow_repeat=False)
+            self.assertEqual(chosen.topic.slug, candidates[0].topic.slug)
+            self.assertFalse(report["advanced"])
+
+
 if __name__ == "__main__":
     unittest.main()

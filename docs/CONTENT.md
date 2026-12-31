@@ -50,7 +50,8 @@ stock is designed for decades, not weeks:
    relevance, engagement, teachability; threshold 68), brand-safety
    filtered (no politics, crypto, gossip, layoffs, rumours/leaks,
    clickbait), de-duplicated, capped at 200, and checked against
-   uploaded videos (published fingerprint/topic/title repeats excluded,
+   uploaded videos only (published/uploaded fingerprint/topic/title
+   repeats excluded; generated-but-unpublished samples never count,
    advancing through the drawn order). Selection is weighted-random by
    quality: scheduled seed = date+slot (reproducible per slot), manual
    reruns rotate by `GITHUB_RUN_NUMBER` so pressing Run again never

@@ -16,7 +16,8 @@ Instagram are never blocked by a YouTube token problem.
 
 Uniqueness: every upload carries marker + content-fingerprint + topic tags
 (see metadata.py). check_uniqueness() compares those, plus title similarity,
-against the channel's recent uploads (capped, quota-aware) both before
+against the channel's published/uploaded videos only (capped,
+quota-aware) both before
 generation (pipeline pre-check, so a repeat topic is skipped) and again at
 upload time (final gate). A flagged episode is never inserted.
 
@@ -132,9 +133,36 @@ def _upload_format_angle(tags: list[str]) -> tuple[str | None, str | None]:
     return None, None
 
 
+_NON_UPLOADED_STATES = {"generated", "not_published", "not_uploaded",
+                        "artifact_only", "preview_only", "failed",
+                        "deleted", "rejected"}
+
+
+def _is_uploaded_record(upload: dict) -> bool:
+    """True only for a video actually uploaded to YouTube.
+
+    Generated-but-unpublished samples/artifacts are NOT duplicates and
+    must never exclude a topic (user clarification 2027-01-01): only
+    published/uploaded channel videos block marker/fingerprint/topic/
+    title repeats. Records fetched from the channel uploads playlist
+    carry no state marker and count as uploaded; an explicit
+    generated/not-published/artifact-only state is ignored.
+    """
+    for key in ("state", "status", "youtube_status", "upload_status",
+                "uploadStatus"):
+        value = str(upload.get(key) or "").strip().lower()
+        if value in _NON_UPLOADED_STATES:
+            return False
+    if upload.get("published") is False and not upload.get("video_id"):
+        return False
+    return True
+
+
 def check_uniqueness(uploads: list[dict], metadata: dict,
                      script=None) -> dict:
-    """Compare a planned episode against recent channel uploads.
+    """Compare a planned episode against published/uploaded videos only.
+
+    Generated-but-unpublished samples never count as duplicates.
 
     Pure function (testable with fakes). Flags, with structured reasons:
     same episode marker, same content fingerprint, same topic already
@@ -154,6 +182,7 @@ def check_uniqueness(uploads: list[dict], metadata: dict,
     topic_tag = metadata.get("topic_tag") or (f"swt-topic-{slug}" if slug else None)
     title = metadata.get("title", "")
 
+    uploads = [u for u in uploads if _is_uploaded_record(u)]
     reasons: list[dict] = []
     for upload in uploads:
         tags = upload.get("tags") or []
@@ -332,6 +361,10 @@ def _channel_uploads(youtube, limit: int = MAX_UPLOADS_SCANNED) -> tuple[str, li
                     "video_id": video["id"],
                     "title": video["snippet"].get("title", ""),
                     "tags": video["snippet"].get("tags", []),
+                    "privacy_status": video.get("status", {}).get(
+                        "privacyStatus"),
+                    "upload_status": video.get("status", {}).get(
+                        "uploadStatus"),
                 })
         if len(uploads) >= limit:
             return channel["id"], uploads[:limit]
