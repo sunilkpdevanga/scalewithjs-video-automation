@@ -447,5 +447,42 @@ class TestPipelinePolicy(unittest.TestCase):
         self.assertIn("graph exploded", result["reason"])
 
 
+class TestUploadBinaryRegression(unittest.TestCase):
+    """32MiB stall: success replies carry no offset; >4 chunks must pass."""
+
+    def _run(self, payloads, size=1000, chunk=100):
+        import tempfile
+        calls=[]
+        seq=list(payloads)
+        def opener(method,url,headers,data,timeout):
+            calls.append((int(headers["offset"]),len(data),
+                          headers.get("Content-Length")))
+            item=seq.pop(0) if seq else {"success":True}
+            if isinstance(item,Exception): raise item
+            return 200,json.dumps(item).encode()
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/"v.mp4";f.write_bytes(b"\0"*size)
+            instagram._upload_binary(opener,"https://rupload/x","t",f,chunk,
+                                     sleeper=lambda _s:None)
+        return calls
+
+    def test_many_chunks_no_offset_in_success(self):
+        calls=self._run([{"success":True}]*10)
+        self.assertEqual([c[0] for c in calls],list(range(0,1000,100)))
+        self.assertTrue(all(c[2]=="100" for c in calls))
+
+    def test_string_server_offset_resumes(self):
+        calls=self._run([{"offset":"250"}])
+        self.assertEqual(calls[1][0],250)
+
+    def test_transient_error_retries_same_chunk(self):
+        calls=self._run([ConnectionError("reset")])
+        self.assertEqual([c[0] for c in calls[:2]],[0,0])
+
+    def test_explicit_stall_retries_then_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._run([{"offset":0}]*10)
+
+
 if __name__ == "__main__":
     unittest.main()

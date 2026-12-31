@@ -431,12 +431,15 @@ def _fit_caption(caption: str, marker: str) -> str:
 
 
 def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
-                   chunk_size: int) -> None:
-    """Resumable rupload: chunked POSTs with offset/file_size headers.
+                   chunk_size: int, sleeper=time.sleep) -> None:
+    """Resumable rupload: 8MiB POSTs with offset/file_size headers.
 
-    Starts at offset 0; if a chunk response reports a different server
-    offset, resume from there (that is the point of the resumable
-    protocol). Bounded retries per chunk position.
+    Meta normally replies {"success": true} with NO offset — that means
+    the chunk was accepted, so advance locally. (Treating a missing
+    offset as a stall falsely aborted every file after 4 chunks =
+    32MiB.) An explicit server offset resumes from there; an explicit
+    non-advancing offset retries the same chunk, as do transient
+    network/5xx errors, with backoff.
     """
     size = video_path.stat().st_size
     offset = 0
@@ -452,21 +455,37 @@ def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
                 "offset": str(offset),
                 "file_size": str(size),
                 "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(chunk)),
             }
-            payload = _call(opener, "POST", upload_uri, headers=headers,
-                            data=chunk, context="resumable video upload")
-            server_offset = payload.get("offset")
-            if isinstance(server_offset, int) and server_offset > offset:
-                offset = server_offset
+            try:
+                payload = _call(opener, "POST", upload_uri, headers=headers,
+                                data=chunk, context="resumable video upload")
+            except Exception as exc:
+                stalls += 1
+                if stalls > 3:
+                    raise
+                log.warning("IG upload chunk at %s failed (%s); retry %s/3",
+                            offset, type(exc).__name__, stalls)
+                sleeper(min(2 ** stalls, 10))
+                continue
+            raw = payload.get("offset")
+            try:
+                server_offset = int(raw) if raw is not None else None
+            except (TypeError, ValueError):
+                server_offset = None
+            if server_offset is None:
+                offset += len(chunk)  # success, no offset reported
+                stalls = 0
+            elif server_offset > offset:
+                offset = min(server_offset, size)
                 stalls = 0
             else:
-                offset += len(chunk)
                 stalls += 1
-                if stalls > 3 and offset < size:
+                if stalls > 3:
                     raise RuntimeError(
                         "resumable upload made no server-side progress "
                         f"(stuck near offset {offset} of {size})")
-
+                sleeper(min(2 ** stalls, 10))
 
 def publish_reel(video_path: Path, caption: str, marker: str = "", *,
                  env: dict | None = None, opener=None, cover_url: str | None = None,
@@ -541,7 +560,8 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
         upload_uri = created.get("uri") or \
             f"{RUPLOAD_BASE}/{version}/{container_id}"
 
-        _upload_binary(opener, upload_uri, token, video_path, chunk_size)
+        _upload_binary(opener, upload_uri, token, video_path, chunk_size,
+                       sleeper=sleeper)
 
         status_code = ""
         for attempt in range(max(poll_attempts, 1)):

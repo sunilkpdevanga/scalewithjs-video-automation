@@ -37,6 +37,7 @@ import json
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
 from .config import expected_channel_id
@@ -608,7 +609,8 @@ def add_video_to_playlists(video_id: str, fmt: str,
                            category: str | None = None,
                            is_coding_demo: bool = False,
                            service=None, env: dict | None = None,
-                           cache: dict[str, str] | None = None) -> dict:
+                           cache: dict[str, str] | None = None,
+                           sleeper=time.sleep) -> dict:
     """File a published video into its playlist(s). Never raises.
 
     Returns a status dict for result.json / summary / publish email:
@@ -645,19 +647,49 @@ def add_video_to_playlists(video_id: str, fmt: str,
                 entry["playlist_id"] = playlist_id
                 entry["url"] = ("https://www.youtube.com/playlist?list="
                                 f"{playlist_id}")
-                quota += 1  # playlistItems.list duplicate check
-                if _playlist_contains(youtube, playlist_id, video_id):
+                # Newly created playlist cannot contain the video, and
+                # playlistItems.list 404s (playlistNotFound) until it
+                # propagates — skip the duplicate check entirely.
+                present = False
+                if not created:
+                    quota += 1  # playlistItems.list duplicate check
+                    present = _playlist_contains(youtube, playlist_id,
+                                                 video_id)
+                if present:
                     entry["status"] = "already_present"
                 else:
-                    youtube.playlistItems().insert(
-                        part="snippet",
-                        body={"snippet": {
-                            "playlistId": playlist_id,
-                            "resourceId": {"kind": "youtube#video",
-                                           "videoId": video_id}}}).execute()
+                    for attempt in range(4):
+                        try:
+                            youtube.playlistItems().insert(
+                                part="snippet",
+                                body={"snippet": {
+                                    "playlistId": playlist_id,
+                                    "resourceId": {"kind": "youtube#video",
+                                                   "videoId": video_id}}}).execute()
+                        except Exception as exc:
+                            # Fresh playlist may 404 until propagation.
+                            if "404" in str(exc) or \
+                                    "playlistNotFound" in str(exc):
+                                if attempt < 3:
+                                    sleeper(2 ** attempt * 2)
+                                    continue
+                                raise
+                            # Insert can error after succeeding server-side;
+                            # a link + "failed" confused reporting.
+                            try:
+                                present_now = _playlist_contains(
+                                    youtube, playlist_id, video_id)
+                            except Exception:
+                                present_now = False
+                            if not present_now:
+                                raise
+                            entry["status"] = "already_present"
+                            break
+                        else:
+                            entry["status"] = ("created_and_added" if created
+                                               else "added")
+                            break
                     quota += 50  # playlistItems.insert
-                    entry["status"] = ("created_and_added" if created
-                                       else "added")
                 log.info("Playlist %r: %s (video %s)", title,
                          entry["status"], video_id)
             except Exception as exc:  # noqa: BLE001 - fail-soft per playlist

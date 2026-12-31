@@ -156,7 +156,7 @@ class TestAddToPlaylists(unittest.TestCase):
                       body["snippet"]["description"])
         self.assertEqual(fake.inserted, [(entry["playlist_id"], "vid1")])
         # 1 list + 50 create + 1 dedupe check + 50 insert
-        self.assertEqual(result["quota_estimate"], 102)
+        self.assertEqual(result["quota_estimate"], 101)  # no dup-check on new playlist
 
     def test_reuses_existing_playlist_case_insensitive(self):
         fake = FakeYouTube(existing={"react | scalewithtech": "PLexisting"})
@@ -310,6 +310,58 @@ class TestPublishEmailPlaylists(unittest.TestCase):
         _subject, body = notify.build_published_email(result, env={})
         self.assertIn("Playlist: React | ScaleWithTech (added)", body)
         self.assertIn("playlist?list=PLr", body)
+
+
+class TestInsertErrorButPresent(unittest.TestCase):
+    def test_status_not_failed_when_video_actually_added(self):
+        fake=FakeYouTube(existing={"Shorts | ScaleWithTech":"PLs"})
+        orig=fake.playlistItems
+        def items():
+            resource=orig()
+            real_insert=resource.insert
+            def insert(part=None,body=None):
+                def run():
+                    real_insert(part=part,body=body).execute()
+                    raise RuntimeError("backendError after insert")
+                return _Req(run)
+            resource.insert=insert
+            return resource
+        fake.playlistItems=items
+        result=youtube.add_video_to_playlists("vid1","short",service=fake,env={})
+        self.assertEqual(result["status"],"added")
+        self.assertEqual(result["playlists"][0]["status"],"already_present")
+        self.assertIn("playlist?list=PLs",result["playlists"][0]["url"])
+
+
+class TestNewPlaylistPropagation(unittest.TestCase):
+    def test_created_skips_duplicate_check_and_insert_retries_404(self):
+        fake=FakeYouTube()  # playlist will be created
+        orig=fake.playlistItems
+        state={"inserts":0,"lists":0}
+        def items():
+            resource=orig(); real_insert=resource.insert; real_list=resource.list
+            def list_(part=None,playlistId=None,videoId=None,maxResults=None,pageToken=None):
+                state["lists"]+=1
+                def run(): raise RuntimeError("404 playlistNotFound")
+                return _Req(run)
+            def insert(part=None,body=None):
+                def run():
+                    state["inserts"]+=1
+                    if state["inserts"]<3:
+                        raise RuntimeError("404 playlistNotFound")
+                    return real_insert(part=part,body=body).execute()
+                return _Req(run)
+            resource.list=list_; resource.insert=insert
+            return resource
+        fake.playlistItems=items
+        sleeps=[]
+        result=youtube.add_video_to_playlists(
+            "vid1","short",service=fake,env={},sleeper=sleeps.append)
+        self.assertEqual(result["status"],"added",result)
+        self.assertEqual(result["playlists"][0]["status"],"created_and_added")
+        self.assertEqual(state["lists"],0)       # no duplicate check
+        self.assertEqual(state["inserts"],3)     # 404,404,success
+        self.assertEqual(sleeps,[2,4])
 
 
 if __name__ == "__main__":
