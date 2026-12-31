@@ -288,21 +288,21 @@ def duration_check(duration: float, spec: FormatSpec,
 
 def voice_engine_check(voice_engine: str | None, publishing: bool,
                        silent: bool = False) -> dict | None:
-    """(g) Only the neural edge-tts voice may publish.
+    """(g) Only the Kokoro house voice or neural edge-tts may publish.
 
     Returns None when there is nothing to gate (local render, no engine
     reported) so back-compatible calls keep their old check list.
     """
     if publishing:
-        ok = voice_engine == "edge-tts" and not silent
+        ok = voice_engine in ("kokoro", "edge-tts") and not silent
         return _check(
             "voice_engine", ok,
             f"engine={voice_engine or 'unknown'}"
-            + ("" if ok else " — publishing requires edge-tts, not a "
+            + ("" if ok else " — publishing requires kokoro/edge-tts, not a "
                               "fallback/silent voice"))
     if voice_engine is None:
         return None
-    ok = voice_engine == "edge-tts"
+    ok = voice_engine in ("kokoro", "edge-tts")
     return _check("voice_engine", True,
                   f"engine={voice_engine}"
                   + ("" if ok else " (fallback voice; would fail at "

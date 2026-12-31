@@ -9,7 +9,6 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .config import DEFAULT_VOICE
 from .pipeline import run
 from .topics import all_topics
 
@@ -47,7 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("--no-music", action="store_true", help="Disable music bed")
         cmd.add_argument("--no-llm", action="store_true",
                          help="Skip optional LLM script generation")
-        cmd.add_argument("--voice", default=DEFAULT_VOICE, help="edge-tts voice name")
+        cmd.add_argument("--voice", default=None,
+                         help="Voice: kokoro blend (default) / eric / andrew / "
+                              "brian / guy / christopher, or a full "
+                              "edge-tts *Neural name; overrides SWT_VOICE")
         cmd.add_argument("--max-scenes", type=int, default=None,
                          help="Dev only: render only the first N scenes")
         cmd.add_argument("--slot", type=int, choices=(0, 1, 2), default=None,

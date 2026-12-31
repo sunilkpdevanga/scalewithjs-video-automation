@@ -1,19 +1,27 @@
 """Text-to-speech, music bed, sound effects and final audio mix.
 
-Primary voice: edge-tts (free Microsoft neural voices, no API key).
-Fallback: espeak-ng (offline, robotic but dependable).
+Primary voice: Kokoro-82M blend (tts_kokoro.py; 60% am_onyx deep +
+40% am_michael warm, user-approved 2027-01-01, Apache-2.0, offline).
+Fallback: edge-tts (free Microsoft neural voices, no API key), then
+espeak-ng (offline, robotic but dependable).
 Last resort / test mode: generated silence of the estimated duration, so a
 voice outage can never break the whole pipeline.
 
 House voice (user choice 2027-01-01: audition "C", deep warm, for BOTH
 Shorts and long-form; Prabhat and Christopher were auditioned and
 rejected — Christopher did not match the liked preview voice):
-en-US-EricNeural — the closest edge-tts match to choice C (deep, smooth,
-warm male; Andrew is lighter/less deep, so Eric wins). Shorts use the
-user-approved BrainBite reference style
-(facebook.com/share/r/1ReK26ajKY: brisk punchy numbered-list narration,
-~150 wpm spoken pace, short clauses): Eric +14% rate, -2Hz pitch,
-+3% volume. Long-form stays calm and pleasant (+3%, -2Hz, +2%). edge-tts does not accept
+en-US-EricNeural was tried, but the user reported generated Eric is
+NOT the same voice as the liked Muse preview ("C" deep warm). Honest
+limit: that exact Muse preview voice has no GitHub Actions API. The
+user then auditioned free voice libraries and approved the Kokoro
+blend (60% am_onyx + 40% am_michael) as the house voice for BOTH
+formats: Shorts speed 1.08 (BrainBite brisk punchy numbered-list
+narration, facebook.com/share/r/1ReK26ajKY), long-form 0.95 calm and
+pleasant. Manual edge-tts auditions (eric/andrew/brian/guy/
+christopher) remain available via the workflow_dispatch "voice"
+choice, ``--voice`` CLI flag, or ``SWT_VOICE`` env var; choosing one
+bypasses Kokoro. Any Kokoro failure falls back to the whole edge-tts
+Eric batch (never a mixed-voice video). edge-tts does not accept
 arbitrary SSML (the library escapes the text into its own SSML), so emphasis
 is expressed through prosody the voice *does* honour: punctuation pauses
 (em-dashes around **emphasised** words, ellipses for beats) plus the
@@ -33,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -44,6 +53,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import DEFAULT_VOICE
+from . import tts_kokoro
+from .tts_kokoro import HOUSE_VOICE_NAME as _KOKORO_VOICE
 from .models import Scene
 
 log = logging.getLogger(__name__)
@@ -59,36 +70,108 @@ SAMPLE_RATE = 48000
 class VoiceProfile:
     voice: str
     rate: str    # edge-tts prosody rate, e.g. "+14%"
-    pitch: str   # edge-tts prosody pitch, e.g. "+10Hz"
+    pitch: str   # edge-tts prosody pitch, e.g. "-4Hz"
     volume: str  # edge-tts prosody volume, e.g. "+5%"
+    choice: str = "custom"  # audition key (eric/andrew/...) or "custom"
 
 
-# Deep warm male (user-selected audition C, both formats),
-# Shorts tuned to BrainBite reference: brisk, punchy, numbered beats;
-# long-form calm. Do not change voice or raise
-# pitch/rate back to presenter-style without user approval.
+# Manual voice auditions (user 2027-01-01: generated Eric is not the
+# same as the liked Muse "C" deep-warm preview voice; that exact voice
+# has no GitHub API, so audition the closest free edge-tts voices).
+# Every candidate is pitch-tuned -4 to -6Hz toward deep warm; Shorts
+# stay BrainBite-brisk, long-form stays calm. Default remains Eric
+# until the user picks a winner.
+AUDITION_VOICES: dict[str, str] = {
+    "eric": "en-US-EricNeural",              # deep smooth (default)
+    "andrew": "en-US-AndrewNeural",          # warm confident
+    "brian": "en-US-BrianNeural",            # mature narrator, deepest
+    "guy": "en-US-GuyNeural",                # energetic presenter
+    "christopher": "en-US-ChristopherNeural",  # deep smooth, BrainBite pace
+}
+DEFAULT_VOICE_CHOICE = "kokoro"
+VOICE_ENV_VAR = "SWT_VOICE"
+
+
+def _audition(choice: str, short_rate: str, long_rate: str,
+              pitch: str) -> dict[str, VoiceProfile]:
+    voice = AUDITION_VOICES[choice]
+    return {
+        "short": VoiceProfile(voice, rate=short_rate, pitch=pitch,
+                              volume="+3%", choice=choice),
+        "long": VoiceProfile(voice, rate=long_rate, pitch=pitch,
+                             volume="+2%", choice=choice),
+    }
+
+
+VOICE_AUDITION_PROFILES: dict[str, dict[str, VoiceProfile]] = {
+    "eric": _audition("eric", "+14%", "+3%", "-4Hz"),
+    "andrew": _audition("andrew", "+12%", "+3%", "-5Hz"),
+    "brian": _audition("brian", "+10%", "+2%", "-6Hz"),
+    "guy": _audition("guy", "+12%", "+3%", "-4Hz"),
+    "christopher": _audition("christopher", "+14%", "+3%", "-5Hz"),
+}
+
+# House/default profiles: Kokoro blend. rate carries the Kokoro speed
+# as a percent (short 1.08 -> "+8%", long 0.95 -> "-5%") so duration
+# estimates and result.json stay meaningful; pitch/volume are the
+# edge-tts fallback tuning if Kokoro fails.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile("en-US-EricNeural", rate="+14%",
-                          pitch="-2Hz", volume="+3%"),
-    "long": VoiceProfile("en-US-EricNeural", rate="+3%",
-                         pitch="-2Hz", volume="+2%"),
+    "short": VoiceProfile(_KOKORO_VOICE, rate="+8%", pitch="-4Hz",
+                          volume="+3%", choice="kokoro"),
+    "long": VoiceProfile(_KOKORO_VOICE, rate="-5%", pitch="-4Hz",
+                         volume="+2%", choice="kokoro"),
 }
 HOUSE_VOICE = VOICE_PROFILES["short"].voice
 ENERGETIC_VOICE = HOUSE_VOICE  # legacy alias
 
 
+def normalize_voice_choice(value: str | None) -> str | None:
+    """Audition key for a key/full edge-tts name, else None.
+
+    Accepts "andrew", "Andrew", "en-US-AndrewNeural" (any case).
+    """
+    if not value:
+        return None
+    text = value.strip().lower()
+    if text in ("kokoro", _KOKORO_VOICE.lower()):
+        return "kokoro"
+    if text in AUDITION_VOICES:
+        return text
+    for choice, voice in AUDITION_VOICES.items():
+        if text in (voice.lower(), f"{choice}neural"):
+            return choice
+    return None
+
+
 def voice_profile(fmt: str, voice: str | None = None) -> VoiceProfile:
     """Resolve the profile for a format.
 
-    ``voice=None`` or the config default (which the CLI passes when the
-    user did not choose a voice) means "use the house voice". An
-    explicitly chosen different voice is kept, but still gets the
-    format's subtle rate/pitch.
+    Precedence: explicit ``voice`` ("kokoro", audition key, full
+    edge-tts name, or any custom ``*Neural`` voice) > ``SWT_VOICE``
+    env var > Kokoro blend default. ``voice=None``/empty/the config default full name means
+    "not explicitly chosen", so the env override can still apply;
+    pass the key ``"eric"`` to force Eric over the env var. Unknown
+    bare words raise ValueError (fail fast, never silently fall back
+    to a robotic voice at publish time).
     """
-    base = VOICE_PROFILES.get(fmt, VOICE_PROFILES["long"])
-    if voice and voice != DEFAULT_VOICE:
-        return VoiceProfile(voice, base.rate, base.pitch, base.volume)
-    return base
+    fmt_key = fmt if fmt in VOICE_PROFILES else "long"
+    selected = voice.strip() if isinstance(voice, str) else voice
+    if not selected or selected == DEFAULT_VOICE:
+        selected = (os.environ.get(VOICE_ENV_VAR) or "").strip() or None
+    if not selected:
+        return VOICE_PROFILES[fmt_key]
+    choice = normalize_voice_choice(selected)
+    if choice == "kokoro":
+        return VOICE_PROFILES[fmt_key]
+    if choice is not None:
+        return VOICE_AUDITION_PROFILES[choice][fmt_key]
+    if "neural" in selected.lower():
+        base = VOICE_PROFILES[fmt_key]
+        return VoiceProfile(selected, base.rate, base.pitch, base.volume)
+    raise ValueError(
+        f"Unknown voice {selected!r}: choose one of "
+        f"kokoro/{'/'.join(AUDITION_VOICES)} "
+        "(or a full edge-tts *Neural name)")
 
 
 def resolve_voice(fmt: str, voice: str | None = None) -> str:
@@ -105,16 +188,18 @@ def _rate_percent(rate: str) -> float:
 def _pitch_for(voice: str, rate: str) -> str:
     """Pitch matching a rate, so synthesize_scene keeps its old signature
     (the parallel-TTS caller passes only voice+rate)."""
-    for profile in VOICE_PROFILES.values():
-        if profile.voice == voice and profile.rate == rate:
-            return profile.pitch
-    return "-2Hz"
+    for profiles in VOICE_AUDITION_PROFILES.values():
+        for profile in profiles.values():
+            if profile.voice == voice and profile.rate == rate:
+                return profile.pitch
+    return "-4Hz"  # deep-warm default for custom voices
 
 
 def _volume_for(voice: str, rate: str) -> str:
-    for profile in VOICE_PROFILES.values():
-        if profile.voice == voice and profile.rate == rate:
-            return profile.volume
+    for profiles in VOICE_AUDITION_PROFILES.values():
+        for profile in profiles.values():
+            if profile.voice == voice and profile.rate == rate:
+                return profile.volume
     return "+3%" if _rate_percent(rate) >= 5 else "+2%"
 
 
@@ -325,17 +410,67 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
         return "silent-fallback"
 
 
+def _synthesize_scenes_kokoro(scenes: list[Scene], workdir: Path,
+                              fmt: str) -> tuple[list[Path], list[float], str]:
+    """Kokoro blend for every scene, scene-parallel (CPU-bound ONNX).
+
+    Pronunciation cleanup is the shared prepare_narration; caption /
+    karaoke timing is estimated downstream from each scene's measured
+    duration (captions.build_captions), exactly as for edge-tts.
+    Raises on any scene failure so the caller can fall back to a
+    single consistent edge-tts voice for the whole video.
+    """
+    engine, style = tts_kokoro._load()
+    results: list[tuple[Path, float] | None] = [None] * len(scenes)
+
+    def work(i: int, scene: Scene) -> None:
+        dst = workdir / f"scene-{i:02d}.wav"
+        raw = workdir / f"scene-{i:02d}.kokoro.wav"
+        tts_kokoro.synthesize(prepare_narration(scene.narration), raw,
+                              fmt=fmt, engine=engine, style=style)
+        _to_wav(raw, dst)  # 24kHz -> pipeline 48kHz mono
+        raw.unlink(missing_ok=True)
+        duration = probe_duration(dst)
+        if duration <= 0.3:
+            raise RuntimeError(f"Kokoro scene {i} produced empty audio")
+        results[i] = (dst, duration)
+        log.info("Scene %d/%d voiced (%.1fs, kokoro)",
+                 i + 1, len(scenes), duration)
+
+    workers = min(4, max(len(scenes), 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(work, i, scene)
+                   for i, scene in enumerate(scenes)]
+        for future in as_completed(futures):
+            future.result()  # first failure aborts to edge fallback
+    return ([r[0] for r in results if r is not None],
+            [r[1] for r in results if r is not None], "kokoro")
+
+
 def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
-                      voice: str | None = None, silent: bool = False
+                      voice: str | None = None, silent: bool = False,
+                      profile: VoiceProfile | None = None
                       ) -> tuple[list[Path], list[float], str]:
-    """Synthesize all scenes in parallel (network-bound edge-tts).
+    """Synthesize all scenes in parallel.
+
+    Kokoro blend by default (CPU, scene-parallel); edge-tts audition
+    voices are network-bound.
 
     Order and durations are preserved by index. A shared edge_dead event
     means one edge-tts outage costs at most one scene's retries, not
     every scene's.
     """
     workdir.mkdir(parents=True, exist_ok=True)
-    profile = voice_profile(fmt, voice)
+    profile = profile or voice_profile(fmt, voice)
+    if not silent and profile.choice == "kokoro":
+        try:
+            return _synthesize_scenes_kokoro(scenes, workdir, fmt)
+        except Exception as exc:  # noqa: BLE001 - fallback is the point
+            log.warning("Kokoro voice failed (%s: %s); falling back to "
+                        "edge-tts Eric for the whole video",
+                        type(exc).__name__, exc)
+            profile = VOICE_AUDITION_PROFILES["eric"][
+                fmt if fmt in VOICE_PROFILES else "long"]
     edge_dead = threading.Event()
     lock = threading.Lock()
     results: list[tuple[Path, float, str] | None] = [None] * len(scenes)
@@ -345,7 +480,9 @@ def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
         engine = synthesize_scene(scene.narration, dst, profile.voice,
                                   profile.rate, silent=silent,
                                   skip_edge=edge_dead.is_set(),
-                                  edge_dead=edge_dead)
+                                  edge_dead=edge_dead,
+                                  pitch=profile.pitch,
+                                  volume=profile.volume)
         if engine != "edge-tts" and not silent:
             with lock:
                 edge_dead.set()

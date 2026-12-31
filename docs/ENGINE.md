@@ -396,17 +396,27 @@ Seamless 4-bar loops (delay tails wrap), energy arc across loops,
 soft-clipped peak-normalised bed, sidechain ducking + presence-band EQ
 under narration, loudnorm -14 LUFS in the final mix. Bed volume is
 deliberately low (user choice): Short 0.10, long 0.08 before ducking —
-narration clearly dominant, music as background only. House voice
-(user choice 2027-01-01: audition "C", deep warm, for BOTH Shorts and
-long-form; Prabhat and Christopher auditioned and rejected):
-en-US-EricNeural, the closest edge-tts match to choice C (deep, smooth,
-warm; Andrew is lighter/less deep)
-(Short +14% rate / -2Hz pitch / +3% volume; long +3% / -2Hz / +2%).
+narration clearly dominant, music as background only. House voice (invariant, user-approved 2027-01-01 after auditioning
+free voice libraries against the liked Muse "C" deep-warm preview;
+that exact voice has no GitHub API, and generated Eric was rejected
+as not the same): **Kokoro-82M blend 60% am_onyx (deep) + 40%
+am_michael (warm)** for BOTH formats (`tts_kokoro.py`, Apache-2.0,
+ONNX int8, offline CPU, scene-parallel). Speeds: Short **1.08**
+brisk, long **0.95** calm. Workflows cache model+voices (~116MB,
+actions/cache) and download the pinned release with sha256 checks
+(continue-on-error). ANY Kokoro failure (download/model/synth) falls
+back to the whole edge-tts Eric batch — never a mixed-voice video;
+QA publishing accepts `voice_engine` kokoro or edge-tts only.
+Pronunciation cleanup is shared (`prepare_narration`); caption/karaoke
+timing is estimated from measured scene durations. Manual edge-tts
+auditions (`eric/andrew/brian/guy/christopher`) remain via workflow
+`voice` input / `--voice` / `SWT_VOICE` (precedence CLI > env >
+kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses, ~150 wpm spoken pace; large bold captions with the
 current word highlighted. Short scripts target 100-112 words
-(~128 wpm effective incl. pauses, conservative until Eric is measured
+(~128 wpm effective incl. pauses, conservative until Kokoro pace is measured
 in a GitHub sample) to land ~49-55s, hard QA fail >60s.
 Long-form remains calm and pleasant — do not make it brisk.
 

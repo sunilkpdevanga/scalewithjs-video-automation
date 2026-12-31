@@ -47,25 +47,35 @@ def good_long_scenes():
 
 
 class TestVoiceProfiles(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict("os.environ", {}, clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import os
+        os.environ.pop("SWT_VOICE", None)
+
     def test_house_voice_is_deep_warm_choice_c(self):
-        # User choice C (deep warm) both formats -> en-US-EricNeural,
-        # closest edge-tts match; BrainBite reference: Shorts brisk
-        # punchy numbered-list ~150wpm spoken; long calm.
+        # User-approved Kokoro blend (60% am_onyx + 40% am_michael)
+        # both formats; BrainBite Shorts brisk, long calm.
         short = tts.voice_profile("short")
         long = tts.voice_profile("long")
-        self.assertEqual(DEFAULT_VOICE, "en-US-EricNeural")
-        self.assertEqual(short.voice, "en-US-EricNeural")
-        self.assertEqual(long.voice, "en-US-EricNeural")
+        self.assertEqual(DEFAULT_VOICE, "kokoro:am_onyx60+am_michael40")
+        self.assertEqual(short.voice, DEFAULT_VOICE)
+        self.assertEqual(long.voice, DEFAULT_VOICE)
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("+14%", "-2Hz", "+3%"))
+                         ("+8%", "-4Hz", "+3%"))  # Kokoro speed 1.08
         self.assertEqual((long.rate, long.pitch, long.volume),
-                         ("+3%", "-2Hz", "+2%"))
+                         ("-5%", "-4Hz", "+2%"))  # Kokoro speed 0.95
+        self.assertEqual(short.choice, "kokoro")
+        self.assertEqual(long.choice, "kokoro")
 
     def test_config_default_resolves_to_house_voice(self):
         # CLI passes the config default when the user chose nothing.
+        self.assertEqual(tts.resolve_voice("short", DEFAULT_VOICE),
+                         DEFAULT_VOICE)
+        self.assertEqual(tts.resolve_voice("long", None), DEFAULT_VOICE)
+        # Explicit Eric still honoured as an audition choice.
         self.assertEqual(tts.resolve_voice("short", "en-US-EricNeural"),
-                         "en-US-EricNeural")
-        self.assertEqual(tts.resolve_voice("long", None),
                          "en-US-EricNeural")
 
     def test_explicit_voice_kept_with_subtle_prosody(self):
@@ -296,6 +306,8 @@ class TestDurationAndVoiceGates(unittest.TestCase):
     def test_voice_engine_publish_gate(self):
         self.assertTrue(quality.voice_engine_check(
             "edge-tts", publishing=True)["ok"])
+        self.assertTrue(quality.voice_engine_check(
+            "kokoro", publishing=True)["ok"])
         for engine in ("espeak-ng", "silent", "silent-fallback",
                        "edge-tts+espeak-ng", None):
             self.assertFalse(quality.voice_engine_check(

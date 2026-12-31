@@ -63,7 +63,7 @@ ANGLE_IDS = ("core", "common-mistake", "interview", "real-world",
              "security", "career")
 
 DEFAULT_CHANNEL_ID = "UCwfSYCXcMwT0FKEsp-TW_bw"
-DEFAULT_VOICE = "en-US-EricNeural"  # house voice: user choice C, deep warm
+DEFAULT_VOICE = "kokoro:am_onyx60+am_michael40"  # house Kokoro blend (tts.DEFAULT_VOICE_CHOICE="kokoro"); edge auditions: eric/andrew/brian/guy/christopher
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,130 @@
+"""Kokoro-82M house voice: deep-warm blend, free and offline.
+
+User-approved 2027-01-01 after auditioning library voices against the
+liked Muse "C" deep-warm preview (that exact voice has no GitHub API):
+blend 60% ``am_onyx`` (deep) + 40% ``am_michael`` (warm narrator).
+Apache-2.0 code+weights, ONNX int8 model, CPU synthesis on GitHub
+runners. Shorts speak briskly (speed 1.08, BrainBite pace), long-form
+calmly (0.95). Any failure here raises, and tts.synthesize_scenes
+falls back to the whole edge-tts batch so a video never mixes voices.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import urllib.request
+import wave
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+BLEND = (("am_onyx", 0.60), ("am_michael", 0.40))
+HOUSE_VOICE_NAME = "kokoro:am_onyx60+am_michael40"
+SPEEDS = {"short": 1.08, "long": 0.95}
+LANG = "en-us"
+MODEL_FILE = "kokoro-v1.0.int8.onnx"
+VOICES_FILE = "voices-v1.0.bin"
+RELEASE = ("https://github.com/thewh1teagle/kokoro-onnx/releases/"
+           "download/model-files-v1.0")
+MODEL_URL = f"{RELEASE}/{MODEL_FILE}"
+VOICES_URL = f"{RELEASE}/{VOICES_FILE}"
+# Pinned digests of the release assets (verified against the local
+# prototype download, voice-libs/REPORT.md).
+SHA256 = {
+    MODEL_FILE: "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
+    VOICES_FILE: "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+}
+
+_lock = threading.Lock()
+_engine = None
+_blend_style = None
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get(
+        "SWT_KOKORO_DIR",
+        Path.home() / ".cache" / "scalewithtech" / "kokoro")).expanduser()
+
+
+def model_paths() -> tuple[Path, Path]:
+    directory = cache_dir()
+    return (Path(os.environ.get("SWT_KOKORO_MODEL", directory / MODEL_FILE)),
+            Path(os.environ.get("SWT_KOKORO_VOICES", directory / VOICES_FILE)))
+
+
+def _download(url: str, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    log.info("Downloading Kokoro asset %s", dst.name)
+    with urllib.request.urlopen(url, timeout=180) as response, \
+            open(tmp, "wb") as handle:
+        while chunk := response.read(1 << 20):
+            handle.write(chunk)
+    tmp.replace(dst)
+
+
+def ensure_model() -> tuple[Path, Path]:
+    """Model+voices on disk, downloading the pinned release if absent.
+
+    Workflows restore these from actions/cache and pre-download with a
+    sha256 check; this is the local/first-run path. Raises on failure
+    so the caller can fall back to edge-tts.
+    """
+    model, voices = model_paths()
+    for path, url in ((model, MODEL_URL), (voices, VOICES_URL)):
+        if not path.exists() or path.stat().st_size == 0:
+            _download(url, path)
+    return model, voices
+
+
+def blend_style(voices_path: Path):
+    """60/40 style-vector blend of the two house voices."""
+    import numpy as np
+
+    with np.load(voices_path) as data:
+        style = None
+        for name, weight in BLEND:
+            vector = data[name].astype("float32") * weight
+            style = vector if style is None else style + vector
+    return style
+
+
+def _load():
+    """Process-wide Kokoro engine + blend style (loaded once)."""
+    global _engine, _blend_style
+    with _lock:
+        if _engine is None:
+            from kokoro_onnx import Kokoro  # lazy: optional at runtime
+
+            model, voices = ensure_model()
+            _blend_style = blend_style(voices)
+            _engine = Kokoro(str(model), str(voices))
+            log.info("Kokoro house voice loaded (%s)", HOUSE_VOICE_NAME)
+        return _engine, _blend_style
+
+
+def synthesize(text: str, dst_wav: Path, fmt: str = "long",
+               engine=None, style=None) -> None:
+    """One scene of blend narration as a 24kHz mono WAV.
+
+    ``engine``/``style`` are injectable for tests (fake Kokoro).
+    Raises on any failure; the caller owns the edge-tts fallback.
+    """
+    if engine is None:
+        engine, style = _load()
+    samples, sample_rate = engine.create(
+        text, voice=style, speed=SPEEDS.get(fmt, SPEEDS["long"]),
+        lang=LANG)
+    import numpy as np
+
+    audio = np.asarray(samples, dtype="float32").reshape(-1)
+    if audio.size == 0 or not np.isfinite(audio).all():
+        raise RuntimeError("Kokoro produced empty/invalid audio")
+    pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2")
+    with wave.open(str(dst_wav), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(int(sample_rate))
+        handle.writeframes(pcm.tobytes())

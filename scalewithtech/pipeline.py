@@ -366,6 +366,11 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         allow_repeat: bool = False, source: str = "auto",
         trending_fetcher=None, rotation_offset: int | None = None) -> dict:
     spec = FORMATS[fmt]
+    # Resolve voice first (explicit > SWT_VOICE env > Kokoro default) so
+    # an invalid audition choice fails fast, before any generation.
+    profile = tts.voice_profile(fmt, voice)
+    log.info("Voice: %s (%s, rate %s, pitch %s)", profile.choice,
+             profile.voice, profile.rate, profile.pitch)
     if source not in ("auto", "trending", "backup"):
         raise ValueError(f"Invalid source: {source!r} (auto|trending|backup)")
 
@@ -480,6 +485,7 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "uniqueness": uniqueness_report,
                     "title": meta["title"], "script_source": script.source,
                     "word_count": script.word_count, "script_qa": script_qa,
+                    "voice": profile.voice, "voice_choice": profile.choice,
                     "published": None,
                     # Dual-platform status, always present for the summary.
                     "youtube": {"status": "not_published",
@@ -515,14 +521,12 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         return result
 
     workdir = out_dir / "work"
-    # Energetic house voice unless a different voice was explicitly chosen
-    # (voice=None or the legacy CLI default resolves in tts.voice_profile).
-    profile = tts.voice_profile(fmt, voice)
     scene_paths, durations, engine = tts.synthesize_scenes(
-        script.scenes, workdir / "audio", fmt, voice=profile.voice,
+        script.scenes, workdir / "audio", fmt, profile=profile,
         silent=silent)
     result["voice_engine"] = engine
     result["voice"] = profile.voice
+    result["voice_choice"] = profile.choice
     gap = scene_gap_seconds(fmt)  # calm long-form breathing room
     captions = build_captions(script.scenes, durations, gap=gap, fmt=fmt)
     captions_path = out_dir / "captions.srt"
@@ -546,8 +550,13 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     for event in sfx_events:
         sfx_kinds[event.kind] = sfx_kinds.get(event.kind, 0) + 1
     result["audio"] = {
-        "voice": profile.voice, "voice_engine": engine,
+        "voice": profile.voice, "voice_choice": profile.choice,
+        "voice_engine": engine,
         "rate": profile.rate, "pitch": profile.pitch,
+        "kokoro_speed": (tts.tts_kokoro.SPEEDS.get(fmt)
+                         if profile.choice == "kokoro" else None),
+        "kokoro_blend": (dict(tts.tts_kokoro.BLEND)
+                         if profile.choice == "kokoro" else None),
         "volume": profile.volume, "music": bool(music),
         "music_ducking": bool(music),
         "music_plan": (music_mod.plan_for_seed(variant.seed, fmt).to_dict()
