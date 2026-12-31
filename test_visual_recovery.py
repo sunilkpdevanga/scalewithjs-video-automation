@@ -20,6 +20,37 @@ def row(e,fail=True,reason="narration_mismatch"):
     return dict(event_id=e["scene_id"],review_required=fail,reason=reason)
 
 class RecoveryTests(unittest.TestCase):
+    def test_story_probe_repairs_only_repeat_and_rechecks_master(self):
+        from story_audit import gate
+        from visual_recovery import probe
+        events=[event("the resolver maps ip address to host name",i,i*2) for i in range(2)]
+        bad=dict(rejected=True,repeated=13,idle_seconds=0,shots=[dict(mid=4),dict(mid=12,repeat_of=0)])
+        good=dict(bad,rejected=False,repeated=0,shots=[])
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory)
+            for name,data in [("direction",events),("prepared-state",{}),("semantic-master",[row(events[0],False)])]:
+                (out/(name+".json")).write_text(json.dumps(data))
+            (out/"short.mp4").write_bytes(b"master")
+            def audit(path):
+                gate(path,events)
+            def replace(path,state,revised,changed,deadline):
+                self.assertEqual([c["event_id"] for c in changed],["scene-001"])
+                (path/"short.mp4").write_bytes(b"corrected")
+            with patch("story_audit.inspect_video",side_effect=[bad,bad,good]) as inspect, patch("audit_video.audit",audit):
+                self.assertEqual(probe(out),75)
+                self.assertEqual(recover_and_audit(out,audit=audit,patch=replace)["result"],"passed")
+                self.assertEqual(inspect.call_count,3)
+            with patch("story_audit.inspect_video",return_value=dict(bad,idle_seconds=12)), patch("audit_video.audit",audit):
+                with self.assertRaisesRegex(ValueError,"idle story"):
+                    probe(out)
+
+    def test_release_checks_each_repair_budget(self):
+        from youtube_stage import valid_repair_budget
+        attempts=[dict(stage=s) for s in ("preflight","master") for _ in range(3)]
+        self.assertTrue(valid_repair_budget(attempts))
+        for stage in ("master","preflight","unknown"):
+            self.assertFalse(valid_repair_budget(attempts+[dict(stage=stage)]))
+
     def test_clip_cannot_exhaust_master_encode_budget(self):
         from unittest.mock import patch
         from visual_recovery import native_clip_deadline

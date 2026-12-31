@@ -17,6 +17,17 @@ WORLD_FILES={'world-plates/renderer.json','world-plates/motion.json','world-plat
 EXTRA_FILES=WORLD_FILES | {"world-plates/native-repairs.json",'world-plates/entity-worlds.json','semantic-master.json','semantic-preview.json','visual-recovery.json','editorial-sync.json','narration-clock.json','parallel-performance.json','production-quality.json','audio-quality.json','thumbnail.jpg','thumbnail-report.json','upload-metadata.json','human-motion.json','engagement-experiment.json','story-audit.json'}
 
 
+def valid_repair_budget(attempts):
+    from visual_recovery import PREFLIGHT_ATTEMPTS, MASTER_ATTEMPTS
+    limits = {"preflight": PREFLIGHT_ATTEMPTS, "master": MASTER_ATTEMPTS}
+    for attempt in attempts:
+        stage = attempt.get("stage")
+        if stage not in limits or limits[stage] <= 0:
+            return False
+        limits[stage] -= 1
+    return True
+
+
 def validate_archive_names(members, scheduled):
     # Exact allowlist: diagnostics are optional, arbitrary paths are not.
     expected=FILES | ({'trend-evidence.json'} if scheduled else set())
@@ -47,13 +58,13 @@ def extract_review(z, folder, scheduled):
         try: reviewed=json.loads(z.read("review.json"))
         except json.JSONDecodeError: reviewed={}
         if reviewed.get("semantic_policy")=="phase13-v1":
-            from visual_recovery import rejected,MAX_ATTEMPTS
+            from visual_recovery import rejected
             if not {"semantic-preview.json","semantic-master.json","visual-recovery.json"}<=names:
                 raise ValueError("Missing semantic recovery evidence")
             log=json.loads(z.read("visual-recovery.json"))
             if (log.get("result")!="passed" or log.get("preflight")!="passed" or
                     log.get("final_sha256")!=reviewed.get("sha256") or
-                    len(log.get("attempts",[]))>MAX_ATTEMPTS or
+                    not valid_repair_budget(log.get("attempts",[])) or
                     rejected(json.loads(z.read("semantic-preview.json"))) or
                     rejected(json.loads(z.read("semantic-master.json")))):
                 raise ValueError("Failed or inconsistent semantic recovery evidence")
