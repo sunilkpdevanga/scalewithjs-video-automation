@@ -270,6 +270,18 @@ class CacheTransferTests(unittest.TestCase):
             self.assertEqual(last.x>first.x,outbound)
             self.assertEqual(last.z<first.z,store)
 
+    def test_app_request_uses_adjacent_server_only(self):
+        from transfer_story import direction
+        import math
+        e=dict(event("the app sends a request to the"),native_primary="request",
+               adaptive_entities=[dict(id="request",kind="semantic_record")],continuity_id="stream")
+        server=dict(event("server for the chosen chunk",1,2),continuity_id="stream")
+        view=direction([e,server],0)
+        self.assertTrue(view["app"] and view["outbound"])
+        self.assertEqual(view["onset"],math.ceil(dict(e["spoken"])["sends"]*24))
+        self.assertIsNone(direction([e,dict(server,continuity_id="other")],0))
+        self.assertIsNone(direction([e,dict(server,spoken=[["phone",2]])],0))
+
     def test_split_chat_acknowledgement_and_shipping_receipts(self):
         from adaptive_storyboard import bind_receipt_views,world
         import math

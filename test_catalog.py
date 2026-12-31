@@ -17,6 +17,18 @@ def sample():
     raise AssertionError("Missing catalog payments domain")
 
 class CatalogTests(unittest.TestCase):
+    def test_stream_quality_rewrites_blurry_audio_before_synthesis(self):
+        from catalog_engine import validated_narration,check_copy
+        row=by_id("cat-0949025")
+        drafts=iter(["Why do some podcast apps show blurry audio at low stream quality?",
+                     "Podcast apps use a decision making process to set stream quality.",
+                     "Podcast apps adjust stream quality by requesting a lower bitrate segment."])
+        def infer(prompt,seed,schema):
+            return dict(title="Streaming",beat=next(drafts))
+        result=validated_narration(row,"",{},infer,["beat"])
+        self.assertIn("lower bitrate",result["beat"])
+        check_copy(row,["The video turns blurry while the audio stays clear."])
+
     def test_authored_reserve_preserves_checks(self):
         from catalog_engine import reserve_candidates,authored_model,DEMONSTRATIONS
         from episode_generator import validate
