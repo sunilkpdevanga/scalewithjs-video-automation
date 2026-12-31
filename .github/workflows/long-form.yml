@@ -141,6 +141,16 @@ jobs:
                                + (" (duplicate prevented)" if published.get("duplicate") else ""))
               else:
                   lines.append("- **YouTube:** not published (artifact only)")
+              pl = r.get("playlists") or {}
+              for entry in pl.get("playlists") or []:
+                  line = f"- **Playlist:** {entry.get('title')} ({entry.get('status')})"
+                  if entry.get("url"):
+                      line += f" — {entry['url']}"
+                  elif entry.get("error"):
+                      line += f" — {entry['error']}"
+                  lines.append(line)
+              if not pl.get("playlists") and pl.get("reason"):
+                  lines.append(f"- **Playlist:** {pl.get('status', 'skipped')} — {pl['reason']}")
               for event in ("generated", "published"):
                   mail = (r.get("email_notifications") or {}).get(event) or {}
                   if mail:
