@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-.venv/
-output/
-*.mp4
-*.mp3
-*.wav
-.env
-.DS_Store

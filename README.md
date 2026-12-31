@@ -1,146 +1,181 @@
-# scalewithjs-video-automation
+# ScaleWithTech Video Automation
 
-Automated production and review of educational technology videos. The public generator selects only from the [indexed topic catalog](docs/topic-catalog.md). Scheduled IST slots run only after the repository owner confirms a zero-spend Actions budget. `episode_generator.py`
-creates validated scripts and timed visual rules; `director.py` maps spoken word timings
-to procedural scenes, while `world_plates.py` uses Blender for persistent animated scenes.
-Rendered world footage is checked against its narration by `rendered_semantics.py`.
+Premium, reliable automation for the **ScaleWithTech** YouTube channel:
+Shorts three times a day and long-form lessons four times a week teaching JavaScript, TypeScript, React,
+Next.js, Node.js and backend libraries, databases, APIs, security, testing,
+system design, AI engineering, and interesting tech facts.
 
-Run the unit suite with `python -m unittest -v`. Run the 100-script generation, rendering,
-and semantic-routing regression with `python regression_100.py`.
+This is a from-scratch rebuild. The previous platform (a year of work) is
+preserved on the `archive/scalewithjs-v1-2026-12-31` branch. This version
+trades feature count for reliability: one small Python package, exactly two
+GitHub Actions workflows, and quality gates that block publishing rather than
+uploading a broken video.
 
-## GitHub-hosted workflow (no GPU required)
+## Honest expectations
 
-All workflows run on standard GitHub-hosted Linux CPU runners. See
-[GitHub-hosted video](docs/github-hosted-video.md) for the private preview,
-CPU rendering settings, local AI storyboard and narration, and the complete
-100-script hosted regression. No personal GPU or paid video API is required. The active daily workflow automatically
-uses up to 20 parallel native-frame CPU workers (20 by default) before automatically posting an audited
-new public video to @scalewithjs at completion of an eligible
-scheduled or manual run; previews and regressions never publish. Standard public Ubuntu runners can provide four CPU threads and 16 GB RAM per job. The pipeline sizes CPU work from the runner's actual allocation and gives native workers only the verified render inputs. Artifact storage remains subject to account limits.
-The hosted publication profile requires native Full HD at every output
-frame. It is not certified as commercial neural video generation; the
-existing CPU and spending limits can therefore block a slow episode.
+Free GitHub-hosted CPU runners with no paid API cannot produce cinematic
+neural-generated video. What this system produces instead is a premium
+**motion-graphics teaching format**: kinetic typography, syntax-highlighted
+code cards with line reveal, diagram and checklist cards, burned captions,
+neural voice (edge-tts), loudness-normalised audio with an original ambient
+music bed, branded thumbnails, chapters, and SEO metadata. By default it
+spends **zero paid credits**: workflows pass no LLM keys, and the optional
+paid LLM path additionally requires `ENABLE_PAID_LLM=true`. Content never
+runs out: trending topics are pulled from free public sources first, with
+an inexhaustible evergreen backup catalogue behind them (see below).
 
-## Native cinematic world pipeline
+## How it works
 
-Technology and validated generated-model scenes are rendered by Blender itself
-(hosted default: EEVEE, native 1080 × 1920, 16 samples, every frame at 24 FPS).
-No production upscaling or blended intermediate native frames.
-Existing licensed footage and architecture/commerce renderers retain their
-separate paths. For a higher-resolution render on a GPU-equipped Blender host:
-
-```bash
-SCALEWORLD_NATIVE_WIDTH=1080 SCALEWORLD_NATIVE_SAMPLES=32 \
-SCALEWORLD_NATIVE_ENGINE=EEVEE python director.py --topic candidate.json
+```mermaid
+flowchart LR
+    A[Trending topics<br/>free public sources] --> B[Script<br/>curated / evergreen]
+    A2[Evergreen backup<br/>50k+ combinations] --> B
+    B --> C[Script QA<br/>words, code syntax]
+    C --> D[Voice<br/>edge-tts / espeak fallback]
+    D --> E[Captions<br/>timed from audio]
+    E --> F[Render<br/>Shorts: animated frames<br/>Long: zoom/pan + ASS captions]
+    F --> G[Video QA gates<br/>ffprobe, black frames, loudness]
+    G -->|pass| H[YouTube upload<br/>uniqueness gate vs uploads]
+    G -->|fail| I[Artifact kept<br/>nothing published]
 ```
 
-Cycles is an alternative via `SCALEWORLD_NATIVE_ENGINE=CYCLES`. Enable
-`SCALEWORLD_CYCLES_DENOISE=1` only on a build with OpenImageDenoise support.
-CPU-only high-resolution rendering can exceed a scheduled job's time budget.
-Use low-resolution renders for development, not as a claim of native Full HD.
+- **Content never runs out** (three layers): (1) *trending first* — latest
+  premium tech topics from free public sources (Hacker News, dev.to, GitHub
+  search, official RSS feeds), scored for relevance/recency/engagement and
+  brand-safety filtered, grounded only in the fetched source; (2) *evergreen
+  backup* — several hundred concept entries combinatorially expanded by
+  angle × level × focus into 50,000+ distinct episodes (at 3 Shorts/day,
+  40+ years before a combination repeats); (3) the 80 hand-curated seed
+  topics interleaved into the backup rotation. Any trending failure simply
+  falls back — a job never fails for lack of a topic.
+- **No repeats, ever**: every upload carries marker + content-fingerprint +
+  topic tags. Before generation, recent uploads are checked and a repeat
+  candidate is automatically skipped for the next one; at upload time the
+  gate re-checks marker, fingerprint, topic+format+angle and title
+  similarity (≥85%) and refuses repeats. When a topic returns after a
+  catalogue cycle it is re-taught from a new angle (mistake, interview,
+  real-world, comparison, checklist, myth-busting, performance, security,
+  career) with a different title and script.
+- **Unique premium animation per video**: a deterministic visual variant
+  (palette, glow placement, background pattern, card accent, progress
+  style) is seeded by format+topic+date+slot+angle — same seed reproduces
+  the same video, different seed looks visibly different, brand stays
+  recognisable.
+- **Scripts**: Shorts are 100–165 words with a two-second hook, three key
+  ideas, code, the common trap, a fact, and a call to action. Long-form is
+  ~1,050–1,750 words: hook, roadmap, why it matters, four deep-dive parts,
+  code walkthrough, pitfalls, context, checklist, exercise, recap.
+- **Quality gates** check script length, banned filler, JS syntax
+  (`node --check`), resolution, duration, codec, black frames, audio level,
+  and caption coverage. A failed gate keeps the artifact and blocks publish.
 
-The storyboard re-anchors model evidence to the actual spoken word and
-preserves directly narrated privacy, legal, product and security context
-changes even when the model repeats an earlier product. The world motion JSON
-contains scene identities, state-before and state-after snapshots and exact
-action timestamps. Returning to an earlier environment replays its prior
-actions on the same episode clock. The AI chooses constrained visual sets,
-camera composition and grounded objects; it does not execute generated code.
+## Workflows (exactly two)
 
-The pipeline produces `world-plates/renderer.json`, `motion.json`,
-`semantic-audit.json` and a final `semantic-master.json` report. CLIP compares
-both subject and spoken context; low margins are review flags, not factual
-verification. The final audit rejects an excessive proportion of flagged frames.
+| Workflow | Schedule | Manual run |
+| --- | --- | --- |
+| `.github/workflows/shorts.yml` | Daily 02:30/07:30/13:30 UTC (08:00/13:00/19:00 IST), different topic per slot, publishes public | Render only unless *publish* is ticked |
+| `.github/workflows/long-form.yml` | Mon/Wed/Fri/Sun 14:00 UTC (19:30 IST), publishes public | Render only unless *publish* is ticked |
+
+Both run the unit tests first, then generate, upload a 7-day artifact
+(video, thumbnail, captions, script, metadata, QA report), and write a job
+summary. There are no push/pull-request triggers, so commits can never
+accidentally publish. Set the repository variable `PAUSE_PUBLISHING=true`
+to make scheduled runs render artifacts without publishing.
+
+## Secrets and variables
+
+| Name | Kind | Required | Purpose |
+| --- | --- | --- | --- |
+| `YOUTUBE_OAUTH_JSON` | secret | For publishing | JSON with `client_id`, `client_secret`, `refresh_token` for the channel owner |
+| `ENABLE_PAID_LLM` | env | Optional, default **off** | Must be `true` (plus a key below) before any paid LLM call can happen; workflows never set it |
+| `OPENAI_API_KEY` / `GEMINI_API_KEY` | secret | Optional, paid | Only used locally/if you deliberately enable paid LLM; **not passed by the shipped workflows** |
+| `PAUSE_PUBLISHING` | variable | Optional | `true` = scheduled runs render only |
+| `EXPECTED_CHANNEL_ID` | variable/env | Optional | Channel ID guard (defaults to the ScaleWithTech channel) |
+
+See [docs/SETUP.md](docs/SETUP.md) for how to create the YouTube OAuth
+secret, and [docs/GROWTH.md](docs/GROWTH.md) for the growth/monetisation
+playbook (series, retention design, cadence, metrics, policy compliance). Never commit secrets or paste them into chat/issues.
+
+## Run locally
 
 ```bash
-python -m unittest test_cinematic_storyboard test_context_storyboard test_narration_actions test_regression_100 -v
-python regression_100.py --report output/regression-100.json
-python regression_100.py --full --report output/regression-full-100.json
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+# system: ffmpeg, espeak-ng, fonts-dejavu-core, nodejs
+
+python -m scalewithtech topics                 # list the catalogue
+python -m scalewithtech short --dry-run        # script + metadata only
+python -m scalewithtech short --preview        # half-size test render
+python -m scalewithtech short                  # full Short, no upload
+python -m scalewithtech long --topic event-loop-explained
+python -m scalewithtech short --publish private   # upload privately
+python -m unittest discover -s tests -v
 ```
 
-The default regression compiles 100 workload/mechanism scripts and renders a
-representative native Blender midpoint per cut for semantic evaluation.
-The explicit `--full` mode routes and renders every sentence of every script
-with synthetic word timing, then audits the encoded frames. It is substantially
-more expensive and is not a narration-audio test. The original publishing and
-release conditions remain unchanged; the regression does not publish videos.
+Useful flags: `--date YYYY-MM-DD`, `--topic SLUG`,
+`--source auto|trending|backup` (default auto = trending first),
+`--no-trending`, `--allow-repeat` (deliberate re-publish only), `--silent`
+(test audio), `--no-music`, `--no-llm`, `--voice en-US-AriaNeural`,
+`--max-scenes N` (dev renders). Output lands in `output/short` or `output/long`:
+`video.mp4`, `thumbnail.jpg`, `captions.srt`, `script.json`,
+`upload-metadata.json`, `qa-report.json`, `result.json`, `pinned-comment.txt`,
+and for Shorts an Instagram package (`instagram-caption.txt`, `reel-cover.jpg`;
+the 9:16 master is the Reel for `@scalewithtech.daily`, posted manually for now).
 
-### Phase 13: semantic preview and recovery
+## Adding content
 
-Scheduled CPU episodes now validate actual small Blender/diagram frames before
-launching the configured full-render workers. Both diagram and native cuts are
-represented in the final semantic report. The shared three-attempt correction
-budget covers preparation and assembly. Rejected native or diagram scene ranges
-can be replaced by compositional, narration-grounded diagrams; verified external
-asset inventories are never silently discarded. Corrections reuse narration,
-caption timing and unaffected rendered footage; the assembled stream is
-re-encoded, then all publication checks run again. A failed or exhausted gate
-retains diagnostics and blocks public upload.
+Topics live in `scalewithtech/topics_data.py`. See
+[docs/CONTENT.md](docs/CONTENT.md) for the schema and quality bar.
 
-The separate **Phase 13 semantic recovery validation (no publish)** workflow
-runs a small native/diagram rehearsal under the existing zero-spend switches,
-with real CLIP scoring and a deliberately rejected preview. It cannot access
-YouTube credentials or publish. CLIP evidence is a sampled visual relevance
-heuristic, not proof of factual correctness, photorealism or audience appeal.
-The spatial diagram fallback is not a generative 3D video model. Human geometry now uses a bundled CC0 anatomical mesh with deformable
-armature, articulated gestures and fixed-length IK. Mechanical motion uses
-the existing bounded analytical animation and assembly clock.
+## Upgrade paths
 
-### Narration-clock editorial mode
+1. **Better scripts (paid, opt-in)**: set `ENABLE_PAID_LLM=true` plus
+   `OPENAI_API_KEY` or `GEMINI_API_KEY` in your own environment. Output is
+   schema-validated and falls back to curated scripts on any failure. The
+   shipped workflows deliberately do not do this, keeping runs free.
+2. **Better voice**: change `--voice`, or swap `tts.py`'s primary engine for
+   a paid neural TTS (ElevenLabs, OpenAI TTS) behind the same interface.
+3. **Richer visuals**: add diagram scene types in `visuals.py`; the render
+   contract (scene base + captions + progress) stays the same.
+4. **Neural video**: if budget appears, generate B-roll clips per scene with
+   a video model and composite them behind the existing cards/captions.
+   Keep the QA gates and duplicate marker — they are the safety net.
 
-Native catalog episodes now use exact Kokoro word onsets for shot changes,
-split prolonged compositions on grounded subject/action cues, replace generic
-chapter diagrams, and route supported named interactions to native Blender
-environments. Mapping/lookup associations display distinct physical record
-objects rather than a generic phone screen. Short low-level action accents
-share the same spoken clock; the original narration and existing waveform
-ducking remain intact. The editorial timing report is retained and checked
-again at the publication gate. Timed cue evidence measures frame/sample
-quantization, not a guarantee of perceived perfect synchronization or retention.
+## Troubleshooting
 
+- **Voice fell back to espeak/silence**: edge-tts needs outbound network.
+  Check the log line `voice_engine` in `result.json`.
+- **QA gate failed**: read `qa-report.json` in the artifact; the video is
+  kept for inspection and nothing was published.
+- **Uniqueness refused**: the episode (marker/fingerprint/topic/title)
+  matches an existing upload. Scheduled runs auto-advance to a fresh topic;
+  manual `--topic` runs fail with the matching video id. Pick another topic,
+  or use `--allow-repeat` only for a deliberate re-publish.
+- **Wrong channel error**: the OAuth refresh token belongs to a different
+  channel than `EXPECTED_CHANNEL_ID`. Re-authorise as the channel owner.
+- **Thumbnail/captions failed after upload**: the video exists; apply the
+  saved `thumbnail.jpg` in Studio. Never re-run publish for the same day.
 
-### Premium visual finish and retention feedback
+## Licence
 
-The native renderer loads a hash-verified clothed anatomical asset derived from
-MakeHuman's CC0 base mesh (see `assets/human/LICENSE.ASSETS.md` and the pinned
-source in its manifest). The renderer uses skin deformation, procedural
-materials, target-aware arm motion and planted feet. This is a procedural,
-anatomically grounded human, not a scanned actor or motion-capture performance.
-Rear-wall wiring, sockets, ventilation, equipment and material variation add
-physical detail while preserving the foreground. The diagram renderer draws
-word-timed directional routes, non-directional associations and persistent
-completed connections. These features use CPU-only native or local rendering.
+MIT — see [LICENSE](LICENSE). Generated music is synthesised in code;
+no copyrighted audio or imagery is used.
 
-Editing experiments read actual YouTube Analytics for up to 150 recent uploads
-within 28 days, compare age/duration-matched cohorts of at least five samples per
-arm and at least twenty matched videos per arm, and retain randomized exploration.
-The aggregate `engagement-experiment.json` reports insufficient data when
-appropriate; it never asserts causal audience improvement. Native validation
-records actual evaluated wrist and foot coordinates at action boundaries.
-No new paid service, music model, API credential or publishing condition is
-introduced. Production realism and audience outcomes depend on the actual
-rendered videos and channel data.
+## Cadence and quota (read this)
 
-### YouTube cover and SEO package
+3 Shorts/day + 4 long-form/week is aggressive. Quality gates, the
+uniqueness gate and `PAUSE_PUBLISHING` protect the channel, but watch
+retention: if analytics suffer, reduce cadence — consistency at a
+sustainable quality beats volume.
 
-New catalog episodes use a search-oriented title from the exact product,
-feature, learning objective and spoken hook. The description includes narrated
-learning points, source/provenance, AI disclosure, subscription CTA and four
-topic hashtags followed by #scalewithjs. No external keyword or image service is
-required. The final verified master supplies scene-clock-aware frames for a
-theme-specific 1080×1920 Short cover (1280×720 for regular videos). A single-hero
-layout is used when two distinct frames cannot be selected.
-
-The verified artifact contains thumbnail.jpg, thumbnail-report.json (source
-timestamps and image/video SHA-256) and upload-metadata.json (title, final
-description and SEO keywords). The publisher verifies them before inserting a
-new video. It then waits for YouTube processing to succeed and calls
-thumbnails.set for the existing video ID, with bounded transient retries.
-An accepted API response is distinguished from processing timeout or unavailable
-thumbnail permissions; the production receipt and email expose the status.
-Do not retry video insertion if the cover is unconfirmed. Update that existing
-video in Studio using the saved cover instead.
-
-See https://developers.google.com/youtube/v3/docs/thumbnails/set for the
-processing requirement and permissions. No new paid dependencies or services
-are introduced; improved click-through is a hypothesis, not a measured result.
+**Running costs: zero by default.** Public-repo GitHub Actions standard
+runners, edge-tts (espeak-ng fallback), Pillow/ffmpeg, curated/evergreen
+scripts, synthesised music and free trending sources cost nothing per
+video, and no paid credits or new auth tokens are needed to keep running.
+The real external limits nobody can guarantee away are documented in
+[docs/SETUP.md](docs/SETUP.md#running-costs--limits): YouTube Data API
+daily quota (~2,060 units per publish incl. thumbnail/captions/history
+scan vs 10,000/day default — a full 3-Shorts + 1-long day fits, with
+graceful deferral if quota is ever hit), possible OAuth re-authorisation
+if the refresh token is revoked, and platform policy changes over decades.
+The design minimises all of these; it cannot abolish them.
