@@ -100,7 +100,7 @@ class YouTube:
         from googleapiclient.discovery import build
         if os.getenv('YOUTUBE_OAUTH_JSON'):
             info=json.loads(os.environ.pop('YOUTUBE_OAUTH_JSON'))
-            creds=Credentials.from_authorized_user_info({k:info[k] for k in
+            creds=Credentials.from_authorized_user_info({k:info[k].strip() for k in
                 ('client_id','client_secret','refresh_token')})
         else:
             creds=Credentials.from_authorized_user_file(os.environ['YT_AUTH_FILE'])
@@ -172,3 +172,4 @@ class YouTube:
 
 if __name__=='__main__':
     print(stage(Path('output'),os.environ['YT_LEDGER'],os.environ['REVIEWED_SHA256'],YouTube()))
+

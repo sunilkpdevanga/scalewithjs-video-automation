@@ -159,7 +159,7 @@ jobs:
           VIDEO_SLOT: ${{ steps.slot.outputs.slot }}
           CATALOG_SELECTION_MODE: ${{ inputs.mode }}
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
-        run: python -I youtube_interest.py
+        run: python -I youtube_interest.py --prepare
       - name: Install local inference engine
         id: inference
         continue-on-error: true

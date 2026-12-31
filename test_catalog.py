@@ -279,4 +279,85 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(saved["catalog_key"],row["key"])
         self.assertEqual(saved["catalog_family"],row["family"])
 
+
+
+
+class ChannelAccessTests(unittest.TestCase):
+    info = dict(client_id="client", client_secret="test-secret", refresh_token="refresh")
+
+    def test_invalid_grant_redacted_and_not_retried(self):
+        from urllib.error import HTTPError
+        from io import BytesIO
+        import youtube_interest as yt
+        error = HTTPError("url",400,"bad",{},BytesIO(b'{"error":"invalid_grant","error_description":"test-secret"}'))
+        with patch.object(yt,"request",side_effect=error) as req:
+            with self.assertRaises(yt.AuthUnavailable) as caught:
+                yt.refresh(self.info)
+        self.assertEqual(str(caught.exception),"invalid_grant")
+        req.assert_called_once()
+
+    def test_transient_refresh_retries_only(self):
+        from urllib.error import HTTPError
+        import youtube_interest as yt
+        waits=[]
+        with patch.object(yt,"request",side_effect=[TimeoutError(), HTTPError("url",503,"busy",{},None),
+                                                     {"access_token":"valid"}]):
+            self.assertEqual(yt.refresh(self.info,waits.append),"valid")
+        self.assertEqual(waits,[2,4])
+        with patch.object(yt,"request",side_effect=TimeoutError()) as req:
+            with self.assertRaises(yt.AuthUnavailable):
+                yt.refresh(self.info,waits.append)
+            self.assertEqual(req.call_count,3)
+
+    def test_partial_history_for_prepare_only(self):
+        import youtube_interest as yt
+        from io import BytesIO
+        feed=f'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><yt:channelId>{yt.CHANNEL}</yt:channelId><entry><yt:channelId>{yt.CHANNEL}</yt:channelId><title>Already covered</title></entry><entry><yt:channelId>other</yt:channelId><title>Other</title></entry></feed>'
+        with patch.dict(yt.os.environ,{},clear=True),patch.object(yt,"urlopen",return_value=BytesIO(feed.encode())) as fetch:
+            token,history=yt.channel_history(["--prepare"])
+            self.assertIsNone(token)
+            self.assertEqual([r["title"] for r in history],["Already covered"])
+            with self.assertRaises(ValueError):history_duplicate(dict(title="Already covered"),history)
+            for args in ([],["--uploads-only"],["--analytics-check"],["--prepare","--uploads-only"]):
+                with self.assertRaises(SystemExit) as exc:yt.channel_history(args)
+                self.assertEqual(exc.exception.code,75)
+            fetch.assert_called_once()
+
+    def test_verified_channel_errors_do_not_fall_back(self):
+        import youtube_interest as yt
+        with patch.dict(yt.os.environ,{"YOUTUBE_OAUTH_JSON":json.dumps(self.info)}), \
+                patch.object(yt,"request",return_value={"access_token":"valid"}), \
+                patch.object(yt,"uploads",side_effect=ValueError("Wrong upload channel")), \
+                patch.object(yt,"recent_public_titles") as public:
+            with self.assertRaisesRegex(ValueError,"Wrong upload channel"):yt.channel_history(["--prepare"])
+            public.assert_not_called()
+
+    def test_reconnect_checks_owner_before_secret_write(self):
+        import reconnect_youtube as reconnect
+        from types import SimpleNamespace
+        with patch.object(reconnect,"refresh",return_value="valid"), \
+                patch.object(reconnect,"uploads",side_effect=[ValueError("Wrong upload channel"),[]]), \
+                patch.object(reconnect.subprocess,"run") as run:
+            with self.assertRaises(ValueError):reconnect.install(SimpleNamespace(**self.info))
+            run.assert_not_called()
+            reconnect.install(SimpleNamespace(**self.info))
+            self.assertNotIn("test-secret",str(run.call_args.args))
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]),self.info)
+
+    def test_workflow_only_defers_when_auth_is_unavailable(self):
+        import subprocess
+        from textwrap import dedent
+        source=Path(".github/workflows/autonomous.yml").read_text()
+        shell=dedent(source.split("id: release\n",1)[1].split("run: |\n",1)[1].split("\n\n",1)[0])
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"output"
+            for code in (0,75,1):
+                stub='python() { if [[ "$1" == "-I" ]]; then return '+str(code)+'; fi; echo PUBLISH; }\n'
+                result=subprocess.run(["bash","-e","-c",stub+shell],env={"GITHUB_OUTPUT":str(path)},
+                                      capture_output=True,text=True)
+                self.assertEqual(result.returncode,1 if code==1 else 0)
+                self.assertEqual("PUBLISH" in result.stdout,code==0)
+            self.assertEqual(path.read_text().strip(),"auth_deferred=true")
+
+
 if __name__=="__main__":unittest.main()
