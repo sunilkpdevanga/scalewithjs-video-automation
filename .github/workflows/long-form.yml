@@ -129,6 +129,9 @@ jobs:
                                + (" (duplicate prevented)" if published.get("duplicate") else ""))
               else:
                   lines.append("- **YouTube:** not published (artifact only)")
+              yt_health = r.get("youtube_token_health") or {}
+              if yt_health.get("warning"):
+                  lines.append(f"- ⚠️ **YouTube token:** {yt_health['warning']}")
           else:
               lines.append("Generation did not complete; see the failed step above.")
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(lines) + "\n")
