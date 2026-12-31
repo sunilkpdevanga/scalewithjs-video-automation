@@ -46,6 +46,18 @@ jobs:
     timeout-minutes: 120
     env:
       YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      GITHUB_SERVER_URL: ${{ github.server_url }}
+      # Owner email notifications (docs/SETUP.md section 7): mail after
+      # generation and after YouTube publishing (with link). Optional:
+      # absent config = graceful skip, generation/publishing unaffected.
+      # MAIL_FROM/MAIL_TO may be repository variables or secrets;
+      # either one alone is used for both sender and recipient;
+      # both omitted default to sunilkpdevanga@gmail.com.
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      MAIL_FROM: ${{ vars.MAIL_FROM || secrets.MAIL_FROM || 'sunilkpdevanga@gmail.com' }}
+      MAIL_TO: ${{ vars.MAIL_TO || secrets.MAIL_TO || 'sunilkpdevanga@gmail.com' }}
       PAUSE_PUBLISHING: ${{ vars.PAUSE_PUBLISHING }}
     steps:
       - uses: actions/checkout@v4
@@ -129,6 +141,13 @@ jobs:
                                + (" (duplicate prevented)" if published.get("duplicate") else ""))
               else:
                   lines.append("- **YouTube:** not published (artifact only)")
+              for event in ("generated", "published"):
+                  mail = (r.get("email_notifications") or {}).get(event) or {}
+                  if mail:
+                      line = f"- **Email ({event}):** {mail.get('status', 'unknown')}"
+                      if mail.get("reason"):
+                          line += f" — {mail['reason']}"
+                      lines.append(line)
               yt_health = r.get("youtube_token_health") or {}
               if yt_health.get("warning"):
                   lines.append(f"- ⚠️ **YouTube token:** {yt_health['warning']}")
