@@ -1,6 +1,7 @@
 """Speed-optimisation guards: single-encode long-form, parallel TTS,
 cached Short overlays, single-pass QA, lean workflows."""
 
+import os
 import tempfile
 import threading
 import time
@@ -78,6 +79,7 @@ class TestParallelTts(unittest.TestCase):
                   for i in range(6)]
         active = 0
         peak = 0
+        voices = []
         lock = threading.Lock()
 
         def fake_scene(text, dst, voice, rate, silent=False, skip_edge=False,
@@ -86,18 +88,27 @@ class TestParallelTts(unittest.TestCase):
             with lock:
                 active += 1
                 peak = max(peak, active)
+                voices.append(voice)
             time.sleep(0.05 * (6 - int(text.split()[1].rstrip("."))))
             with lock:
                 active -= 1
             dst.write_bytes(b"wav")
             return "edge-tts"
 
+        # Isolate from the workflow env (SWT_VOICE=kokoro) and the
+        # Kokoro default: this test covers the parallel edge-tts path,
+        # so pin Eric explicitly. Without this, a runner with Kokoro
+        # installed synthesizes for real and returns engine "kokoro",
+        # bypassing the fake entirely.
         with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {}, clear=False), \
                 mock.patch.object(tts, "synthesize_scene", fake_scene), \
                 mock.patch.object(tts, "probe_duration",
                                   side_effect=lambda p: float(p.name[6:8]) + 1):
+            os.environ.pop("SWT_VOICE", None)
             paths, durations, engine = tts.synthesize_scenes(
-                scenes, Path(tmp), "short")
+                scenes, Path(tmp), "short", voice="eric")
+        self.assertEqual(voices, ["en-US-EricNeural"] * 6)
         self.assertEqual([p.name for p in paths],
                          [f"scene-{i:02d}.wav" for i in range(6)])
         self.assertEqual(durations, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
