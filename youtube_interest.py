@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from xml.etree import ElementTree
 import json
 import os
 import re
@@ -147,13 +149,89 @@ def revenue_analytics(token):
     Path("revenue-analytics.json").write_text(json.dumps(report))
     print("Revenue analytics status:",report["status"],flush=True)
 
+class AuthUnavailable(Exception):
+    """Only static codes may reach logs. Never include Google's response or request."""
+
+
+def refresh(info, sleep=time.sleep):
+    fields = ("client_id", "client_secret", "refresh_token")
+    if not isinstance(info, dict) or any(
+            not isinstance(info.get(k), str) or not info[k].strip() for k in fields):
+        raise AuthUnavailable("invalid_secret")
+    form = {k: info[k].strip() for k in fields}
+    form["grant_type"] = "refresh_token"
+    for attempt in range(3):
+        try:
+            result = request("https://oauth2.googleapis.com/token", urlencode(form).encode())
+            if not isinstance(result, dict) or not isinstance(result.get("access_token"), str) or not result["access_token"]:
+                raise AuthUnavailable("missing_access_token")
+            return result["access_token"]
+        except HTTPError as exc:
+            code = None
+            try:
+                payload = json.loads(exc.read(8192))
+                if isinstance(payload, dict):
+                    code = payload.get("error")
+            except (ValueError, OSError):
+                pass
+            finally:
+                exc.close()
+            if code in ("invalid_grant", "invalid_client", "unauthorized_client", "invalid_request", "invalid_scope"):
+                raise AuthUnavailable(code) from None
+            if exc.code not in (408, 429, 500, 502, 503, 504) and code not in ("temporarily_unavailable", "server_error"):
+                raise AuthUnavailable("oauth_http_" + str(exc.code)) from None
+        except (OSError, ValueError):
+            pass
+        if attempt < 2:
+            sleep(2 ** (attempt + 1))
+    raise AuthUnavailable("refresh_unavailable")
+
+
+def recent_public_titles():
+    """Best-effort title exclusions for drafts. Never use these to authorize a release."""
+    ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
+    try:
+        with urlopen("https://www.youtube.com/feeds/videos.xml?channel_id=" + CHANNEL, timeout=12) as response:
+            root = ElementTree.fromstring(response.read(1000000))
+        if root.findtext("yt:channelId", namespaces=ns) != CHANNEL:
+            return []
+        return [dict(title=title, id=None, slot=None, scenes=[], draft_history=True)
+                for entry in root.findall("a:entry", ns)
+                if entry.findtext("yt:channelId", namespaces=ns) == CHANNEL
+                and (title := entry.findtext("a:title", namespaces=ns))]
+    except (OSError, ValueError, ElementTree.ParseError):
+        return []
+
+
+def channel_history(args):
+    raw = os.environ.pop("YOUTUBE_OAUTH_JSON", "")
+    try:
+        try:
+            info = json.loads(raw)
+        except ValueError:
+            raise AuthUnavailable("invalid_secret") from None
+        token = refresh(info)
+        return token, uploads(token)
+    except AuthUnavailable as exc:
+        message = f"YouTube OAuth refresh failed ({exc}). Check YOUTUBE_OAUTH_JSON. See docs/youtube-reconnect.md."
+        if args == ["--prepare"]:
+            history = recent_public_titles()
+            message += (f" Generating for review with {len(history)} public title exclusions. "
+                        "Full upload history is unavailable. Check for duplicates before manual upload.")
+        else:
+            message += " Publication blocked. No upload attempted."
+        print("::warning::" + message, flush=True)
+        if os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                print(message, file=summary)
+        if args != ["--prepare"]:
+            raise SystemExit(75) from None
+        return None, history
+
+
 if __name__ == "__main__":
     import sys
-    info = json.loads(os.environ.pop("YOUTUBE_OAUTH_JSON"))
-    form = {k:info[k] for k in ("client_id","client_secret","refresh_token")}
-    form["grant_type"]="refresh_token"
-    token = request("https://oauth2.googleapis.com/token",urlencode(form).encode())["access_token"]
-    existing = uploads(token)
+    token, existing = channel_history(sys.argv[1:])
     if "--revenue-check" in sys.argv:
         revenue_analytics(token)
         report=json.loads(Path("revenue-analytics.json").read_text())
@@ -167,7 +245,7 @@ if __name__ == "__main__":
         print("Authenticated channel analytics verified; rows:",len(data.get("rows",[])),flush=True)
         sys.exit(0)
     if "--uploads-only" not in sys.argv:
-        enrich_analytics(existing,token)
+        if token:enrich_analytics(existing,token)
         # Isolated mode excludes the script directory; trust only this checkout.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from content_optimization import experiment_report,editing_report
@@ -175,9 +253,9 @@ if __name__ == "__main__":
         experiment["editing"]=editing_report(existing)
         Path("engagement-experiment.json").write_text(json.dumps(experiment,indent=2))
         print("Story experiment:",json.dumps(experiment),flush=True)
-        revenue_analytics(token)
+        if token:revenue_analytics(token)
     Path("channel-uploads.json").write_text(json.dumps(existing))
-    print("ScaleWithJS uploads checked:", len(existing))
+    if token:print("ScaleWithJS uploads checked:", len(existing))
     if "--uploads-only" in sys.argv:
         sys.exit(0)
     if any(row["slot"] == os.environ["VIDEO_SLOT"] for row in existing):
@@ -200,3 +278,4 @@ if __name__ == "__main__":
     if not results:
         print("::warning::No independently corroborated technology trend. Using a random eligible approved-catalog topic.")
     Path("technology-trends.json").write_text(json.dumps(results))
+

@@ -125,7 +125,14 @@ jobs:
           YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
         id: release
         run: |
-          python -I youtube_interest.py --uploads-only
+          status=0
+          python -I youtube_interest.py --uploads-only || status=$?
+          if [[ "$status" == 75 ]]; then
+            echo "::warning::YouTube authorization unavailable. Audited video retained for manual review."
+            echo "auth_deferred=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
           CHANNEL_UPLOADS=channel-uploads.json python -u progress_runner.py scheduled_release.py publish
 
       - name: Record YouTube channel upload cooldown
@@ -142,6 +149,7 @@ jobs:
         run: |
           {
             echo "### Public upload unconfirmed"
+            echo "Check channel history for duplicates before any manual upload."
             echo "[Download verified video](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID) within 24 hours and extract **short.mp4**, **thumbnail.jpg** and **upload-metadata.json**."
             echo "Check YouTube Studio for an existing upload before uploading manually. A channel upload limit may also apply in Studio."
           } >> "$GITHUB_STEP_SUMMARY"
