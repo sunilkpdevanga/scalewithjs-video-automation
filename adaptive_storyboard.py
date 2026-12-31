@@ -521,6 +521,7 @@ def compile_episode(events,topic,infer=None,seconds=155):
             if item["name"]=="message queue" and item["kind"]=="semantic_record":
                 item["kind"]="semantic_queue"
     bind_device_views(events)
+    bind_receipt_views(events)
     bind_service_views(events)
     bind_packet_views(events)
     for event in events:
@@ -604,6 +605,16 @@ def bind_packet_views(events):
             else:continue
             item["kind"]="semantic_graph"
 
+def bind_receipt_views(events):
+    """Carry the chat display across a split acknowledgement clause."""
+    words={w for e in events for w in words_for(e)}
+    if not (words & {"chat","message","messages"} and
+            words & {"checkmarks","checkmark","acknowledges","acknowledge"}):return
+    for e in events:
+        for item in e.get("adaptive_entities",[]):
+            if item["kind"]=="semantic_commerce" and item["name"] in {"delivery receipt","delivery receipts"}:
+                item["chat_receipt"]=True
+
 def bind_device_views(events):
     """Keep a spoken interface on its established handset across split clauses."""
     device=None
@@ -639,9 +650,9 @@ def world(plan,fps):
         layout_counts[shot.get("adaptive_environment","workbench")]+=1
         local=[]
         for item in defs:
-            eid=item["id"]
+            eid=item["id"];kind=item["kind"]
             if eid not in entities:
-                n=len(entities);kind=item["kind"]
+                n=len(entities)
                 # Adjacent newly mentioned components occupy neighboring bays.
                 z=.06 if kind in {"person","server","resolver","cache","queue","semantic_vehicle"} else .85
                 entity=dict(id=eid,name=item["name"],kind=kind,material=MATERIAL.get(kind,"metal"),
@@ -649,6 +660,13 @@ def world(plan,fps):
                 if "recipe" in item:entity["recipe"]=item["recipe"]
                 entities[eid]=entity
             elif entities[eid]["kind"]!=item["kind"]:raise ValueError("Native entity identity changed")
+            if item.get("chat_receipt"):
+                cues=entities[eid].setdefault("receipt_cues",[])
+                cue=next((t for w,t in shot["words"] if w in {"acknowledges","acknowledge","confirmed"}),None)
+                if cue is not None and not any(w in NEGATION and t<=cue for w,t in shot["words"]):
+                    cues.append((shot["first"],math.ceil(cue*fps)))
+                elif not cues:
+                    cues.append((shot["first"],plan[-1]["stop"]))
             if (kind=="semantic_commerce" and item["name"]=="delivery"
                     and any(w in {"checkmark","checkmarks"} for w,_ in shot["words"])):
                 # A chat receipt is not a shipping order. Reuse the same display

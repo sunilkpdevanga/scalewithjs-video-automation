@@ -282,6 +282,8 @@ def score_prompts(shot,narration,action=None,frame=None):
             if (local_words & {"checkmark","checkmarks"} and "delivery" in local_words
                     and any(r["name"]=="delivery" and r["kind"]=="semantic_commerce" for r in chosen)):
                 intended="a chat display with conversation bubbles and a delivery status area"
+            if any(r.get("chat_receipt") for r in chosen):
+                intended="a chat display with conversation bubbles and a delivery status area"
             if shot.get("transfer_view"):
                 intended=("a computer browser connected to local cache storage beside a server rack"
                           if shot["transfer_view"]["reuse"] or shot["transfer_view"].get("store") else

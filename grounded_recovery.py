@@ -8,7 +8,7 @@ import copy
 
 def revise(events, ids, attempt):
     from adaptive_storyboard import (occurrences, action_plan, environment,
-        bind_packet_views, bind_service_views, validate_events, GENERIC, MAX_ENTITIES, lexical_kind)
+        bind_receipt_views, bind_packet_views, bind_service_views, validate_events, GENERIC, MAX_ENTITIES, lexical_kind)
     original=copy.deepcopy(events)
     # All instances of an entity must agree; packet/segmentation specialization
     # is applied to the whole narration, not just the failing camera.
@@ -84,6 +84,7 @@ def revise(events, ids, attempt):
         e["native_label"]=selected[0]["name"]
         e["adaptive_environment"]=environment(r["kind"] for r in selected)
     # Restore the service workload mapping without reframing accepted cuts.
+    bind_receipt_views(events)
     bind_service_views(events,repair_ids=ids)
     # Bind any newly restored packet entity consistently across all its scenes.
     bind_packet_views(events)
