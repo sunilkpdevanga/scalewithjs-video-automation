@@ -398,9 +398,13 @@ under narration, loudnorm -14 LUFS in the final mix. Bed volume is
 deliberately low (user choice): Short 0.10, long 0.08 before ducking —
 narration clearly dominant, music as background only. House voice (user-approved style 3, smooth seasoned mature confident;
 Prabhat auditioned and rejected): en-US-ChristopherNeural
-(Short +8% rate / -2Hz pitch / +3% volume; long +3% / -2Hz / +2%).
-Short scripts target 100-110 words (~118 wpm effective) to land
-48-56s, hard QA fail over 60s.
+(Short +14% rate / -2Hz pitch / +3% volume; long +3% / -2Hz / +2%).
+Short narration follows the user-approved BrainBite reference
+(facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
+short clauses, ~150 wpm spoken pace; large bold captions with the
+current word highlighted. Short scripts target 100-112 words
+(~132 wpm effective incl. pauses) to land 48-56s, hard QA fail >60s.
+Long-form remains calm and pleasant — do not make it brisk.
 Do not replace with a static drone or copyrighted audio, and do not
 raise music volume or voice pitch/rate without user approval.
 
@@ -454,3 +458,70 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   `LONG_DEEP_TARGET` 600-1200s deep — rushed/too-short still fails,
   >20 min still fails). Chapters come from scene chapter labels, so
   deep/demo episodes get fuller chapter lists automatically.
+
+## 10. Procedural 3D tech scenes (invariant — both formats, every video)
+
+User direction (2027-01-01), after reviewing a reference Reel (low-poly
+3D Burj Khalifa explainer, orbiting camera, day -> sunset -> night,
+diagram metaphors, no captions): *"lets do this both for short and
+long — procedural 3D tech scenes inside the engine, servers, databases,
+networks, code structures as low-poly 3D with orbiting camera, built in
+code, free and automatic for every video"*, with better captions and
+teaching than the reference.
+
+**Engine choice: deterministic software 3D in numpy + Pillow
+(`scalewithtech/scene3d.py`), not Three.js/headless Chromium.**
+Headless WebGL on a GPU-less GitHub runner is software-rasterised and
+frame capture alone measured ~71 ms/frame at 1080x1920 (§6), before
+scene cost, plus a ~110 MB Chromium download + npm chain in both
+workflows. The software renderer needs no new dependency (numpy +
+Pillow already ship), is a pure function of (seed, t, progress) so
+chunk-parallel rendering stays byte-stable, and costs ~47 ms/frame
+locally at 1440p-class (half-resolution raster + bilinear upscale;
+flat shading upscales cleanly, all text/captions remain native
+1440p-class on top). A/B full-res animator frame locally: Short
+68 ms with 3D vs 19 ms 2D, long 74 ms vs 23 ms — the delta is mostly
+the bilinear upscale (~37 ms; nearest-neighbour measured 3 ms but
+visibly pixelated, rejected; a full-frame Gaussian glow blur measured
+~41 ms and is banned — glow is concentric alpha ellipses). With
+chunk parallelism on 4 vCPU the added wall time is roughly +15 s on a
+Short and +1.5-2 min on an 11-minute long-form — sane against the
+existing schedules. Do not reintroduce per-face Python shading
+(~35 ms/frame; geometry is triangulated once and shaded vectorised).
+
+**Scene library** (mapped from topic category, keyword override):
+`server` (API gateway + rack towers, blinking slots, packet arcs),
+`database` (stacked-disc cylinder, query packets spiralling up),
+`network` (node graph / AI layers, travelling packets), `code_city`
+(tapered code tower + window-lit city), `cache` (glowing layered
+slabs, fast top-layer hits, slow miss sinking), `queue` (conveyor
+pipeline, moving packages), `browser` (tilted browser slab + phone,
+sweeping cursor), `security` (shield + vault ring + orbit rings),
+`cloud` (puffs raining data onto servers), `tower` (generic spire
+fallback). Every world: seeded city ring with twinkling windows,
+ground blueprint grid, ambient particles, continuous orbiting
+push-in camera (seeded direction/phase, ~0.52 rad sweep per scene),
+lighting arc by video progress (dawn teal -> sunset amber -> night
+neon, emissive boost, fireworks after 82% — the reference finale),
+animated flow so no frame is static (freeze QA §9 still enforced).
+
+**Integration rules (preserve):**
+- Eligible scene kinds: hook, chapter (problem/plan), diagram, point,
+  fact, cta — both Shorts and long-form. Code/demo_code/demo_output/
+  recap/pitfall/exercise/roadmap keep the 2D living background:
+  dense text/code readability wins there.
+- Readability scrim over the world (dark gradient, strongest left +
+  bottom), dim by kind: hook 0.20, cta 0.34, diagram 0.40,
+  chapter/fact 0.48, point 0.52. Safe zones, caption pill, chrome and
+  kinetic type are unchanged and drawn on top at native resolution.
+- Unique per video: seed = variant seed + scene index/kind (city,
+  windows, camera direction/phase, palette accents rotate); same
+  seed reproduces the same frames (test-asserted).
+- Fallback: world construction or render failure disables 3D for the
+  scene and renders the exact 2D path; a render never fails over 3D.
+  `SWT_NO_3D=1` disables globally.
+- Coverage: `tests/test_scene3d.py` (all-16-pillar + keyword mapping,
+  text-dense kinds stay 2D, camera orbit/push-in, lighting arc,
+  determinism, every world moves + non-blank, animator integration,
+  failure fallback). Previews: `3d-preview/` beside the repo
+  (silent Short + long clips + contact sheets).

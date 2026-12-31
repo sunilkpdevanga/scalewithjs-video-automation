@@ -48,13 +48,14 @@ def good_long_scenes():
 
 class TestVoiceProfiles(unittest.TestCase):
     def test_house_voice_is_smooth_seasoned_male(self):
-        # User choice style 3: smooth, seasoned, mature, confident.
+        # Style 3 + BrainBite reference: deep confident, Shorts brisk punchy
+        # numbered-list ~150wpm spoken; long calm.
         short = tts.voice_profile("short")
         long = tts.voice_profile("long")
         self.assertEqual(short.voice, "en-US-ChristopherNeural")
         self.assertEqual(long.voice, "en-US-ChristopherNeural")
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("+8%", "-2Hz", "+3%"))
+                         ("+14%", "-2Hz", "+3%"))
         self.assertEqual((long.rate, long.pitch, long.volume),
                          ("+3%", "-2Hz", "+2%"))
 
@@ -371,3 +372,13 @@ class TestVideoQaIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBrainBiteCaptions(unittest.TestCase):
+    def test_short_captions_large_bold(self):
+        # BrainBite reference: large bold captions, current word highlighted.
+        from scalewithtech import visuals
+        from scalewithtech.config import FORMATS
+        lay = visuals.caption_layout(
+            FORMATS["short"], "Number three breaks production", 1.0)
+        self.assertGreaterEqual(lay["font_size"], 60)

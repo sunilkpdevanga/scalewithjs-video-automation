@@ -7,8 +7,10 @@ voice outage can never break the whole pipeline.
 
 House voice (user choice 2027-01-01, style 3 smooth seasoned mature
 confident; Prabhat was auditioned and rejected): en-US-ChristopherNeural
-— deep, smooth male. Shorts run a little brisker (+8% rate, -2Hz pitch,
-+3% volume); long-form is calm and clear (+3%, -2Hz, +2%). edge-tts does not accept
+— deep, smooth male. Shorts use the user-approved BrainBite reference style
+(facebook.com/share/r/1ReK26ajKY: brisk punchy numbered-list narration,
+~150 wpm spoken pace, short clauses): Christopher +14% rate, -2Hz pitch,
++3% volume. Long-form stays calm and pleasant (+3%, -2Hz, +2%). edge-tts does not accept
 arbitrary SSML (the library escapes the text into its own SSML), so emphasis
 is expressed through prosody the voice *does* honour: punctuation pauses
 (em-dashes around **emphasised** words, ellipses for beats) plus the
@@ -58,11 +60,12 @@ class VoiceProfile:
     volume: str  # edge-tts prosody volume, e.g. "+5%"
 
 
-# Smooth seasoned mature confident male (user-selected style 3).
-# Shorts slightly brisker; long-form calm. Do not change voice or raise
+# Smooth seasoned mature confident male (user-selected style 3),
+# Shorts tuned to BrainBite reference: brisk, punchy, numbered beats;
+# long-form calm. Do not change voice or raise
 # pitch/rate back to presenter-style without user approval.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile("en-US-ChristopherNeural", rate="+8%",
+    "short": VoiceProfile("en-US-ChristopherNeural", rate="+14%",
                           pitch="-2Hz", volume="+3%"),
     "long": VoiceProfile("en-US-ChristopherNeural", rate="+3%",
                          pitch="-2Hz", volume="+2%"),

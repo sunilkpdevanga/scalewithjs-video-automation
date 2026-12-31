@@ -69,6 +69,17 @@ flowchart LR
   frame when present. Freeze-detection QA fails any video with a
   >4s freeze. See `docs/ENGINE.md` §9 — preserve this motion bar in
   all future engine work.
+- **Procedural 3D tech worlds** (both formats, every video): hook,
+  problem, mechanism, point, fact and CTA scenes render over a seeded
+  low-poly 3D world (server racks, database cylinder, network graph,
+  code tower/city, cache layers, queue conveyor, browser slab,
+  security shield, cloud) with an orbiting push-in camera and a
+  dawn → sunset → night lighting arc, mapped from topic category +
+  keywords. Deterministic software renderer (`scene3d.py`, numpy +
+  Pillow, no new deps, zero paid); text/captions stay native
+  1440p-class over a readability scrim; code/demo/recap scenes keep
+  the 2D background; any 3D failure falls back to 2D. `SWT_NO_3D=1`
+  disables. See `docs/ENGINE.md` §10.
 - **Scripts**: Shorts are 100–165 words with a two-second hook, three key
   ideas, code, the common trap, a fact, and a call to action. Long-form is
   ~1,050–1,750 words: hook, roadmap, why it matters, four deep-dive parts,

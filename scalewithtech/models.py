@@ -85,12 +85,12 @@ class Script:
     def estimated_seconds(self,
                           words_per_minute: float | None = None) -> float:
         # Effective pace incl. pronunciation expansion + emphasis pauses
-        # for en-US-ChristopherNeural (Short +8%, long +3%). Anchored to
-        # measured samples: Guy +14% voiced 122 words in 58.97s
-        # (~124 wpm); Christopher +8% scales to ~118 wpm. Conservative
-        # so Short scripts stay inside 48-56s, hard QA fail >60s.
+        # for en-US-ChristopherNeural (Short +14% BrainBite-style brisk,
+        # long +3% calm). Spoken pace ~150 wpm; effective pace incl.
+        # pauses/expansion estimated conservatively at 132 wpm so Short
+        # scripts stay inside 48-56s, hard QA fail >60s.
         if words_per_minute is None:
-            words_per_minute = 118.0 if self.format == "short" else 160.0
+            words_per_minute = 132.0 if self.format == "short" else 160.0
         return self.word_count / words_per_minute * 60 + len(self.scenes) * 0.25
 
     def to_dict(self) -> dict:

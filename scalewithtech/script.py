@@ -2104,8 +2104,9 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
 
     0-2s pattern interrupt, open loop ("number three breaks production"),
     beats 1/2/3, bad-code vs fix-code contrast, pitfall, recap chips,
-    payoff, loopable comment-choice CTA. Target 100-110 words at the
-    smooth Christopher +8% pace (~118 wpm effective), landing 48-56s.
+    payoff, loopable comment-choice CTA. BrainBite reference style:
+    short clauses, numbered beats. Target 100-112 words at Christopher
+    +14% (~150 wpm spoken, ~132 effective), landing 48-56s.
     (Sample5: 122 words voiced 69.2s with slower Prabhat — rejected.)
     """
     lesson = _lesson_for(topic)
@@ -2163,27 +2164,27 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Target 100-110 words: trim point caps first, then the pitfall.
+    # Target 100-112 words: trim point caps first, then the pitfall.
     cap = 13
-    while script.word_count > 110 and cap > 7:
+    while script.word_count > 112 and cap > 7:
         cap -= 2
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             scene.narration = leads[i] + _cap_words(
                 _sentence(lesson.points[i]), cap)
-    if script.word_count > 110:
+    if script.word_count > 112:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall.narration = spec["pitfall_lead"] + _cap_words(
             lesson.pitfalls[0], 9)
-    if script.word_count > 110:
+    if script.word_count > 112:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         recap.narration = _cap_words(_sentences(lesson.payoff)[0], 10) \
             + " That is the mechanism."
-    if script.word_count > 110 and lesson.code:
+    if script.word_count > 112 and lesson.code:
         fix = [sc for sc in scenes if sc.kind == "code"][-1]
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
         fix.narration = "Now the fix. " + _cap_words(_sentence(walk), 9)
-    if script.word_count > 110:
+    if script.word_count > 112:
         hook = scenes[0]
         hook.narration = (f"{word} {_cap_words(lesson.hook, 11)} "
                           "Number three breaks production.")

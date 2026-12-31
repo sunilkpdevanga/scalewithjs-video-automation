@@ -42,6 +42,7 @@ from .config import (BRAND_HANDLE, BRAND_NAME, CAPTION_BOTTOM_FRACTIONS,
                      REVEAL_SPAN_BY_FORMAT,
                      INSTAGRAM_HANDLE, REVEAL_SPAN_FRACTION, FormatSpec,
                      Variant, cover_key_box, transition_direction)
+from . import scene3d
 from .models import Scene, Topic
 
 _ACTIVE_VARIANT: Variant = DEFAULT_VARIANT
@@ -1313,9 +1314,9 @@ def caption_layout(spec: FormatSpec, text: str, scale: float,
     zone = safe_zone(spec)
     max_pill_w = zone["caption_right"] - zone["caption_left"]
     pad_x = int(34 * scale)
-    start = int((52 if spec.is_short else 46) * scale)
+    start = int((64 if spec.is_short else 46) * scale)  # BrainBite: large bold Short captions
     fit = fit_text(text, (max_pill_w - pad_x * 2) * 0.95, int(210 * scale), start,
-                   int(30 * scale), line_spacing=1.22, max_lines=2)
+                   int((38 if spec.is_short else 30) * scale), line_spacing=1.22, max_lines=2)
     line_h = fit["line_h"]
     pill_h = line_h * len(fit["lines"]) + int(40 * scale)
     if spec.is_short:
@@ -1364,9 +1365,9 @@ def _draw_caption_on(draw, lay: dict, scale: float, progress: float,
                      alpha: int = 255) -> None:
     x, y, w, h = lay["x"], lay["y"], lay["w"], lay["h"]
     _rounded(draw, [x, y, x + w - 1, y + h - 1], int(30 * scale),
-             fill=(2, 2, 4, int(178 * alpha / 255)),
-             outline=_rgba(lay["accent"], int(175 * alpha / 255)),
-             width=max(int(2 * scale), 1))
+             fill=(2, 2, 4, int(208 * alpha / 255)),
+             outline=_rgba(lay["accent"], int(220 * alpha / 255)),
+             width=max(int(3 * scale), 1))
     total = max(len(lay["words"]), 1)
     spoken = clamp01(progress) * total
     for word in lay["words"]:
@@ -1377,8 +1378,11 @@ def _draw_caption_on(draw, lay: dict, scale: float, progress: float,
             fill = _rgba(lay["accent"], alpha)
         else:
             fill = (205, 216, 240, int(alpha * 0.92))
+        current = i == int(spoken) and progress < 1.0
         draw.text((word["x"], word["y"]), word["word"], font=lay["font"],
-                  fill=fill)
+                  fill=fill,
+                  stroke_width=max(int(2 * scale), 1) if current else 0,
+                  stroke_fill=(2, 2, 4, alpha))
         if i == int(spoken) and progress < 1.0:
             frac = spoken - int(spoken)
             uy = word["y"] + lay["font_size"] * 1.08
@@ -1559,6 +1563,35 @@ def _chip_sprite(text: str, max_w: int, height: int, scale: float,
     return img
 
 
+_SCRIM_CACHE: dict = {}
+
+
+def _readability_scrim(spec: FormatSpec, dim: float) -> Image.Image:
+    """Dark gradient over the 3D world so text always wins: strongest
+    at the left (hook type) and bottom (captions), lightest top-right
+    where the hero world shows. Built small, upscaled, cached."""
+    key = (spec.width, spec.height, round(dim, 2))
+    cached = _SCRIM_CACHE.get(key)
+    if cached is not None:
+        return cached
+    small_w, small_h = 72, 72
+    alpha = Image.new("L", (small_w, small_h), 0)
+    px = alpha.load()
+    for y in range(small_h):
+        for x in range(small_w):
+            left = 1.0 - x / small_w
+            bottom = y / small_h
+            a = dim * (0.55 + 0.65 * left ** 1.5 + 0.55 * bottom ** 2)
+            px[x, y] = int(min(a, 0.88) * 255)
+    scrim = Image.new("RGBA", (spec.width, spec.height), (2, 2, 6, 0))
+    scrim.putalpha(alpha.resize((spec.width, spec.height),
+                                Image.BILINEAR))
+    if len(_SCRIM_CACHE) > 12:
+        _SCRIM_CACHE.clear()
+    _SCRIM_CACHE[key] = scrim
+    return scrim
+
+
 class SceneAnimator:
     """Pre-renders a scene's sprites once, then composites animated frames.
 
@@ -1607,6 +1640,22 @@ class SceneAnimator:
                 (self.footer.crop((tag_x, 0, spec.width, self.footer.height)),
                  tag_x, self.footer_top))
         self.strip = progress_strip(spec, self.variant)
+        # Procedural 3D world backdrop (scene3d.py) for hook/problem/
+        # mechanism/key scenes, both formats. Any failure -> None and
+        # the 2D living background renders exactly as before.
+        self.world = None
+        self.world_kind = None
+        self._scrim = None
+        try:
+            self.world = scene3d.make_world(topic, scene, index,
+                                            self.variant)
+            if self.world is not None:
+                self.world_kind = self.world.kind
+                self._scrim = _readability_scrim(
+                    spec, scene3d.DIM_BY_KIND.get(scene.kind, 0.45))
+        except Exception:
+            self.world = None
+            self.world_kind = None
         self.elements: list[dict] = []       # sprite entrances, in draw order
         self.under: list = []                # dynamic draws below elements
         self.over: list = []                 # dynamic draws above elements
@@ -2663,8 +2712,26 @@ class SceneAnimator:
               caption_age: float = 9.0,
               progress: float | None = None) -> Image.Image:
         spec = self.spec
-        img = _background_base(spec.width, spec.height, self.variant).copy()
-        draw_background(img, self.variant, t if global_t is None else global_t)
+        img = None
+        if self.world is not None:
+            try:
+                video_progress = progress if progress is not None else (
+                    self.index + min(t / self.duration, 1.0)) / self.total
+                img = self.world.render(spec.width, spec.height, t,
+                                        self.duration, video_progress)
+                if self._scrim is not None:
+                    img.paste(self._scrim, (0, 0), self._scrim)
+            except Exception:
+                # 3D must never sink a render: fall back to 2D for
+                # this and every later frame of the scene.
+                self.world = None
+                self.world_kind = None
+                img = None
+        if img is None:
+            img = _background_base(spec.width, spec.height,
+                                   self.variant).copy()
+            draw_background(img, self.variant,
+                            t if global_t is None else global_t)
         # Chrome fades/slides in at the scene start, then stays put.
         chrome_p = ease_out_cubic(clamp01(t / 0.45))
         slide = int((1 - chrome_p) * 18 * self.scale)
