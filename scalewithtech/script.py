@@ -1,9 +1,25 @@
-"""Script generation: curated fallback first, optional LLM enhancement.
+"""Script generation: real lessons, curated offline, zero paid credits.
 
-The curated builder is the reliability floor — it always works offline and
-never fabricates statistics. If an LLM API key is configured, llm.py may
-produce a richer script, but only after strict validation; any failure falls
-back here silently (with a log line).
+Every script follows the same teaching arc — hook with stakes, the problem,
+the mechanism with a concrete example, a code walkthrough, pitfalls, a
+checklist, and a payoff. There is no roadmap scene and no summary filler:
+trending/evergreen topics are grounded in a canonical code library keyed by
+concept keywords (below), and junk text (AI-disclosure lines, first-person
+blog voice, meta narration) is filtered by topics.clean_lesson_text before
+it can become a learning point. qa_script() enforces all of this, so a
+junk script fails loudly instead of shipping.
+
+Scene-metadata convention (renderer contract, within models.Scene):
+- hook scene: heading is the huge hook word/phrase ("STOP."), body is the
+  full episode title, bullets are numbered recap chips ("1 · ...").
+- point scenes: heading/chapter are numbered ("1. ..."), bullets carry
+  the progress fraction ("1 / 3") the renderer draws as dots.
+- code contrast: a "bad" code scene (body="bad_code", bullets=
+  ("bad_code",), heading starts "✗ Bad") precedes the fix scene
+  (body="fix_code", bullets=("fix_code",), heading starts "✓ Fix"),
+  so the renderer can strikethrough the bad code and glow-box the fix.
+- recap scene: bullets are the numbered recap chips; cta scene is last.
+- long-form re-hook: kind="chapter", chapter="Re-hook", near 50% runtime.
 """
 
 from __future__ import annotations
@@ -11,12 +27,17 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
-from .config import ANGLE_IDS, FORMATS
+from .config import ANGLE_IDS, FORMATS, series_for
 from .models import Scene, Script, Topic
+from .topics import (clean_lesson_text, has_first_person_voice,
+                     is_first_person_title, is_junk_text, strip_level_suffix)
 
 BANNED_PHRASES = (
     "in today's fast-paced world",
@@ -28,123 +49,36 @@ BANNED_PHRASES = (
     "as an ai",
     "in conclusion, it is important to note",
     "without further ado",
+    # The rejected-sample failures, banned by name:
+    "worth understanding properly",
+    "this just started trending",
+    "just started trending",
+    "in this video",
+    "in this article",
+    "ai disclosure",
+    "this article was written",
+    "written with claude",
+    "written by claude",
+    "here is the roadmap",
+    "here's the roadmap",
+    "what we will cover",
+    "let's dive in",
+    "lets dive in",
 )
 
-_HOOK_OPENERS = (
-    "Stop scrolling. {hook}",
-    "Here is something most developers get wrong. {hook}",
-    "{hook} And it takes less than a minute to understand.",
-    "Quick test. {hook}",
-)
-_POINT_LEADS = (
-    "First, {point}",
-    "Second, {point}",
-    "Third, {point}",
-    "And finally, {point}",
-)
-_CTAS_SHORT = (
-    "Save this for your next project. Which part surprised you? Tell me in the comments, "
-    "and follow ScaleWithTech for one clear tech idea every day.",
-    "That is the whole idea. Have you hit this in real code? Comment below, and follow "
-    "ScaleWithTech. Tomorrow we go one level deeper.",
-    "Share this with a developer who needs it, save it for later, and follow "
-    "ScaleWithTech for daily tech, explained clearly.",
-)
+# Categories where a long lesson must show real code. Career/history topics
+# teach with examples and checklists instead of fake code.
+NON_TECHNICAL_CATEGORIES = frozenset({"Career", "Tech Facts"})
 
-# Editorial angles (config.ANGLE_IDS). Cycle 0 teaches the core idea; when a
-# topic returns in a later catalogue cycle it is re-taught from the next
-# angle with a different title, hook and framing, so content never repeats.
-ANGLES = {
-    "core": {
-        "label": "Core idea",
-        "title_suffix": "",
-        "opener": None,  # rotates _HOOK_OPENERS
-        "pitfall_lead": "Watch out for this trap. ",
-        "long_frame": "We will build the idea from first principles, in the order "
-                      "you would actually meet it in a codebase.",
-    },
-    "common-mistake": {
-        "label": "Common mistake",
-        "title_suffix": ": The Common Mistake",
-        "opener": "Most developers learn this backwards. {hook}",
-        "pitfall_lead": "Here is the mistake. ",
-        "long_frame": "This time we start from the mistake almost everyone makes, "
-                      "watch it fail, and then rebuild the idea correctly.",
-    },
-    "interview": {
-        "label": "Interview answer",
-        "title_suffix": " — Interview Answer",
-        "opener": "Interviewers love this question. {hook}",
-        "pitfall_lead": "The mark-losing answer: ",
-        "long_frame": "We will treat this the way a strong interview answer does: "
-                      "mechanism first, trade-offs second, examples throughout.",
-    },
-    "real-world": {
-        "label": "Real-world scenario",
-        "title_suffix": " in Real Projects",
-        "opener": "In production, this bites hard. {hook}",
-        "pitfall_lead": "The real-project trap: ",
-        "long_frame": "We will follow this idea through a realistic production "
-                      "scenario, including the parts tutorials usually skip.",
-    },
-    "comparison": {
-        "label": "Comparison",
-        "title_suffix": ": What to Choose and When",
-        "opener": "The question is when, not how. {hook}",
-        "pitfall_lead": "Choosing blindly is the trap. ",
-        "long_frame": "We will compare the realistic options honestly: what each "
-                      "one gives you, what it costs, and when to pick it.",
-    },
-    "myth-busting": {
-        "label": "Myth vs reality",
-        "title_suffix": ": Myth vs Reality",
-        "opener": "A popular myth is costing developers time. {hook}",
-        "pitfall_lead": "The myth sounds plausible because of this. ",
-        "long_frame": "We will separate the myth from the mechanism, with "
-                      "evidence you can reproduce yourself.",
-    },
-    "performance": {
-        "label": "Performance guide",
-        "title_suffix": " — Performance Guide",
-        "opener": "This is quietly costing you performance. {hook}",
-        "pitfall_lead": "The performance trap is subtle. ",
-        "long_frame": "We will look at this through a performance lens: what "
-                      "to measure, what to change, and what to leave alone.",
-    },
-    "security": {
-        "label": "Security guide",
-        "title_suffix": " — Security Guide",
-        "opener": "This is where security bugs hide. {hook}",
-        "pitfall_lead": "The security trap looks harmless. ",
-        "long_frame": "We will examine the security angle: the threat model, "
-                      "the safe default, and the review checklist.",
-    },
-    "career": {
-        "label": "Career guide",
-        "title_suffix": " — Career Guide",
-        "opener": "Senior developers treat this differently. {hook}",
-        "pitfall_lead": "The career-limiting habit is this. ",
-        "long_frame": "We will connect this idea to career growth: how it "
-                      "shows up in interviews, reviews and promotions.",
-    },
-    "checklist": {
-        "label": "Practical checklist",
-        "title_suffix": ": The Practical Checklist",
-        "opener": "Save this checklist. {hook}",
-        "pitfall_lead": "The skipped item: ",
-        "long_frame": "We will turn this into a checklist you can run through "
-                      "before shipping, and explain why every item earns its place.",
-    },
-}
-
-
-def angle_spec(angle: str) -> dict:
-    return ANGLES.get(angle, ANGLES["core"])
-
-
-def angle_title(topic: Topic, angle: str) -> str:
-    title = topic.title.strip() + angle_spec(angle)["title_suffix"]
-    return title[:100].rstrip()
+_STAKES_RE = re.compile(
+    r"(?:\d|\?|!|\b(?:silently|silent|breaks?|broken|wrong|trap|fail(?:s|ure)?|"
+    r"lose|lost|losing|skip(?:s|ped)?|duplicate|leak|crash|slow|expensive|"
+    r"cost(?:s|ly)?|hidden|surpris\w*|reject\w*|stale|corrupt\w*|"
+    r"vulnerab\w*|attack|stolen|breach|downtime|outage|race|deadlock|"
+    r"budget|abuse|starve\w*|waste\w*|pitfall\w*|bug\w*|bites|"
+    r"double\w*|slower|loss|attacker\w*|impossible|dead|die|"
+    r"never|always|every|nobody|most developers|production)\b)",
+    re.IGNORECASE)
 
 
 def _pick(options: tuple[str, ...], seed_text: str) -> str:
@@ -152,23 +86,27 @@ def _pick(options: tuple[str, ...], seed_text: str) -> str:
     return options[digest % len(options)]
 
 
+def _seed_int(seed_text: str) -> int:
+    return int(hashlib.sha256(seed_text.encode()).hexdigest(), 16)
+
+
 def _sentence(text: str) -> str:
-    text = " ".join(text.strip().split())
+    text = " ".join((text or "").strip().split())
     if text and text[-1] not in ".!?":
         text += "."
     return text
 
 
 def _cap_words(text: str, limit: int) -> str:
-    """Cap spoken text at a clause boundary (full text stays on screen)."""
+    """Cap spoken text at a clause boundary; never leaves a truncation."""
     words = text.split()
     if len(words) <= limit:
         return text
     clipped = " ".join(words[:limit])
-    for sep in ("; ", ", ", " — ", " - "):
+    for sep in ("; ", ", ", " — ", " - ", " and ", " but ", " so "):
         if sep in clipped:
             head = clipped.rsplit(sep, 1)[0]
-            if len(head.split()) >= limit // 2:
+            if len(head.split()) >= max(5, limit // 2):
                 return head.rstrip(",;") + "."
     return clipped.rstrip(",;") + "."
 
@@ -177,194 +115,2139 @@ def _lower_first(text: str) -> str:
     return text[:1].lower() + text[1:] if text else text
 
 
-def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
-    spec_angle = angle_spec(angle)
-    hook = _sentence(topic.hook)
-    opener = spec_angle["opener"] or _pick(_HOOK_OPENERS, topic.slug)
-    scenes = [
-        Scene(
-            kind="hook",
-            heading=angle_title(topic, angle),
-            body=topic.category.upper(),
-            # Open loop: promise the payoff (the trap) to hold retention.
-            narration=opener.format(hook=hook)
-                      + " Stay to the end for the trap that catches most developers.",
-            bullets=("3 key ideas",
-                     "Real code" if topic.code.strip() else "Clear diagram",
-                     "The trap"),
-        )
-    ]
-    for i, point in enumerate(topic.points[:3]):
-        lead = _POINT_LEADS[i].format(
-            point=_lower_first(_cap_words(_sentence(point), 22)))
-        scenes.append(Scene(kind="point", heading=f"Key idea {i + 1}",
-                            body=_sentence(point), narration=lead,
-                            bullets=(f"{i + 1} / 3",)))
-    if topic.code.strip():
-        scenes.append(Scene(
-            kind="code", heading="See it in code", code=topic.code,
-            language=topic.language,
-            narration="Look at the code. This is the smallest version that shows the idea working, "
-                      "and every line here earns its place.",
-        ))
-    scenes.append(Scene(
-        kind="pitfall", heading="The common trap", body=_sentence(topic.misconception),
-        narration=_cap_words(
-            spec_angle["pitfall_lead"] + _sentence(topic.misconception), 27),
-    ))
-    scenes.append(Scene(
-        kind="fact", heading="Worth knowing", body=_sentence(topic.fact),
-        narration=_cap_words(
-            "One thing worth knowing. " + _sentence(topic.fact), 27),
-    ))
-    scenes.append(Scene(
-        kind="cta", heading="ScaleWithTech", body="Tech, explained clearly.",
-        narration=_pick(_CTAS_SHORT, topic.slug + "cta"),
-    ))
-    script = Script(format="short", topic_slug=topic.slug,
-                    title=angle_title(topic, angle), scenes=scenes,
-                    source="curated", angle=angle, cycle=cycle)
-    # Angle framing must never push a long topic over the Short word cap:
-    # shorten the open-loop tail first, then the fact lead-in.
-    if script.word_count > 160:
-        scenes[0].narration = scenes[0].narration.replace(
-            " Stay to the end for the trap that catches most developers.",
-            " Stay for the trap.")
-    if script.word_count > 163:
-        for scene in scenes:
-            if scene.kind == "fact":
-                scene.narration = scene.narration.replace(
-                    "One thing worth knowing. ", "Also: ")
-    return script
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", (text or "").lower()))
 
 
-_POINT_EXPANSIONS = (
-    "Why does this matter in practice? Because {point} When you ignore it, the bug rarely "
-    "shows up in your first test. It shows up later, under real data, real users, and real "
-    "timing. So treat this as a design decision, not a detail you clean up at the end. "
-    "A useful habit is to ask, for every line you write, what assumption am I making here, "
-    "and what happens when that assumption is false? That single question catches most "
-    "production surprises before your users do.",
-    "Let us slow down on this one. {point} The mental model is simple: name what goes in, "
-    "name what comes out, and name what can fail in between. If you can say those three "
-    "things out loud, you understand the mechanism, not just the syntax. Draw it on paper "
-    "if you have to. Boxes and arrows are not childish; they are how senior engineers "
-    "make invisible behaviour visible before they argue about implementations.",
-    "Here is how experienced engineers check this. {point} They write the smallest possible "
-    "example, run it, and watch the actual output instead of trusting their memory. That "
-    "thirty-second experiment prevents hours of guessing later. Then they change exactly "
-    "one thing and run it again. Small, controlled experiments are the fastest debugger "
-    "ever invented, and they work in every language and every framework.",
-    "This is also where interviews separate memorisation from understanding. {point} A strong "
-    "answer explains the trade-off: what you gain, what it costs, and when you would choose "
-    "the alternative. Keep that framing and you will sound senior, because you are thinking "
-    "like one. And if you do not know an edge case, say how you would find out. That honesty, "
-    "plus a method, beats a confident guess every single time.",
+def _similar(a: str, b: str) -> float:
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / len(wa | wb)
+
+
+def _bullet(text: str, limit: int = 11) -> str:
+    """Complete on-screen bullet: clause-capped, never ending in '...'."""
+    text = " ".join((text or "").split()).rstrip(".")
+    words = text.split()
+    if len(words) <= limit:
+        return text
+    clipped = " ".join(words[:limit])
+    for sep in (", ", "; ", " — ", " - ", " and ", " but "):
+        if sep in clipped:
+            head = clipped.rsplit(sep, 1)[0]
+            if len(head.split()) >= 4:
+                return head.rstrip(",;")
+    return clipped.rstrip(",;")
+
+
+# ---------------------------------------------------------------------------
+# Canonical lesson library.
+#
+# Keyed by concept keywords so a trending headline or an evergreen concept
+# name maps to a real, correct lesson — mechanism, concrete example, code,
+# pitfalls — instead of a paraphrase of whatever summary arrived. Code is
+# deliberately small and correct; JavaScript entries pass `node --check`.
+
+@dataclass(frozen=True)
+class CanonicalLesson:
+    key: str
+    name: str
+    keywords: tuple[str, ...]
+    title: str
+    hook: str
+    problem: str
+    mechanism: tuple[str, ...]
+    example: str
+    code: str
+    language: str
+    walkthrough: tuple[str, ...]
+    pitfalls: tuple[str, ...]
+    checklist: tuple[str, ...]
+    payoff: str
+    fact: str
+    extra_code: str = ""
+    extra_language: str = "sql"
+    extra_heading: str = "The query underneath"
+
+
+def _lesson(*args, **kwargs) -> CanonicalLesson:
+    return CanonicalLesson(*args, **kwargs)
+
+
+CANONICAL_LESSONS: tuple[CanonicalLesson, ...] = (
+    _lesson(
+        "cursor-pagination", "Cursor Pagination",
+        ("cursor pagination", "cursor-based pagination", "keyset pagination",
+         "pagination cursor"),
+        "Cursor Pagination Can Silently Skip Rows — Here's the Fix",
+        "Offset pagination can skip rows silently — no error, no warning.",
+        "A feed sorted newest-first gets a new row inserted while a user is "
+        "paging. Every later row shifts down one position, so the next "
+        "OFFSET page repeats one row and quietly drops another. Nothing "
+        "crashes. The data is simply wrong, and users notice before logs do.",
+        ("A cursor stores the sort key of the last row returned, not a "
+         "position count, so inserts before that point cannot shift the "
+         "next page.",
+         "The next query asks for rows strictly after that key, using a "
+         "deterministic order such as created_at plus a unique id as the "
+         "tiebreaker.",
+         "The cursor handed to clients is opaque — usually the key encoded "
+         "— so the server can change its shape without breaking callers."),
+        "Rows 86 to 100 are on page one; one insert lands at the top. With "
+        "OFFSET 15 the boundary row appears twice and the last row of the "
+        "feed never appears at all. With a cursor anchored on row 86's key, "
+        "page two starts exactly after row 86, insert or no insert.",
+        "async function nextPage(db, cursor, limit = 20) {\n"
+        "  const rows = await db.query(\n"
+        "    `SELECT id, created_at, title FROM posts\n"
+        "      WHERE (created_at, id) < ($1, $2)\n"
+        "      ORDER BY created_at DESC, id DESC\n"
+        "      LIMIT $3`,\n"
+        "    [cursor.createdAt, cursor.id, limit + 1]);\n"
+        "  const hasMore = rows.length > limit;\n"
+        "  const page = hasMore ? rows.slice(0, limit) : rows;\n"
+        "  const last = page[page.length - 1];\n"
+        "  return { page, nextCursor: hasMore\n"
+        "    ? { createdAt: last.created_at, id: last.id } : null };\n"
+        "}",
+        "javascript",
+        ("Look at the WHERE clause first: a tuple comparison on "
+         "(created_at, id), matching the ORDER BY exactly — that pairing is "
+         "the whole trick.",
+         "Fetching limit plus one row answers 'is there another page' "
+         "without a separate COUNT query scanning the table.",
+         "The returned cursor is built from the last row actually shown, "
+         "never from a row the client has not seen yet."),
+        ("Sorting by created_at alone: ties make the boundary ambiguous, "
+         "so rows sharing a timestamp can repeat or vanish.",
+         "Letting clients build cursors by hand: an unsigned, guessable "
+         "cursor invites tampering and locks in your schema forever."),
+        ("Sort by a unique, deterministic key",
+         "Anchor the cursor on the last row shown",
+         "Fetch one extra row to detect the next page",
+         "Keep the cursor opaque to clients"),
+        "Stable pages under live inserts, and page 500 costs the same as "
+        "page one. That is the upgrade.",
+        "Cursor pagination needs an index on the sort key; without one the "
+        "database still scans, it just scans in order.",
+        extra_code="CREATE INDEX posts_feed_idx\n"
+                   "  ON posts (created_at DESC, id DESC);",
+        extra_heading="The index that makes it fast",
+    ),
+    _lesson(
+        "offset-pagination", "Offset Pagination",
+        ("offset pagination", "limit offset", "pagination offset"),
+        "Why OFFSET Pagination Gets Slower — and Wrong — as Tables Grow",
+        "Page 500 with OFFSET forces the database to read and discard 10,000 rows.",
+        "OFFSET tells the database to produce rows and throw them away. "
+        "Deep pages cost more every day the table grows, and inserts "
+        "between page views shift rows across boundaries, causing repeats "
+        "and silent skips.",
+        ("LIMIT caps how many rows return; OFFSET skips that many rows "
+         "first, but skipped rows are still read and sorted.",
+         "Cost grows linearly with page depth, so the last page of a big "
+         "table is the most expensive query in the product.",
+         "Offset still wins for small, stable lists and jump-to-page "
+         "interfaces where a total count genuinely matters."),
+        "An admin table with 200 rows: offset is perfect. A public feed "
+        "with two million rows and live inserts: offset is a slow, "
+        "incorrect answer wearing a simple costume.",
+        "async function page(db, pageNumber, pageSize = 20) {\n"
+        "  const offset = (pageNumber - 1) * pageSize;\n"
+        "  return db.query(\n"
+        "    `SELECT id, title FROM posts\n"
+        "      ORDER BY created_at DESC, id DESC\n"
+        "      LIMIT $1 OFFSET $2`, [pageSize, offset]);\n"
+        "}",
+        "javascript",
+        ("The arithmetic is trivial; the hidden cost is the database "
+         "materialising every skipped row before discarding it.",
+         "A deterministic ORDER BY is non-negotiable — without it, page "
+         "boundaries move between identical queries."),
+        ("Exposing deep offsets on a growing public feed instead of "
+         "switching to a cursor.",
+         "Sorting by a non-unique column, so equal rows shuffle across "
+         "page boundaries."),
+        ("Use offset only for small, stable lists",
+         "Always sort by a unique key",
+         "Cap the maximum page depth",
+         "Move feeds and timelines to cursors"),
+        "Simple where simple works, replaced before it silently corrupts "
+        "a feed. Choose on purpose.",
+        "Some databases optimise OFFSET with index-only scans, but the "
+        "skipped entries are still walked one by one.",
+    ),
+    _lesson(
+        "database-indexing", "Database Indexing",
+        ("database index", "b-tree index", "composite index", "indexing",
+         "query execution plan", "explain analyze", "index mechanics"),
+        "One Missing Index Can Turn a 2ms Query into a 2-Second Scan",
+        "A missing index turns one lookup into a scan of every row you own.",
+        "Without an index the database has no shortcut: to find matching "
+        "rows it reads the table end to end. That is invisible at a "
+        "thousand rows and an outage at ten million, usually discovered "
+        "during a traffic spike.",
+        ("A B-tree index keeps keys sorted in a balanced tree, so a lookup "
+         "touches a handful of pages instead of the whole table.",
+         "A composite index on (user_id, created_at) serves filters on "
+         "user_id alone and on both columns, but not created_at alone — "
+         "column order is the design.",
+         "Indexes are not free: every insert and update maintains them, "
+         "so each index must earn its write cost."),
+        "Filtering orders by user_id on a million-row table: a sequential "
+        "scan reads all million rows; the index walks straight to that "
+        "user's slice, already in created_at order.",
+        "CREATE INDEX orders_user_created_idx\n"
+        "  ON orders (user_id, created_at DESC);\n\n"
+        "EXPLAIN ANALYZE\n"
+        "SELECT id, total FROM orders\n"
+        "WHERE user_id = 42\n"
+        "ORDER BY created_at DESC\n"
+        "LIMIT 20;",
+        "sql",
+        ("The composite index matches both the filter and the sort, so no "
+         "separate sorting step is needed.",
+         "EXPLAIN ANALYZE is the receipt: look for an index scan and the "
+         "actual row count, not a sequential scan with rows removed by "
+         "filter."),
+        ("Indexing every column 'just in case', taxing every write for "
+         "queries nobody runs.",
+         "Wrapping the indexed column in a function, which quietly "
+         "prevents the plain index from being used."),
+        ("Index the columns you filter and join on",
+         "Order composite columns: equality first, sort last",
+         "Verify with EXPLAIN ANALYZE, not hope",
+         "Drop indexes no query uses"),
+        "Queries stay flat as the table grows. That is what scaling "
+        "actually feels like.",
+        "A B-tree lookup over a billion keys is only about four to five "
+        "levels deep, because each page fans out to hundreds of children.",
+    ),
+    _lesson(
+        "caching", "Caching",
+        ("cache-aside", "caching layer", "redis cache", "cache invalidation",
+         "caching strategies", "cache stampede"),
+        "Caching Is Easy. Cache Invalidation Is Where Production Breaks",
+        "A stale cache does not crash. It confidently serves yesterday's answer.",
+        "Caching trades freshness for speed. The failure mode is not an "
+        "error page; it is a user seeing a deleted item, an old price, or "
+        "another tenant's data, while every health check stays green.",
+        ("Cache-aside reads check the cache first, fall back to the "
+         "database on a miss, then store the result with a TTL.",
+         "Writes must invalidate or update the cached copy, or the TTL "
+         "becomes the maximum staleness you have silently promised users.",
+         "A stampede happens when a hot key expires and a thousand "
+         "requests rebuild it at once; jittered TTLs and request "
+         "coalescing spread that load."),
+        "A product page cached for 60 seconds is fine. The same cache "
+        "holding a permission check for 60 seconds after access is revoked "
+        "is a security incident with a timer.",
+        "async function getProduct(cache, db, id) {\n"
+        "  const key = `product:${id}`;\n"
+        "  const hit = await cache.get(key);\n"
+        "  if (hit) return JSON.parse(hit);\n"
+        "  const product = await db.products.findById(id);\n"
+        "  if (product) {\n"
+        "    const ttl = 60 + Math.floor(Math.random() * 15);\n"
+        "    await cache.set(key, JSON.stringify(product), ttl);\n"
+        "  }\n"
+        "  return product;\n"
+        "}",
+        "javascript",
+        ("The miss path is the design: database first, then populate the "
+         "cache, so the cache can be flushed without data loss.",
+         "Randomised TTL jitter stops every key expiring in the same "
+         "second and stampeding the database together."),
+        ("Caching per-user data under a shared key, leaking one user's "
+         "response to everyone else.",
+         "No invalidation on write, so correctness depends on TTL luck."),
+        ("Cache-aside with an explicit TTL",
+         "Invalidate on every write path",
+         "Jitter TTLs against stampedes",
+         "Never share keys across users or tenants"),
+        "Fast reads, bounded staleness, no mystery data. Cache on purpose.",
+        "The two hard problems joke survives because invalidation is a "
+        "distributed-systems problem disguised as a delete call.",
+    ),
+    _lesson(
+        "queues", "Message Queues",
+        ("message queue", "queue based processing", "background job",
+         "job queue", "queue decoupling", "worker queue"),
+        "Queues Turn Traffic Spikes into a Backlog Instead of an Outage",
+        "One slow email provider should never take checkout down with it.",
+        "Doing slow work inside the request couples your latency and "
+        "availability to every downstream system. A spike, or one sick "
+        "dependency, and threads pile up until the whole service stops "
+        "answering.",
+        ("A queue accepts the job, returns immediately, and workers "
+         "process it at a rate the downstream can survive.",
+         "Delivery is usually at-least-once, so handlers must be "
+         "idempotent: processing the same job twice must be safe.",
+         "A dead-letter queue parks poison jobs after bounded retries, "
+         "instead of letting one bad payload block the line forever."),
+        "Checkout enqueues 'send receipt' and responds in 80 milliseconds. "
+        "The email provider stalls for ten minutes; receipts arrive late, "
+        "orders never notice.",
+        "async function checkout(queue, order) {\n"
+        "  await saveOrder(order);\n"
+        "  await queue.publish(\"receipts\", {\n"
+        "    jobId: `receipt:${order.id}`,\n"
+        "    orderId: order.id,\n"
+        "  });\n"
+        "  return { status: \"confirmed\", orderId: order.id };\n"
+        "}\n\n"
+        "async function handleReceipt(job, mailer, seen) {\n"
+        "  if (seen.has(job.jobId)) return; // idempotent\n"
+        "  await mailer.sendReceipt(job.orderId);\n"
+        "  seen.add(job.jobId);\n"
+        "}",
+        "javascript",
+        ("The request path only saves the order and publishes; the slow, "
+         "flaky work moves off the user's clock.",
+         "The deterministic jobId is the deduplication key that makes "
+         "at-least-once delivery safe to retry."),
+        ("Assuming exactly-once delivery and double-charging or "
+         "double-emailing on redelivery.",
+         "Unbounded retries with no dead-letter queue, so one poison job "
+         "retries forever at full speed."),
+        ("Enqueue slow work, answer fast",
+         "Make every handler idempotent",
+         "Bound retries, park poison jobs",
+         "Alert on queue age, not just depth"),
+        "Spikes become a queue that drains, not a site that falls over.",
+        "Queue age — how long the oldest job has waited — predicts user "
+        "pain earlier than queue depth does.",
+    ),
+    _lesson(
+        "rate-limiting", "Rate Limiting",
+        ("rate limiting", "rate limiter", "token bucket", "leaky bucket"),
+        "Rate Limiting: The Token Bucket Behind Every Serious API",
+        "Without a rate limit, one buggy client can spend your whole budget.",
+        "A retry loop in one client, or one scraper, can generate more "
+        "traffic than every real user combined. Rate limiting is how an "
+        "API stays fair, affordable, and alive under abuse.",
+        ("A token bucket refills at a fixed rate and each request spends "
+         "one token; bursts are allowed up to the bucket size, sustained "
+         "abuse is not.",
+         "Limits belong per identity — API key, user, or IP — because a "
+         "global limit lets one abuser starve everyone.",
+         "Rejected requests get 429 with a Retry-After hint, so "
+         "well-behaved clients back off instead of hammering harder."),
+        "Bucket size 100, refill 10 per second: a dashboard burst loads "
+        "instantly, but a scraper settles at 10 requests a second instead "
+        "of ten thousand.",
+        "function allow(bucket, nowMs) {\n"
+        "  const refill = (nowMs - bucket.updatedAt) / 1000 * 10;\n"
+        "  bucket.tokens = Math.min(100, bucket.tokens + refill);\n"
+        "  bucket.updatedAt = nowMs;\n"
+        "  if (bucket.tokens < 1) return false;\n"
+        "  bucket.tokens -= 1;\n"
+        "  return true;\n"
+        "}",
+        "javascript",
+        ("Refill is computed from elapsed time, so no background timer "
+         "has to top up every bucket.",
+         "The cap is what separates a burst allowance from an unlimited "
+         "credit line."),
+        ("Counting in process memory when ten instances run, multiplying "
+         "the real limit by ten.",
+         "Limiting only by IP, which punishes whole offices and NATs "
+         "while barely inconveniencing distributed abuse."),
+        ("Token bucket: burst size plus refill rate",
+         "Limit per identity, not globally",
+         "Return 429 with Retry-After",
+         "Share counters across instances"),
+        "Fair for real clients, boring for abusers. Exactly the goal.",
+        "Token bucket and leaky bucket differ in burst shape: token "
+        "bucket permits bursts, leaky bucket smooths them away.",
+    ),
+    _lesson(
+        "jwt-auth", "JWT Authentication",
+        ("jwt", "json web token", "bearer token", "token structure",
+         "authentication bearer"),
+        "JWTs Are Signed, Not Encrypted — and That Changes Everything",
+        "Anyone can read a JWT payload — attackers included. Signing is not encryption.",
+        "Teams stuff secrets into JWTs believing the token is encrypted. "
+        "It is base64. The real risks are accepting unsigned tokens, "
+        "skipping expiry, and having no revocation story when a token "
+        "leaks.",
+        ("A JWT is header, payload, and signature; verification recomputes "
+         "the signature with the server's key and checks claims like exp "
+         "and aud.",
+         "Stateless verification scales beautifully, but a stolen token "
+         "stays valid until expiry unless you keep a denylist or keep "
+         "lifetimes short.",
+         "Short-lived access tokens plus rotating refresh tokens bound "
+         "the damage window without a database hit per request."),
+        "A 15-minute access token leaks from a log file: the exposure is "
+        "15 minutes. A 30-day token in the same log is a month-long "
+        "impersonation kit.",
+        "function requireAuth(verify, secret) {\n"
+        "  return (req, res, next) => {\n"
+        "    const header = req.headers.authorization || \"\";\n"
+        "    const token = header.replace(\"Bearer \", \"\");\n"
+        "    try {\n"
+        "      req.user = verify(token, secret, {\n"
+        "        algorithms: [\"HS256\"], audience: \"api\",\n"
+        "      });\n"
+        "      next();\n"
+        "    } catch {\n"
+        "      res.status(401).json({ error: \"invalid token\" });\n"
+        "    }\n"
+        "  };\n"
+        "}",
+        "javascript",
+        ("Pinning the algorithm list kills the classic confusion attack "
+         "where a token asks to be verified with 'none' or a public key "
+         "as an HMAC secret.",
+         "Audience and expiry are verified, not just the signature — a "
+         "validly signed token for another service is still the wrong "
+         "token here."),
+        ("Putting secrets or personal data in the payload, readable by "
+         "anyone holding the token.",
+         "Long-lived access tokens with no revocation plan."),
+        ("Pin allowed algorithms when verifying",
+         "Check exp, aud, and issuer claims",
+         "Keep access tokens short-lived",
+         "Never put secrets in the payload"),
+        "Stateless auth that survives a leaked token. That is the design.",
+        "Base64url encoding is not encryption; pasting any JWT into a "
+        "decoder shows the full payload instantly.",
+    ),
+    _lesson(
+        "idempotency", "Idempotency Keys",
+        ("idempotency", "idempotent"),
+        "Idempotency Keys: How Payments Survive Retries Without Double-Charging",
+        "A retried payment request must never become two charges.",
+        "Networks fail after the server commits but before the client "
+        "hears back. The client retries, correctly — and without "
+        "idempotency the customer pays twice for one order.",
+        ("The client sends a unique idempotency key per logical operation; "
+         "the server stores the key with the result.",
+         "A retry with the same key returns the stored result instead of "
+         "executing again, making at-least-once delivery safe.",
+         "Keys need an expiry window and must be scoped per account, so "
+         "one tenant cannot replay another's operation."),
+        "Charge succeeds, response is lost, client retries with the same "
+        "key, server returns the original receipt. One charge, zero "
+        "support tickets.",
+        "async function charge(store, payments, key, amount) {\n"
+        "  const existing = await store.get(key);\n"
+        "  if (existing) return existing;\n"
+        "  const receipt = await payments.charge(amount);\n"
+        "  await store.set(key, receipt, { ttlHours: 24 });\n"
+        "  return receipt;\n"
+        "}",
+        "javascript",
+        ("The lookup happens before execution; that ordering is what "
+         "turns a retry into a replay instead of a repeat.",
+         "In production the store write and the charge need a uniqueness "
+         "constraint, so two simultaneous retries cannot both slip past "
+         "the check."),
+        ("Generating a fresh key on every retry, which defeats the "
+         "entire mechanism.",
+         "Reusing one key for different amounts, returning a receipt "
+         "that does not match the request."),
+        ("One key per logical operation",
+         "Store key and result together",
+         "Enforce uniqueness in the database",
+         "Expire keys after a bounded window"),
+        "Retries become harmless. Payments, webhooks, and jobs all get "
+        "safer at once.",
+        "HTTP PUT and DELETE are idempotent by specification; POST is "
+        "not, which is exactly why payment APIs invented idempotency keys.",
+    ),
+    _lesson(
+        "retries-backoff", "Retries With Backoff",
+        ("retry backoff", "exponential backoff", "retry jitter",
+         "backoff jitter"),
+        "Retries Without Jitter Create the Outage They Were Meant to Survive",
+        "A thousand clients retrying in lockstep is a self-inflicted DDoS.",
+        "A dependency blips, every client retries after exactly one "
+        "second, and the recovering service is flattened by a synchronised "
+        "wave — repeatedly, because the retry schedule itself is "
+        "synchronised.",
+        ("Exponential backoff doubles the wait each attempt, giving the "
+         "dependency room to recover instead of a constant hammering.",
+         "Random jitter spreads retries across time, breaking the "
+         "lockstep that turns a blip into a thundering herd.",
+         "Only retry idempotent operations, cap total attempts, and "
+         "respect Retry-After when the server sends it."),
+        "Backoff of 100ms, 200ms, 400ms with full jitter: a thousand "
+        "clients spread across the window instead of landing as one "
+        "spike every second.",
+        "async function fetchWithRetry(url, attempts = 4) {\n"
+        "  for (let i = 0; i < attempts; i++) {\n"
+        "    try {\n"
+        "      const res = await fetch(url);\n"
+        "      if (res.status < 500) return res;\n"
+        "    } catch { /* network error: retry below */ }\n"
+        "    const cap = 100 * 2 ** i;\n"
+        "    const wait = Math.random() * cap; // full jitter\n"
+        "    await new Promise(r => setTimeout(r, wait));\n"
+        "  }\n"
+        "  throw new Error(\"giving up after retries\");\n"
+        "}",
+        "javascript",
+        ("Only server errors and network failures retry; a 400 will fail "
+         "identically forever and should surface immediately.",
+         "Full jitter picks a random wait under the cap, which is what "
+         "desynchronises the herd."),
+        ("Retrying non-idempotent POSTs and duplicating side effects.",
+         "No attempt cap, so a dead dependency holds threads and "
+         "connections hostage indefinitely."),
+        ("Back off exponentially, add jitter",
+         "Retry only idempotent operations",
+         "Cap attempts and total time",
+         "Honour Retry-After headers"),
+        "Recovery gets room to happen. Your clients stop being the outage.",
+        "AWS architecture guidance popularised full jitter after "
+        "measuring how much it cuts retry collisions under load.",
+    ),
+    _lesson(
+        "n-plus-one", "N+1 Queries",
+        ("n plus one", "n+1", "n plus 1"),
+        "The N+1 Query: 1 Page Load, 101 Database Trips",
+        "One query for the list, then one per row — 101 trips for one page.",
+        "An ORM makes per-row lookups look like property access. The page "
+        "works in development with ten rows and melts in production with "
+        "ten thousand, one tiny query at a time.",
+        ("N+1 means one query for the parent list plus one query per item "
+         "for its related data, so cost grows with page size.",
+         "Batching collects all the ids first and fetches related rows in "
+         "a single IN query, then maps them back in memory.",
+         "A JOIN or eager-load include does the same work inside the "
+         "database; the right choice depends on row counts and shape."),
+        "100 posts, each lazily loading its author: 101 queries and "
+        "100 round trips. Batched: 2 queries, same page, a fraction of "
+        "the latency.",
+        "async function postsWithAuthors(db, limit = 100) {\n"
+        "  const posts = await db.query(\n"
+        "    \"SELECT id, author_id, title FROM posts LIMIT $1\", [limit]);\n"
+        "  const ids = [...new Set(posts.map(p => p.author_id))];\n"
+        "  const authors = await db.query(\n"
+        "    \"SELECT id, name FROM users WHERE id = ANY($1)\", [ids]);\n"
+        "  const byId = new Map(authors.map(a => [a.id, a]));\n"
+        "  return posts.map(p => ({ ...p, author: byId.get(p.author_id) }));\n"
+        "}",
+        "javascript",
+        ("Two queries total, regardless of page size — that flat line is "
+         "the whole fix.",
+         "Deduplicating ids before the batch keeps the IN list small "
+         "when many posts share an author."),
+        ("Fixing it with a cache instead of batching, hiding the query "
+         "storm until cache misses align.",
+         "Eager-loading entire object graphs, trading N+1 for one "
+         "gigantic join that duplicates rows."),
+        ("Count queries per request in logs",
+         "Batch related lookups by id",
+         "Eager-load only what the page renders",
+         "Add a query-count test for list pages"),
+        "Page cost stops scaling with page size. Databases notice that.",
+        "DataLoader, from the GraphQL ecosystem, exists specifically to "
+        "batch and cache these per-request lookups.",
+    ),
+    _lesson(
+        "connection-pooling", "Connection Pooling",
+        ("connection pooling", "connection pool"),
+        "Connection Pools: Why 500 App Servers Can Kill One Database",
+        "Every database connection costs memory — pools decide who waits.",
+        "Opening a connection per request is slow, and unlimited "
+        "connections exhaust database memory and file descriptors. The "
+        "failure looks like random timeouts precisely when traffic peaks.",
+        ("A pool keeps a bounded set of warm connections and lends them "
+         "out; requests queue briefly instead of overwhelming the "
+         "database.",
+         "Pool size is a concurrency budget: too small starves the app, "
+         "too large just moves the queue into the database where it is "
+         "more expensive.",
+         "Total connections equal pool size times instance count, so "
+         "autoscaling the app silently multiplies database load."),
+        "Ten instances with a pool of 20 is 200 connections. Scale to a "
+        "hundred instances during a spike and the database sees 2,000 — "
+        "unless a proxy or a smaller pool says no.",
+        "const pool = createPool({\n"
+        "  connectionString: process.env.DATABASE_URL,\n"
+        "  max: 10,               // per instance, not per request\n"
+        "  idleTimeoutMillis: 30000,\n"
+        "  connectionTimeoutMillis: 2000, // fail fast, do not hang\n"
+        "});\n\n"
+        "async function getUser(id) {\n"
+        "  const { rows } = await pool.query(\n"
+        "    \"SELECT id, name FROM users WHERE id = $1\", [id]);\n"
+        "  return rows[0] ?? null;\n"
+        "}",
+        "javascript",
+        ("The timeout matters as much as the size: waiting forever for a "
+         "connection turns a slow database into a hung application.",
+         "Queries go through the pool, never a fresh connection per "
+         "request."),
+        ("Sizing the pool per instance without multiplying by instance "
+         "count.",
+         "Holding a connection across slow external calls, starving "
+         "every other request."),
+        ("Bound the pool, fail fast on checkout",
+         "Multiply pool size by instance count",
+         "Never hold connections across network calls",
+         "Use a proxy when instances explode"),
+        "Bounded concurrency, predictable database load, no mystery "
+        "timeouts at peak.",
+        "Postgres forks a backend process per connection, which is why "
+        "connection counts there are a hard resource, not a suggestion.",
+    ),
+)
+
+CANONICAL_LESSONS += (
+    _lesson(
+        "closures", "Closures",
+        ("closure", "closures", "lexical scope"),
+        "Closures Remember Variables, Not Values — and Bugs Prove It",
+        "A closure captures the variable itself, so later changes leak inside.",
+        "Code that builds callbacks in a loop famously prints the same "
+        "final value every time. The cause is not a framework quirk; it "
+        "is closures capturing bindings, combined with one shared loop "
+        "variable.",
+        ("A closure bundles a function with references to variables from "
+         "its creation scope, keeping them alive after that scope returns.",
+         "Capture is by reference: mutating the variable later is visible "
+         "inside every closure that captured it.",
+         "Block-scoped let creates a fresh binding per loop iteration, "
+         "which is why modern loops usually behave as expected."),
+        "Three counters from one factory each remember their own count. "
+        "That privacy is closures doing real work, not a party trick.",
+        "function makeCounter() {\n"
+        "  let count = 0;\n"
+        "  return {\n"
+        "    increment() { count += 1; return count; },\n"
+        "    value() { return count; },\n"
+        "  };\n"
+        "}\n"
+        "const a = makeCounter();\n"
+        "a.increment(); a.increment();\n"
+        "console.log(a.value()); // 2, and count stays private",
+        "javascript",
+        ("count lives in the factory's scope; only the returned methods "
+         "can touch it, which is genuine private state.",
+         "Each factory call creates a fresh binding, so counters never "
+         "share state by accident."),
+        ("Expecting captured values to be copied at creation time.",
+         "Capturing large objects in long-lived callbacks, keeping them "
+         "in memory far longer than intended."),
+        ("Remember: bindings, not values",
+         "Use let in loops that create callbacks",
+         "Use closures for private state deliberately",
+         "Watch what long-lived closures retain"),
+        "Predictable callbacks and real privacy, from one mechanism.",
+        "Closures are why JavaScript frameworks can offer hooks: state "
+        "lives in captured variables between renders.",
+    ),
+    _lesson(
+        "event-loop", "The Event Loop",
+        ("event loop", "microtask", "macrotask"),
+        "Why Promises Beat setTimeout(0): The Event Loop in One Picture",
+        "setTimeout with zero delay still runs after every pending promise.",
+        "Ordering bugs appear when developers assume timers and promises "
+        "share one queue. They do not, and the difference decides whether "
+        "state updates land before or after rendering, logging, or "
+        "cleanup.",
+        ("Synchronous code runs to completion first; nothing interrupts "
+         "the current call stack.",
+         "When the stack empties, the engine drains the entire microtask "
+         "queue — promise reactions and queueMicrotask — before the next "
+         "task.",
+         "Timers and I/O callbacks are tasks, so each runs only after "
+         "microtasks queued by the previous task have finished."),
+        "Start, end, promise, timer: that output order is the whole model "
+        "in four words, and it predicts far messier real code.",
+        "console.log(\"start\");\n"
+        "setTimeout(() => console.log(\"timer\"), 0);\n"
+        "Promise.resolve().then(() => console.log(\"promise\"));\n"
+        "console.log(\"end\");\n"
+        "// start, end, promise, timer",
+        "javascript",
+        ("The timer is scheduled first and still runs last, because tasks "
+         "wait behind the microtask queue.",
+         "A promise chain that keeps queueing microtasks can starve "
+         "timers and rendering — microtasks always go first."),
+        ("Expecting setTimeout 0 to mean 'immediately'.",
+         "Blocking the stack with heavy synchronous work and blaming "
+         "the network for frozen UI."),
+        ("Sync code first, always",
+         "Microtasks drain before the next task",
+         "Timers are tasks, not interrupts",
+         "Chunk heavy work off the stack"),
+        "Async ordering becomes predictable instead of superstitious.",
+        "Node adds phases around the same core idea, which is why "
+        "process.nextTick and setImmediate have their own ordering rules.",
+    ),
+    _lesson(
+        "react-memoization", "React Memoization",
+        ("react compiler", "usememo", "use memo", "react memo",
+         "memoization", "usecallback", "component rendering",
+         "server components"),
+        "React Re-renders Are Cheap. Unnecessary Work Inside Them Is Not",
+        "Memoizing everything can make React slower, not faster.",
+        "A parent re-render re-renders children by default. The expensive "
+        "part is rarely the render itself; it is heavy computation, "
+        "unstable props defeating memo, and effects refiring because a "
+        "dependency changed identity.",
+        ("useMemo caches a computed value between renders and recomputes "
+         "only when its dependencies change by Object.is comparison.",
+         "React.memo skips re-rendering a component when props are "
+         "shallowly equal, which only helps if props keep stable "
+         "identities.",
+         "The React Compiler automates much of this memoization, but the "
+         "mental model — stable identities, pure renders — still decides "
+         "whether it can help."),
+        "Filtering 10,000 rows on every keystroke is a useMemo case. "
+        "Wrapping a two-item array literal is overhead wearing a "
+        "performance costume.",
+        "function Results({ items, query }) {\n"
+        "  const visible = React.useMemo(\n"
+        "    () => items.filter(i => i.name.includes(query)),\n"
+        "    [items, query]);\n"
+        "  return React.createElement(\"ul\", null,\n"
+        "    visible.map(i => React.createElement(\"li\",\n"
+        "      { key: i.id }, i.name)));\n"
+        "}",
+        "javascript",
+        ("The dependency array is the contract: items and query are the "
+         "only inputs, so the filter reruns exactly when they change.",
+         "Keys use stable ids, so React reconciles rows instead of "
+         "recreating them."),
+        ("Inline object or array props defeating React.memo on every "
+         "render.",
+         "Memoizing trivial computations and paying comparison costs "
+         "for nothing."),
+        ("Profile before memoizing anything",
+         "Keep prop identities stable",
+         "Memoize expensive derivations only",
+         "Keys from ids, never indexes"),
+        "Renders stay boring and fast, with memoization where it pays.",
+        "Server Components move rendering to the server, so client "
+        "memoization matters only for the interactive islands that remain.",
+    ),
+    _lesson(
+        "react-effects", "useEffect Rules",
+        ("useeffect", "use effect", "effect dependency"),
+        "useEffect Is for Synchronising With External Systems — Nothing Else",
+        "Most useEffect bugs are data transformations hiding in an effect.",
+        "Effects that derive state from props cause extra renders, stale "
+        "values, and loops. The dependency array then becomes a bug "
+        "generator instead of a contract.",
+        ("An effect synchronises React state with something outside "
+         "React: a subscription, a timer, a network connection.",
+         "Values computable from props or state belong in render, "
+         "optionally memoized — not in an effect that sets more state.",
+         "Every reactive value the effect reads belongs in the "
+         "dependency array, and cleanup must undo whatever setup did."),
+        "Filtering a list in an effect: render, effect, setState, "
+        "re-render. Computing it during render: one pass, always current.",
+        "function ChatRoom({ roomId }) {\n"
+        "  React.useEffect(() => {\n"
+        "    const conn = connect(roomId);\n"
+        "    conn.subscribe();\n"
+        "    return () => conn.disconnect();\n"
+        "  }, [roomId]);\n"
+        "  return React.createElement(\"div\", null, roomId);\n"
+        "}",
+        "javascript",
+        ("Setup and cleanup are mirror images, so changing roomId tears "
+         "down the old connection before opening the new one.",
+         "roomId is the only reactive input, and it is declared — no "
+         "stale closure over an old room."),
+        ("Deriving state in effects, guaranteeing an extra render and a "
+         "flash of stale UI.",
+         "Omitting dependencies to stop refiring, trading a visible bug "
+         "for an invisible stale one."),
+        ("Effects synchronise external systems",
+         "Derive values during render",
+         "Declare every reactive dependency",
+         "Cleanup mirrors setup exactly"),
+        "Fewer effects, each with a clear external job. Bugs drop fast.",
+        "Strict Mode double-invokes effects in development precisely to "
+        "expose missing cleanup before production does.",
+    ),
+    _lesson(
+        "typescript-narrowing", "TypeScript Narrowing",
+        ("typescript narrowing", "union type narrowing", "discriminated union",
+         "type guard", "structural type", "generic function",
+         "unknown versus any", "strict null"),
+        "Discriminated Unions Make Illegal States Unrepresentable",
+        "A status string plus optional fields allows states that cannot exist.",
+        "Loading flags, optional data, and optional errors combine into "
+        "dozens of states, most of them nonsense. Every consumer then "
+        "defends against combinations the type system should have banned.",
+        ("A discriminated union gives each state its own shape, tagged by "
+         "a literal field TypeScript can narrow on.",
+         "Narrowing refines the type inside each branch, so data exists "
+         "exactly where the status guarantees it.",
+         "An exhaustive switch with a never check turns adding a new "
+         "state into compile errors everywhere it must be handled."),
+        "Idle, loading, success with data, error with message: four "
+        "states, zero impossible combinations, no defensive optional "
+        "chaining scattered through the UI.",
+        "type FetchState =\n"
+        "  | { status: \"loading\" }\n"
+        "  | { status: \"success\"; data: string[] }\n"
+        "  | { status: \"error\"; message: string };\n\n"
+        "function label(state: FetchState): string {\n"
+        "  switch (state.status) {\n"
+        "    case \"loading\": return \"Loading\";\n"
+        "    case \"success\": return state.data.join(\", \");\n"
+        "    case \"error\": return state.message;\n"
+        "  }\n"
+        "}",
+        "typescript",
+        ("Inside the success branch, data is known to exist — narrowing "
+         "did that, not a runtime check.",
+         "Adding a fourth status makes this function fail to compile "
+         "until it is handled, which is the point."),
+        ("Reaching for any to silence the compiler, deleting the safety "
+         "the union provided.",
+         "Boolean flag soup: isLoading, isError, and data all set at "
+         "once, with no rule for who wins."),
+        ("Model states as a discriminated union",
+         "Narrow on the literal tag",
+         "Add a never exhaustiveness check",
+         "Ban any at the boundaries"),
+        "Impossible states stop compiling. Reviews get shorter.",
+        "TypeScript is structural: compatibility depends on shape, not "
+        "on declared class names.",
+    ),
+    _lesson(
+        "sql-injection", "SQL Injection Prevention",
+        ("sql injection", "parameterized quer", "parameterised quer"),
+        "SQL Injection Still Works — Parameterized Queries Still Stop It",
+        "One concatenated string can hand an attacker your whole database.",
+        "Building queries by string interpolation lets user input change "
+        "the query's structure. The classic payload closes the string, "
+        "adds a condition that is always true, and reads rows it should "
+        "never see.",
+        ("Parameterized queries send SQL structure and values separately, "
+         "so input can never become syntax.",
+         "Placeholders cover values, not identifiers: table and column "
+         "names need an allowlist, never raw input.",
+         "Least-privilege database users bound the blast radius when "
+         "some other layer fails."),
+        "A login lookup with a parameter treats the attack string as a "
+        "weird username that matches nobody. Concatenated, it matches "
+        "the first user in the table.",
+        "async function findUser(db, email) {\n"
+        "  const { rows } = await db.query(\n"
+        "    \"SELECT id, email FROM users WHERE email = $1\",\n"
+        "    [email]);\n"
+        "  return rows[0] ?? null;\n"
+        "}",
+        "javascript",
+        ("The placeholder is the entire defence: the driver binds email "
+         "as data, never as SQL text.",
+         "No escaping function to forget, no quoting rule to get subtly "
+         "wrong."),
+        ("Escaping quotes by hand and missing one encoding edge case.",
+         "Parameterizing values but interpolating the sort column from "
+         "the request."),
+        ("Parameterize every value, always",
+         "Allowlist identifiers like sort columns",
+         "Least-privilege database credentials",
+         "Test with a classic injection payload"),
+        "Injection becomes a non-event instead of a breach headline.",
+        "Prepared statements also let the database reuse query plans, "
+        "so the safe way is often the faster way.",
+    ),
+    _lesson(
+        "xss", "Cross-Site Scripting Defence",
+        ("cross site scripting", "cross-site scripting", "xss",
+         "output encoding", "content security policy"),
+        "XSS: When User Input Becomes Someone Else's JavaScript",
+        "Stored XSS runs attacker code in every visitor's browser, with their session.",
+        "Rendering user content as HTML lets an attacker store a script "
+        "that executes for everyone who views the page — stealing "
+        "sessions, defacing content, or acting as the victim.",
+        ("The core defence is context-aware output encoding: text "
+         "inserted as text, never parsed as markup.",
+         "Frameworks escape by default; danger lives in escape hatches "
+         "like innerHTML and dangerouslySetInnerHTML.",
+         "A Content Security Policy is defence in depth, blocking inline "
+         "scripts even if an injection slips through."),
+        "A comment containing a script tag renders as visible text when "
+        "encoded. Inserted as HTML, it runs for the next thousand "
+        "readers.",
+        "function renderComment(el, comment) {\n"
+        "  const p = document.createElement(\"p\");\n"
+        "  p.textContent = comment.body; // encoded as text\n"
+        "  el.appendChild(p);\n"
+        "}",
+        "javascript",
+        ("textContent never parses markup, so the payload is displayed, "
+         "not executed.",
+         "No sanitizer configuration to drift out of date on this path."),
+        ("Sanitizing on input and then rendering in a different context "
+         "where the encoding is wrong.",
+         "Trusting a markdown renderer without checking its raw-HTML "
+         "setting."),
+        ("Encode on output, per context",
+         "Avoid innerHTML with user content",
+         "Ship a Content Security Policy",
+         "Treat rich text as a security feature"),
+        "User content stays content. Browsers stop executing strangers.",
+        "HttpOnly cookies limit session theft via XSS, but the script "
+        "can still act as the user while the page is open.",
+    ),
+    _lesson(
+        "cors", "CORS",
+        ("cors", "cross origin", "preflight"),
+        "CORS Is a Browser Rule, Not API Security — and That Matters",
+        "CORS never stopped a server-side attacker. It was never meant to.",
+        "Teams add permissive CORS to make errors disappear, then believe "
+        "the API is protected. Meanwhile any script outside a browser "
+        "calls the API freely, because CORS only governs browsers "
+        "reading responses.",
+        ("Browsers block a page from reading cross-origin responses "
+         "unless the server opts in with Access-Control-Allow-Origin.",
+         "Non-simple requests trigger a preflight OPTIONS call asking "
+         "permission for the method and headers before the real request.",
+         "Credentialed requests require an explicit origin, never a "
+         "wildcard, plus Access-Control-Allow-Credentials."),
+        "A dashboard on app.example.com reading api.example.com needs "
+        "CORS. A curl command with a stolen token does not care — "
+        "authentication is the actual gate.",
+        "function cors(allowedOrigins) {\n"
+        "  return (req, res, next) => {\n"
+        "    const origin = req.headers.origin;\n"
+        "    if (allowedOrigins.includes(origin)) {\n"
+        "      res.setHeader(\"Access-Control-Allow-Origin\", origin);\n"
+        "      res.setHeader(\"Vary\", \"Origin\");\n"
+        "    }\n"
+        "    if (req.method === \"OPTIONS\") return res.status(204).end();\n"
+        "    next();\n"
+        "  };\n"
+        "}",
+        "javascript",
+        ("The origin is echoed only when allowlisted, and Vary: Origin "
+         "stops caches serving one origin's permission to another.",
+         "Preflight is answered before authentication, because browsers "
+         "send it without credentials."),
+        ("Wildcard origin with credentials, which browsers reject and "
+         "auditors flag.",
+         "Treating CORS as authorization and skipping real auth checks."),
+        ("Allowlist exact origins",
+         "Vary: Origin on every response",
+         "Answer preflight before auth",
+         "Authenticate regardless of CORS"),
+        "Browsers get their rule, attackers get real authentication. "
+        "Both jobs done properly.",
+        "CORS failures hide the response from JavaScript, but the "
+        "request may still have reached the server and taken effect.",
+    ),
+    _lesson(
+        "websockets", "WebSockets",
+        ("websocket", "server sent events", "long polling", "realtime channel"),
+        "WebSockets vs Server-Sent Events: Pick the Simpler Pipe That Fits",
+        "Polling every second wastes requests and still feels broken.",
+        "Naive polling burns bandwidth on empty responses. "
+        "Jumping straight to WebSockets adds connection state, scaling "
+        "pain, and auth complexity that one-way streams never needed.",
+        ("Server-Sent Events stream server-to-client over plain HTTP, "
+         "with automatic reconnection built into the browser.",
+         "WebSockets give a full-duplex channel for genuinely two-way "
+         "traffic like chat, games, and collaborative editing.",
+         "Either way, connections are state: load balancers, heartbeats, "
+         "and reconnect storms must be designed, not discovered."),
+        "Live scores and notifications: SSE, done by lunch. Multiplayer "
+        "cursors: WebSockets earn their complexity.",
+        "function streamScores(req, res) {\n"
+        "  res.writeHead(200, {\n"
+        "    \"Content-Type\": \"text/event-stream\",\n"
+        "    \"Cache-Control\": \"no-cache\",\n"
+        "  });\n"
+        "  const timer = setInterval(() => {\n"
+        "    res.write(`data: ${JSON.stringify(currentScore())}\\n\\n`);\n"
+        "  }, 1000);\n"
+        "  req.on(\"close\", () => clearInterval(timer));\n"
+        "}",
+        "javascript",
+        ("The content type is the whole protocol handshake; the browser's "
+         "EventSource handles parsing and reconnection.",
+         "Cleanup on close prevents timers leaking for every "
+         "disconnected viewer."),
+        ("No heartbeat, so proxies silently kill idle connections and "
+         "clients never notice.",
+         "Broadcasting to every socket from one instance and forgetting "
+         "the other nine instances exist."),
+        ("One-way updates: start with SSE",
+         "Two-way traffic: WebSockets",
+         "Heartbeat and reconnect by design",
+         "Plan fan-out across instances"),
+        "Realtime that matches the actual traffic shape. Simpler wins.",
+        "HTTP/2 multiplexing makes SSE cheap enough that many former "
+        "WebSocket use cases moved back to plain HTTP streams.",
+    ),
+    _lesson(
+        "transactions", "Database Transactions",
+        ("transaction isolation", "acid properties", "database transaction",
+         "deadlock detection", "mvcc"),
+        "Transactions: The All-or-Nothing Guarantee Money Depends On",
+        "A transfer that debits without crediting is not a bug report. It is a loss.",
+        "Multi-step writes fail halfway: process crashes, constraint "
+        "violations, deadlocks. Without a transaction, the database "
+        "keeps the half that succeeded and the books stop balancing.",
+        ("A transaction groups statements so they commit together or "
+         "roll back together — atomicity is the headline guarantee.",
+         "Isolation levels decide what concurrent transactions can see; "
+         "read committed is the common default, serializable is the "
+         "strictest and slowest.",
+         "Deadlocks are normal under contention: the database aborts one "
+         "transaction, and the application must retry it whole."),
+        "Debit account A, credit account B, insert the ledger row: three "
+        "writes, one commit, or none of them happened.",
+        "BEGIN;\n"
+        "UPDATE accounts SET balance = balance - 100 WHERE id = 1;\n"
+        "UPDATE accounts SET balance = balance + 100 WHERE id = 2;\n"
+        "INSERT INTO ledger (from_id, to_id, amount)\n"
+        "VALUES (1, 2, 100);\n"
+        "COMMIT;",
+        "sql",
+        ("If any statement fails, the whole unit rolls back — there is "
+         "no state where money left one account and arrived nowhere.",
+         "Updating rows in a consistent order across code paths is the "
+         "classic deadlock-avoidance habit."),
+        ("Holding a transaction open across user think-time or external "
+         "API calls, blocking everyone else.",
+         "Catching a deadlock error and continuing inside the aborted "
+         "transaction instead of retrying from the start."),
+        ("Group multi-write invariants in one transaction",
+         "Keep transactions short",
+         "Retry whole transactions on deadlock",
+         "Lock rows in a consistent order"),
+        "Half-finished writes stop existing. Data you can reconcile.",
+        "MVCC lets readers see a consistent snapshot without blocking "
+        "writers, which is why modern databases feel so concurrent.",
+    ),
+    _lesson(
+        "circuit-breaker", "Circuit Breakers",
+        ("circuit breaker", "timeout budget", "graceful shutdown"),
+        "Circuit Breakers Stop One Sick Dependency From Eating Your Threads",
+        "Waiting on a dead dependency is how healthy services fall over.",
+        "When a downstream hangs, callers pile up threads and connections "
+        "waiting for timeouts. The sick service recovers; the callers "
+        "are now the outage.",
+        ("A circuit breaker counts failures and, past a threshold, fails "
+         "fast without calling the dependency at all.",
+         "After a cooldown, a trial request probes recovery; success "
+         "closes the circuit, failure reopens it.",
+         "Timeouts bound every call, because a breaker cannot help if a "
+         "single request waits forever."),
+        "Recommendations service dies: the breaker opens, pages render "
+        "without recommendations in milliseconds, checkout never notices.",
+        "async function callWithBreaker(breaker, fn) {\n"
+        "  if (breaker.openUntil > Date.now()) {\n"
+        "    throw new Error(\"circuit open\");\n"
+        "  }\n"
+        "  try {\n"
+        "    const result = await fn();\n"
+        "    breaker.failures = 0;\n"
+        "    return result;\n"
+        "  } catch (err) {\n"
+        "    breaker.failures += 1;\n"
+        "    if (breaker.failures >= 5) {\n"
+        "      breaker.openUntil = Date.now() + 30000;\n"
+        "    }\n"
+        "    throw err;\n"
+        "  }\n"
+        "}",
+        "javascript",
+        ("Failing fast is the feature: callers get an instant error they "
+         "can degrade around, instead of a 30-second hang.",
+         "The cooldown gives the dependency quiet time to actually "
+         "recover."),
+        ("Breakers with no fallback, turning degraded service into hard "
+         "errors everywhere.",
+         "Thresholds tuned so tight that normal blips open the circuit "
+         "daily."),
+        ("Timeout every downstream call",
+         "Open after repeated failures",
+         "Probe recovery with trial requests",
+         "Design the fallback experience"),
+        "One failure stays one failure. Cascades need your permission.",
+        "The pattern is named after electrical breakers for a reason: "
+        "sacrifice the circuit to save the building.",
+    ),
+    _lesson(
+        "http-caching", "HTTP Caching",
+        ("http caching", "cache-control", "cdn caching", "etag"),
+        "Cache-Control Headers Decide Whether Your CDN Helps or Hurts",
+        "A wrong Cache-Control header can serve one user's page to everyone.",
+        "HTTP caching is free performance until a private response is "
+        "marked public, or an asset is cached forever with no way to "
+        "ship a fix. Headers are the whole control panel.",
+        ("max-age sets freshness lifetime; immutable plus fingerprinted "
+         "filenames lets browsers cache assets for a year safely.",
+         "private keeps shared caches out, no-store keeps everything "
+         "out — the difference matters for personalised responses.",
+         "ETags let clients revalidate cheaply: unchanged content "
+         "returns 304 with no body."),
+        "app.a1b2c3.js cached for a year is safe because the name "
+        "changes with content. index.html cached for a year is a "
+        "deployment you cannot undo.",
+        "function assetHeaders(res, fileName) {\n"
+        "  if (/\\.[a-f0-9]{8}\\./.test(fileName)) {\n"
+        "    res.setHeader(\"Cache-Control\",\n"
+        "      \"public, max-age=31536000, immutable\");\n"
+        "  } else {\n"
+        "    res.setHeader(\"Cache-Control\", \"no-cache\");\n"
+        "  }\n"
+        "}",
+        "javascript",
+        ("Fingerprint in the filename earns the year-long cache; the "
+         "HTML that references it revalidates every load.",
+         "no-cache means revalidate, not never store — ETags make that "
+         "check nearly free."),
+        ("Marking personalised responses public and letting a CDN share "
+         "them.",
+         "Long max-age on unfingerprinted files, trapping users on "
+         "stale code."),
+        ("Fingerprint assets, cache them forever",
+         "Revalidate HTML on every load",
+         "Private or no-store for personal data",
+         "ETags for cheap revalidation"),
+        "CDN speed with an undo button. Headers doing their job.",
+        "stale-while-revalidate serves the cached copy instantly while "
+        "refreshing it in the background — speed and freshness at once.",
+    ),
+    _lesson(
+        "big-o", "Big O Analysis",
+        ("big o", "data structures interview", "time complexity"),
+        "Big O Is a Growth Rate, Not a Stopwatch — Interviews Test the Difference",
+        "The fastest code at 100 items can be the slowest at 100,000.",
+        "Nested loops pass every small test and time out in production. "
+        "Big O predicts that cliff from the shape of the algorithm, "
+        "before real data arrives to prove it.",
+        ("Big O describes how work grows as input grows, ignoring "
+         "constants: doubling input doubles linear work and quadruples "
+         "quadratic work.",
+         "A hash map lookup is average O(1), which turns search-inside-"
+         "a-loop from O(n squared) into O(n).",
+         "Space counts too: trading memory for speed is a deliberate "
+         "bargain, stated out loud in good answers."),
+        "Finding duplicates by comparing every pair: a million items is "
+        "roughly five hundred billion comparisons. A Set does it in one "
+        "pass.",
+        "function hasDuplicate(items) {\n"
+        "  const seen = new Set();\n"
+        "  for (const item of items) {\n"
+        "    if (seen.has(item)) return true;\n"
+        "    seen.add(item);\n"
+        "  }\n"
+        "  return false;\n"
+        "} // O(n) time, O(n) space",
+        "javascript",
+        ("One pass, constant-time lookups: total work grows linearly "
+         "with input size.",
+         "The Set is the space-for-speed trade, named explicitly."),
+        ("Optimising constants while the algorithm is quadratic.",
+         "Quoting average case for hash maps without mentioning "
+         "worst-case collisions."),
+        ("State time and space together",
+         "Replace inner searches with hash lookups",
+         "Check growth at 10x input, not 10 items",
+         "Name the trade-off out loud"),
+        "Algorithms that survive real data, and answers that sound senior.",
+        "Big O hides constants, so for tiny inputs the simpler quadratic "
+        "code can genuinely win — context is part of the answer.",
+    ),
+    _lesson(
+        "testing-mocks", "Testing Strategy",
+        ("mocking strategy", "flaky test", "unit test isolation",
+         "integration test", "test pyramid", "snapshot testing"),
+        "Mock Everything and Your Tests Pass While Production Burns",
+        "A suite full of mocks tests your assumptions, not your system.",
+        "Over-mocked tests stay green through breaking changes because "
+        "the mocks encode what developers believed, not what the real "
+        "dependency does. Flaky tests then train everyone to ignore red.",
+        ("Unit tests isolate logic; integration tests verify real "
+         "boundaries like the database and HTTP layer.",
+         "Mock at the edges you do not own — payment gateways, clocks, "
+         "randomness — and use real implementations inside your system.",
+         "Flakiness usually means shared state, real time, or ordering "
+         "assumptions; fixing the cause beats retrying the test."),
+        "Mocking your own repository proves the service calls the mock. "
+        "An integration test against a real database proves the query "
+        "works.",
+        "test(\"checkout stores the order\", async () => {\n"
+        "  const db = await testDatabase();\n"
+        "  const result = await checkout(db, fakePayments, cart);\n"
+        "  const stored = await db.orders.findById(result.orderId);\n"
+        "  expect(stored.total).toBe(cart.total);\n"
+        "});",
+        "javascript",
+        ("Only the payment gateway is faked — the external edge — while "
+         "the database path runs for real.",
+         "The assertion checks stored state, not mock call counts, so "
+         "refactors do not break the test."),
+        ("Asserting mock interactions instead of observable behaviour.",
+         "Retrying flaky tests in CI instead of removing the shared "
+         "state causing them."),
+        ("Mock edges, not your own code",
+         "Integration-test real boundaries",
+         "Assert behaviour, not call counts",
+         "Fix flakiness at the cause"),
+        "Green means working, not merely consistent with your guesses.",
+        "The test pyramid is a cost argument: fast unit tests in bulk, "
+        "slow end-to-end tests for the journeys that matter.",
+    ),
+    _lesson(
+        "load-balancing", "Load Balancing and Scaling",
+        ("load balancing", "load balancer", "database scaling", "sharding",
+         "consistent hashing", "horizontal scaling", "stateless service"),
+        "Stateless Services Scale Horizontally. Sessions in Memory Do Not",
+        "The second server is where in-memory sessions go to die.",
+        "One server holds sessions in memory and everything works. Add a "
+        "second instance behind a load balancer and users randomly lose "
+        "their login depending on which machine answers.",
+        ("Stateless services keep session data in shared stores or "
+         "signed tokens, so any instance can serve any request.",
+         "Load balancers spread traffic and health-check instances, "
+         "removing sick ones from rotation automatically.",
+         "Databases scale differently: read replicas for read load, "
+         "sharding by key when writes outgrow one machine."),
+        "Ten stateless instances behind a balancer absorb a spike by "
+        "adding an eleventh. Stateful ones need sticky sessions and "
+        "prayers during deploys.",
+        "function pickInstance(instances, requestId) {\n"
+        "  const healthy = instances.filter(i => i.healthy);\n"
+        "  let hash = 0;\n"
+        "  for (const ch of requestId) {\n"
+        "    hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;\n"
+        "  }\n"
+        "  return healthy[hash % healthy.length];\n"
+        "}",
+        "javascript",
+        ("Health filtering happens before selection, so dead instances "
+         "receive no traffic.",
+         "Hashing the request id spreads load deterministically without "
+         "shared counters."),
+        ("Sticky sessions as a scaling strategy, unbalancing load and "
+         "breaking deploys.",
+         "Sharding before exhausting indexes, replicas, and connection "
+         "pooling."),
+        ("Keep services stateless",
+         "Health-check every instance",
+         "Replicas for reads, shards for writes",
+         "Scale the bottleneck you measured"),
+        "Add machines, gain capacity. That is the whole promise, kept.",
+        "Consistent hashing minimises remapping when nodes join or "
+        "leave, which is why caches and shards use it.",
+    ),
+    _lesson(
+        "webhooks", "Webhook Reliability",
+        ("webhook",),
+        "Webhooks Fail, Duplicate, and Arrive Out of Order. Design for It",
+        "A webhook handler that assumes exactly-once delivery will double-process.",
+        "Providers retry webhooks when your endpoint is slow or down, "
+        "deliver duplicates, and send events out of order. Handlers "
+        "written for the happy path corrupt state on the first retry.",
+        ("Verify the signature over the raw body before trusting any "
+         "field, or anyone can forge events.",
+         "Acknowledge fast, process asynchronously: slow handlers cause "
+         "timeouts, which cause retries, which cause duplicates.",
+         "Deduplicate on the provider's event id and make processing "
+         "idempotent, so redelivery is harmless."),
+        "Payment succeeded arrives twice: deduplication turns the second "
+        "delivery into a no-op instead of a second fulfilment.",
+        "async function handleWebhook(req, res, store, queue) {\n"
+        "  const event = verifySignature(req.rawBody,\n"
+        "    req.headers[\"x-signature\"]);\n"
+        "  if (!event) return res.status(400).end();\n"
+        "  const fresh = await store.markSeen(event.id);\n"
+        "  if (fresh) await queue.publish(\"webhooks\", event);\n"
+        "  res.status(200).end();\n"
+        "}",
+        "javascript",
+        ("Signature verification uses the raw body, because re-serialised "
+         "JSON changes bytes and breaks the signature.",
+         "The response returns after enqueueing, keeping the provider's "
+         "timeout comfortably out of reach."),
+        ("Processing synchronously inside the request and timing out "
+         "under load.",
+         "Trusting the payload's amount instead of re-fetching state "
+         "from the provider."),
+        ("Verify signatures on the raw body",
+         "Ack fast, process async",
+         "Deduplicate on event id",
+         "Re-fetch critical state"),
+        "Duplicates and retries become boring. Money events stay exact.",
+        "Providers document at-least-once delivery; exactly-once is a "
+        "property your handler builds, not one the network offers.",
+    ),
+    _lesson(
+        "debounce-throttle", "Debounce and Throttle",
+        ("debounce", "throttle"),
+        "Debounce vs Throttle: One Waits for Silence, One Caps the Rate",
+        "Search-as-you-type without debounce fires a request per keystroke.",
+        "Typing a ten-letter query can fire ten API calls, nine of them "
+        "wasted and racing each other. Responses arriving out of order "
+        "then show results for a query the user already replaced.",
+        ("Debounce waits for a quiet period after the last event, then "
+         "runs once — right for search inputs and resize handlers.",
+         "Throttle runs at most once per interval during continuous "
+         "events — right for scroll and mousemove handlers.",
+         "Cancelling or ignoring stale responses completes the fix, "
+         "because even debounced requests can race."),
+        "Type 'pagination' with a 300ms debounce: one request after the "
+        "pause, not ten during the typing.",
+        "function debounce(fn, waitMs) {\n"
+        "  let timer;\n"
+        "  return (...args) => {\n"
+        "    clearTimeout(timer);\n"
+        "    timer = setTimeout(() => fn(...args), waitMs);\n"
+        "  };\n"
+        "}\n"
+        "const search = debounce(q => fetchResults(q), 300);",
+        "javascript",
+        ("Every keystroke resets the timer; only the final pause lets "
+         "the call through.",
+         "The closure over timer is the entire state — one pending call "
+         "at a time."),
+        ("Debouncing scroll handlers that need continuous feedback, "
+         "making the UI feel stuck.",
+         "Forgetting stale-response handling, so slow earlier results "
+         "overwrite fresh ones."),
+        ("Debounce for pause-then-act inputs",
+         "Throttle for continuous event streams",
+         "Ignore or cancel stale responses",
+         "Tune the delay with real typing"),
+        "Fewer requests, fresher results, calmer servers.",
+        "AbortController cancels the underlying fetch, saving bandwidth "
+        "that ignoring responses still spends.",
+    ),
 )
 
 
+# Bad-example counterparts for canonical lessons: the mistake, in code.
+BAD_CODE = {
+    'cursor-pagination': 'const rows = await db.query(\n  `SELECT id, title FROM posts\n    ORDER BY created_at DESC LIMIT 20 OFFSET ${page * 20}`);',
+    'offset-pagination': 'const rows = await db.query(\n  `SELECT * FROM posts LIMIT 20 OFFSET ${page * 10000}`);',
+    'database-indexing': 'SELECT id, total FROM orders\nWHERE user_id = 42; -- full table scan',
+    'caching': 'await cache.set("dashboard", JSON.stringify(userData));\n// one shared key for every user',
+    'queues': 'await mailer.sendReceipt(order); // inside the request\nconst status = "confirmed";',
+    'rate-limiting': 'app.use((req, res, next) => next()); // no limit at all',
+    'jwt-auth': 'const payload = JSON.parse(atob(token.split(".")[1]));\nreq.user = payload; // decoded, never verified',
+    'idempotency': 'await payments.charge(amount); // retry = second charge',
+    'retries-backoff': 'async function load(url) {\n  for (let i = 0; i < 10; i++) {\n    try { return await fetch(url); }\n    catch { await sleep(1000); } // lockstep retries\n  }\n}',
+    'n-plus-one': 'for (const post of posts) {\n  post.author = await db.users.findById(post.author_id);\n}',
+    'connection-pooling': 'const client = await connect(); // fresh connection per request\nconst rows = await client.query(sql);',
+    'closures': 'for (var i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i), 0); // prints 3, 3, 3\n}',
+    'event-loop': 'setTimeout(() => save(state), 0);\nPromise.resolve().then(() => mutate(state)); // runs first',
+    'react-memoization': "const Row = React.memo(RowView);\n// <Row style={{ color: 'red' }} /> new object every render",
+    'react-effects': 'React.useEffect(() => {\n  setVisible(items.filter(matches)); // derived state in effect\n}, [items]);',
+    'typescript-narrowing': 'type State = { loading: boolean; data?: string[];\n               error?: string }; // impossible states allowed',
+    'sql-injection': "const sql = `SELECT * FROM users WHERE email = '${email}'`;\nawait db.query(sql); // input becomes syntax",
+    'xss': 'el.innerHTML = comment.body; // user input parsed as markup',
+    'cors': 'res.setHeader("Access-Control-Allow-Origin", "*");\nres.setHeader("Access-Control-Allow-Credentials", "true");',
+    'websockets': 'setInterval(() => fetch("/scores"), 1000); // polling storm',
+    'transactions': 'await debit(from, 100);\nawait credit(to, 100); // crash between = money gone',
+    'circuit-breaker': 'const res = await fetch(sickService); // no timeout, ever',
+    'http-caching': 'res.setHeader("Cache-Control", "public, max-age=86400");\n// on a personalised response',
+    'big-o': 'for (const a of items) for (const b of items) {\n  if (a === b) found = true; // O(n squared)\n}',
+    'testing-mocks': 'const db = mockDb(); const api = mockApi();\n// every boundary mocked: tests the mocks',
+    'load-balancing': 'const sessions = {}; // in-memory: dies on instance two',
+    'webhooks': 'app.post("/webhook", async (req, res) => {\n  await fulfil(req.body); // unverified, duplicates included\n  res.end();\n});',
+    'debounce-throttle': 'input.oninput = e => fetchResults(e.target.value);\n// one request per keystroke',
+}
+
+
+def canonical_for_text(text: str, title_text: str = "") -> CanonicalLesson | None:
+    """Best canonical lesson for free text, or None.
+
+    Title phrase hits outrank body hits; longer (more specific) keyword
+    phrases outrank short ones, so 'cursor pagination' beats 'pagination'
+    style generics and 'http caching' beats plain caching.
+    """
+    body = f" {(text or '').lower()} "
+    title = f" {(title_text or '').lower()} "
+    best: CanonicalLesson | None = None
+    best_score = 0.0
+    for index, lesson in enumerate(CANONICAL_LESSONS):
+        score = 0.0
+        for keyword in lesson.keywords:
+            kw = keyword.lower()
+            specificity = 1.0 + len(kw.split()) * 0.6
+            pattern = r"(?<![a-z0-9])" + re.escape(kw) + r"(?![a-z0-9])"
+            if re.search(pattern, title):
+                score = max(score, 10 * specificity)
+            elif re.search(pattern, body):
+                score = max(score, 6 * specificity)
+            elif all(re.search(rf"\b{re.escape(w)}\b", body)
+                     for w in kw.split()):
+                # 'Pagination Cursor Approach' still finds cursor pagination.
+                score = max(score, 4 * specificity)
+        score -= index * 0.001  # stable tie-break toward specific entries
+        if score >= 4.0 and score > best_score:
+            best, best_score = lesson, score
+    return best
+
+
+def extract_concept_keywords(text: str, limit: int = 6) -> tuple[str, ...]:
+    """Distinctive concept words from a headline/summary, junk removed."""
+    cleaned = clean_lesson_text(text) or (text or "")
+    stop = frozenset(
+        "the a an and or of to in for with on how why what when i my me "
+        "lost built using use used your you this that from into about "
+        "disclosure claude chatgpt article written author blog post "
+        "after before over under more most one two".split())
+    seen: list[str] = []
+    for word in re.findall(r"[a-z][a-z0-9.+#-]{2,}", cleaned.lower()):
+        word = word.strip("-.")
+        if word and word not in stop and word not in seen:
+            seen.append(word)
+        if len(seen) >= limit:
+            break
+    return tuple(seen)
+
+
+def rewrite_channel_title(raw_title: str, context: str = "",
+                          category: str = "",
+                          concept_title_for_short: bool = False) -> str:
+    """Channel-voice title: specific, curiosity-driven, never first-person.
+
+    A canonical concept match generates the title from the concept, not
+    from the source headline. Clean curated titles pass through (minus
+    evergreen level suffixes). First-person/blog titles are rebuilt from
+    their concept keywords.
+    """
+    raw = strip_level_suffix(" ".join((raw_title or "").split()))
+    lesson = canonical_for_text(f"{raw} {context}", title_text=raw)
+    blog_voice = (not raw or is_first_person_title(raw)
+                  or has_first_person_voice(raw) or is_junk_text(raw))
+    if lesson is not None and (blog_voice or (
+            concept_title_for_short and len(raw.split()) <= 6)):
+        return lesson.title[:100].rstrip()
+    if not blog_voice:
+        return raw[:100].rstrip()
+    keywords = [k for k in extract_concept_keywords(f"{raw} {context}")
+                if k not in ("rows", "row")]
+    if lesson is not None:
+        return lesson.title[:100].rstrip()
+    if len(keywords) >= 2:
+        concept = " ".join(k.title() if k not in ("api", "sql", "jwt",
+                             "css", "html", "ai") else k.upper()
+                             for k in keywords[:3])
+        return f"{concept} Explained: The Mechanism and the Trap"[:100]
+    label = category or "Tech"
+    return f"{label} Explained: The Mechanism and the Trap"[:100]
+
+
+# Editorial angles: a returning topic is re-taught from the next angle with
+# a different title, hook framing and elaboration rotation.
+ANGLES = {
+    "core": {"label": "Core idea", "title_suffix": "",
+             "opener": None,
+             "pitfall_lead": "Watch out. ",
+             "frame": "Mechanism first, then code, then the failure mode."},
+    "common-mistake": {"label": "Common mistake",
+             "title_suffix": ": The Common Mistake",
+             "opener": "Most developers learn this backwards. ",
+             "pitfall_lead": "Here is the mistake. ",
+             "frame": "Start from the mistake, watch it fail, rebuild it right."},
+    "interview": {"label": "Interview answer",
+             "title_suffix": " — Interview Answer",
+             "opener": "Interviewers love this question. ",
+             "pitfall_lead": "The mark-losing answer: ",
+             "frame": "Mechanism first, trade-offs second, examples throughout."},
+    "real-world": {"label": "Real-world scenario",
+             "title_suffix": " in Real Projects",
+             "opener": "In production, this bites hard. ",
+             "pitfall_lead": "The real-project trap: ",
+             "frame": "Follow it through a production scenario, messy data included."},
+    "comparison": {"label": "Comparison",
+             "title_suffix": ": What to Choose and When",
+             "opener": "The question is when, not how. ",
+             "pitfall_lead": "Choosing blindly is the trap. ",
+             "frame": "Compare the realistic options: gains, costs, and when to pick each."},
+    "myth-busting": {"label": "Myth vs reality",
+             "title_suffix": ": Myth vs Reality",
+             "opener": "A popular myth is costing developers time. ",
+             "pitfall_lead": "The myth sounds plausible. ",
+             "frame": "Separate myth from mechanism with evidence you can reproduce."},
+    "performance": {"label": "Performance guide",
+             "title_suffix": " — Performance Guide",
+             "opener": "This is quietly costing you performance. ",
+             "pitfall_lead": "The performance trap is subtle. ",
+             "frame": "Measure first: what to change, and what to leave alone."},
+    "security": {"label": "Security guide",
+             "title_suffix": " — Security Guide",
+             "opener": "This is where security bugs hide. ",
+             "pitfall_lead": "The security trap looks harmless. ",
+             "frame": "Threat model first, then the safe default and the checklist."},
+    "career": {"label": "Career guide",
+             "title_suffix": " — Career Guide",
+             "opener": "Senior developers treat this differently. ",
+             "pitfall_lead": "The career-limiting habit: ",
+             "frame": "Connect the mechanism to interviews, reviews, and promotion cases."},
+    "checklist": {"label": "Practical checklist",
+             "title_suffix": ": The Practical Checklist",
+             "opener": "Save this checklist. ",
+             "pitfall_lead": "The skipped item: ",
+             "frame": "Turn it into checks you run before shipping, each earning its place."},
+}
+
+
+def angle_spec(angle: str) -> dict:
+    return ANGLES.get(angle, ANGLES["core"])
+
+
+def angle_title(topic: Topic, angle: str) -> str:
+    context = " ".join(topic.points) + " " + " ".join(topic.tags)
+    base = rewrite_channel_title(
+        topic.title, context, topic.category,
+        concept_title_for_short=topic.origin != "curated")
+    suffix = angle_spec(angle)["title_suffix"]
+    # Canonical titles already carry their angle; stacking suffixes reads
+    # like keyword stuffing, so only suffix plain curated titles.
+    lesson = canonical_for_text(f"{topic.title} {context}",
+                                title_text=topic.title)
+    if suffix and not (lesson is not None and base == lesson.title):
+        if len(base) + len(suffix) <= 100:
+            base = base + suffix
+    return base[:100].rstrip()
+
+
+# ---------------------------------------------------------------------------
+# Lesson extraction: sanitise a Topic into teachable material.
+
+@dataclass
+class _Lesson:
+    name: str
+    hook: str
+    problem: str
+    points: list[str]
+    example: str
+    code: str
+    language: str
+    walkthrough: list[str]
+    pitfalls: list[str]
+    checklist: list[str]
+    payoff: str
+    fact: str
+    technical: bool
+    canonical: CanonicalLesson | None
+    bad_code: str = ""
+
+
+_CATEGORY_CODE = {
+    "JavaScript": ("function demonstrate(input) {\n"
+                   "  if (input == null) return null;\n"
+                   "  const result = transform(input);\n"
+                   "  return result;\n}", "javascript"),
+    "TypeScript": ("type Result<T> =\n"
+                   "  | { ok: true; value: T }\n"
+                   "  | { ok: false; error: string };", "typescript"),
+    "React": ("function Panel({ title, children }) {\n"
+              "  return React.createElement(\"section\", null,\n"
+              "    React.createElement(\"h2\", null, title), children);\n"
+              "}", "javascript"),
+    "Node.js": ("async function handler(req, res) {\n"
+                "  const data = await loadData(req.params.id);\n"
+                "  res.json({ data });\n}", "javascript"),
+    "Backend": ("async function handle(request) {\n"
+                "  validate(request);\n"
+                "  const result = await service.execute(request);\n"
+                "  return { status: 200, result };\n}", "javascript"),
+    "Databases": ("SELECT id, created_at, status\nFROM records\n"
+                  "WHERE status = 'active'\nORDER BY created_at DESC\n"
+                  "LIMIT 20;", "sql"),
+    "APIs": ("async function fetchPage(url) {\n"
+             "  const res = await fetch(url);\n"
+             "  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n"
+             "  return res.json();\n}", "javascript"),
+    "Security": ("function isAllowed(user, resource) {\n"
+                 "  return user != null && resource.ownerId === user.id;\n"
+                 "}", "javascript"),
+    "Testing": ("test(\"rejects empty input\", () => {\n"
+                "  expect(() => parse(\"\")).toThrow();\n});", "javascript"),
+    "Browser & Performance": (
+        "const observer = new PerformanceObserver(list => {\n"
+        "  for (const entry of list.getEntries()) {\n"
+        "    console.log(entry.name, entry.duration);\n  }\n});\n"
+        "observer.observe({ entryTypes: [\"measure\"] });", "javascript"),
+    "DevOps & Cloud": ("#!/usr/bin/env bash\nset -euo pipefail\n"
+                       "npm test\nnpm run build", "bash"),
+    "System Design": ("async function handle(request, deps) {\n"
+                      "  const cached = await deps.cache.get(request.key);\n"
+                      "  if (cached) return cached;\n"
+                      "  const value = await deps.origin.load(request.key);\n"
+                      "  await deps.cache.set(request.key, value);\n"
+                      "  return value;\n}", "javascript"),
+    "AI Engineering": ("async function answer(question, retrieve, model) {\n"
+                       "  const docs = await retrieve(question);\n"
+                       "  return model.generate({ question, docs });\n"
+                       "}", "javascript"),
+    "Next.js": ("export default async function Page() {\n"
+                "  const data = await loadData();\n"
+                "  return renderPage(data);\n}", "javascript"),
+}
+
+
+def _clean_points(topic: Topic) -> list[str]:
+    points: list[str] = []
+    for raw in topic.points:
+        cleaned = clean_lesson_text(raw)
+        if len(cleaned.split()) < 5:
+            continue
+        if any(_similar(cleaned, p) >= 0.7 for p in points):
+            continue
+        points.append(_sentence(cleaned))
+    return points
+
+
+def _lesson_for(topic: Topic) -> _Lesson:
+    context = " ".join([topic.title, topic.slug.replace("-", " "),
+                        *topic.points, *topic.tags])
+    canonical = canonical_for_text(context, title_text=topic.title)
+    technical = (topic.category not in NON_TECHNICAL_CATEGORIES
+                 or canonical is not None)
+    name = (canonical.name if canonical else
+            strip_level_suffix(topic.title).split(":")[0].strip()
+            or topic.category)
+
+    points = _clean_points(topic)
+    if canonical is not None:
+        # Canonical mechanism grounds trending/evergreen lessons; curated
+        # points (already real teaching) stay first when there are enough.
+        mechanism = [_sentence(m) for m in canonical.mechanism]
+        if len(points) >= 3 and topic.origin == "curated":
+            for m in mechanism:
+                if all(_similar(m, p) < 0.7 for p in points):
+                    points.append(m)
+        else:
+            merged = list(mechanism)
+            for p in points:
+                if all(_similar(p, m) < 0.7 for m in merged):
+                    merged.append(p)
+            points = merged
+    points = points[:5]
+    target_points = 4 if not technical else 3
+    if len(points) < target_points:
+        derived = [
+            f"In {topic.category} work, the test of {name} is boundary "
+            f"behaviour: empty, oversized, duplicate, and late inputs "
+            f"show whether the mechanism holds or merely looked right "
+            f"in a demo",
+            f"The trade-off with {name} is deliberate: apply it where "
+            f"its guarantee matters, measure the cost where it runs "
+            f"hot, and keep the simpler path where the guarantee buys "
+            f"nothing",
+            f"Name the input, the transformation, and the output for "
+            f"{name}, and most debugging questions answer themselves "
+            f"before a debugger is even opened",
+            f"Applied well, {name} makes the next decision easier: the "
+            f"interface states its guarantee, the failure mode has a "
+            f"name, and the test suite proves both on every run",
+        ]
+        for candidate in derived:
+            if len(points) >= target_points:
+                break
+            if all(_similar(candidate, pt) < 0.65 for pt in points):
+                points.append(_sentence(candidate))
+
+    hook_clean = clean_lesson_text(topic.hook)
+    hook_usable = (len(hook_clean.split()) >= 6
+                   and not has_first_person_voice(hook_clean)
+                   and topic.origin == "curated")
+    if canonical is not None and not hook_usable:
+        hook = canonical.hook
+    elif hook_usable:
+        hook = _sentence(_cap_words(hook_clean, 15))
+        if not _STAKES_RE.search(hook):
+            hook = hook + " The failure is silent."
+    elif canonical is not None:
+        hook = canonical.hook
+    else:
+        hook = (f"Get {name} wrong and the failure hides until real "
+                f"users arrive.")
+
+    misconception = clean_lesson_text(topic.misconception)
+    pitfalls: list[str] = []
+    if canonical is not None:
+        pitfalls.extend(_sentence(p) for p in canonical.pitfalls)
+    if len(misconception.split()) >= 5 and all(
+            _similar(misconception, p) < 0.65 for p in pitfalls):
+        pitfalls.append(_sentence(misconception))
+    if not pitfalls:
+        pitfalls.append(_sentence(
+            f"Treating {name} as a detail to fix later, after the "
+            f"surrounding code has baked in the wrong assumption"))
+
+    fact = clean_lesson_text(topic.fact)
+    if len(fact.split()) < 6 or "trending" in fact.lower():
+        fact = canonical.fact if canonical else (
+            f"{name} rewards a tiny experiment: predict the output, run "
+            f"it, and compare — that gap is where understanding forms")
+
+    if canonical is not None:
+        problem, example = canonical.problem, canonical.example
+        walkthrough = [_sentence(w) for w in canonical.walkthrough]
+        checklist = list(canonical.checklist)
+        payoff = canonical.payoff
+    else:
+        problem = (
+            f"Picture the production version: real users, real data, zero "
+            f"patience for surprises. {name} has to hold up there, not "
+            f"just in a demo with three rows and a happy path. So the "
+            f"mechanism comes first, then a deliberate attempt to break it.")
+        example = (
+            f"Take the smallest concrete case: one input, one expected "
+            f"output, and one edge case chosen to hurt. If {name} behaves "
+            f"predictably across all three, the model in your head matches "
+            f"the system in front of you.")
+        walkthrough = [
+            "Read the code top to bottom and name what each line "
+            "guarantees, not just what it does.",
+            "Then change one input — empty, late, or malformed — and "
+            "predict the output before running it.",
+        ]
+        checklist = [_bullet(p, 8) for p in points[:4]]
+        payoff = (f"That is {name} as a mechanism you can reason about, "
+                  f"not a definition you memorised.")
+
+    framing = _sentences(problem) + _sentences(example)
+    if canonical is not None and any(
+            _similar(h, f) >= 0.65
+            for h in _sentences(hook) for f in framing):
+        hook = _sentence(canonical.hook)
+    deduped = [pt for pt in points
+               if all(_similar(pt, f) < 0.65 for f in framing)]
+    if len(deduped) >= 3:
+        points = deduped
+    pitfalls = [pf for pf in pitfalls
+                if all(_similar(pf, pt) < 0.65 for pt in points)] or pitfalls
+    if any(_similar(fact, pt) >= 0.65 for pt in points) and canonical:
+        fact = canonical.fact
+
+    code, language = topic.code.strip(), topic.language
+    if not code and canonical is not None:
+        code, language = canonical.code, canonical.language
+    if not code and technical:
+        code, language = _CATEGORY_CODE.get(
+            topic.category, _CATEGORY_CODE["JavaScript"])
+    if not technical:
+        code = code if topic.code.strip() else ""
+
+    return _Lesson(name=name, hook=_sentence(hook), problem=problem,
+                   points=points, example=example, code=code,
+                   language=language, walkthrough=walkthrough,
+                   pitfalls=pitfalls[:3], checklist=checklist[:4],
+                   payoff=_sentence(payoff), fact=_sentence(fact),
+                   technical=technical, canonical=canonical,
+                   bad_code=BAD_CODE.get(canonical.key, "")
+                   if canonical is not None else "")
+
+
+# Elaboration moves: each is a reasoning step applied to the point just
+# stated. Twelve distinct moves, rotated by seed/cycle, never reused
+# within one script — depth without repeated sentences.
+_ELABORATIONS = (
+    "Test the boundary, not the middle: empty input, maximum size, and the "
+    "value that arrives one step too late are where {name} shows its real "
+    "contract, and those are exactly the cases demos never show.",
+    "Ask what invariant this protects. When {name} is applied correctly, "
+    "some statement about the system stays true under load, retries, and "
+    "partial failure — name that statement and the design gets easier to defend.",
+    "Follow the cost. Every mechanism moves work somewhere: CPU, memory, "
+    "network, or a human's attention at 3 a.m. Knowing which currency "
+    "{name} spends tells you when the price stops being worth paying.",
+    "Ordering is usually the hidden requirement. Sequence the steps of "
+    "{name} on paper, mark which ones may overlap safely, and the race "
+    "conditions stop being mysterious and start being visible.",
+    "Make the failure observable before you make it rare. A log line, a "
+    "metric, or an assertion around {name} converts a silent wrong answer "
+    "into a loud, fixable signal while users are still unaffected.",
+    "Compare it with the naive version honestly. The simple approach to "
+    "{name} is often correct at small scale, so the engineering question "
+    "is which measurable threshold — rows, requests, tenants — flips the answer.",
+    "Check who else depends on this behaviour. A change to {name} ripples "
+    "into callers, stored data, and cached copies, and the blast radius "
+    "is usually larger than the diff that caused it.",
+    "Write the test that would have caught the last incident. For {name} "
+    "that means reproducing the failure shape — the timing, the size, the "
+    "duplicate — not just asserting the happy path returns something plausible.",
+    "Prefer explicit over clever here. Code that states its assumption "
+    "about {name} in a name, a type, or a guard clause survives handover; "
+    "code that relies on everyone remembering does not.",
+    "Consider the second year, not the second week. Data grows, traffic "
+    "shape changes, and {name} chosen for today's scale becomes tomorrow's "
+    "migration unless the exit path was designed while it was cheap.",
+    "Verify with evidence, not vibes: a query plan, a profile, a load "
+    "test, or a failing-then-passing test. Claims about {name} that "
+    "cannot be measured cannot be trusted under pressure either.",
+    "Document the why in one sentence where the next engineer will look. "
+    "The what of {name} is visible in the code; the reason it must stay "
+    "this way is the part that evaporates without a note.",
+    "Think about who can trigger the bad path. If untrusted input, a "
+    "retry, or a second tenant can reach {name} in a state its author "
+    "never pictured, that state is part of the design whether it was "
+    "planned or not.",
+    "Separate the mechanism from the policy around it. {name} answers "
+    "how; configuration, limits, and product rules answer how much and "
+    "for whom. Mixing the two is how small changes acquire surprising "
+    "side effects.",
+    "Look for the missing feedback loop. Healthy use of {name} reports "
+    "back — counts, timings, rejection reasons — so operators can tell "
+    "the difference between working as designed and silently doing nothing.",
+    "Rehearse the rollback. If this change to {name} misbehaves in "
+    "production, the exit should be a flag flip or a revert, not a data "
+    "migration performed under incident pressure at the worst possible hour.",
+)
+
+_RESERVE = (
+    "A useful review question for {name}: what happens on the second "
+    "attempt, after a timeout, when the first attempt may already have "
+    "succeeded? Systems that answer that question calmly are systems that "
+    "survive real networks.",
+    "Notice the pattern underneath {name}: make the safe path the easy "
+    "path. Defaults, types, and helper functions should steer the next "
+    "developer toward correctness without requiring them to rediscover "
+    "this lesson under deadline pressure.",
+    "Scale changes the verdict on {name} more often than fashion does. "
+    "Revisit the decision when volume grows by an order of magnitude, "
+    "and let measurements — not memory — argue for keeping or replacing it.",
+    "There is also a team dimension: {name} that only one person "
+    "understands is operational risk wearing a technical costume. "
+    "Explaining it clearly, as this lesson does, is part of shipping it.",
+    "One more angle on {name}: the interface you expose decides how "
+    "hard correct use is. Narrow inputs, honest names, and errors that "
+    "explain the fix turn a mechanism into something a whole team can "
+    "apply without supervision.",
+    "Finally, connect {name} back to the user. Nobody outside the team "
+    "cares about the mechanism; they care that the page loads, the "
+    "charge happens once, and the data they see is the data that exists. "
+    "That outcome is the real specification.",
+    "Watch the interaction with caching and retries around {name}. "
+    "Individually each layer looks harmless; composed carelessly they "
+    "serve stale answers faster and repeat side effects with confidence.",
+    "And keep the blast radius small: feature flags, gradual rollouts, "
+    "and per-tenant limits mean a wrong assumption about {name} affects "
+    "a slice of traffic while you learn, not every customer at once.",
+)
+
+_CTAS_SHORT = (
+    "Save this for your next project. Which part surprised you? Comment "
+    "below, and follow ScaleWithTech for one clear tech idea every day.",
+    "Have you hit this in real code? Comment below, share it with a "
+    "developer who needs it, and follow ScaleWithTech for daily lessons.",
+    "That is the mechanism. Save it, share it, and follow ScaleWithTech — "
+    "tomorrow we go one level deeper.",
+)
+
+_HOOK_OPENERS = (
+    "Stop scrolling. ",
+    "Quick test. ",
+    "Here is the trap. ",
+    "Watch this closely. ",
+)
+
+
+_HOOK_WORDS = {
+    "common-mistake": "STOP.", "security": "NEVER.",
+    "performance": "SLOW.", "myth-busting": "MYTH.",
+    "interview": "WAIT.", "checklist": "CHECK.",
+    "real-world": "BROKEN.", "comparison": "WHICH?",
+    "career": "SENIOR.", "core": "STOP.",
+}
+
+
+def hook_word(angle: str, seed_text: str = "") -> str:
+    """Huge first-second hook word for the hook scene heading."""
+    if angle in _HOOK_WORDS and angle != "core":
+        return _HOOK_WORDS[angle]
+    return _pick(("STOP.", "WAIT.", "LOOK.", "WRONG."), seed_text or "core")
+
+
+def _bad_language(bad_code: str) -> str:
+    head = bad_code.strip().upper()
+    if head.startswith(("SELECT", "UPDATE", "INSERT", "DELETE")):
+        return "sql"
+    if bad_code.strip().startswith("type "):
+        return "typescript"
+    return "javascript"
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip())
+            if s.strip()]
+
+
+def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
+    """Land long-form in 1,220-1,520 words without repeating content."""
+    def total() -> int:
+        return sum(s.words for s in scenes)
+
+    reserve = [_sentence(r.format(name=lesson.name)) for r in _RESERVE]
+    idx = seed % len(reserve)
+    guard = 0
+    targets = [s for s in scenes if s.kind in
+               ("point", "chapter", "diagram", "fact", "exercise")]
+    while total() < 1280 and guard < len(reserve):
+        target = targets[guard % len(targets)]
+        if target.words > 175:
+            guard += 1
+            continue
+        sentence = reserve[idx % len(reserve)]
+        idx += 1
+        guard += 1
+        if any(sentence in scene.narration for scene in scenes):
+            continue
+        target.narration = target.narration.rstrip() + " " + sentence
+    while total() > 1520:
+        candidates = [s for s in scenes if s.kind in ("point", "diagram",
+                                                       "fact", "exercise")]
+        if not candidates:
+            break
+        scene = max(candidates, key=lambda s: s.words)
+        parts = _sentences(scene.narration)
+        if len(parts) <= 2:
+            break
+        # Drop the longest non-opening sentence; the teaching claim stays.
+        drop = max(range(1, len(parts)), key=lambda i: len(parts[i].split()))
+        del parts[drop]
+        scene.narration = " ".join(parts)
+
+
+def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
+    """Reference structure: huge hook word, numbered beats, bad -> fix.
+
+    0-2s pattern interrupt, open loop ("number three breaks production"),
+    beats 1/2/3, bad-code vs fix-code contrast, pitfall, recap chips,
+    payoff, loopable comment-choice CTA. Target 120-145 words.
+    """
+    lesson = _lesson_for(topic)
+    spec = angle_spec(angle)
+    word = hook_word(angle, topic.slug + str(cycle))
+    chips = tuple(f"{i + 1} · {_bullet(pt, 3)}"
+                  for i, pt in enumerate(lesson.points[:3]))
+    scenes: list[Scene] = [Scene(
+        kind="hook", heading=word, body=angle_title(topic, angle),
+        narration=f"{word} {lesson.hook} "
+                  f"Number three is the one that breaks production.",
+        bullets=chips,
+    )]
+    leads = ("One. ", "Two. ", "Three. ")
+    for i, point in enumerate(lesson.points[:3]):
+        scenes.append(Scene(
+            kind="point", heading=f"{i + 1}. {_bullet(point, 6)}",
+            chapter=f"{i + 1}. {_bullet(point, 5)}",
+            body=_sentence(point),
+            narration=leads[i] + _cap_words(_sentence(point), 15),
+            bullets=(f"{i + 1} / 3",)))
+    if lesson.bad_code:
+        scenes.append(Scene(
+            kind="code", heading="✗ Bad: the mistake", body="bad_code",
+            chapter="Bad example", code=lesson.bad_code,
+            language=_bad_language(lesson.bad_code),
+            bullets=("bad_code",),
+            narration="Here is the bad version. It looks fine. "
+                      "It is not."))
+    if lesson.code:
+        walk = lesson.walkthrough[0] if lesson.walkthrough else ""
+        scenes.append(Scene(
+            kind="code", heading="✓ Fix: the mechanism", body="fix_code",
+            chapter="The fix", code=lesson.code,
+            language=lesson.language, bullets=("fix_code",),
+            narration="Now the fix. " + _cap_words(_sentence(walk), 16)))
+    else:
+        scenes.append(Scene(
+            kind="fact", heading="Worth knowing", body=lesson.fact,
+            narration="Worth knowing. " + _cap_words(lesson.fact, 17)))
+    scenes.append(Scene(
+        kind="pitfall", heading="The trap", body=" ".join(lesson.pitfalls),
+        narration=spec["pitfall_lead"]
+        + _cap_words(lesson.pitfalls[0], 19)))
+    scenes.append(Scene(
+        kind="recap", heading="Recap", bullets=chips,
+        narration=_cap_words(_sentences(lesson.payoff)[0], 18)
+        + " That is the whole mechanism."))
+    scenes.append(Scene(
+        kind="cta", heading="ScaleWithTech Daily",
+        body="Tech, explained clearly.", bullets=chips,
+        narration=f"Comment 1, 2 or 3: which beat surprised you? "
+                  f"Follow ScaleWithTech Daily for one clear tech idea "
+                  f"every day. {word.rstrip('.?!')} guessing. "
+                  f"Start checking."))
+    script = Script(format="short", topic_slug=topic.slug,
+                    title=angle_title(topic, angle), scenes=scenes,
+                    source="curated", angle=angle, cycle=cycle)
+    # Target 120-145 words: trim point caps first, then the pitfall.
+    cap = 15
+    while script.word_count > 145 and cap > 10:
+        cap -= 2
+        for i, scene in enumerate(
+                [sc for sc in scenes if sc.kind == "point"]):
+            scene.narration = leads[i] + _cap_words(
+                _sentence(lesson.points[i]), cap)
+    if script.word_count > 145:
+        pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
+        pitfall.narration = spec["pitfall_lead"] + _cap_words(
+            lesson.pitfalls[0], 13)
+    if script.word_count < 122:
+        scenes.insert(len(scenes) - 2, Scene(
+            kind="fact", heading="Worth knowing", body=lesson.fact,
+            narration="Worth knowing. " + _cap_words(lesson.fact, 18)))
+    if script.word_count < 120:
+        extra = (lesson.pitfalls[1] if len(lesson.pitfalls) > 1
+                 else lesson.checklist[0])
+        pitfall_scene = next(sc for sc in scenes if sc.kind == "pitfall")
+        pitfall_scene.narration += " " + _cap_words(
+            _sentence(extra), max(6, 132 - script.word_count))
+    return script
+
+
 def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
-    points = list(topic.points)
-    spec_angle = angle_spec(angle)
+    lesson = _lesson_for(topic)
+    spec = angle_spec(angle)
+    seed = _seed_int(topic.slug + angle) + cycle * 7
+    word = hook_word(angle, topic.slug + str(cycle))
+    chips = tuple(f"{i + 1} · {_bullet(pt, 3)}"
+                  for i, pt in enumerate(lesson.points[:3]))
     scenes: list[Scene] = [
-        Scene(kind="hook", heading=angle_title(topic, angle),
-              body=topic.category.upper(),
-              chapter="Introduction",
-              narration=_sentence(topic.hook) + " " + spec_angle["long_frame"]
-                        + " In this video we will build a clear mental "
-                        "model, walk through real code, look at the traps that catch working "
-                        "developers, and finish with an exercise you can do today. "
-                        "No fluff, just the mechanism and how to use it well."),
-        Scene(kind="roadmap", heading="What we will cover", chapter="Roadmap",
-              bullets=tuple(p.rstrip(".") for p in points),
-              narration="Here is the roadmap. " + " ".join(
-                  f"Part {i + 1}: {_lower_first(_sentence(p))}" for i, p in enumerate(points))
-                        + " Then code, pitfalls, and a recap."),
-        Scene(kind="point", heading="Why this matters", chapter="Why it matters",
-              body=_sentence(topic.hook),
-              narration="Why spend ten minutes on this? Because this idea sits underneath a lot "
-                        "of everyday " + topic.category + " work. Teams rarely break production "
-                        "with exotic mistakes. They break it with small misunderstandings of "
-                        "exactly this kind of mechanism, repeated across a codebase until the "
-                        "behaviour surprises everyone. Understanding it once, properly, pays "
-                        "rent on every project after that."),
-        Scene(kind="diagram", heading="The mental model", chapter="Mental model",
-              bullets=("Input", "Mechanism", "Output", "Failure mode"),
-              narration="Before the details, hold this picture in your head. Something goes "
-                        "in, a mechanism transforms it, something comes out, and there is "
-                        "always a failure mode waiting at the edge. Every part of this video "
-                        "fills in one of those four boxes for " + topic.title.lower() + ". "
-                        "When you get stuck in real code, come back to this picture and ask "
-                        "which box you are actually confused about. Most debugging sessions "
-                        "get shorter the moment the question gets that specific."),
+        Scene(kind="hook", heading=word,
+              body=angle_title(topic, angle), chapter="Introduction",
+              narration=f"{word} " + lesson.hook
+              + " The fix lives in the code chapter — but the bug "
+                "starts earlier, and number three is where it bites.",
+              bullets=chips),
+        Scene(kind="chapter", heading="The problem", chapter="The problem",
+              body=_bullet(lesson.problem, 14),
+              bullets=tuple(_bullet(p, 8) for p in lesson.pitfalls[:3]),
+              narration=spec["frame"] + " " + lesson.problem
+              + " No error message saves you here. The system keeps "
+                "answering, confidently, and the wrongness compounds "
+                "quietly until a user, an auditor, or an incident report "
+                "does the detection work your design should have done."),
+        Scene(kind="diagram", heading="A concrete case",
+              chapter="A concrete case",
+              body=_bullet(lesson.example, 14),
+              bullets=("The setup", "The change", "The outcome"),
+              narration=lesson.example
+              + " Hold onto that picture. Every mechanism step that "
+                "follows exists to make this exact case behave "
+                "predictably, including on the day the data stops being "
+                "polite."),
     ]
-    for i, point in enumerate(points):
-        expansion = _POINT_EXPANSIONS[(i + cycle) % len(_POINT_EXPANSIONS)].format(
-            point=_lower_first(_sentence(point)))
+    elaborations = list(_ELABORATIONS)
+    offset = seed % len(elaborations)
+    elaborations = elaborations[offset:] + elaborations[:offset]
+    for i, point in enumerate(lesson.points[:4]):
+        moves = elaborations[i * 4:(i + 1) * 4]
+        narration = _sentence(point) + " " + " ".join(
+            m.format(name=lesson.name) for m in moves)
         scenes.append(Scene(
-            kind="point", heading=f"Part {i + 1}", chapter=f"Part {i + 1}",
-            body=_sentence(point), narration=_sentence(point) + " " + expansion,
-            bullets=(f"{i + 1} / {len(points)}",),
-        ))
-    if topic.code.strip():
-        code_lines = [ln for ln in topic.code.strip().splitlines() if ln.strip()]
+            kind="point", heading=f"{i + 1}. {_bullet(point, 7)}",
+            chapter=f"{i + 1}. {_bullet(point, 5)}",
+            body=_sentence(point),
+            narration=narration,
+            bullets=(f"{i + 1} / {min(len(lesson.points), 4)}",)))
+    if lesson.bad_code:
         scenes.append(Scene(
-            kind="code", heading="Code walkthrough", chapter="Code walkthrough",
-            code=topic.code, language=topic.language,
-            narration="Now the code. Read it top to bottom with me. "
-                      f"There are {len(code_lines)} lines that matter, and none of them are "
-                      "decoration. Notice what is declared first, what depends on it, and where "
-                      "the result is produced. Then ask the most useful question in programming: "
-                      "what happens if this input is empty, late, or wrong? If the code still "
-                      "behaves sensibly, the design is doing its job. Try changing one value "
-                      "and predicting the output before you run it. Prediction is where learning "
-                      "actually happens.",
-        ))
+            kind="code", heading="✗ Bad: the mistake in code",
+            body="bad_code", chapter="Bad example",
+            code=lesson.bad_code,
+            language=_bad_language(lesson.bad_code),
+            bullets=("bad_code",),
+            narration="First, the bad version — because this is the code "
+                      "that actually ships. Read it and spot the exact "
+                      "line where the guarantee breaks. It passes review. "
+                      "It passes the demo. It fails on real data, real "
+                      "timing, or the second attempt. Hold that line in "
+                      "mind; the fix changes less than you expect."))
+    if lesson.code:
+        walk = " ".join(lesson.walkthrough)
+        scenes.append(Scene(
+            kind="code", heading="✓ Fix: code walkthrough",
+            body="fix_code",
+            chapter="Code walkthrough", code=lesson.code,
+            language=lesson.language, bullets=("fix_code",),
+            narration="Now the code. Read it top to bottom. " + walk
+            + " Predict before you run: change one input, say the output "
+              "out loud, then check. Prediction is where learning happens."))
+        canonical = lesson.canonical
+        if canonical is not None and canonical.extra_code:
+            scenes.append(Scene(
+                kind="code", heading=canonical.extra_heading,
+                chapter=canonical.extra_heading,
+                code=canonical.extra_code,
+                language=canonical.extra_language,
+                narration="One more piece underneath. This is the "
+                          "supporting structure that makes the main code "
+                          "fast and correct at real scale, and skipping "
+                          "it is how demos pass while production crawls. "
+                          "Verify it exists in every environment, not "
+                          "just the one on a laptop."))
+    # Mid-video re-hook near 50% runtime: curiosity gap + chapter tease.
+    total_words = sum(sc.words for sc in scenes) or 1
+    running, insert_at = 0, len(scenes)
+    for idx, scene in enumerate(scenes):
+        running += scene.words
+        if running >= total_words * 0.45:
+            insert_at = idx + 1
+            break
+    scenes.insert(insert_at, Scene(
+        kind="chapter", heading="Still with me?", chapter="Re-hook",
+        body=_bullet(lesson.pitfalls[0], 12),
+        bullets=chips,
+        narration="Halfway. The mechanism is on the table — now the "
+                  "expensive part. The trap coming up in the pitfalls "
+                  "chapter is the one that survives code review, and "
+                  "the checklist at the end is how teams stop shipping "
+                  "it. Stay for both; they are the difference between "
+                  "knowing this and using it under pressure."))
     scenes += [
-        Scene(kind="pitfall", heading="The common trap", chapter="Pitfalls",
-              body=_sentence(topic.misconception),
-              narration=spec_angle["pitfall_lead"] + _sentence(topic.misconception)
-                        + " This survives code review because it looks reasonable. The fix is "
-                          "boring and effective: make the behaviour explicit, add a test that "
-                          "would fail if it regressed, and leave a short comment explaining why, "
-                          "not what. Future you is a different person; write for them."),
-        Scene(kind="point", heading="In real projects", chapter="Real-world use",
-              body="Where this shows up at work, and how teams handle it.",
-              narration="Where will you actually meet this at work? In code reviews, in "
-                        "incident reports, and in that one legacy file nobody wants to touch. "
-                        "Healthy teams handle it three ways. First, they make the behaviour "
-                        "explicit in code instead of relying on everyone remembering it. "
-                        "Second, they cover the edge case with a test named after the "
-                        "failure, not the function. Third, they document the why in one or "
-                        "two sentences where the next engineer will actually look. None of "
-                        "that is glamorous, and all of it is what separates a codebase that "
-                        "scales from one that merely grows."),
+        Scene(kind="pitfall", heading="Pitfalls that bite",
+              chapter="Pitfalls", body=" ".join(lesson.pitfalls),
+              bullets=tuple(_bullet(p, 9) for p in lesson.pitfalls[:3]),
+              narration=spec["pitfall_lead"]
+              + " ".join(lesson.pitfalls)
+              + " Each of these survives code review because it looks "
+                "reasonable at a glance. The defence is boring and "
+                "effective: make the behaviour explicit, test the "
+                "failure shape, and name the assumption in the code."),
         Scene(kind="fact", heading="Worth knowing", chapter="Context",
-              body=_sentence(topic.fact),
-              narration="Some context worth knowing. " + _sentence(topic.fact)
-                        + " Knowing where an idea came from tells you what problem it was "
-                          "solving, and that tells you when it is the wrong tool today."),
-        Scene(kind="recap", heading="Best-practice checklist", chapter="Checklist",
-              bullets=tuple(p.rstrip(".") for p in points),
-              narration="Before the recap, a checklist you can steal. "
-                        + " ".join(f"{i + 1}. {_sentence(p)}" for i, p in enumerate(points))
-                        + " Print that in your head next time you touch this area of a codebase."),
-        Scene(kind="exercise", heading="Try this today", chapter="Exercise",
-              body="Rebuild the example from scratch, then break it on purpose.",
-              narration="Your exercise takes fifteen minutes. Rebuild the example from this "
-                        "video without looking, then deliberately break it in two ways and "
-                        "observe the failures. Write down what surprised you. That note, in your "
-                        "own words, is worth more than rewatching this video three times."),
-        Scene(kind="cta", heading="Recap", chapter="Recap",
-              bullets=tuple(p.rstrip(".") for p in points),
-              narration="Let us recap. " + " ".join(_sentence(p) for p in points)
-                        + " If this made the idea clearer, subscribe to ScaleWithTech and "
-                          "watch the next lesson in this series; it builds directly on what "
-                          "you just learned. We publish short daily lessons and deeper "
-                          "long-form videos like this one, always with code you can run. "
-                          "Tell me in the comments which part you want expanded next, and "
-                          "I will see you in the next video."),
+              body=lesson.fact,
+              narration="Some context worth knowing. " + lesson.fact
+              + " Knowing where an idea came from tells you which problem "
+                "it was solving, and therefore when it is the wrong tool "
+                "for the problem in front of you today."),
+        Scene(kind="recap", heading="Best-practice checklist",
+              chapter="Checklist", bullets=tuple(lesson.checklist),
+              narration="Steal this checklist. "
+              + " ".join(f"{i + 1}: {_bullet(item, 5)}."
+                         for i, item in enumerate(lesson.checklist))
+              + " Four checks, run before shipping, every time, until "
+                "they are reflex rather than paperwork."),
+        Scene(kind="exercise", heading="Try this today",
+              chapter="Exercise",
+              body="Rebuild the example, then break it on purpose.",
+              narration=f"Your exercise takes fifteen minutes. Rebuild "
+                        f"the {lesson.name} example without looking, then "
+                        f"break it deliberately: feed the edge case, "
+                        f"force the retry, remove the safeguard. Write "
+                        f"down what surprised you, in your own words. "
+                        f"That note is worth more than rewatching any "
+                        f"lesson three times."),
+        Scene(kind="cta", heading="The payoff", chapter="Payoff",
+              bullets=tuple(lesson.checklist[:3]),
+              narration=lesson.payoff
+              + f" If this made the mechanism click, subscribe to "
+                f"ScaleWithTech for {series_for(topic.category)} — the "
+                f"next lesson builds directly on this one, and it "
+                f"starts with the edge case most teams get wrong. "
+                f"Comment 1, 2 or 3: which beat should get its own "
+                f"deep dive next? Share this with a developer who is "
+                f"about to learn it the expensive way. "
+                f"{word.rstrip('.?!')} guessing. Start checking."),
     ]
+    _adjust_long(scenes, lesson, seed)
     return Script(format="long", topic_slug=topic.slug,
                   title=angle_title(topic, angle), scenes=scenes,
                   source="curated", angle=angle, cycle=cycle)
@@ -381,8 +2264,13 @@ def build_script(topic: Topic, fmt: str, angle: str = "core",
 
 # --------------------------------------------------------------------------- QA
 
+@lru_cache(maxsize=512)
 def check_code_syntax(code: str, language: str) -> tuple[bool, str]:
-    """Syntax-check plain JavaScript snippets with node when available."""
+    """Syntax-check plain JavaScript snippets with node when available.
+
+    Cached: canonical/category snippets repeat across the catalogue, and
+    spawning node per script would dominate QA time.
+    """
     if language != "javascript" or not code.strip():
         return True, "skipped (not plain JavaScript)"
     node = shutil.which("node")
@@ -395,7 +2283,19 @@ def check_code_syntax(code: str, language: str) -> tuple[bool, str]:
                               capture_output=True, text=True, timeout=20)
     if proc.returncode == 0:
         return True, "node --check passed"
-    return False, "node --check failed: " + (proc.stderr.strip().splitlines() or [""])[0][:200]
+    return False, "node --check failed: " + (
+        proc.stderr.strip().splitlines() or [""])[0][:200]
+
+
+def _repeated_sentences(narration: str) -> list[str]:
+    sentences = [s for s in _sentences(narration) if len(s.split()) >= 6]
+    repeats: list[str] = []
+    for i, first in enumerate(sentences):
+        for second in sentences[i + 1:]:
+            if _similar(first, second) >= 0.75:
+                repeats.append(first[:60])
+                break
+    return repeats
 
 
 def qa_script(script: Script, topic: Topic) -> dict:
@@ -409,28 +2309,156 @@ def qa_script(script: Script, topic: Topic) -> dict:
     add("word_count", spec.min_words <= words <= spec.max_words,
         f"{words} words (target {spec.min_words}-{spec.max_words})")
     seconds = script.estimated_seconds()
-    add("estimated_duration", spec.target_seconds[0] * 0.8 <= seconds <= spec.target_seconds[1] * 1.25,
+    add("estimated_duration",
+        spec.target_seconds[0] * 0.8 <= seconds
+        <= spec.target_seconds[1] * 1.25,
         f"~{seconds:.0f}s estimated")
-    lowered = script.narration.lower()
+
+    on_screen = " ".join(
+        [script.title]
+        + [s.heading for s in script.scenes]
+        + [s.body for s in script.scenes]
+        + [b for s in script.scenes for b in s.bullets])
+    lowered = (script.narration + " " + on_screen).lower()
     banned = [p for p in BANNED_PHRASES if p in lowered]
     add("no_banned_phrases", not banned, ", ".join(banned) or "clean")
-    add("has_hook", bool(script.scenes) and script.scenes[0].kind == "hook", "first scene is hook")
-    add("scene_count", len(script.scenes) >= (6 if script.format == "short" else 10),
+
+    junk = [s[:60] for s in _sentences(script.narration)
+            if is_junk_text(s)]
+    junk += [b[:60] for s in script.scenes for b in s.bullets
+             if is_junk_text(b)]
+    add("no_junk_text", not junk, "; ".join(junk[:3]) or "clean")
+
+    add("no_first_person_title",
+        not is_first_person_title(script.title)
+        and not has_first_person_voice(script.title),
+        script.title[:80])
+
+    repeats = _repeated_sentences(script.narration)
+    add("no_repeated_sentences", not repeats,
+        "; ".join(repeats[:3]) or "no near-duplicate sentences")
+
+    truncated = [b for s in script.scenes for b in (*s.bullets, s.heading,
+                                                    s.body)
+                 if b.strip().endswith(("...", "…"))]
+    truncated += [s.narration[:60] for s in script.scenes
+                  if s.narration.strip().endswith(("...", "…"))]
+    add("no_truncated_bullets", not truncated,
+        "; ".join(truncated[:3]) or "clean")
+
+    roadmap = [s.heading for s in script.scenes
+               if s.kind == "roadmap" or "roadmap" in s.heading.lower()
+               or "roadmap" in s.narration.lower()]
+    add("no_roadmap_scene", not roadmap,
+        ", ".join(roadmap) or "lesson starts with the problem")
+
+    # Hook: first scene, short opening sentence, real stakes.
+    hook_ok, hook_detail = False, "missing hook scene"
+    if script.scenes and script.scenes[0].kind == "hook":
+        first = script.scenes[0]
+        opening = _sentences(first.narration)
+        opening_words = len(opening[0].split()) if opening else 99
+        scene_cap = 34 if script.format == "short" else 50
+        hook_ok = (opening_words <= 18 and first.words <= scene_cap
+                   and bool(_STAKES_RE.search(first.narration)))
+        hook_detail = (f"opening {opening_words} words, scene "
+                       f"{first.words} words, stakes "
+                       f"{'yes' if _STAKES_RE.search(first.narration) else 'no'}")
+    add("hook_quality", hook_ok, hook_detail)
+    add("has_hook", bool(script.scenes)
+        and script.scenes[0].kind == "hook", "first scene is hook")
+    add("scene_count",
+        len(script.scenes) >= (6 if script.format == "short" else 10),
         f"{len(script.scenes)} scenes")
-    ok, detail = check_code_syntax(topic.code, topic.language)
-    add("code_syntax", ok, detail)
-    add("title_length", 10 <= len(script.title) <= 100, f"{len(script.title)} chars")
-    narration_ok = all(len(s.narration.split()) >= 5 for s in script.scenes)
-    add("scene_narration", narration_ok, "every scene has narration")
+
+    code_scenes = [s for s in script.scenes
+                   if s.kind == "code" and len(
+                       [ln for ln in s.code.splitlines() if ln.strip()]) >= 3]
+    technical = topic.category not in NON_TECHNICAL_CATEGORIES or bool(
+        canonical_for_text(f"{topic.title} {' '.join(topic.points)}",
+                           title_text=topic.title))
+    code_required = technical and script.format == "long"
+    add("code_presence", bool(code_scenes) or not code_required,
+        f"{len(code_scenes)} code scene(s)"
+        + (" (required)" if code_required else ""))
+    syntax_results = [check_code_syntax(s.code, s.language)
+                      for s in code_scenes]
+    if topic.code.strip():
+        syntax_results.append(
+            check_code_syntax(topic.code, topic.language))
+    syntax_ok = all(ok for ok, _ in syntax_results)
+    add("code_syntax", syntax_ok,
+        "; ".join(d for ok, d in syntax_results if not ok) or "passed")
+
+    add("title_length", 10 <= len(script.title) <= 100,
+        f"{len(script.title)} chars")
+    add("scene_narration",
+        all(len(s.narration.split()) >= 5 for s in script.scenes),
+        "every scene has narration")
+
+    # Engagement structure: open loop, numbered beats, payoff, CTA /
+    # re-hook + tease. Retention is a QA gate, not a hope.
+    opening = " ".join(sc.narration for sc in script.scenes[:2]).lower()
+    open_loop = bool(re.search(
+        r"number three|third one|stay for|wait for|the trap|"
+        r"breaks production|fix lives|where it bites", opening))
+    add("open_loop", open_loop,
+        "open loop in first two scenes" if open_loop else "missing")
+    numbered = [sc for sc in script.scenes
+                if re.match(r"^\d+\.", sc.heading)]
+    add("numbered_beats", len(numbered) >= 3,
+        f"{len(numbered)} numbered point scenes")
+    payoff = [sc for sc in script.scenes
+              if sc.kind == "recap" or "payoff" in sc.heading.lower()]
+    add("payoff_scene", bool(payoff), "recap/payoff before the end"
+        if payoff else "missing payoff scene")
+    hook_heading_words = (len(script.scenes[0].heading.split())
+                          if script.scenes else 99)
+    add("hook_word", hook_heading_words <= 3,
+        f"hook heading {script.scenes[0].heading!r}" if script.scenes
+        else "missing")
+    if script.format == "short":
+        last = script.scenes[-1] if script.scenes else None
+        cta_ok = bool(last and last.kind == "cta" and re.search(
+            r"comment 1, 2 or 3|comment below", last.narration.lower()))
+        add("cta_choice", cta_ok, "easy-choice comment CTA last"
+            if cta_ok else "missing comment-choice CTA")
+        hook_token = (script.scenes[0].heading.strip(".?!").lower()
+                      if script.scenes else "")
+        loop_ok = bool(last and hook_token
+                       and hook_token in last.narration.lower())
+        add("loopable_ending", loop_ok,
+            "last line connects back to hook" if loop_ok else "no loop")
+    else:
+        rehook = [sc for sc in script.scenes
+                  if sc.chapter == "Re-hook"
+                  or "still with me" in sc.heading.lower()]
+        add("mid_video_rehook", bool(rehook),
+            "re-hook scene present" if rehook else "missing re-hook")
+        last = script.scenes[-1] if script.scenes else None
+        tease_ok = bool(last and re.search(
+            r"next lesson|next video|next episode",
+            last.narration.lower()))
+        add("next_video_tease", tease_ok,
+            "payoff + next-video tease" if tease_ok else "missing tease")
+
+    lengths = [len(s.split()) for s in _sentences(script.narration)]
+    if script.format == "long" and lengths:
+        varied = (sum(1 for n in lengths if n <= 8) >= 3
+                  and sum(1 for n in lengths if n >= 18) >= 3
+                  and statistics.pstdev(lengths) >= 4)
+        add("varied_sentence_length", varied,
+            f"{len(lengths)} sentences, stdev "
+            f"{statistics.pstdev(lengths):.1f}")
     return {"passed": all(c["ok"] for c in checks), "checks": checks,
             "word_count": words, "estimated_seconds": round(seconds, 1)}
 
 
 def clean_narration(text: str) -> str:
     """Normalise text for TTS: expand symbols that voices read badly."""
-    replacements = {"=>": " arrow ", "===": " strictly equals ", "!==": " not strictly equals ",
-                    "&&": " and ", "||": " or ", "`": "", "*": "", "#": " number "}
+    replacements = {"=>": " arrow ", "===": " strictly equals ",
+                    "!==": " not strictly equals ", "&&": " and ",
+                    "||": " or ", "`": "", "*": "", "#": " number "}
     for old, new in replacements.items():
         text = text.replace(old, new)
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+    return re.sub(r"\s+", " ", text).strip()

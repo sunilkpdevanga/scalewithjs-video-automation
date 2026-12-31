@@ -1,15 +1,315 @@
-"""Pre-publish quality gates for rendered video."""
+"""Pre-publish quality gates for rendered video and its script.
+
+The gates here are the ones that would have caught the rejected sample
+(flat, filler-heavy narration over static scenes): generic-filler/banned
+phrases, repeated sentences, truncated bullets, missing code in a
+technical long-form video, a weak hook, wrong duration, a fallback voice
+engine at publish time, black frames and long frozen/static sections, and
+caption coverage.
+
+Report shape is backward compatible: ``{"passed": bool, "checks":
+[{"name", "ok", "detail"}, ...], "duration_seconds", "width", "height",
+"size_mb"}``. Checks may carry an extra ``"level": "warn"`` when they pass
+but deserve attention (e.g. a 59s Short); warnings are also listed under
+``"warnings"``. Existing consumers that read name/ok/detail are unaffected.
+
+Speed: black-frame, freeze and volume analysis share ONE downsampled
+(320px, 2fps) decode pass, as before.
+"""
 
 from __future__ import annotations
 
 import json
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 from .captions import Caption, caption_coverage
 from .config import FormatSpec
 
+# ---------------------------------------------------------------------------
+# Content gates (pure text/scene checks; no ffmpeg, unit-testable)
+# ---------------------------------------------------------------------------
+
+# Egregious filler: a single hit fails. These are the phrases that make a
+# script sound machine-generated and generic.
+BANNED_PHRASES = (
+    "in today's fast-paced world",
+    "in todays fast-paced world",
+    "delve into",
+    "game-changer",
+    "game changer",
+    "revolutionize",
+    "unlock the power",
+    "as an ai",
+    "without further ado",
+    "in the ever-evolving",
+    "ever-evolving landscape",
+    "in conclusion, it is important to note",
+    "it is important to note that",
+    "needless to say",
+    "at the end of the day, it",
+)
+
+# Softer filler: one can slip into a good script; two or more means the
+# script is padded and fails.
+FILLER_PHRASES = (
+    "when it comes to",
+    "in this video, we will explore",
+    "in this video we will explore",
+    "let's dive in",
+    "lets dive in",
+    "dive deep into",
+    "cutting-edge",
+    "state-of-the-art",
+    "seamlessly integrate",
+    "robust and scalable",
+    "take it to the next level",
+    "leverage the power",
+    "harness the power",
+    "in the world of",
+    "plays a crucial role",
+    "plays a vital role",
+    "it goes without saying",
+    "furthermore, it is worth noting",
+    "moreover, it is worth noting",
+    "welcome back to the channel",
+    "smash that like button",
+    "in today's digital age",
+    "rapidly evolving",
+    "transform the way",
+    "empower developers",
+)
+
+# Scenes whose job is to restate earlier points; exact repeats there are
+# structure, not filler, so they are excluded from the repetition gate.
+_RECAP_KINDS = {"roadmap", "recap", "checklist"}
+
+_STAKES_WORDS = (
+    "stop", "never", "mistake", "wrong", "trap", "cost", "costs", "break",
+    "breaks", "broken", "fail", "fails", "failure", "secret", "warning",
+    "avoid", "lose", "losing", "slow", "slower", "faster", "hidden",
+    "nobody", "everyone", "most developers", "interview", "production",
+    "bug", "crash", "danger", "risk", "before you", "test", "surpris",
+    "actually", "nobody tells", "quietly", "silently", "expensive",
+    "waste", "painful", "hard way", "backwards", "myth", "lie",
+)
+
+# Duration targets (seconds). Shorts aim 45-58s; 58-60s warns, >60s is a
+# hard fail (it stops being a Short). Long-form must be a real 8-12 min.
+SHORT_TARGET = (45.0, 58.0)
+SHORT_HARD_MAX = 60.0
+LONG_TARGET = (480.0, 720.0)
+
+
+def _check(name: str, ok: bool, detail: str, warn: bool = False) -> dict:
+    entry = {"name": name, "ok": bool(ok), "detail": detail}
+    if warn and ok:
+        entry["level"] = "warn"
+    return entry
+
+
+def _normalise_sentence(text: str) -> str:
+    return re.sub(r"[^a-z0-9 ]+", "", text.lower()).strip()
+
+
+def split_sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
+    return [p.strip() for p in parts if p.strip()]
+
+
+def find_filler(text: str) -> tuple[list[str], list[str]]:
+    """Return (banned hits, filler hits) found in script text."""
+    lowered = (text or "").lower()
+    banned = [p for p in BANNED_PHRASES if p in lowered]
+    filler = [p for p in FILLER_PHRASES if p in lowered]
+    return banned, filler
+
+
+def find_repeated_sentences(text: str) -> list[tuple[str, int]]:
+    """Sentences (>=6 words) repeated verbatim, worst first."""
+    counts = Counter(
+        norm for norm in (_normalise_sentence(s) for s in split_sentences(text))
+        if len(norm.split()) >= 6)
+    return sorted(((s, n) for s, n in counts.items() if n >= 2),
+                  key=lambda item: -item[1])
+
+
+def _scene_field(scene, name: str, default=""):
+    if isinstance(scene, dict):
+        return scene.get(name, default)
+    return getattr(scene, name, default)
+
+
+def _scenes_of(script) -> list:
+    if script is None:
+        return []
+    if isinstance(script, dict):
+        return list(script.get("scenes") or [])
+    return list(getattr(script, "scenes", []) or [])
+
+
+def _text_of(script, scenes: list, script_text: str | None) -> str:
+    if script_text:
+        return script_text
+    if isinstance(script, str):
+        return script
+    if scenes:
+        return " ".join(str(_scene_field(s, "narration", "")) for s in scenes)
+    if script is not None:
+        return str(getattr(script, "narration", "") or "")
+    return ""
+
+
+def qa_script_content(script=None, *, script_text: str | None = None,
+                      scenes: list | None = None, fmt: str = "short",
+                      technical: bool = False) -> dict:
+    """Content gates over a script (object, dict, scenes, or raw text).
+
+    Returns {"passed", "checks", "warnings"} in the same check shape as
+    qa_video, so pipeline can merge or store it directly.
+    """
+    scene_list = scenes if scenes is not None else _scenes_of(script)
+    text = _text_of(script, scene_list, script_text)
+    checks: list[dict] = []
+
+    # (a) Generic filler / banned phrases.
+    banned, filler = find_filler(text)
+    filler_ok = not banned and len(filler) < 2
+    found = banned + filler
+    checks.append(_check(
+        "no_generic_filler", filler_ok,
+        ("found: " + ", ".join(found)) if found else "clean",
+        warn=bool(filler) and filler_ok))
+
+    # (b) Repeated sentences. Recap/roadmap scenes restate points by
+    # design, so when scenes are known they are excluded; raw text gets
+    # the stricter reading (a sentence 3+ times, or 2+ distinct repeats).
+    if scene_list:
+        body_text = " ".join(
+            str(_scene_field(s, "narration", ""))
+            for s in scene_list
+            if str(_scene_field(s, "kind", "")) not in _RECAP_KINDS)
+        repeats = find_repeated_sentences(body_text)
+        repeated_ok = not repeats
+    else:
+        repeats = find_repeated_sentences(text)
+        repeated_ok = not (any(n >= 3 for _, n in repeats)
+                           or len(repeats) >= 2)
+    checks.append(_check(
+        "no_repeated_sentences", repeated_ok,
+        "; ".join(f"{n}x '{s[:60]}'" for s, n in repeats[:3])
+        or "no verbatim repeats"))
+
+    # (c) Truncated bullets / on-screen text ending in "...".
+    truncated: list[str] = []
+    for scene in scene_list:
+        candidates = list(_scene_field(scene, "bullets", ()) or ())
+        candidates += [str(_scene_field(scene, "body", "") or ""),
+                       str(_scene_field(scene, "heading", "") or "")]
+        for item in candidates:
+            item = str(item).strip()
+            if item.endswith("...") or item.endswith("…"):
+                truncated.append(item[:60])
+    if not scene_list:
+        for line in (text or "").splitlines():
+            if line.strip().endswith(("...", "…")):
+                truncated.append(line.strip()[:60])
+    checks.append(_check(
+        "no_truncated_bullets", not truncated,
+        ("truncated: " + "; ".join(truncated[:3])) if truncated
+        else "no truncated on-screen text"))
+
+    # (d) Technical long-form must actually show code.
+    if fmt == "long" and technical:
+        has_code = any(
+            str(_scene_field(s, "kind", "")) == "code"
+            and len([ln for ln in str(_scene_field(s, "code", "") or "")
+                     .splitlines() if ln.strip()]) >= 2
+            for s in scene_list)
+        if not has_code and "```" in text:
+            has_code = True
+        checks.append(_check(
+            "code_present", has_code,
+            "code scene present" if has_code
+            else "technical long-form has no code scene"))
+
+    # (e) Hook: first scene exists, is short, and carries stakes / a
+    # number / a question.
+    if scene_list:
+        first = scene_list[0]
+        hook_text = str(_scene_field(first, "narration", "") or "")
+        hook_kind = str(_scene_field(first, "kind", "") or "")
+    else:
+        hook_text = split_sentences(text)[0] if split_sentences(text) else ""
+        hook_kind = "hook" if hook_text else ""
+    hook_words = len(hook_text.split())
+    word_limit = 45 if fmt == "short" else 90
+    lowered_hook = hook_text.lower()
+    has_stakes = (bool(re.search(r"\d", hook_text)) or "?" in hook_text
+                  or any(w in lowered_hook for w in _STAKES_WORDS))
+    hook_ok = bool(hook_text) and hook_words <= word_limit and has_stakes
+    if scene_list and hook_kind and hook_kind != "hook":
+        hook_ok = False
+    checks.append(_check(
+        "strong_hook", hook_ok,
+        f"first scene kind={hook_kind or 'none'}, {hook_words} words "
+        f"(limit {word_limit}), stakes/number/question={has_stakes}"))
+
+    return {"passed": all(c["ok"] for c in checks), "checks": checks,
+            "warnings": [c["name"] for c in checks
+                         if c.get("level") == "warn"]}
+
+
+def duration_check(duration: float, spec: FormatSpec) -> dict:
+    """(f) Duration gate for the format (non-preview renders)."""
+    if spec.is_short:
+        low, high = SHORT_TARGET
+        if duration > SHORT_HARD_MAX:
+            return _check("duration", False,
+                          f"{duration:.1f}s exceeds {SHORT_HARD_MAX:.0f}s "
+                          f"Short hard limit (target {low:.0f}-{high:.0f}s)")
+        if duration > high:
+            return _check("duration", True,
+                          f"{duration:.1f}s above {high:.0f}s target, "
+                          f"under {SHORT_HARD_MAX:.0f}s hard limit",
+                          warn=True)
+        return _check("duration", duration >= low,
+                      f"{duration:.1f}s (target {low:.0f}-{high:.0f}s)")
+    low, high = LONG_TARGET
+    return _check("duration", low <= duration <= high,
+                  f"{duration:.1f}s (target {low / 60:.0f}-"
+                  f"{high / 60:.0f} min)")
+
+
+def voice_engine_check(voice_engine: str | None, publishing: bool,
+                       silent: bool = False) -> dict | None:
+    """(g) Only the neural edge-tts voice may publish.
+
+    Returns None when there is nothing to gate (local render, no engine
+    reported) so back-compatible calls keep their old check list.
+    """
+    if publishing:
+        ok = voice_engine == "edge-tts" and not silent
+        return _check(
+            "voice_engine", ok,
+            f"engine={voice_engine or 'unknown'}"
+            + ("" if ok else " — publishing requires edge-tts, not a "
+                              "fallback/silent voice"))
+    if voice_engine is None:
+        return None
+    ok = voice_engine == "edge-tts"
+    return _check("voice_engine", True,
+                  f"engine={voice_engine}"
+                  + ("" if ok else " (fallback voice; would fail at "
+                                    "publish)"),
+                  warn=not ok)
+
+
+# ---------------------------------------------------------------------------
+# Video gates (ffprobe + one downsampled decode)
+# ---------------------------------------------------------------------------
 
 def probe(path: Path) -> dict:
     proc = subprocess.run(
@@ -33,6 +333,28 @@ def parse_black_duration(stderr: str) -> float:
     return total
 
 
+def parse_freeze_durations(stderr: str,
+                           total_duration: float | None = None) -> list[float]:
+    """Freeze lengths (seconds) reported by ffmpeg freezedetect.
+
+    freezedetect only emits freeze_duration when motion resumes; a freeze
+    that runs to the end of the video leaves an unmatched freeze_start,
+    which is closed against ``total_duration`` when provided.
+    """
+    durations: list[float] = []
+    open_start: float | None = None
+    for match in re.finditer(r"freeze_(start|duration):\s*([0-9.]+)", stderr):
+        kind, value = match.group(1), float(match.group(2))
+        if kind == "start":
+            open_start = value
+        else:
+            durations.append(value)
+            open_start = None
+    if open_start is not None and total_duration:
+        durations.append(max(0.0, total_duration - open_start))
+    return durations
+
+
 def parse_volume(stderr: str) -> tuple[float | None, float | None]:
     mean = re.search(r"mean_volume:\s*(-?[0-9.]+) dB", stderr)
     peak = re.search(r"max_volume:\s*(-?[0-9.]+) dB", stderr)
@@ -41,16 +363,20 @@ def parse_volume(stderr: str) -> tuple[float | None, float | None]:
 
 
 def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
-             preview: bool = False, silent: bool = False) -> dict:
+             preview: bool = False, silent: bool = False, *,
+             script=None, script_text: str | None = None,
+             scenes: list | None = None, voice_engine: str | None = None,
+             publishing: bool = False,
+             technical: bool = False) -> dict:
     checks: list[dict] = []
 
-    def add(name: str, ok: bool, detail: str) -> None:
-        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+    def add(name: str, ok: bool, detail: str, warn: bool = False) -> None:
+        checks.append(_check(name, ok, detail, warn=warn))
 
     size_mb = path.stat().st_size / (1024 * 1024) if path.exists() else 0.0
     add("file_exists", path.exists() and size_mb > 0.05, f"{size_mb:.2f} MB")
     if not path.exists():
-        return {"passed": False, "checks": checks}
+        return {"passed": False, "checks": checks, "warnings": []}
 
     info = probe(path)
     streams = info.get("streams", [])
@@ -66,27 +392,39 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     else:
         add("resolution", (width, height) == (spec.width, spec.height),
             f"{width}x{height} (expected {spec.width}x{spec.height})")
-        low, high = spec.target_seconds
-        add("duration", low * 0.75 <= duration <= high * 1.3,
-            f"{duration:.1f}s (target {low}-{high}s)")
+        checks.append(duration_check(duration, spec))
     add("video_codec", video.get("codec_name") == "h264", str(video.get("codec_name")))
     add("audio_stream", bool(audio), str(audio.get("codec_name", "missing")))
 
-    # One downsampled decode pass for both black-frame and volume checks
-    # (was two full-resolution decodes of the whole video).
+    # One downsampled decode pass for black-frame, freeze and volume
+    # checks (was two full-resolution decodes of the whole video). 2fps is
+    # plenty to catch multi-second black/frozen sections.
+    video_chain = ("scale=320:-2,fps=2,blackdetect=d=1.0:pix_th=0.10,"
+                   "freezedetect=n=0.0005:d=6")
     if audio:
-        filter_complex = ("[0:v]scale=320:-2,blackdetect=d=1.0:pix_th=0.10[v];"
+        filter_complex = (f"[0:v]{video_chain}[v];"
                           "[0:a]volumedetect[a]")
         qa_args = ["-i", str(path), "-filter_complex", filter_complex,
                    "-map", "[v]", "-map", "[a]", "-f", "null", "-"]
     else:
-        qa_args = ["-i", str(path), "-vf",
-                   "scale=320:-2,blackdetect=d=1.0:pix_th=0.10",
+        qa_args = ["-i", str(path), "-vf", video_chain,
                    "-an", "-f", "null", "-"]
     qa_stderr = _ffmpeg_stderr(qa_args)
     black = parse_black_duration(qa_stderr)
     add("no_long_black_frames", black <= max(2.0, duration * 0.05),
         f"{black:.1f}s black")
+
+    # (h) Frozen/static sections: one long freeze, or most of the runtime
+    # frozen, means the visuals are not actually animated.
+    freezes = parse_freeze_durations(qa_stderr, total_duration=duration)
+    longest_freeze = max(freezes, default=0.0)
+    total_freeze = sum(freezes)
+    freeze_ok = (longest_freeze <= 30.0
+                 and (duration <= 0 or total_freeze <= duration * 0.4))
+    add("no_frozen_sections", freeze_ok,
+        f"longest freeze {longest_freeze:.1f}s, total {total_freeze:.1f}s "
+        f"of {duration:.1f}s",
+        warn=freeze_ok and longest_freeze > 15.0)
 
     mean_db, peak_db = parse_volume(qa_stderr)
     if silent:
@@ -96,10 +434,25 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
             mean_db is not None and -32 <= mean_db <= -8 and (peak_db or 0) <= 0.5,
             f"mean {mean_db} dB, peak {peak_db} dB")
 
+    # (i) Caption coverage.
     coverage = caption_coverage(captions, duration)
     add("caption_coverage", coverage >= 0.55, f"{coverage:.0%} of runtime captioned")
     add("file_size", size_mb <= (250 if spec.is_short else 1800), f"{size_mb:.1f} MB")
 
+    # (g) Voice engine gate.
+    engine_check = voice_engine_check(voice_engine, publishing, silent)
+    if engine_check is not None:
+        checks.append(engine_check)
+
+    # (a)-(e) Script content gates, when the caller provides the script.
+    if script is not None or script_text is not None or scenes is not None:
+        content = qa_script_content(
+            script, script_text=script_text, scenes=scenes,
+            fmt=spec.name, technical=technical)
+        checks.extend(content["checks"])
+
     return {"passed": all(c["ok"] for c in checks), "checks": checks,
-            "duration_seconds": round(duration, 2), "width": width, "height": height,
-            "size_mb": round(size_mb, 2)}
+            "warnings": [c["name"] for c in checks
+                         if c.get("level") == "warn"],
+            "duration_seconds": round(duration, 2), "width": width,
+            "height": height, "size_mb": round(size_mb, 2)}

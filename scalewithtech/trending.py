@@ -16,8 +16,14 @@ Sources (all unauthenticated):
 
 Candidates are scored on source quality, recency, pillar relevance,
 engagement and teachability, filtered for brand safety, de-duplicated, and
-only then turned into a Topic grounded solely in the fetched title/summary
-(no invented statistics, versions, dates or quotes).
+only then turned into a Topic. The fetched summary is untrusted editorial
+text: AI-disclosure lines, meta narration and first-person blog voice are
+stripped (topics.clean_lesson_text), the core concept is extracted, and the
+lesson is grounded in that concept — a canonical lesson or a matching
+evergreen concept — never in summary garbage. Titles are rewritten into
+channel voice from the concept, not copied from the source headline. A
+candidate whose summary is unusable and which maps to no concept is
+skipped, so the evergreen backup takes the slot instead.
 """
 
 from __future__ import annotations
@@ -38,6 +44,11 @@ from xml.etree import ElementTree
 
 from .metadata import normalise_text
 from .models import Topic
+from .script import canonical_for_text, extract_concept_keywords, \
+    rewrite_channel_title
+from .topics import (clean_lesson_text, has_first_person_voice,
+                     is_first_person_title, is_junk_text,
+                     match_concept_entry)
 from .youtube import title_similarity
 
 log = logging.getLogger(__name__)
@@ -76,16 +87,21 @@ CATEGORY_HINTS = (
     ("Next.js", ("next.js", "nextjs", "vercel")),
     ("TypeScript", ("typescript",)),
     ("Node.js", ("node", "deno", "bun", "npm")),
-    ("Databases", ("database", "postgres", "sql", "redis", "mongodb")),
-    ("Security", ("security", "vulnerability", "authentication", "oauth")),
+    ("Databases", ("database", "postgres", "sql", "redis", "mongodb",
+                   "cursor pagination", "pagination", "indexing", "index")),
+    ("Security", ("security", "vulnerability", "authentication", "oauth",
+                  "jwt", "xss", "sql injection")),
     ("AI Engineering", ("ai", "llm", "agent", "openai", "machine learning")),
     ("DevOps & Cloud", ("kubernetes", "docker", "devops", "cloud", "ci/cd")),
-    ("System Design", ("system design", "distributed", "scaling", "architecture")),
+    ("System Design", ("system design", "distributed", "scaling", "architecture",
+                       "load balancing", "sharding", "circuit breaker")),
     ("Browser & Performance", ("browser", "performance", "webassembly", "css", "html")),
-    ("APIs", ("api", "graphql", "websocket", "rest")),
+    ("APIs", ("api", "graphql", "websocket", "rest", "cors", "webhook")),
     ("Testing", ("testing", "test", "playwright", "vitest", "jest")),
-    ("Backend", ("backend", "server", "microservice")),
-    ("JavaScript", ("javascript", "ecmascript", "tc39")),
+    ("Backend", ("backend", "server", "microservice", "caching", "queue",
+                 "rate limiting", "idempotency")),
+    ("JavaScript", ("javascript", "ecmascript", "tc39", "closure",
+                    "event loop", "debounce", "throttle")),
 )
 
 # Brand safety: never teach from drama, scams or rumours.
@@ -300,9 +316,29 @@ def fetch_all(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> list[Candidate]
 # Scoring and safety
 
 
+def summary_is_usable(candidate: Candidate) -> bool:
+    """True when a real lesson can be built from this candidate.
+
+    Either the summary survives junk filtering as teachable text, or the
+    title/summary/tags map to a canonical or evergreen concept whose
+    lesson we can teach properly. AI-disclosure-only summaries with no
+    concept are unusable and the candidate is skipped.
+    """
+    context = f"{candidate.title} {candidate.summary} " \
+              f"{' '.join(candidate.tags)}"
+    if canonical_for_text(context, title_text=candidate.title) is not None:
+        return True
+    if match_concept_entry(context) is not None:
+        return True
+    cleaned = clean_lesson_text(candidate.summary)
+    return len(cleaned.split()) >= 8 and not is_junk_text(cleaned)
+
+
 def is_brand_safe(candidate: Candidate) -> bool:
     text = f"{candidate.title} {candidate.summary}".lower()
     if any(term in text for term in BLOCKLIST):
+        return False
+    if not summary_is_usable(candidate):
         return False
     # Mostly-ASCII titles only; the channel teaches in English.
     if candidate.title:
@@ -425,50 +461,83 @@ def _first_sentence(text: str, limit: int = 220) -> str:
     return match[0].strip() if match else text
 
 
-def topic_from_candidate(candidate: Candidate) -> Topic:
-    """Build a teachable Topic grounded only in the fetched title/summary.
+def topic_from_candidate(candidate: Candidate) -> Topic | None:
+    """Build a real lesson Topic from a trending candidate, or None.
 
-    Points follow a teaching structure (what it is, why it matters, how to
-    evaluate it, the trap) without inventing facts about the subject: the
-    only subject-specific claims come from the source text itself, and the
-    source is cited in the description.
+    Grounding order: (1) canonical lesson for the extracted concept,
+    (2) matching evergreen concept, (3) cleaned summary sentences.
+    Junk summary text never becomes a learning point, and the title is
+    generated in channel voice from the concept — a first-person blog
+    headline is never copied. Returns None when nothing teachable can
+    be grounded; the caller then uses the evergreen backup.
     """
     category = infer_category(candidate)
-    title = _clean(candidate.title, 92)
-    summary_sentence = _first_sentence(candidate.summary)
-    if summary_sentence and len(summary_sentence.split()) >= 6:
-        what = summary_sentence.rstrip(".")
+    context = (f"{candidate.title} {candidate.summary} "
+               f"{' '.join(candidate.tags)}")
+    canonical = canonical_for_text(context, title_text=candidate.title)
+    concept = None if canonical else match_concept_entry(context)
+    cleaned_summary = clean_lesson_text(candidate.summary)
+    summary_ok = len(cleaned_summary.split()) >= 8
+
+    if canonical is not None:
+        title = canonical.title
+        hook = canonical.hook
+        points = tuple(canonical.mechanism)
+        misconception = canonical.pitfalls[0]
+        fact = canonical.fact
+        if category == "Tech Facts":
+            category = infer_category(candidate) \
+                if infer_category(candidate) != "Tech Facts" else "Backend"
+    elif concept is not None:
+        category = concept.category
+        title = rewrite_channel_title(candidate.title, context, category)
+        if is_first_person_title(title) or has_first_person_voice(title):
+            title = f"{concept.name} Explained: The Mechanism and the Trap"
+        hook = (f"Get {concept.name} wrong and the failure hides until "
+                f"real users arrive.")
+        points = (concept.definition,)
+        misconception = concept.pitfall
+        fact = concept.fact
+    elif summary_ok:
+        title = rewrite_channel_title(candidate.title, context, category)
+        hook = (f"{title.split(':')[0]} — the mechanism matters more "
+                f"than the headline.")
+        points = tuple(
+            sentence.strip() for sentence in
+            re.split(r"(?<=[.!?])\s+", cleaned_summary)
+            if len(sentence.split()) >= 6)[:4]
+        if not points:
+            return None
+        misconception = ("Adopting a trending idea without checking its "
+                         "limits, trade-offs, and failure modes against "
+                         "primary documentation first")
+        fact = ("Primary sources beat summaries: the linked source is "
+                "where versions, limits, and migration notes live")
     else:
-        what = (f"{candidate.source} is highlighting this now, and the linked "
-                f"source has the full details")
+        log.info("Trending candidate skipped (unusable summary, no "
+                 "concept): %s", candidate.title)
+        return None
+
+    keywords = extract_concept_keywords(context)
+    tags = tuple(dict.fromkeys(
+        [t.lower() for t in candidate.tags[:3]]
+        + [k for k in keywords[:3]] + ["trending"]))
     digest = hashlib.sha256(candidate.url.encode()).hexdigest()[:6]
     return Topic(
-        slug=f"trend-{_slugify(title)}-{digest}",
+        slug=(f"trend-{canonical.key}-{digest}" if canonical is not None
+              else f"trend-{_slugify(title)}-{digest}"),
         category=category,
-        title=title,
-        hook=f"This just started trending in {category}, and it is worth "
-             f"understanding properly: {title}.",
-        points=(
-            f"What it is: {what}",
-            f"Why it matters: ideas like this change how {category} work is "
-            f"done day to day, so understanding the mechanism early is an "
-            f"advantage, not trivia",
-            "How to evaluate it: read the primary source, try the smallest "
-            "example yourself, and check the limits and trade-offs before "
-            "adopting anything",
-            "What to try first: reproduce the core idea in a throwaway "
-            "project, measure the result, and only then decide if it earns "
-            "a place in real code",
-        ),
-        code="",  # no invented code for a news topic; diagram/checklist scenes
+        title=title[:100].rstrip(),
+        hook=hook,
+        points=tuple(p.rstrip(".") for p in points),
+        # Code is generated by script.py from the canonical library for
+        # the concept; the Topic itself never carries invented code.
+        code="",
         language="javascript",
-        misconception="Assuming a trending announcement is production-ready "
-                      "without checking the documentation, limits and "
-                      "migration cost first",
-        fact=f"This topic is trending now via {candidate.source}; the "
-             f"original source is linked in the description",
+        misconception=misconception.rstrip("."),
+        fact=fact.rstrip("."),
         sources=(candidate.url,),
-        tags=tuple(t.lower() for t in candidate.tags[:4]) + ("trending",),
+        tags=tags,
         origin="trending",
         source_name=candidate.source,
         source_url=candidate.url,
@@ -488,7 +557,8 @@ def trending_topics(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
                     type(exc).__name__)
         return []
     ranked = rank_candidates(candidates)
-    topics = [topic_from_candidate(c) for c in ranked]
+    topics = [t for t in (topic_from_candidate(c) for c in ranked)
+              if t is not None]
     for candidate, topic in zip(ranked, topics):
         log.info("Trending candidate %.0f pts: %s (%s) -> %s",
                  candidate.score, candidate.title, candidate.source, topic.slug)

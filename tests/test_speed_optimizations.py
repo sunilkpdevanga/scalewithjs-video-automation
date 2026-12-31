@@ -40,8 +40,8 @@ class TestCachedOverlays(unittest.TestCase):
         self.assertIsNotNone(result)
         overlay, (x, y) = result
         self.assertEqual(overlay.mode, "RGBA")
-        self.assertEqual(x, int(SHORT.width * 0.08))
-        self.assertEqual(y + overlay.height, int(SHORT.height * 0.90))
+        self.assertEqual(x, int(SHORT.width * 0.07))
+        self.assertEqual(y + overlay.height, int(SHORT.height * 0.765))
         self.assertIsNone(visuals.caption_overlay(SHORT, "", 1.0))
 
     def test_progress_strip(self):

@@ -82,7 +82,7 @@ class TestScript(unittest.TestCase):
         script = script_mod.build_long(topic)
         kinds = [s.kind for s in script.scenes]
         self.assertEqual(kinds[0], "hook")
-        self.assertIn("roadmap", kinds)
+        self.assertNotIn("roadmap", kinds)  # no roadmap repetition (premium redesign)
         self.assertIn("exercise", kinds)
         self.assertTrue(1050 <= script.word_count <= 1750, script.word_count)
 

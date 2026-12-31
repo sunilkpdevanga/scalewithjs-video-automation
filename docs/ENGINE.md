@@ -1,0 +1,314 @@
+# Premium animation engine — decision & integration guide
+
+**Verdict (decisive): the primary engine is HTML/CSS/SVG scenes animated by
+GSAP, captured frame-by-frame in headless Chromium (Playwright) by seeking a
+paused timeline, then composited with ffmpeg.** It is the only candidate
+that simultaneously (a) reproduces the channel's reference style — black
+background, yellow neon glow, floating 3D-tilted glass code cards, huge
+kinetic hook type, editor cards with line numbers, red-strikethrough bad
+code, glowing fix box, animated UI mocks, word-by-word captions — (b) has
+no licence cliff as the company grows, (c) renders unattended and in
+parallel on free GitHub CPU runners, and (d) costs zero paid credits.
+
+Manim Community is kept as an *optional specialist* for maths/algorithm
+morph scenes later; it is not the core engine (see §2). The existing Pillow
+renderer stays as the always-available fallback (§7).
+
+Prototype proof: `premium-preview/engine-prototype/` (outside the repo) —
+one 7.2 s, 1080×1920, 30 fps cursor-pagination scene (kinetic hook +
+diagram build + code highlight) rendered locally; frames and timings in §6.
+
+## 1. Candidates compared
+
+| Criterion | **HTML/CSS/SVG + GSAP + Chromium capture (chosen)** | Manim Community | Remotion | Motion Canvas | Revideo (Motion Canvas fork) |
+| --- | --- | --- | --- | --- | --- |
+| Reference style (glass/neon/3D tilt/editor UI) | **Native**: CSS 3D transforms, gradients, glow shadows, backdrop glass, real editor chrome | Weak: Cairo vector shapes; glass/glow/3D tilt must be faked; text layout via Pango | Native (React/CSS in Chromium) | Canvas 2D nodes; glass/3D tilt faked | Same as Motion Canvas |
+| Kinetic typography | **Best**: SplitText (now free), mask reveals, stagger, ScrambleText | Text mobjects, letter stagger possible, clunkier | CSS/JS, good | Canvas text, manual splitting | Same |
+| Diagram building / arrows | SVG + DrawSVG path drawing, token travel, morph | **Excellent**: Create/Transform morphing is its home turf | SVG/CSS, manual | **Excellent**: generator tweens, layout | Excellent |
+| Code typing / highlight | Real DOM: syntax spans, line numbers, highlight sweep, caret | `Code` mobject; highlight/typing limited | DOM, good | Canvas code node, decent | Decent |
+| Easing quality | **Industry benchmark** (back/elastic/expo/CustomEase, physics plugins) | Good (smooth/rate functions) | Manual easing functions | Good built-in easings | Good |
+| Deterministic frames | **Yes**: paused timeline, `seek(t)` per frame, seeded particles | Yes | Yes (frame = function of props) | Seeded random | Seeded random |
+| Headless / CI rendering | **Yes**: Playwright Chromium headless shell, own ~150-line harness | Yes: CLI, CPU Cairo | Yes: CLI/Node/Lambda | **No**: renders from the browser editor; FFmpeg exporter described as relatively new | Yes: `renderVideo()`, parallel workers |
+| Parallel rendering | **Yes**: shard frame ranges / scenes across pages (measured §6) | Per-scene processes, manual | Yes (workers/Lambda) | No | Yes (workers) |
+| Install in GitHub Actions | npm + one Chromium download (~110 MB shell), cacheable; **never** apt `chromium-browser` (snap stub) | apt cairo/pango dev libs + pip; pycairo build risk; LaTeX huge (avoid) | npm + Chromium download, cacheable | npm/Vite, but editor-driven | npm + Puppeteer Chromium, Vite |
+| Maintenance risk | Web standards + GSAP (Webflow-backed); harness is ours, ~150 lines, no framework lock-in | Active, large community | Active, company-backed | **Dormant**: last release 3.17.2 (Dec 2024) | Small team; long commit gaps; telemetry unless disabled |
+| Licence at company scale | **Free commercial use** (GSAP no-charge licence; not MIT — see §2) + MIT escape hatch (anime.js) | **MIT** | **Paid from 4+ people** (see §2) | **MIT** | **MIT** |
+
+## 2. Licence verdicts (checked 2027-01-01)
+
+- **Remotion — REJECTED on licence.** Free for individuals, non-profits,
+  evaluation, and for-profit organisations of **up to 3 people**; from
+  **4+ people** (whole-company headcount, not just users) a Company
+  Licence is required: **US$25/seat/month** (Creators) or **US$0.01/render
+  with a US$100/month minimum** (Automators — exactly our unattended
+  pipeline), Enterprise from US$500/month. That breaks both "zero paid
+  credits" and the 100-year/grow-to-a-large-company requirement: success
+  itself triggers the bill, forever. Sources:
+  <https://www.fluos.io/blog/is-remotion-free>,
+  <https://www.stork.ai/en/remotion>,
+  <https://9io.ai/blog/make-videos-with-code> (all checked against
+  Remotion's own licence/pricing pages in Dec 2026).
+- **GSAP — ACCEPTED, with eyes open.** Since Webflow acquired GreenSock
+  (fall 2024) and GSAP 3.13 (30 Apr 2025), **all of GSAP including the
+  formerly paid Club plugins (SplitText, MorphSVG, DrawSVG, ScrambleText,
+  Physics2D…) is 100% free, and the standard licence explicitly covers
+  commercial use**:
+  <https://webflow.com/blog/gsap-becomes-free>. It is **not MIT/open
+  source**: the no-charge licence prohibits using GSAP inside a no-code
+  visual animation builder that competes with Webflow — not our use
+  (we render our own videos; end users never author animations).
+  Mitigations: pin the exact GSAP version in `package-lock.json`, keep
+  scene specs in our own easing vocabulary (§5), and keep **anime.js
+  (MIT)** as a drop-in timeline/easing/SVG-morph escape hatch if terms
+  ever change — the capture harness and HTML/CSS scenes are unaffected.
+- **Manim Community — MIT, accepted as specialist.** Free for any use
+  including commercial YouTube at any scale; needs Cairo + Pango +
+  ffmpeg system deps (`libcairo2-dev libpango1.0-dev ffmpeg` on Ubuntu),
+  LaTeX only for `Tex`/`MathTex` (we would not install it):
+  <https://docs.manim.community/en/v0.18.0/installation/linux.html>.
+  Rejected as *core* engine on style fit, not licence: reproducing
+  floating glass editor cards, neon glow and 3D tilt in Cairo is fighting
+  the tool, and premium typography/layout is far faster to iterate in CSS.
+  Revisit for a dedicated maths/algorithm morph scene type.
+- **Motion Canvas — MIT, rejected on operations.** MIT and lovely for
+  hand-timed explainers, but rendering happens from its browser editor
+  (image sequence or a still-new FFmpeg exporter), with no documented
+  headless/server render path, and the project has been effectively
+  dormant since the 3.17.2 release (Dec 2024):
+  <https://shortsblink.com/blog/remotion-vs-motion-canvas-vs-after-effects>,
+  <https://9io.ai/blog/make-videos-with-code>.
+- **Revideo — MIT, rejected on risk.** The Motion Canvas fork that adds
+  headless `renderVideo()` + parallel workers
+  (<https://github.com/midrender/revideo>,
+  <https://midrender.com/revideo/docs/api-reference/renderer/renderVideo>).
+  But: small maintainer base with long commit gaps, Vite+Puppeteer+
+  WebCodecs moving parts, scene exceptions can hang renders, and it
+  counts renders via telemetry unless `DISABLE_TELEMETRY=true`. Our own
+  harness over plain HTML/CSS has fewer, more standard failure modes.
+- **Playwright (Apache-2.0) + Chromium (BSD) + ffmpeg (LGPL/GPL build)**:
+  all fine for commercial rendered output; we ship videos, not the tools.
+
+## 3. Hybrid architecture
+
+```
+script scenes (existing models.Scene) ──► scene-spec JSON (§5, seeded variant)
+                                              │
+                        ┌─────────────────────▼──────────────────────┐
+                        │ Web Motion Engine (Node, engine/)          │
+                        │  HTML/CSS/SVG template per scene kind      │
+                        │  GSAP paused timeline, window.__seek(t)    │
+                        │  Playwright Chromium headless shell        │
+                        │  workers shard frames/scenes, JPEG q95     │
+                        │  pipe frames ─► ffmpeg libx264 segments    │
+                        └─────────────────────┬──────────────────────┘
+                                              │ silent scene segments
+   brand assets (assets/, engine_assets.py) ──┤ intro / bg-loop / outro / logo
+   narration (edge-tts) + music bed ─────────┤
+   captions (timed, word-by-word) ───────────▼
+                        ffmpeg composite: concat/xfade, caption burn-in
+                        (or captions rendered in-scene), loudnorm, QA gates
+                                              │
+                                         final MP4 ─► existing upload path
+   ANY engine failure ─► Pillow renderer (existing) ─► same composite/QA
+```
+
+Rules that keep it premium *and* fast (all learned by measurement, §6):
+
+1. **Deterministic seek, never wall-clock.** Every animation lives on one
+   paused GSAP timeline; the harness seeks to `frame/fps` and screenshots.
+   Particles/randomness use a seeded PRNG from the per-video variant seed.
+   Frame N is byte-stable across machines — parallel sharding is safe.
+2. **No `filter: blur()` / `backdrop-filter` on large moving layers.**
+   In software-rendered headless Chromium these cost ~8× per frame
+   (893 ms → 105 ms measured). Glow = radial gradients + `box-shadow` +
+   `text-shadow`; glass = translucent gradients + inset highlights.
+3. **Capture JPEG quality 95**, pipe straight into ffmpeg (no PNG files).
+   PNG capture is 384–761 ms/frame (encode-bound); JPEG q95 is ~71 ms
+   single-page and visually lossless under the final x264 encode. Reserve
+   PNG for thumbnails/stills.
+4. **Beat every 2–4 s.** Each scene is a full-screen beat (hook → numbered
+   point → editor → UI mock → comparison → recap → CTA → outro), with
+   ambient drift (floating cards, orbs, particles) so no frame is static.
+   The prototype stacks three beats in one frame only to prove all three
+   in 7.2 s; production scenes replace, not accumulate.
+5. **Bundle fonts in the repo** (Inter + a mono, OFL) and load via
+   `@font-face` from `assets/fonts/` — identical typography on every
+   runner, no apt font lottery, no network at render time.
+6. **Caption safe zone**: bottom ~220 px (Shorts) reserved; captions are
+   white bold, current phrase yellow, word-by-word reveal synced to the
+   narration timings the pipeline already computes.
+
+## 4. GitHub Actions install (inside the existing two workflows only)
+
+No new workflow, no schedule change. Add these steps to `shorts.yml` and
+`long-form.yml` before generation; cache key = lockfile hash.
+
+```yaml
+- uses: actions/setup-node@v4
+  with: { node-version: 22, cache: npm, cache-dependency-path: engine/package-lock.json }
+- name: Cache Chromium headless shell
+  id: chromium-cache
+  uses: actions/cache@v4
+  with:
+    path: ~/.cache/ms-playwright
+    key: playwright-${{ runner.os }}-${{ hashFiles('engine/package-lock.json') }}
+- name: Install engine deps
+  working-directory: engine
+  run: npm ci --no-audit --no-fund
+- name: Install Chromium (headless shell only)
+  if: steps.chromium-cache.outputs.cache-hit != 'true'
+  working-directory: engine
+  run: npx playwright install --only-shell chromium
+- name: Chromium system libraries
+  working-directory: engine
+  run: npx playwright install-deps chromium   # apt libs; runs every time
+```
+
+Install-reliability notes:
+
+- **Never `apt install chromium-browser`/`firefox` on Ubuntu 24.04** —
+  they are snap stubs and snap is unavailable/broken on hosted runners.
+  Playwright's own Chromium build is the supported path.
+- `--only-shell` downloads just the headless shell (~110 MB) instead of
+  shell + full Chromium (~610 MB on disk measured locally).
+- `install-deps` (system libraries: libnss3, libatk, fonts…) cannot be
+  cached in `~/.cache` because it installs OS packages; it must run each
+  job. It is normally <1 min; the known failure mode is a slow Ubuntu
+  mirror, so give the step a timeout and let the Pillow fallback (§7)
+  absorb a failure rather than failing the publish slot. Background:
+  <https://github.com/mrpunyapal/tips/blob/HEAD/content/git/github-actions/github-actions-cache-playwright-puppeteer.md>
+- Pin `ubuntu-24.04` (not `ubuntu-latest`) so a runner-image roll cannot
+  break Playwright's distro-specific dependency list overnight.
+- Everything is free on public-repo hosted runners; no secrets, no
+  credits, no external service. Node 22 + npm cache make `npm ci` ~10 s
+  (measured locally: 11 s cold for gsap+playwright).
+
+## 5. Scene-spec JSON (integration contract)
+
+The Python pipeline emits one JSON file per video; the Node engine renders
+it. Existing `models.Scene.kind` values map 1:1 to templates. All text is
+plain data (never HTML from content sources — the engine escapes it);
+emphasis is expressed with `**word**` markers the template turns into
+yellow spans.
+
+```jsonc
+{
+  "version": 1,
+  "format": "short",                    // short | long
+  "width": 1080, "height": 1920, "fps": 30,
+  "seed": "short|cursor-pagination|2027-01-01|s0|mistake",
+  "palette": "black-yellow",            // variant name; accents may rotate
+  "assets": { "intro": null, "background_loop": "assets/background-loop.mp4",
+              "outro": null, "logo": "assets/logo.png" },  // from engine_assets
+  "scenes": [
+    {
+      "kind": "hook",                   // see mapping table
+      "duration_s": 3.2,                // from narration timing, not guessed
+      "eyebrow": "CURSOR PAGINATION",
+      "lines": ["STOP", "using **OFFSET**", "use a **cursor**"],
+      "strike": ["OFFSET"],             // red strikethrough + shake
+      "sub": "Deep pages get **slower and skip rows**.",
+      "caption": { "text": "Stop using OFFSET.", "words": [[0.0, "Stop"], [0.4, "using"]] }
+    },
+    {
+      "kind": "diagram", "duration_s": 6.0, "number": 1,
+      "heading": "Send the **cursor**, not a page number",
+      "nodes": [{ "id": "client", "title": "CLIENT", "detail": "scrolls feed" },
+                { "id": "api", "title": "API", "detail": "?cursor=104" },
+                { "id": "db", "title": "DATABASE", "detail": "indexed seek" }],
+      "edges": [["client", "api"], ["api", "db"], ["db", "client"]],
+      "token": "cursor = 104 →",        // chip that travels the edges
+      "chips": ["id 101", "102", "103", "104"]
+    },
+    {
+      "kind": "code", "duration_s": 7.5, "filename": "feed_query.sql",
+      "language": "sql",
+      "bad_lines": ["LIMIT 20 OFFSET 10000"],       // red strike + ✕
+      "lines": ["SELECT * FROM posts",
+                "WHERE id > $cursor  -- seek, don't scan",
+                "ORDER BY id ASC LIMIT 20;"],
+      "highlight_line": 1,              // glowing yellow box sweeps here
+      "result_chip": "✓ O(log n) seek · no duplicates"
+    }
+  ]
+}
+```
+
+| `Scene.kind` (existing) | Engine template | Signature motion |
+| --- | --- | --- |
+| `hook` | Kinetic typography | Word-by-word mask reveal, key words yellow, strike-through + shake on the anti-pattern, floating glass cards drift |
+| `point` | Numbered point | Huge yellow numeral pop (back.out), heading with yellow emphasis, supporting UI mock / checklist ticks |
+| `code` | Editor card | Filename tab, line numbers, syntax highlight, bad line red strike + ✕, fix line glowing box, caret blink, result chip |
+| `diagram` | Diagram build | Nodes pop in stagger, SVG arrows draw (DrawSVG), token/chip travels edges, target node pulse |
+| `pitfall` | Comparison cards | Bad card (red X, scribble) vs good card (yellow glow, ✓), scale/tilt contrast |
+| `fact` | Stat / recap chips | Big number count-up, recap chips of earlier points fly in |
+| `roadmap` / `chapter` | Chapter card | Numbered list stagger, progress rail fills |
+| `exercise` | UI mock | Animated app/editor mock, cursor clicks, state changes |
+| `recap` | Recap chips | Point chips assemble, key line highlighted |
+| `cta` | CTA + outro | Comment prompt pop, glowing `</>` logo outro (or `assets/outro.mp4`) |
+
+Schema rules: `duration_s` always comes from measured narration;
+`caption.words` are `[offset_s, word]` pairs for word-by-word reveal;
+unknown `kind` ⇒ engine exits non-zero and the pipeline falls back (§7)
+rather than rendering a blank scene.
+
+## 6. Measured prototype performance (local sandbox, 4 vCPU shared)
+
+Scene: 7.2 s, 1080×1920, 30 fps, 216 frames, hook + diagram + code,
+floating 3D glass cards, particles, glow. Harness: Playwright Chromium
+headless shell 143, GSAP 3.13.0, frames piped to ffmpeg libx264 CRF 17.
+
+| Capture path | ms/frame (single page) |
+| --- | --- |
+| PNG screenshot (with blur/backdrop-filter) | 893 |
+| PNG, blur removed | 761 (CDP: 548; `optimizeForSpeed`: 384) |
+| JPEG q92, blur removed | 105 |
+| **JPEG q95, blur removed (chosen)** | **71** |
+
+| Full render (216 frames, incl. x264 encode + concat) | Wall time |
+| --- | --- |
+| 2 workers | 45.4 s |
+| **3 workers (recommended on 4 vCPU)** | **29.2–36.1 s** (shared sandbox variance) |
+| 4 workers | 31.0 s |
+
+Extrapolation for GitHub `ubuntu-24.04` 4 vCPU (dedicated, so expect the
+better end): a 55 s Short at 30 fps ≈ **3.5–4.5 min** render; a 10 min
+long-form at 1920×1080/24 fps ≈ **30–40 min**. Both fit comfortably in
+the existing schedules. Long-form lever if ever needed: render animated
+beats at full fps and hold/loop ambient drift under long narration
+segments instead of capturing every second.
+
+Install measured locally: `npm install` (gsap + playwright) 11 s;
+`playwright install chromium` 112 s cold (downloads both builds — use
+`--only-shell` in Actions, ~110 MB, then cached to ~5 s restore).
+
+## 7. Fallback contract (a slot never fails to publish)
+
+1. Engine preflight (node, Chromium launch, one test frame) runs before
+   generation. Any failure ⇒ log loudly, render with the existing Pillow
+   pipeline, same composite/QA/upload path.
+2. Per-scene failure (template error, timeout) ⇒ that scene falls back to
+   its Pillow card; other scenes stay premium. Scene renders are
+   independent segments, so one bad scene cannot sink the video.
+3. Brand assets missing/invalid ⇒ procedural equivalents
+   (`scalewithtech/engine_assets.py`, `assets/README.md`).
+4. Timeouts everywhere: per-scene render budget from `duration_s`
+   (e.g. 20× realtime), whole-engine budget per format; on breach, fall
+   back instead of eating the schedule.
+5. QA gates unchanged: ffprobe dimensions/duration/codec, black-frame,
+   loudness, caption coverage — engine output must pass the same gates.
+
+## 8. Integration checklist (for the wiring worker)
+
+- [ ] `engine/` in repo: `package.json` (pin gsap + playwright exact),
+      `package-lock.json`, templates per §5, `render.mjs` harness
+      (adapted from the prototype), bundled OFL fonts.
+- [ ] Python: emit scene-spec JSON from `Script` + narration timings;
+      call engine via subprocess; collect segment MP4s; composite with
+      ffmpeg (assets via `engine_assets.discover_assets()`).
+- [ ] Add §4 steps to both existing workflows; keep exactly two
+      workflows/schedules; `PAUSE_PUBLISHING` behaviour unchanged.
+- [ ] Fallback wiring + timeouts per §7; log engine-vs-fallback per scene
+      in the job summary and QA report.
+- [ ] Preview-first: render sample Short + long via manual workflow run,
+      review frames against the reference style, only then unpause.

@@ -1,0 +1,431 @@
+"""Instagram dual-platform guards (Worker E).
+
+Covers: union safe-zone geometry (content/caption/code clear of the IG
+right rail + bottom zone and YT Shorts UI), cover centre-crop survival,
+IG caption contents/marker/hashtag cap, Graph API resumable upload with
+a fake opener (duplicate guard -> container -> upload -> poll ->
+publish), graceful skip without secrets, token-expiry reporting, and
+pipeline policy (public Shorts only; IG failure never raises).
+No network: every Graph call goes through the fake opener.
+"""
+
+import json
+import re
+import tempfile
+import unittest
+import urllib.parse
+from datetime import date
+from pathlib import Path
+
+from scalewithtech import instagram, metadata as meta, pipeline, visuals
+from scalewithtech.config import (COVER_KEY_BOX_FRACTIONS, LONG, SHORT,
+                                  centre_crop_bounds, cover_key_box,
+                                  variant_for_seed)
+from scalewithtech.models import Scene
+from scalewithtech.script import build_short
+from scalewithtech.topics import all_topics
+
+VARIANT = variant_for_seed("short|backend-cursor-pagination|2027-01-01|s0|core")
+TOPIC = next(t for t in all_topics()
+             if t.slug == "backend-cursor-pagination")
+ENV = {"IG_USER_ID": "17841400000000000", "IG_ACCESS_TOKEN": "test-token"}
+MARKER = "swt-short-backend-cursor-pagination-20270101-s0-core"
+
+
+class TestUnionSafeZones(unittest.TestCase):
+    def test_content_and_caption_clear_platform_ui(self):
+        zone = visuals.safe_zone(SHORT)
+        x0, y0, x1, y1 = zone["content"]
+        # Right edge clear of IG rail (x>=886) and YT rail (x>=918).
+        self.assertLessEqual(x1, int(SHORT.width * 0.80))
+        self.assertLess(x1, zone["ig_right_rail_x"])
+        self.assertLess(x1, int(SHORT.width * 0.85))
+        # Content above caption pill; pill bottom above IG bottom zone.
+        self.assertLess(y1, zone["caption_bottom"])
+        self.assertLess(zone["caption_bottom"], zone["ig_bottom_y"])
+        self.assertLessEqual(zone["caption_bottom"],
+                             int(SHORT.height * 0.765))
+        # Header lockup starts below the top UI band, content below it.
+        self.assertGreater(y0, int(SHORT.height * 0.10))
+
+    def test_caption_pill_inside_union_safe_area(self):
+        zone = visuals.safe_zone(SHORT)
+        for text in ("Hello premium world",
+                     "Look at the WHERE clause first always",
+                     "A very long caption phrase that must shrink to fit"):
+            x, y, w, h = visuals.caption_bounds(SHORT, text, 1.0, VARIANT)
+            self.assertGreaterEqual(x, zone["content"][0])
+            self.assertLessEqual(x + w, zone["content"][2])
+            self.assertGreater(y, zone["content"][3])
+            self.assertEqual(y + h, zone["caption_bottom"])
+            self.assertLess(y + h, zone["ig_bottom_y"])
+
+    def test_long_form_geometry_unchanged(self):
+        zone = visuals.safe_zone(LONG)
+        self.assertEqual(zone["caption_bottom"], int(LONG.height * 0.90))
+        x, y, w, h = visuals.caption_bounds(LONG, "Hello premium world",
+                                            visuals.spec_scale(LONG), VARIANT)
+        self.assertEqual(y + h, int(LONG.height * 0.90))
+
+    def test_code_lines_respect_safe_right_margin(self):
+        # The clipped-code regression: longest SQL line must end inside
+        # the panel with the reserved right pad, panel inside safe area.
+        zone = visuals.safe_zone(SHORT)
+        x0, _y0, x1, y1 = zone["content"]
+        prep = visuals.prepare_code(TOPIC.code, (x0, 600, x1, y1), 1.0,
+                                    VARIANT, "cursor-pagination.sql")
+        self.assertEqual(prep["panel_x"] + prep["panel"].width, x1)
+        for line in prep["lines"]:
+            self.assertLessEqual(line["text_end_x"],
+                                 x1 - prep["right_pad"] + 1, line["text"])
+        longest = max(prep["lines"], key=lambda ln: ln["text_end_x"])
+        self.assertIn("DESC", longest["text"])
+
+    def test_cta_elements_inside_content_box(self):
+        scene = Scene("cta", "ScaleWithTech Daily", "n",
+                      body="Tech, explained clearly.",
+                      bullets=("Cursor encodes sort key",
+                               "Pages stay consistent",
+                               "Sort by unique columns"))
+        animator = visuals.make_animator(scene, SHORT, TOPIC, 5, 6, 8.0,
+                                         VARIANT)
+        x0, _y0, x1, y1 = animator.content
+        for el in animator.elements:
+            # Word sprites carry a transparent glow pad; the glyph box
+            # (word_x/word_w) is what must stay inside the safe area.
+            right = (el["word_x"] + el["word_w"] if "word_w" in el
+                     else el["x"] + el["sprite"].width)
+            self.assertGreaterEqual(el["x"], x0 - 40, el)
+            self.assertLessEqual(right, x1 + 1, el)
+            self.assertLessEqual(el["y"] + el["sprite"].height, y1 + 1, el)
+
+
+class TestCoverCentreCrop(unittest.TestCase):
+    def test_key_box_inside_grid_and_feed_crops(self):
+        kx0, ky0, kx1, ky1 = cover_key_box(1080, 1920)
+        for ratio in ((1, 1), (4, 5)):
+            cx0, cy0, cx1, cy1 = centre_crop_bounds(1080, 1920, *ratio)
+            self.assertGreaterEqual(kx0, cx0, ratio)
+            self.assertGreaterEqual(ky0, cy0, ratio)
+            self.assertLessEqual(kx1, cx1, ratio)
+            self.assertLessEqual(ky1, cy1, ratio)
+        # Also inside the union-safe right edge for Reel playback.
+        self.assertLessEqual(kx1, int(1080 * 0.80))
+        self.assertEqual(COVER_KEY_BOX_FRACTIONS[2], 0.80)
+
+    def test_centre_crop_bounds_math(self):
+        self.assertEqual(centre_crop_bounds(1080, 1920, 1, 1),
+                         (0, 420, 1080, 1500))
+        self.assertEqual(centre_crop_bounds(1080, 1920, 4, 5),
+                         (0, 285, 1080, 1635))
+
+    def test_cover_renders_at_master_size(self):
+        cover = visuals.render_thumbnail(
+            TOPIC, SHORT, "Stop Skipping Rows: Cursor Pagination", VARIANT)
+        self.assertEqual(cover.size, (1080, 1920))
+
+
+class TestInstagramCaption(unittest.TestCase):
+    def setUp(self):
+        self.data = meta.build_metadata(build_short(TOPIC), TOPIC,
+                                        date(2027, 1, 1), slot=0)
+        self.caption = self.data["instagram_caption"]
+
+    def test_caption_structure(self):
+        lines = self.caption.splitlines()
+        self.assertTrue(lines[0])                      # hook first line
+        self.assertNotIn("#Shorts", lines[0])
+        self.assertIn("•", self.caption)               # value bullets
+        self.assertIn("Comment 1, 2 or 3", self.caption)
+        self.assertIn("@scalewithtech.daily", self.caption)
+        self.assertIn("@ScaleWithTech", self.caption)  # YouTube mention
+        self.assertNotIn("subscribe", self.caption.lower())
+
+    def test_marker_embedded_for_duplicate_guard(self):
+        self.assertIn(self.data["marker"], self.caption)
+        self.assertEqual(self.data["marker"], MARKER)
+
+    def test_hashtag_cap_and_relevance(self):
+        tags = re.findall(r"#\w+", self.caption)
+        self.assertLessEqual(len(tags), 15)
+        self.assertEqual(len(tags), len(self.data["instagram_hashtags"]))
+        self.assertIn("#ScaleWithTech", tags)
+        self.assertTrue(any(t.lower() in ("#backend", "#pagination",
+                                          "#cursors", "#databases")
+                            for t in tags))
+        self.assertLessEqual(len(self.caption), 2200)
+
+    def test_short_cta_wording_platform_neutral(self):
+        script = build_short(TOPIC)
+        cta = script.scenes[-1]
+        self.assertEqual(cta.kind, "cta")
+        self.assertIn("Comment 1, 2 or 3", cta.narration)
+        self.assertIn("Follow ScaleWithTech Daily", cta.narration)
+        self.assertNotIn("subscribe", cta.narration.lower())
+
+
+class FakeGraph:
+    """Scripted Graph API fake: records calls, replies by route."""
+
+    def __init__(self, *, recent=None, status_sequence=("FINISHED",),
+                 error_on=None):
+        self.calls = []
+        self.recent = recent or []
+        self.status_sequence = list(status_sequence)
+        self.error_on = error_on or {}   # route -> (status, payload)
+
+    def __call__(self, method, url, headers, data, timeout):
+        self.calls.append({"method": method, "url": url,
+                           "headers": dict(headers), "data": data})
+        route = self._route(method, url)
+        if route in self.error_on:
+            status, payload = self.error_on[route]
+            return status, json.dumps(payload).encode()
+        if route == "media_list":
+            return 200, json.dumps({"data": self.recent}).encode()
+        if route == "create_container":
+            return 200, json.dumps({
+                "id": "container-1",
+                "uri": "https://rupload.facebook.com/ig-api-upload/"
+                       "v23.0/container-1?sig=fake"}).encode()
+        if route == "upload":
+            return 200, json.dumps({"success": True}).encode()
+        if route == "poll":
+            code = (self.status_sequence.pop(0)
+                    if self.status_sequence else "FINISHED")
+            return 200, json.dumps({"status_code": code,
+                                    "status": code}).encode()
+        if route == "publish":
+            return 200, json.dumps({"id": "media-99"}).encode()
+        if route == "refresh":
+            return 200, json.dumps({"access_token": "fresh-token",
+                                    "expires_in": 5184000}).encode()
+        if route == "permalink":
+            return 200, json.dumps(
+                {"permalink": "https://www.instagram.com/reel/ABC/"}).encode()
+        return 404, json.dumps({"error": {"message": "no route",
+                                          "code": 100}}).encode()
+
+    @staticmethod
+    def _route(method, url):
+        path = urllib.parse.urlparse(url).path
+        if "rupload.facebook.com" in url:
+            return "upload"
+        if path.endswith("/oauth/access_token"):
+            return "refresh"
+        if path.endswith("/media_publish"):
+            return "publish"
+        if path.endswith("/media"):
+            return "media_list" if method == "GET" else "create_container"
+        if path.endswith("/container-1"):
+            return "poll"
+        if path.endswith("/media-99"):
+            return "permalink"
+        return "unknown"
+
+    def routes(self):
+        return [self._route(c["method"], c["url"]) for c in self.calls]
+
+
+class TestPublishReel(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.video = Path(self.tmp.name) / "video.mp4"
+        self.video.write_bytes(b"\0" * 1000)
+        self.caption = "Hook line\n\n— " + MARKER
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_skip_when_secrets_absent(self):
+        for env in ({}, {"IG_USER_ID": "123"}, {"IG_ACCESS_TOKEN": "x"}):
+            result = instagram.publish_reel(self.video, self.caption,
+                                            MARKER, env=env,
+                                            opener=FakeGraph())
+            self.assertEqual(result["status"], "skipped")
+            self.assertIn("IG_", result["reason"])
+
+    def test_duplicate_guard_skips(self):
+        fake = FakeGraph(recent=[
+            {"id": "old-1", "caption": f"earlier post\n— {MARKER}",
+             "permalink": "https://www.instagram.com/reel/OLD/"}])
+        result = instagram.publish_reel(self.video, self.caption, MARKER,
+                                        env=ENV, opener=fake)
+        self.assertEqual(result["status"], "skipped")
+        self.assertTrue(result["duplicate"])
+        self.assertEqual(result["media_id"], "old-1")
+        self.assertEqual(fake.routes(), ["media_list"])  # nothing uploaded
+
+    def test_happy_path_sequence(self):
+        fake = FakeGraph(status_sequence=("IN_PROGRESS", "FINISHED"))
+        result = instagram.publish_reel(
+            self.video, self.caption, MARKER, env=ENV, opener=fake,
+            chunk_size=400, poll_interval=0, sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "published", result)
+        self.assertEqual(result["media_id"], "media-99")
+        self.assertEqual(result["permalink"],
+                         "https://www.instagram.com/reel/ABC/")
+        self.assertEqual(fake.routes(),
+                         ["media_list", "create_container",
+                          "upload", "upload", "upload",   # 1000B / 400B
+                          "poll", "poll", "publish", "permalink"])
+        create = urllib.parse.parse_qs(
+            fake.calls[1]["data"].decode())
+        self.assertEqual(create["media_type"], ["REELS"])
+        self.assertEqual(create["upload_type"], ["resumable"])
+        self.assertIn(MARKER, create["caption"][0])
+        self.assertNotIn("cover_url", create)  # none available -> skipped
+        uploads = [c for c in fake.calls
+                   if FakeGraph._route(c["method"], c["url"]) == "upload"]
+        self.assertEqual([c["headers"]["offset"] for c in uploads],
+                         ["0", "400", "800"])
+        self.assertTrue(all(c["headers"]["file_size"] == "1000"
+                            for c in uploads))
+        self.assertTrue(all(c["headers"]["Authorization"]
+                            == "OAuth test-token" for c in uploads))
+        # Token never leaks into the result.
+        self.assertNotIn("test-token", json.dumps(result))
+
+    def test_cover_url_only_when_public_https(self):
+        fake = FakeGraph()
+        instagram.publish_reel(self.video, self.caption, MARKER, env=ENV,
+                               opener=fake,
+                               cover_url="https://example.com/cover.jpg",
+                               poll_interval=0, sleeper=lambda _s: None)
+        create = urllib.parse.parse_qs(fake.calls[1]["data"].decode())
+        self.assertEqual(create["cover_url"],
+                         ["https://example.com/cover.jpg"])
+        fake = FakeGraph()
+        instagram.publish_reel(self.video, self.caption, MARKER, env=ENV,
+                               opener=fake, cover_url="output/reel-cover.jpg",
+                               poll_interval=0, sleeper=lambda _s: None)
+        create = urllib.parse.parse_qs(fake.calls[1]["data"].decode())
+        self.assertNotIn("cover_url", create)
+
+    def test_token_expiry_clear_message_no_raise(self):
+        fake = FakeGraph(error_on={"media_list": (400, {"error": {
+            "message": "Error validating access token: Session has expired",
+            "code": 190, "error_subcode": 463}})})
+        result = instagram.publish_reel(self.video, self.caption, MARKER,
+                                        env=ENV, opener=fake)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("expired", result["reason"])
+        self.assertIn("IG_ACCESS_TOKEN", result["reason"])
+        self.assertNotIn("test-token", result["reason"])
+
+    def test_container_error_and_network_failure_never_raise(self):
+        fake = FakeGraph(status_sequence=("ERROR",))
+        result = instagram.publish_reel(self.video, self.caption, MARKER,
+                                        env=ENV, opener=fake,
+                                        poll_interval=0,
+                                        sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("container", result["reason"])
+
+        def boom(*_args):
+            raise OSError("network down")
+
+        result = instagram.publish_reel(self.video, self.caption, MARKER,
+                                        env=ENV, opener=boom)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("network down", result["reason"])
+
+    def test_token_expiry_warning_and_refresh_attempt(self):
+        from datetime import datetime, timedelta, timezone
+        soon = (datetime.now(timezone.utc) + timedelta(days=3)).date()
+        env = dict(ENV, IG_TOKEN_EXPIRES_AT=soon.isoformat(),
+                   IG_APP_ID="app-1", IG_APP_SECRET="secret-1")
+        fake = FakeGraph()
+        result = instagram.publish_reel(self.video, self.caption, MARKER,
+                                        env=env, opener=fake,
+                                        poll_interval=0,
+                                        sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "published", result)
+        self.assertLess(result["token_days_left"], 7)
+        self.assertTrue(any("expires in" in w
+                            for w in result["warnings"]))
+        self.assertTrue(any("this run only" in w
+                            for w in result["warnings"]))
+        self.assertEqual(fake.routes()[0], "refresh")
+        # Fresh token used for the rest of the run; secrets never leak.
+        create = urllib.parse.parse_qs(fake.calls[2]["data"].decode())
+        self.assertEqual(create["access_token"], ["fresh-token"])
+        self.assertNotIn("fresh-token", json.dumps(result))
+        self.assertNotIn("secret-1", json.dumps(result))
+
+    def test_token_expiry_warning_without_app_credentials(self):
+        from datetime import datetime, timedelta, timezone
+        soon = (datetime.now(timezone.utc) + timedelta(days=2)).date()
+        env = dict(ENV, IG_TOKEN_EXPIRES_AT=soon.isoformat())
+        fake = FakeGraph()
+        result = instagram.publish_reel(self.video, self.caption, MARKER,
+                                        env=env, opener=fake,
+                                        poll_interval=0,
+                                        sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "published")
+        self.assertTrue(result["warnings"])
+        self.assertNotIn("refresh", fake.routes())
+
+    def test_missing_video_fails_soft(self):
+        result = instagram.publish_reel(Path(self.tmp.name) / "nope.mp4",
+                                        self.caption, MARKER, env=ENV,
+                                        opener=FakeGraph())
+        self.assertEqual(result["status"], "failed")
+
+
+class TestPipelinePolicy(unittest.TestCase):
+    def setUp(self):
+        self.meta = {"instagram_caption": "cap", "marker": MARKER}
+        self.video = Path("video.mp4")
+        self.calls = []
+
+    def fake_publisher(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return {"platform": "instagram", "status": "published",
+                "reason": "ok", "media_id": "m1"}
+
+    def test_private_and_unlisted_skip_instagram(self):
+        for visibility in ("private", "unlisted"):
+            result = pipeline.instagram_step(
+                "short", visibility, "published", self.video, self.meta,
+                publisher=self.fake_publisher, env=ENV)
+            self.assertEqual(result["status"], "skipped", visibility)
+            self.assertIn("public", result["reason"])
+        self.assertEqual(self.calls, [])
+
+    def test_no_publish_and_long_form_skip(self):
+        self.assertEqual(pipeline.instagram_step(
+            "short", None, "not_published", self.video, self.meta,
+            publisher=self.fake_publisher, env=ENV)["status"], "skipped")
+        self.assertEqual(pipeline.instagram_step(
+            "long", "public", "published", self.video, self.meta,
+            publisher=self.fake_publisher, env=ENV)["status"], "skipped")
+        self.assertEqual(self.calls, [])
+
+    def test_public_short_publishes_even_if_youtube_quota_deferred(self):
+        result = pipeline.instagram_step(
+            "short", "public", "quota_deferred", self.video, self.meta,
+            publisher=self.fake_publisher, env=ENV)
+        self.assertEqual(result["status"], "published")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_youtube_duplicate_refusal_holds_instagram(self):
+        result = pipeline.instagram_step(
+            "short", "public", "duplicate_refused", self.video, self.meta,
+            publisher=self.fake_publisher, env=ENV)
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(self.calls, [])
+
+    def test_instagram_failure_does_not_raise(self):
+        def exploding(*_args, **_kwargs):
+            raise RuntimeError("graph exploded")
+
+        result = pipeline.instagram_step(
+            "short", "public", "published", self.video, self.meta,
+            publisher=exploding, env=ENV)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("graph exploded", result["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()

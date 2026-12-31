@@ -108,8 +108,21 @@ def to_srt(captions: list[Caption]) -> str:
     return "\n".join(blocks)
 
 
+def caption_at(captions: list[Caption], t: float) -> Caption | None:
+    """The caption active at time t, or None (captions are time-ordered)."""
+    for cap in captions:
+        if cap.start <= t < cap.end:
+            return cap
+        if cap.start > t:
+            break
+    return None
+
+
 def to_ass(captions: list[Caption], width: int, height: int, font_size: int) -> str:
-    """ASS with word-by-word karaoke timing for long-form burned captions."""
+    """ASS karaoke captions in a semi-transparent pill (BorderStyle 3 =
+    opaque box) pinned above the footer: bottom edge at 90% of height,
+    8% side margins — the same safe zone as the Pillow caption pill."""
+    margin_x = int(width * 0.08)
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -118,7 +131,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: SWT,DejaVu Sans,{font_size},&H00FFFFFF,&H00FFD42D,&HCC0A0F20,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,2,90,90,{int(height * 0.10)},1
+Style: SWT,DejaVu Sans,{font_size},&H00FFFFFF,&H002DD4FF,&HCC0A0F20,&H30040810,-1,0,0,0,100,100,0,0,3,14,0,2,{margin_x},{margin_x},{int(height * 0.10)},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

@@ -17,6 +17,8 @@ from datetime import date
 
 from .config import BRAND_HANDLE, BRAND_NAME, INSTAGRAM_HANDLE, series_for
 from .models import Script, Topic
+from .script import canonical_for_text, rewrite_channel_title
+from .topics import clean_lesson_text, is_first_person_title
 
 
 def marker_tag(fmt: str, slug: str, on: date, slot: int = 0,
@@ -50,10 +52,14 @@ def fingerprint_tag(script: Script) -> str:
 
 
 def build_title(script: Script, topic: Topic) -> str:
+    """Channel-voice title; first-person blog voice never reaches YouTube."""
     title = script.title.strip()
-    if script.format == "short":
-        if "#shorts" not in title.lower():
-            title = f"{title} #Shorts"
+    if is_first_person_title(title):
+        context = " ".join(topic.points) + " " + " ".join(topic.tags)
+        title = rewrite_channel_title(title, context, topic.category)
+    if script.format == "short" and "#shorts" not in title.lower():
+        suffix = " #Shorts"
+        title = title[:100 - len(suffix)].rstrip() + suffix
     return title[:100]
 
 
@@ -64,14 +70,115 @@ def _timestamp(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def _lesson_bullets(script: Script, topic: Topic) -> list[str]:
+    """Real lesson bullets: cleaned points, else script scene headings.
+
+    Summary garbage (AI disclosure, meta text, first-person blog voice)
+    is filtered by clean_lesson_text and can never become a bullet.
+    """
+    bullets: list[str] = []
+    for point in topic.points:
+        cleaned = clean_lesson_text(point)
+        if len(cleaned.split()) >= 5:
+            bullets.append(cleaned.rstrip("."))
+    if len(bullets) < 3:
+        for scene in script.scenes:
+            if scene.kind in ("point", "code", "pitfall", "recap"):
+                for bullet in scene.bullets:
+                    cleaned = clean_lesson_text(bullet)
+                    if len(cleaned.split()) >= 3 and \
+                            cleaned not in bullets:
+                        bullets.append(cleaned.rstrip("."))
+            if len(bullets) >= 4:
+                break
+    if not bullets:
+        bullets = [scene.heading for scene in script.scenes
+                   if scene.kind in ("point", "code", "pitfall")][:4]
+    return bullets[:5]
+
+
+SHORTS_SERIES = "ScaleWithTech Daily"
+
+
+def series_name(script: Script, topic: Topic) -> str:
+    """Consistent series naming: Daily Shorts, named long-form series."""
+    if script.format == "short":
+        return SHORTS_SERIES
+    return series_for(topic.category)
+
+
+_THUMBNAIL_TEXT = {
+    "cursor-pagination": "STOP SKIPPING ROWS",
+    "offset-pagination": "OFFSET GETS SLOWER",
+    "database-indexing": "ONE MISSING INDEX",
+    "caching": "STALE CACHE LIES",
+    "queues": "SPIKES BECOME BACKLOG",
+    "rate-limiting": "ONE CLIENT, WHOLE BUDGET",
+    "jwt-auth": "SIGNED, NOT ENCRYPTED",
+    "idempotency": "NEVER CHARGE TWICE",
+    "retries-backoff": "RETRIES CAUSE OUTAGES",
+    "n-plus-one": "101 QUERIES, ONE PAGE",
+    "connection-pooling": "POOLS KILL DATABASES",
+    "closures": "CAPTURES VARIABLES, NOT VALUES",
+    "event-loop": "PROMISES BEAT TIMERS",
+    "react-memoization": "MEMOIZE LESS, RENDER FASTER",
+    "react-effects": "EFFECTS ARE NOT DERIVATION",
+    "typescript-narrowing": "ILLEGAL STATES, UNREPRESENTABLE",
+    "sql-injection": "INPUT BECOMES SYNTAX",
+    "xss": "INPUT BECOMES JAVASCRIPT",
+    "cors": "CORS IS NOT SECURITY",
+    "websockets": "POLLING IS THE BUG",
+    "transactions": "ALL OR NOTHING",
+    "circuit-breaker": "FAIL FAST, STAY UP",
+    "http-caching": "ONE HEADER, EVERYONE'S PAGE",
+    "big-o": "GROWTH RATE, NOT STOPWATCH",
+    "testing-mocks": "GREEN TESTS, BROKEN PROD",
+    "load-balancing": "SECOND SERVER BREAKS SESSIONS",
+    "webhooks": "DUPLICATES ARE NORMAL",
+    "debounce-throttle": "ONE REQUEST PER KEYSTROKE",
+}
+
+
+def thumbnail_text(script: Script, topic: Topic) -> str:
+    """<=5 words, distinct from the title, stakes-first."""
+    lesson = canonical_for_text(
+        f"{topic.title} {' '.join(topic.points)}",
+        title_text=topic.title)
+    if lesson is not None and lesson.key in _THUMBNAIL_TEXT:
+        return _THUMBNAIL_TEXT[lesson.key]
+    hook = script.scenes[0].heading.strip(".?!") if script.scenes else ""
+    name = topic.title.split(":")[0]
+    words = f"{hook} {name}".split()[:5]
+    while len(words) > 2 and words[-1].strip(".,:;!?").lower() in {
+            "at", "the", "a", "an", "and", "or", "of", "to", "in", "on",
+            "for", "with", "is", "are", "be", "as", "by"}:
+        words.pop()
+    text = " ".join(words).upper()
+    if text.lower() == script.title.lower():
+        text = (text + " EXPLAINED").split()
+        text = " ".join(text[:5])
+    return text
+
+
 def build_description(script: Script, topic: Topic,
                       chapters: list[tuple[float, str]] | None = None) -> str:
-    lines = [topic.hook.strip(), ""]
+    hook = clean_lesson_text(topic.hook)
+    if len(hook.split()) < 5 or is_first_person_title(hook):
+        # Fall back to the script's own hook scene, already QA-gated.
+        hook = script.scenes[0].narration if script.scenes else topic.title
+    payoff_scene = next(
+        (sc for sc in script.scenes if sc.kind == "recap"), None) or next(
+        (sc for sc in reversed(script.scenes)
+         if sc.kind == "cta" and "payoff" in sc.heading.lower()), None)
+    payoff = ""
+    if payoff_scene is not None:
+        payoff = payoff_scene.narration.split(".")[0].strip() + "."
+    lines = [hook.strip(), payoff, ""] if payoff else [hook.strip(), ""]
     if script.angle != "core":
         from .script import angle_spec
         lines += [f"Episode angle: {angle_spec(script.angle)['label']}.", ""]
-    lines.append("In this video:")
-    lines += [f"- {point.rstrip('.')}" for point in topic.points]
+    lines.append("You will learn:")
+    lines += [f"- {bullet}" for bullet in _lesson_bullets(script, topic)]
     if chapters and script.format == "long":
         lines += ["", "Chapters:"]
         lines += [f"{_timestamp(start)} {label}" for start, label in chapters]
@@ -82,7 +189,7 @@ def build_description(script: Script, topic: Topic,
         lines += [f"- {url}" for url in topic.sources]
     lines += [
         "",
-        f"Series: {series_for(topic.category)} — watch the playlist for the full path.",
+        f"Series: {series_name(script, topic)} — watch the playlist for the full path.",
         f"{BRAND_NAME} ({BRAND_HANDLE}) publishes daily Shorts and deeper long-form "
         "lessons on JavaScript, frontend and backend libraries, system design, AI "
         f"engineering and interesting tech facts. Daily Reels: {INSTAGRAM_HANDLE} "
@@ -121,42 +228,107 @@ def build_tags(script: Script, topic: Topic, on: date, slot: int = 0) -> list[st
 
 
 def pinned_comment(script: Script, topic: Topic) -> str:
-    """Comment to pin after publishing: prompts replies + points to series."""
+    """Easy-choice pinned question: comment 1, 2 or 3."""
+    beats = [sc.heading for sc in script.scenes
+             if sc.heading[:2].rstrip(".").isdigit()][:3]
+    options = " ".join(f"({i + 1}) {beat.split('.', 1)[-1].strip()}"
+                       for i, beat in enumerate(beats))
     return (
-        f"Which part of {topic.title.lower()} surprised you most? "
-        f"Reply below — I read every comment. "
-        f"This is part of our \"{series_for(topic.category)}\" series; "
-        "the playlist link is in the description. Save this one for your next project."
+        f"Comment 1, 2 or 3: which beat surprised you most? {options} "
+        f"Reply below — every comment gets read. "
+        f"This is part of \"{series_name(script, topic)}\"; "
+        "the playlist link is in the description. "
+        "Save this one for your next project."
     )
 
 
 def community_post(script: Script, topic: Topic) -> str:
+    hook = clean_lesson_text(topic.hook) or (
+        script.scenes[0].narration if script.scenes else "")
     return (
-        f"New {'Short' if script.format == 'short' else 'lesson'}: {script.title}\n"
-        f"{topic.hook}\n"
+        f"New {'Short' if script.format == 'short' else 'lesson'}: "
+        f"{build_title(script, topic)}\n"
+        f"{hook}\n"
         f"Part of {series_for(topic.category)}. What should we cover next?"
     )
 
 
-def instagram_caption(script: Script, topic: Topic) -> str:
-    """Reels caption for @scalewithtech.daily, funneling to YouTube."""
-    hashtags = ["#ScaleWithTech", "#JavaScript", "#WebDevelopment", "#Programming",
-                "#CodingTips", "#SoftwareEngineering", "#LearnToCode", "#TechReels"]
-    category_tag = "#" + "".join(topic.category.replace("&", " ").split())
-    if category_tag not in hashtags:
-        hashtags.append(category_tag)
-    lines = [
-        script.title,
+def _hashtag(phrase: str) -> str:
+    """'event loop' -> '#EventLoop'; '' if nothing hashtag-safe remains."""
+    words = re.findall(r"[A-Za-z0-9]+", phrase)
+    if not words:
+        return ""
+    return "#" + "".join(w[:1].upper() + w[1:] for w in words)
+
+
+def instagram_hashtags(topic: Topic, limit: int = 15) -> list[str]:
+    """<=15 relevant hashtags: niche (topic/category) first, then broad.
+
+    Instagram allows 30, but a tight relevant set reads premium and avoids
+    spam signals; the cap is a hard design limit, enforced here.
+    """
+    candidates = [_hashtag(t) for t in topic.tags]
+    candidates.append(_hashtag(topic.category))
+    candidates += ["#ScaleWithTech", "#CodingTips", "#TechReels",
+                   "#Programming", "#WebDevelopment", "#SoftwareEngineering",
+                   "#LearnToCode", "#Coding", "#Developer"]
+    tags: list[str] = []
+    seen: set[str] = set()
+    for tag in candidates:
+        if tag and len(tag) > 2 and tag.lower() not in seen:
+            seen.add(tag.lower())
+            tags.append(tag)
+        if len(tags) >= limit:
+            break
+    return tags[:limit]
+
+
+def instagram_caption(script: Script, topic: Topic,
+                      marker: str | None = None) -> str:
+    """Reels caption for @scalewithtech.daily, funneling to YouTube.
+
+    Structure: hook first line (the only line guaranteed visible before
+    "...more"), value bullets, the same comment 1/2/3 CTA used on
+    YouTube, follow/YouTube lines, <=15 hashtags, and a subtle marker
+    line carrying the episode marker — instagram.py searches recent
+    captions for that marker as its duplicate guard, so it must survive
+    verbatim. Wording is platform-neutral (no "subscribe" on Instagram,
+    no "link in bio" dependence).
+    """
+    hook = clean_lesson_text(topic.hook)
+    if len(hook.split()) < 5 or is_first_person_title(hook) \
+            or len(hook) > 130:
+        hook = build_title(script, topic).replace(" #Shorts", "").strip()
+    bullets = _lesson_bullets(script, topic)[:4]
+    beats = [sc.heading for sc in script.scenes
+             if sc.heading[:2].rstrip(".").isdigit()][:3]
+    options = " ".join(f"({i + 1}) {beat.split('.', 1)[-1].strip()}"
+                       for i, beat in enumerate(beats))
+    lines = [hook, ""]
+    if bullets:
+        lines.append("What you'll learn:")
+        lines += [f"• {bullet}" for bullet in bullets]
+        lines.append("")
+    lines += [
+        f"Comment 1, 2 or 3: which beat surprised you most? {options}".strip(),
+        "Save this for your next project and share it with a developer "
+        "who needs it.",
         "",
-        topic.hook,
-        "",
-        "Save this for your next project and share it with a developer who needs it.",
-        f"Full lessons daily on YouTube: {BRAND_HANDLE} ({series_for(topic.category)} series).",
         f"Follow {INSTAGRAM_HANDLE} for one clear tech idea every day.",
+        f"Full lessons on YouTube: {BRAND_HANDLE} "
+        f"({series_name(script, topic)} series).",
         "",
-        " ".join(hashtags[:10]),
+        " ".join(instagram_hashtags(topic)),
     ]
-    return "\n".join(lines)
+    if marker:
+        lines += ["", f"— {marker}"]
+    caption = "\n".join(lines)
+    if len(caption) > 2200:  # Instagram caption hard limit
+        caption = caption[:2200]
+        if marker and marker not in caption:
+            tail = f"\n— {marker}"
+            caption = caption[:2200 - len(tail)].rstrip() + tail
+    return caption
 
 
 def build_metadata(script: Script, topic: Topic, on: date,
@@ -177,7 +349,8 @@ def build_metadata(script: Script, topic: Topic, on: date,
         "format": script.format,
         "topic_slug": topic.slug,
         "date": on.isoformat(),
-        "series": series_for(topic.category),
+        "series": series_name(script, topic),
+        "thumbnail_text": thumbnail_text(script, topic),
         "topic_source": topic.origin,
         "source_name": topic.source_name,
         "source_url": topic.source_url,
@@ -185,5 +358,10 @@ def build_metadata(script: Script, topic: Topic, on: date,
         "instagram_handle": INSTAGRAM_HANDLE,
         "pinned_comment": pinned_comment(script, topic),
         "community_post": community_post(script, topic),
-        "instagram_caption": instagram_caption(script, topic),
+        # Marker embedded in the caption = Instagram duplicate guard key.
+        "instagram_caption": instagram_caption(
+            script, topic,
+            marker=marker_tag(script.format, topic.slug, on, slot,
+                              script.angle)),
+        "instagram_hashtags": instagram_hashtags(topic),
     }

@@ -7,3 +7,4 @@ output/
 *.wav
 .env
 .DS_Store
+!assets/background-loop.mp4

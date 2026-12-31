@@ -1,5 +1,9 @@
 """End-to-end pipeline: topic -> script -> voice -> render -> QA -> publish.
 
+Dual-platform: a public Short publishes to YouTube Shorts AND Instagram
+Reels (@scalewithtech.daily, instagram.py); the two outcomes are
+independent and both are reported in result.json / the job summary.
+
 Topic selection order (never runs out of content):
 1. Manual --topic override (never silently changed).
 2. Trending topics from free public sources (trending.py), scored and
@@ -24,16 +28,59 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import (evergreen, llm, metadata as metadata_mod, quality, render,
-               script as script_mod, trending, tts, visuals)
+from . import (evergreen, instagram, llm, metadata as metadata_mod, quality,
+               render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
-from .config import DEFAULT_VOICE, FORMATS, variant_for_seed, variant_seed
+from .config import FORMATS, variant_for_seed, variant_seed
 from .models import Topic
 from .topics import get_topic, rotation_pick
 
 log = logging.getLogger(__name__)
 
 MAX_CANDIDATE_ATTEMPTS = 10
+
+
+def instagram_step(fmt: str, publish: str | None, youtube_status: str,
+                   video_path: Path, meta: dict, publisher=None,
+                   env: dict | None = None) -> dict:
+    """Dual-platform decision + attempt for one Short. Never raises.
+
+    Policy: Instagram publishes only alongside a PUBLIC YouTube release.
+    Private/unlisted/manual-preview runs skip Instagram (a Reel cannot be
+    private, so previewing on YouTube must not leak to Instagram). A
+    YouTube quota deferral does not block Instagram (platforms are
+    independent; the marker duplicate guard prevents a double-post when
+    YouTube later succeeds), but a YouTube uniqueness refusal does —
+    that episode was judged a repeat. Instagram failure is reported in
+    the result/summary and never fails the run or YouTube.
+    """
+    if fmt != "short":
+        return {"platform": "instagram", "status": "skipped",
+                "reason": "long-form is YouTube-only; Reels get the Short"}
+    if not publish:
+        return {"platform": "instagram", "status": "skipped",
+                "reason": "publishing not requested (artifact/preview only)"}
+    if publish != "public":
+        return {"platform": "instagram", "status": "skipped",
+                "reason": f"YouTube visibility is {publish!r}; Instagram "
+                          "publishes only alongside a public YouTube "
+                          "release (Reels have no private mode)"}
+    if youtube_status == "duplicate_refused":
+        return {"platform": "instagram", "status": "skipped",
+                "reason": "YouTube uniqueness gate refused this episode "
+                          "as a repeat; Instagram held too"}
+    env = os.environ if env is None else env
+    cover_url = (env.get("IG_COVER_URL") or "").strip() or None
+    publish_reel = publisher or instagram.publish_reel
+    try:
+        return publish_reel(video_path, meta.get("instagram_caption", ""),
+                            meta.get("marker", ""), env=env,
+                            cover_url=cover_url)
+    except Exception as exc:  # noqa: BLE001 - IG must never fail the run
+        log.error("Instagram step failed unexpectedly: %s", exc)
+        return {"platform": "instagram", "status": "failed",
+                "reason": f"unexpected Instagram error "
+                          f"({type(exc).__name__}: {exc})"}
 
 
 @dataclass
@@ -115,7 +162,7 @@ def _select_candidate(candidates: list[Candidate], fmt: str, on: date, slot: int
 
 def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         publish: str | None = None, preview: bool = False, silent: bool = False,
-        music: bool = True, voice: str = DEFAULT_VOICE, dry_run: bool = False,
+        music: bool = True, voice: str | None = None, dry_run: bool = False,
         max_scenes: int | None = None, use_llm: bool = True, slot: int = 0,
         allow_repeat: bool = False, source: str = "auto",
         trending_fetcher=None) -> dict:
@@ -163,6 +210,18 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     if max_scenes:
         script.scenes = script.scenes[:max_scenes]
     script_qa = script_mod.qa_script(script, topic)
+    # Premium content gates (filler, repeats, truncated bullets, code
+    # presence, hook) merged into script_qa so the publish gate and
+    # qa-report.json see one verdict. Technical = long-form teaching a
+    # code topic (facts/career episodes legitimately have no code scene).
+    technical = fmt == "long" and topic.category not in ("Tech Facts",
+                                                         "Career")
+    content_qa = quality.qa_script_content(script, fmt=fmt,
+                                           technical=technical)
+    script_qa = {**script_qa,
+                 "checks": script_qa["checks"] + content_qa["checks"],
+                 "passed": script_qa["passed"] and content_qa["passed"],
+                 "warnings": content_qa["warnings"]}
     log.info("Script source=%s words=%d qa_passed=%s",
              script.source, script.word_count, script_qa["passed"])
     for check in script_qa["checks"]:
@@ -189,24 +248,51 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "uniqueness": uniqueness_report,
                     "title": meta["title"], "script_source": script.source,
                     "word_count": script.word_count, "script_qa": script_qa,
-                    "published": None}
+                    "published": None,
+                    # Dual-platform status, always present for the summary.
+                    "youtube": {"status": "not_published",
+                                "visibility": publish},
+                    "instagram": {"platform": "instagram",
+                                  "status": "skipped",
+                                  "reason": "not attempted yet"}}
     if dry_run:
+        result["instagram"] = {"platform": "instagram", "status": "skipped",
+                               "reason": "dry run"}
         log.info("Dry run: script + metadata written to %s", out_dir)
         (out_dir / "result.json").write_text(
             json.dumps(result, indent=2, default=str), encoding="utf-8")
         return result
 
     workdir = out_dir / "work"
+    # Energetic house voice unless a different voice was explicitly chosen
+    # (voice=None or the legacy CLI default resolves in tts.voice_profile).
+    profile = tts.voice_profile(fmt, voice)
     scene_paths, durations, engine = tts.synthesize_scenes(
-        script.scenes, workdir / "audio", fmt, voice=voice, silent=silent)
+        script.scenes, workdir / "audio", fmt, voice=profile.voice,
+        silent=silent)
     result["voice_engine"] = engine
+    result["voice"] = profile.voice
     captions = build_captions(script.scenes, durations)
     captions_path = out_dir / "captions.srt"
     captions_path.write_text(to_srt(captions), encoding="utf-8")
 
     voice_wav = tts.concat_audio(scene_paths, workdir / "voice.wav")
+    # SFX from scene timings + sidechain-ducked music; both fail-soft
+    # inside mix_final_audio, so they can never break the render.
+    sfx_events = tts.plan_sfx_events(script.scenes, durations)
     final_audio = tts.mix_final_audio(voice_wav, workdir / "final-audio.wav",
-                                      music=music)
+                                      music=music, fmt=fmt,
+                                      sfx_events=sfx_events)
+    sfx_kinds: dict[str, int] = {}
+    for event in sfx_events:
+        sfx_kinds[event.kind] = sfx_kinds.get(event.kind, 0) + 1
+    result["audio"] = {
+        "voice": profile.voice, "voice_engine": engine,
+        "rate": profile.rate, "pitch": profile.pitch,
+        "volume": profile.volume, "music": bool(music),
+        "music_ducking": bool(music), "sfx_events": len(sfx_events),
+        "sfx_kinds": sfx_kinds,
+    }
 
     chapters = render.chapter_markers(script.scenes, durations) \
         if fmt == "long" else None
@@ -219,7 +305,7 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         result["title"] = meta["title"]
 
     thumbnail_path = out_dir / "thumbnail.jpg"
-    visuals.render_thumbnail(topic, spec, script.title,
+    visuals.render_thumbnail(topic, spec, meta.get("thumbnail_text") or script.title,
                              variant=variant).save(thumbnail_path, "JPEG", quality=90)
     # Growth assets: pinned comment for YouTube, Reels package for Instagram.
     (out_dir / "pinned-comment.txt").write_text(meta["pinned_comment"] + "\n",
@@ -236,7 +322,10 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                         preview=preview, variant=variant)
 
     video_qa = quality.qa_video(video_path, spec, captions,
-                                preview=preview, silent=silent)
+                                preview=preview, silent=silent,
+                                script=script, voice_engine=engine,
+                                publishing=bool(publish),
+                                technical=technical)
     result["video_qa"] = video_qa
     result["video"] = str(video_path)
     result["thumbnail"] = str(thumbnail_path)
@@ -264,16 +353,33 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                 video_path, thumbnail_path, captions_path, meta, publish,
                 uploads=uploads, channel_id=channel_id, script=script,
                 allow_repeat=allow_repeat)
+            result["youtube"] = {
+                "status": "published", "visibility": publish,
+                "url": result["published"].get("url"),
+                "video_id": result["published"].get("video_id"),
+                "duplicate": bool(result["published"].get("duplicate"))}
             log.info("Published: %s", result["published"]["url"])
         except YouTubeQuotaError as exc:
             # Quota/upload-limit: keep the artifact, never retry-insert blindly.
             result["publish_error"] = str(exc)
+            result["youtube"] = {"status": "quota_deferred",
+                                 "visibility": publish, "error": str(exc)}
             log.error("Publishing deferred (quota/limit): %s", exc)
         except YouTubeDuplicateError as exc:
             # Uniqueness gate refused: artifact kept, clear summary, no retry.
             result["publish_error"] = str(exc)
+            result["youtube"] = {"status": "duplicate_refused",
+                                 "visibility": publish, "error": str(exc)}
             result["uniqueness"]["upload_gate_reasons"] = exc.reasons
             log.error("Publishing refused (uniqueness): %s", exc)
+
+    # Dual-platform: Shorts also go to Instagram Reels. Independent of
+    # the YouTube outcome above (see instagram_step policy); its result
+    # lands in result.json + the job summary and can never fail the run.
+    result["instagram"] = instagram_step(
+        fmt, publish, result["youtube"]["status"], video_path, meta)
+    log.info("Instagram: %s — %s", result["instagram"].get("status"),
+             result["instagram"].get("reason", ""))
     (out_dir / "result.json").write_text(json.dumps(result, indent=2, default=str),
                                          encoding="utf-8")
     return result
