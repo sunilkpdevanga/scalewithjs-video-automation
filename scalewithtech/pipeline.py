@@ -4,6 +4,10 @@ Dual-platform: a public Short publishes to YouTube Shorts AND Instagram
 Reels (@scalewithtech.daily, instagram.py); the two outcomes are
 independent and both are reported in result.json / the job summary.
 
+Owner email notifications (notify.py, Gmail SMTP): one mail after
+generation completes, a second with the YouTube link (plus Instagram
+status) after publishing. Fail-soft — email can never fail a run.
+
 Topic selection order (never runs out of content):
 1. Manual --topic override (never silently changed).
 2. Trending topics from free public sources (trending.py), scored and
@@ -28,8 +32,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import (evergreen, instagram, llm, metadata as metadata_mod, quality,
-               render, script as script_mod, trending, tts, visuals)
+from . import (evergreen, instagram, llm, metadata as metadata_mod, notify,
+               quality, render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
 from .config import FORMATS, variant_for_seed, variant_seed
 from .models import Topic
@@ -268,10 +272,22 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "instagram": {"platform": "instagram",
                                   "status": "skipped",
                                   "reason": "not attempted yet"},
+                    # Owner email notifications (notify.py); filled in
+                    # after generation / after publishing. Always
+                    # present so the summary can report both.
+                    "email_notifications": {
+                        "generated": {"event": "generated",
+                                      "status": "skipped",
+                                      "reason": "not attempted yet"},
+                        "published": {"event": "published",
+                                      "status": "skipped",
+                                      "reason": "not attempted yet"}},
                     "youtube_token_health": youtube_token_health}
     if dry_run:
         result["instagram"] = {"platform": "instagram", "status": "skipped",
                                "reason": "dry run"}
+        for event in result["email_notifications"].values():
+            event["reason"] = "dry run (no video generated)"
         log.info("Dry run: script + metadata written to %s", out_dir)
         (out_dir / "result.json").write_text(
             json.dumps(result, indent=2, default=str), encoding="utf-8")
@@ -353,6 +369,19 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         if not check["ok"]:
             log.warning("Video QA: %s — %s", check["name"], check["detail"])
 
+    def _write_result() -> None:
+        (out_dir / "result.json").write_text(
+            json.dumps(result, indent=2, default=str), encoding="utf-8")
+
+    # Owner email #1: generation complete (render + QA done), sent
+    # before publishing so it arrives even if publishing then defers,
+    # is refused, or the QA gate below stops the run. Fail-soft.
+    result["email_notifications"]["generated"] = notify.notify_generated(result)
+    log.info("Email (generated): %s — %s",
+             result["email_notifications"]["generated"].get("status"),
+             result["email_notifications"]["generated"].get("reason", ""))
+    _write_result()
+
     if publish:
         if preview or silent:
             raise ValueError("Refusing to publish a preview/silent render")
@@ -401,6 +430,23 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         fmt, publish, result["youtube"]["status"], video_path, meta)
     log.info("Instagram: %s — %s", result["instagram"].get("status"),
              result["instagram"].get("reason", ""))
-    (out_dir / "result.json").write_text(json.dumps(result, indent=2, default=str),
-                                         encoding="utf-8")
+
+    # Owner email #2: YouTube published, with the video link and the
+    # Instagram status/permalink. Sent after the Instagram step so
+    # both platforms are final; skipped (with reason) when publishing
+    # was not requested or did not succeed. Fail-soft.
+    if result["youtube"]["status"] == "published":
+        result["email_notifications"]["published"] = \
+            notify.notify_published(result)
+    else:
+        result["email_notifications"]["published"] = {
+            "event": "published", "status": "skipped",
+            "reason": "YouTube publishing not requested"
+            if not publish else
+            f"YouTube publishing did not succeed "
+            f"(status: {result['youtube']['status']})"}
+    log.info("Email (published): %s — %s",
+             result["email_notifications"]["published"].get("status"),
+             result["email_notifications"]["published"].get("reason", ""))
+    _write_result()
     return result

@@ -312,3 +312,47 @@ Install measured locally: `npm install` (gsap + playwright) 11 s;
       in the job summary and QA report.
 - [ ] Preview-first: render sample Short + long via manual workflow run,
       review frames against the reference style, only then unpause.
+
+## 9. Motion system — shared-engine invariant (all future videos)
+
+User requirement (2027-01-01): *"premium moving animations, not
+stagnant, both long and short"* and every upgrade lives in the shared
+render/visual engine so **all future videos inherit it** — never as
+one-off sample hacks. The Pillow animator (`visuals.SceneAnimator`)
+plus `render.py` compositing is that shared engine today; any GSAP
+engine layer (§3) must meet or beat this motion bar.
+
+Every scene, both formats, must have **continuous visible movement —
+no static holds**:
+
+- **Living background** (`visuals.draw_background`): glow orbs drift on
+  sine paths, pattern/grid drifts, floating glass code cards drift,
+  bob and rock ±2.5° (pre-rendered rotation variants), particles rise
+  and twinkle, diagonal light streaks sweep across.
+- **Parallax float**: settled elements keep floating gently
+  (`draw_element`); small sprites move more than large cards so
+  markers/highlight sweeps stay registered.
+- **Kinetic content**: word-by-word kinetic type with pulsing accent
+  sweeps, staggered bullet/checklist cards with draw-on markers,
+  diagram boxes/arrows/flow dots, code line reveal (first line
+  pre-filled — editor never empty) with highlight sweep + cursor,
+  animated equalizer, count-ups, streak-calendar checkmarks,
+  push/wipe transitions, karaoke captions, glowing progress.
+- **Muse background loop**: `assets/background-loop.mp4`, when present
+  and valid, is screen-blended at 11% opacity over every frame in
+  ffmpeg (`render._blend_filter`; long-form segments offset into the
+  loop by scene start so motion is continuous across the concat).
+  Missing/invalid asset or `SWT_NO_BG_LOOP=1` → procedural background
+  only; a render never fails over the asset. Blend runs in yuv420p
+  with `settb/setpts + shortest=1` — without that, blend framesync
+  against the piped raw stream crawls.
+- **Freeze QA enforces it** (`quality.qa_video`): freezedetect
+  `d=2s`; longest freeze > 4s or total freeze > 10% of runtime fails
+  QA and blocks publishing.
+
+Measured (sample3 React scripts, settled hold, frames 0.5s apart):
+9.5–13.2% of pixels change per Short scene, 13.7–19.7% per long
+scene — every scene kind, both formats. Regression coverage:
+`tests/test_motion_system.py` (settled-hold frame diff per scene kind,
+blend-filter contract, freeze thresholds) and
+`tests/test_sample3_visual_regressions.py` (layout/label defects).

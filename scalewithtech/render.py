@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -32,6 +33,38 @@ from .models import Scene, Topic
 from .tts import SCENE_GAP_SECONDS, probe_duration
 
 log = logging.getLogger(__name__)
+
+
+def _background_loop() -> Path | None:
+    """Muse-generated moving background loop, if present/valid.
+
+    Composited as a low-opacity screen blend over the procedural
+    frames in ffmpeg (one extra decode, no extra encode). Missing or
+    invalid asset -> procedural living background only. Disable with
+    SWT_NO_BG_LOOP=1."""
+    if os.environ.get("SWT_NO_BG_LOOP") == "1":
+        return None
+    try:
+        from .engine_assets import asset_path
+        return asset_path("background_loop")
+    except Exception:  # never fail a render over a brand asset
+        return None
+
+
+def _blend_filter(width: int, height: int, fps: int,
+                  loop_index: int = 1, opacity: float = 0.11) -> str:
+    """ffmpeg filter: scale/crop the loop to frame, screen-blend it
+    over the piped frames at low opacity (moving light streams)."""
+    # settb/setpts + shortest: blend framesync against a piped raw
+    # stream otherwise buffers/thrashes (long segments crawled).
+    # Blend in yuv420p (cheaper than rgb24, same screen look).
+    return (f"[{loop_index}:v]scale={width}:{height}:"
+            f"force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},fps={fps},settb=AVTB,"
+            f"setpts=N/({fps}*TB),format=yuv420p[bg];"
+            f"[0:v]settb=AVTB,setpts=N/({fps}*TB),format=yuv420p[fg];"
+            f"[fg][bg]blend=all_mode=screen:all_opacity={opacity}:"
+            f"shortest=1,format=yuv420p[vout]")
 
 
 def _ffmpeg(cmd: list[str], timeout: int = 3600) -> None:
@@ -178,16 +211,23 @@ def render_short(scenes: list[Scene], durations: list[float], captions: list[Cap
     # made ffmpeg exit at audio end while frames were still being
     # written (BrokenPipeError, GitHub run 53026579413).
     frame_count = max(math.ceil(total * fps), 1)
+    loop = _background_loop()
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
-           "-r", str(fps), "-i", "-", "-i", str(audio),
-           "-filter:a", "apad",
-           "-c:v", "libx264", "-preset", "superfast", "-crf", "19",
-           "-threads", "3",
-           "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
-           "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-           "-t", f"{frame_count / fps:.3f}",
-           "-movflags", "+faststart", str(out)]
+           "-r", str(fps), "-i", "-"]
+    if loop is not None:
+        cmd += ["-stream_loop", "-1", "-i", str(loop), "-i", str(audio),
+                "-filter_complex",
+                _blend_filter(width, height, fps) + ";[2:a]apad[aout]",
+                "-map", "[vout]", "-map", "[aout]"]
+    else:
+        cmd += ["-i", str(audio), "-filter:a", "apad"]
+    cmd += ["-c:v", "libx264", "-preset", "superfast", "-crf", "19",
+            "-threads", "3",
+            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            "-t", f"{frame_count / fps:.3f}",
+            "-movflags", "+faststart", str(out)]
 
     def frames():
         scene_index = 0
@@ -242,13 +282,22 @@ def _render_long_segment(job: dict) -> Path:
     fps = spec.fps
     segment_seconds = job["duration"] + SCENE_GAP_SECONDS
     frame_count = max(math.ceil(segment_seconds * fps), fps)
+    loop = _background_loop()
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24",
-           "-s", f"{spec.width}x{spec.height}", "-r", str(fps), "-i", "-",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-           "-threads", "1",
-           "-pix_fmt", "yuv420p", "-profile:v", "high",
-           "-r", str(fps), str(job["segment"])]
+           "-s", f"{spec.width}x{spec.height}", "-r", str(fps), "-i", "-"]
+    if loop is not None:
+        # Offset into the loop by scene start so segments join into
+        # one continuous background motion across the concat.
+        cmd += ["-stream_loop", "-1", "-ss", f"{job['start'] % 10:.3f}",
+                "-i", str(loop),
+                "-filter_complex",
+                _blend_filter(spec.width, spec.height, fps),
+                "-map", "[vout]"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-threads", "1",
+            "-pix_fmt", "yuv420p", "-profile:v", "high",
+            "-r", str(fps), str(job["segment"])]
     def frames():
         for frame_no in range(frame_count):
             t = frame_no / fps

@@ -285,6 +285,64 @@ job summary says exactly which one happened:
 In all cases rendering continues, artifacts are kept, the other
 platform still publishes, and nothing fails silently.
 
+## 7. Owner email notifications (`GMAIL_APP_PASSWORD`, `MAIL_FROM`, `MAIL_TO`)
+
+Both workflows email the owner at two moments, for every video:
+
+1. **After generation completes** (render + QA done, before
+   publishing): title, format, topic/source, duration, QA verdict,
+   workflow-run link and artifact name.
+2. **After YouTube publishing succeeds**: the same details plus the
+   **YouTube link**, visibility, and — for Shorts — the Instagram
+   status and Reel permalink when available.
+
+Mail is sent over Gmail SMTP (`smtp.gmail.com:465`, implicit TLS)
+from the shared pipeline (`scalewithtech/notify.py`), so Shorts and
+long-form behave identically. It is **fail-soft**: a mail failure
+never fails generation or publishing; each attempt's outcome
+(`sent` / `skipped` / `failed` + reason) is recorded under
+`email_notifications` in `result.json` and shown in the job summary.
+
+### One-time setup
+
+1. **Create a Gmail App Password** for the sending Google account:
+   Google Account → Security → 2-Step Verification (must be on) →
+   **App passwords** → create one named e.g. `ScaleWithTech Actions`.
+   Google shows a 16-character password (spaces are cosmetic and are
+   stripped automatically). This is *not* the account password and
+   can be revoked independently.
+2. **Add the repository secret** (Settings → Secrets and variables →
+   Actions → *Secrets* tab → New repository secret):
+   - `GMAIL_APP_PASSWORD` = the app password from step 1.
+     (This secret may already exist from the earlier platform — if
+     so, nothing to add, as long as it is still valid for the
+     sending account.)
+3. **Addresses (optional — defaults already set).** Sender and
+   recipient both default to **sunilkpdevanga@gmail.com**, so with
+   only the `GMAIL_APP_PASSWORD` secret in place, notifications mail
+   that inbox from itself. To use different addresses, add (same
+   screen, *Variables* tab — or as secrets if you prefer; the
+   workflows accept either):
+   - `MAIL_FROM` = the Gmail address that owns the app password
+     (Gmail requires the sender to be that account or a verified
+     alias).
+   - `MAIL_TO` = where notifications should land.
+   - Either one may be omitted: the other is then used for both
+     sender and recipient (mailing yourself).
+
+Until `GMAIL_APP_PASSWORD` exists, runs simply report
+`Email (generated): skipped — … not configured` in the summary and
+everything else proceeds normally. The password itself is never
+hardcoded anywhere — only the default address above is.
+
+**Notes:** the app password lives only in GitHub secrets — never in
+code, chat, `result.json` or summaries (the recipient is masked
+there). Gmail's free sending limits (~500 recipients/day) are far
+above this pipeline's maximum of 8 mails/day. If the Google account
+password changes or the app password is revoked, mail reports
+`failed` with the SMTP error while videos keep publishing; fix by
+creating a fresh app password and updating the secret.
+
 ## Running costs & limits
 
 **Default cost per video: zero.** Every component is free:

@@ -61,13 +61,22 @@ flowchart LR
   style) is seeded by format+topic+date+slot+angle — same seed reproduces
   the same video, different seed looks visibly different, brand stays
   recognisable.
+- **Continuous motion, no static holds** (shared engine, every future
+  video): living background (drifting orbs/pattern, floating rocking
+  glass cards, rising particles, sweeping light streaks), parallax
+  float on settled elements, kinetic type, diagram/code/equalizer
+  animation, and the Muse background loop screen-blended over every
+  frame when present. Freeze-detection QA fails any video with a
+  >4s freeze. See `docs/ENGINE.md` §9 — preserve this motion bar in
+  all future engine work.
 - **Scripts**: Shorts are 100–165 words with a two-second hook, three key
   ideas, code, the common trap, a fact, and a call to action. Long-form is
   ~1,050–1,750 words: hook, roadmap, why it matters, four deep-dive parts,
   code walkthrough, pitfalls, context, checklist, exercise, recap.
 - **Quality gates** check script length, banned filler, JS syntax
   (`node --check`), resolution, duration, codec, black frames, audio level,
-  and caption coverage. A failed gate keeps the artifact and blocks publish.
+  caption coverage, and freeze detection (no stagnant scenes). A failed
+  gate keeps the artifact and blocks publish.
 
 ## Workflows (exactly two)
 

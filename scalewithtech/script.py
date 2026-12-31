@@ -126,19 +126,72 @@ def _similar(a: str, b: str) -> float:
     return len(wa & wb) / len(wa | wb)
 
 
+# Words that can never end a complete on-screen phrase. Clipping a
+# sentence to N words used to strand these at the end ("useMemo caches
+# a", "...defeating React.memo on", "...comparison costs for") — the
+# sample3 defect. Every label/bullet/heading is passed through
+# _complete_phrase so it reads as a finished phrase, never cut
+# mid-thought.
+DANGLING_ENDINGS = frozenset({
+    "a", "an", "the", "on", "in", "at", "to", "of", "for", "with",
+    "when", "while", "and", "but", "or", "between", "into", "from",
+    "by", "as", "if", "than", "then", "that", "which", "who", "is",
+    "are", "was", "were", "be", "been", "it", "its", "this", "these",
+    "those", "much", "more", "most", "very", "so", "such",
+    "per", "via", "over", "under", "after", "before", "during",
+    "without", "within", "about", "against", "through", "your",
+    "their", "our", "each", "every", "any", "all", "no", "not",
+    "one", "two", "three", "single", "first", "second", "third",
+})
+
+
+def _complete_phrase(text: str) -> str:
+    """Strip trailing dangling words/punctuation so a clipped phrase
+    ends on a content word ("useMemo caches a" -> "useMemo caches")."""
+    words = " ".join((text or "").split()).rstrip(".,;:").split()
+    while len(words) > 1 and words[-1].strip(".,;:!?()[]").lower() \
+            in DANGLING_ENDINGS:
+        words.pop()
+    return " ".join(words).rstrip(",;:")
+
+
 def _bullet(text: str, limit: int = 11) -> str:
-    """Complete on-screen bullet: clause-capped, never ending in '...'."""
+    """Complete on-screen bullet: clause-capped, never ending in '...'
+    or on a dangling function word."""
     text = " ".join((text or "").split()).rstrip(".")
     words = text.split()
     if len(words) <= limit:
-        return text
+        return _complete_phrase(text)
     clipped = " ".join(words[:limit])
     for sep in (", ", "; ", " — ", " - ", " and ", " but "):
         if sep in clipped:
             head = clipped.rsplit(sep, 1)[0]
             if len(head.split()) >= 4:
-                return head.rstrip(",;")
-    return clipped.rstrip(",;")
+                return _complete_phrase(head)
+    return _complete_phrase(clipped)
+
+
+def _chip_label(point: str) -> str:
+    """Short COMPLETE recap/hook chip label from a learning point.
+
+    Takes the first clause (before a comma / relative clause), caps it
+    at three words, then strips dangling endings — so chips read
+    "useMemo caches" / "React.memo skips re-rendering", never
+    "useMemo caches a"."""
+    text = " ".join((point or "").split()).rstrip(".")
+    clause = re.split(r",|;|\s+—\s+|\s+which\s+|\s+when\s+|"
+                      r"\s+because\s+", text, maxsplit=1)[0]
+    words = clause.split()
+    # "It was first called Mocha" -> "first called Mocha", not "It".
+    while len(words) > 3 and words[0].lower() in ("it", "this", "that"):
+        words = words[1:]
+        while len(words) > 3 and words[0].lower() in ("was", "is", "are",
+                                                      "were"):
+            words = words[1:]
+    label = _complete_phrase(" ".join(words[:3]))
+    if len(label.split()) < 2:
+        label = _complete_phrase(_bullet(point, 3))
+    return label
 
 
 # ---------------------------------------------------------------------------
@@ -2055,7 +2108,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     lesson = _lesson_for(topic)
     spec = angle_spec(angle)
     word = hook_word(angle, topic.slug + str(cycle))
-    chips = tuple(f"{i + 1} · {_bullet(pt, 3)}"
+    chips = tuple(f"{i + 1} · {_chip_label(pt)}"
                   for i, pt in enumerate(lesson.points[:3]))
     scenes: list[Scene] = [Scene(
         kind="hook", heading=word, body=angle_title(topic, angle),
@@ -2138,7 +2191,7 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     spec = angle_spec(angle)
     seed = _seed_int(topic.slug + angle) + cycle * 7
     word = hook_word(angle, topic.slug + str(cycle))
-    chips = tuple(f"{i + 1} · {_bullet(pt, 3)}"
+    chips = tuple(f"{i + 1} · {_chip_label(pt)}"
                   for i, pt in enumerate(lesson.points[:3]))
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word,
@@ -2371,6 +2424,14 @@ def qa_script(script: Script, topic: Topic) -> dict:
     truncated = [b for s in script.scenes for b in (*s.bullets, s.heading,
                                                     s.body)
                  if b.strip().endswith(("...", "…"))]
+    # A label stranded on a function word ("useMemo caches a") is a
+    # mid-phrase cut even without an ellipsis (sample3 defect).
+    truncated += [b for s in script.scenes
+                  for b in (*(x for x in s.bullets
+                              if re.match(r"^\d+\s*·", x)), s.heading)
+                  if len(b.split()) > 1
+                  and b.split()[-1].strip(".,;:!?").lower()
+                  in DANGLING_ENDINGS and "/" not in b]
     truncated += [s.narration[:60] for s in script.scenes
                   if s.narration.strip().endswith(("...", "…"))]
     add("no_truncated_bullets", not truncated,

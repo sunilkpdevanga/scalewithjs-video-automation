@@ -400,7 +400,7 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     # checks (was two full-resolution decodes of the whole video). 2fps is
     # plenty to catch multi-second black/frozen sections.
     video_chain = ("scale=320:-2,fps=2,blackdetect=d=1.0:pix_th=0.10,"
-                   "freezedetect=n=0.0005:d=6")
+                   "freezedetect=n=0.001:d=2")
     if audio:
         filter_complex = (f"[0:v]{video_chain}[v];"
                           "[0:a]volumedetect[a]")
@@ -419,12 +419,14 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     freezes = parse_freeze_durations(qa_stderr, total_duration=duration)
     longest_freeze = max(freezes, default=0.0)
     total_freeze = sum(freezes)
-    freeze_ok = (longest_freeze <= 30.0
-                 and (duration <= 0 or total_freeze <= duration * 0.4))
+    # Premium motion bar: no scene may sit still. freezedetect runs
+    # at d=2s; anything beyond a 4s freeze (or >10% of runtime) fails.
+    freeze_ok = (longest_freeze <= 4.0
+                 and (duration <= 0 or total_freeze <= duration * 0.10))
     add("no_frozen_sections", freeze_ok,
         f"longest freeze {longest_freeze:.1f}s, total {total_freeze:.1f}s "
-        f"of {duration:.1f}s",
-        warn=freeze_ok and longest_freeze > 15.0)
+        f"of {duration:.1f}s (max allowed 4.0s / 10%)",
+        warn=freeze_ok and longest_freeze > 2.5)
 
     mean_db, peak_db = parse_volume(qa_stderr)
     if silent:

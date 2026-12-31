@@ -148,6 +148,34 @@ def safe_zone(spec: FormatSpec) -> dict:
     return zone
 
 
+# Words that can never end a complete on-screen label. Defence in
+# depth for scripts generated before script._complete_phrase existed
+# (e.g. sample3): chips/bullets/headings are cleaned at render time so
+# "useMemo caches a" can never reach a frame.
+_DANGLING_ENDINGS = frozenset({
+    "a", "an", "the", "on", "in", "at", "to", "of", "for", "with",
+    "when", "while", "and", "but", "or", "between", "into", "from",
+    "by", "as", "if", "than", "then", "that", "which", "who", "is",
+    "are", "was", "were", "be", "been", "it", "its", "this", "these",
+    "those", "much", "more", "most", "very", "so", "such",
+    "per", "via", "over", "under", "after", "before", "during",
+    "without", "within", "about", "against", "through", "your",
+    "their", "our", "each", "every", "any", "all", "no", "not",
+    "one", "two", "three", "single", "first", "second", "third",
+})
+
+
+def complete_label(text: str) -> str:
+    """Return text with trailing dangling words stripped, so a label
+    always ends on a content word. Numbering prefixes are preserved
+    ("1 · useMemo caches a" -> "1 · useMemo caches")."""
+    words = " ".join(str(text or "").split()).split()
+    while len(words) > 1 and words[-1].strip(".,;:!?()[]").lower() \
+            in _DANGLING_ENDINGS:
+        words.pop()
+    return " ".join(words).rstrip(",;:")
+
+
 # ---------------------------------------------------------------------------
 # Fonts + measured text fitting (never overflow, never truncate)
 
@@ -331,8 +359,8 @@ def _particles(variant: Variant, count: int) -> list[dict]:
         b = digest[(i * 4) % 28:(i * 4) % 28 + 4]
         parts.append({
             "x": b[0] / 255.0, "y": b[1] / 255.0,
-            "speed": 0.006 + (b[2] / 255.0) * 0.016,   # fraction of height / s
-            "size": 1 + b[3] % 3, "phase": (b[0] + b[1]) / 40.0,
+            "speed": 0.014 + (b[2] / 255.0) * 0.034,   # fraction of height / s
+            "size": 2 + b[3] % 3, "phase": (b[0] + b[1]) / 40.0,
         })
     _PARTICLE_CACHE[(variant.seed, count)] = parts
     return parts
@@ -380,9 +408,14 @@ def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
         draw.text((w - int(64 * scale), h - int(52 * scale)), "{ }",
                   font=font("mono_bold", int(34 * scale)),
                   fill=(220, 220, 210, 130))
-        card = card.rotate(angle, expand=True, resample=Image.BILINEAR)
-        cards.append({"sprite": card, "x": width * fx, "y": height * fy,
-                      "phase": ci * 1.7, "amp": (10 + ci * 3) * scale})
+        # Pre-rendered rotation variants: cards slowly rock ±2.5deg
+        # while drifting (per-frame rotate would be too slow).
+        sprites = [card.rotate(angle + d, expand=True,
+                               resample=Image.BILINEAR)
+                   for d in (-2.5, -1.25, 0.0, 1.25, 2.5)]
+        cards.append({"sprite": sprites[2], "sprites": sprites,
+                      "x": width * fx, "y": height * fy,
+                      "phase": ci * 1.7, "amp": (26 + ci * 7) * scale})
     if len(_GLASS_CACHE) > 6:
         _GLASS_CACHE.clear()
     _GLASS_CACHE[key] = cards
@@ -402,40 +435,53 @@ def draw_background(img: Image.Image, variant: Variant, t: float) -> None:
         # Glow colours are dark tints; lift them toward the accents.
         lifted = _lerp(color, colors["cyan"] if phase == 0 else colors["violet"], 0.45)
         orb = _orb_sprite(lifted, diameter)
-        cx = width * fx + math.sin(t * 0.11 + phase) * width * 0.045
-        cy = height * fy + math.cos(t * 0.09 + phase) * height * 0.035
+        cx = width * fx + math.sin(t * 0.23 + phase) * width * 0.09
+        cy = height * fy + math.cos(t * 0.19 + phase) * height * 0.06
         img.paste(orb, (int(cx - orb.width / 2), int(cy - orb.height / 2)), orb)
     draw = ImageDraw.Draw(img, "RGBA")
     grid = max(width // variant.grid_divisor, 36)
-    drift = int(t * 7) % grid
+    drift = int(t * 17) % grid
     if variant.pattern == "dots":
         dot = max(width // 300, 2)
         for x in range(-grid + drift, width, grid):
             for y in range(-grid + drift // 2, height, grid):
                 draw.ellipse([x - dot, y - dot, x + dot, y + dot],
-                             fill=(255, 255, 255, 17))
+                             fill=(255, 255, 255, 30))
     elif variant.pattern == "diagonal":
         for x in range(-height - grid + drift, width, grid):
             draw.line([(x, height), (x + height, 0)],
-                      fill=(255, 255, 255, 10), width=1)
+                      fill=(255, 255, 255, 20), width=1)
     else:  # grid
         for x in range(-grid + drift, width, grid):
-            draw.line([(x, 0), (x, height)], fill=(255, 255, 255, 11), width=1)
+            draw.line([(x, 0), (x, height)], fill=(255, 255, 255, 22), width=1)
         for y in range(-grid + drift // 2, height, grid):
-            draw.line([(0, y), (width, y)], fill=(255, 255, 255, 11), width=1)
+            draw.line([(0, y), (width, y)], fill=(255, 255, 255, 22), width=1)
     for card in _glass_cards(variant, width, height):
-        dx = math.sin(t * 0.22 + card["phase"]) * card["amp"]
-        dy = math.cos(t * 0.17 + card["phase"]) * card["amp"] * 0.8
-        img.paste(card["sprite"], (int(card["x"] + dx), int(card["y"] + dy)),
-                  card["sprite"])
-    count = 46 if height > width else 58
+        dx = math.sin(t * 0.45 + card["phase"]) * card["amp"]
+        dy = math.cos(t * 0.38 + card["phase"]) * card["amp"] * 0.85
+        rock = int(round(2 + 2 * math.sin(t * 0.30 + card["phase"])))
+        sprite = card["sprites"][max(0, min(4, rock))]
+        img.paste(sprite, (int(card["x"] + dx), int(card["y"] + dy)),
+                  sprite)
+    # Diagonal light streaks sweeping across — unmistakable motion in
+    # every frame, even during text holds.
+    for i in range(3):
+        span = width + height
+        sx = (t * (120 + i * 45) + i * span / 3) % span - height
+        band = int(min(width, height) * (0.10 + i * 0.03))
+        draw.polygon([(sx, height), (sx + band, height),
+                      (sx + band + height * 0.45, 0),
+                      (sx + height * 0.45, 0)],
+                     fill=_rgba(colors["cyan"] if i % 2 == 0
+                                else colors["violet"], 13 + i * 4))
+    count = 72 if height > width else 92
     for p in _particles(variant, count):
         y = ((p["y"] - t * p["speed"]) % 1.0) * height
-        x = p["x"] * width + math.sin(t * 0.35 + p["phase"]) * 14
+        x = p["x"] * width + math.sin(t * 0.6 + p["phase"]) * 28
         twinkle = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 1.7 + p["phase"] * 3))
         r = p["size"]
         draw.ellipse([x - r, y - r, x + r, y + r],
-                     fill=_rgba(_lerp(colors["cyan"], (255, 255, 255), 0.45), int(70 * twinkle)))
+                     fill=_rgba(_lerp(colors["cyan"], (255, 255, 255), 0.45), int(125 * twinkle)))
 
 
 def background(width: int, height: int, variant: Variant | None = None) -> Image.Image:
@@ -466,8 +512,11 @@ def _rounded(draw, box, radius=None, **kwargs):
         y0, y1 = y1, y0
     if x1 - x0 < 2 or y1 - y0 < 2:
         return
-    radius = max(1, min(int(radius), int((x1 - x0) // 2),
-                        int((y1 - y0) // 2)))
+    radius = min(int(radius), int((x1 - x0 - 2) // 2),
+                 int((y1 - y0 - 2) // 2))
+    if radius < 1:
+        draw.rectangle([x0, y0, x1, y1], **kwargs)
+        return
     draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, **kwargs)
 
 
@@ -588,7 +637,13 @@ def draw_element(img: Image.Image, el: dict, t: float) -> None:
     mode = el.get("mode", "up")
     sprite = el["sprite"]
     if raw >= 1.0:
-        img.paste(sprite, (int(el["x"]), int(el["y"])), sprite)
+        # Continuous parallax float after landing — no static holds.
+        # Large cards move less (markers/sweeps stay registered).
+        amp = 2.0 if sprite.width > 600 else 4.5
+        phase = (el["x"] + el["y"]) * 0.011 + el["start"]
+        fx = math.cos(t * 1.15 + phase) * amp * 0.6
+        fy = math.sin(t * 1.45 + phase) * amp
+        img.paste(sprite, (int(el["x"] + fx), int(el["y"] + fy)), sprite)
         return
     p = ease_out_cubic(raw)
     dist = el.get("dist", 46)
@@ -721,7 +776,7 @@ def draw_accent_sweeps(img: Image.Image, elements: list[dict], t: float,
         y0 = el["word_y"] + el["word_h"] * 1.04
         y1 = y0 + max(int(9 * scale), 4)
         _rounded(draw, [x0, y0, x1, y1], int(5 * scale),
-                 fill=_rgba(colors["violet"], 220))
+                 fill=_rgba(colors["violet"], int(185 + 70 * (0.5 + 0.5 * math.sin(t * 3.2)))))
 
 
 # ---------------------------------------------------------------------------
@@ -731,13 +786,13 @@ def layout_bullets(bullets, box: tuple, scale: float, check: bool = False,
                    start_size: int | None = None, fill: bool = True) -> list[dict]:
     """Lay out bullet cards inside box. Font shrinks until every bullet's
     full text fits; cards then stretch to fill the box evenly."""
-    items = [str(b).strip() for b in bullets if str(b).strip()]
+    items = [complete_label(b) for b in bullets if str(b).strip()]
     if not items:
         return []
     x0, y0, x1, y1 = box
     box_w, box_h = x1 - x0, y1 - y0
     gap = int(18 * scale)
-    text_w = box_w - int(150 * scale)
+    text_w = box_w - int(176 * scale)  # 108 left marker + 68 right pad
     size = start_size or int(44 * scale)
     while True:
         fnt = font("regular", size)
@@ -747,6 +802,7 @@ def layout_bullets(bullets, box: tuple, scale: float, check: bool = False,
             lines = wrap(None, item, fnt, text_w)
             card_h = max(int(84 * scale), len(lines) * line_h + int(40 * scale))
             laid.append({"text": item, "lines": lines, "font_size": size,
+                         "text_w": text_w, "text_x": int(108 * scale),
                          "line_h": line_h, "h": card_h})
         total = sum(c["h"] for c in laid) + gap * (len(laid) - 1)
         if total <= box_h or size <= 14:
@@ -1485,10 +1541,11 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
 
 def _chip_sprite(text: str, max_w: int, height: int, scale: float,
                  variant: Variant, accent_edge: bool = False) -> Image.Image:
+    text = complete_label(text)
     colors = _c(variant)
-    fit = fit_single_line(text, max_w - int(44 * scale), int(34 * scale),
+    fit = fit_single_line(text, max_w - int(52 * scale), int(34 * scale),
                           int(20 * scale))
-    w = int(fit["width"] + int(52 * scale))
+    w = min(int(max_w), int(fit["width"] + int(52 * scale)))
     img = Image.new("RGBA", (w, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
     _rounded(draw, [1, 1, w - 2, height - 2], height // 2,
@@ -1635,7 +1692,8 @@ class SceneAnimator:
         scale = self.scale
         size = start_size or int((64 if self.spec.is_short else 62) * scale)
         box_h = int(210 * scale) if self.spec.is_short else int(150 * scale)
-        fit = self._add_words(text, (x0, top, x1, top + box_h), size,
+        fit = self._add_words(complete_label(text),
+                              (x0, top, x1, top + box_h), size,
                               int(34 * scale), 0.25,
                               min(self.duration * 0.3, 2.2))
         bar_y = top + fit["height"] + int(26 * scale)
@@ -1688,14 +1746,24 @@ class SceneAnimator:
         return cards
 
     def _rehook_chip(self):
-        """Mid-video pattern interrupt: re-hook chip pops in at ~55%."""
+        """Mid-video pattern interrupt: re-hook chip pops in at ~55%.
+
+        It lives in the header band, centred in the free space between
+        the brand lockup and the category chip — never over the scene
+        heading/body (sample3: the pill sat on the body text)."""
         scale = self.scale
+        brand_end = self.header.info.get("brand_end", self.content[0])
+        chip_x = self.header.info.get("chip_x", self.spec.width)
+        free_w = max(chip_x - brand_end - int(32 * scale), int(240 * scale))
         sprite = _chip_sprite("Wait — here's the twist",
-                              int(560 * scale), int(80 * scale), scale,
+                              min(int(560 * scale), free_w),
+                              int(72 * scale), scale,
                               self.variant, accent_edge=True)
+        x = brand_end + max((free_w - sprite.width) // 2, 0)
+        y = self.zone["header_cy"] - sprite.height // 2
+        self.rehook_rect = (x, y, x + sprite.width, y + sprite.height)
         self.elements.append({
-            "sprite": sprite, "x": self.content[2] - sprite.width,
-            "y": self.content[1] - int(6 * scale),
+            "sprite": sprite, "x": x, "y": y,
             "start": self.duration * 0.55, "dur": 0.55, "mode": "pop",
             "dist": int(36 * scale)})
 
@@ -1808,18 +1876,34 @@ class SceneAnimator:
                                   int((68 if self.spec.is_short else 62) * scale),
                                   int(36 * scale), 0.55, 1.3)
             y += fit["height"] + int(40 * scale)
-        category = _chip_sprite(self.topic.category.upper(), x1 - x0,
-                                int(76 * scale), scale, self.variant,
-                                accent_edge=True)
-        chip_y = min(y, y1 - int(330 * scale))
-        self.elements.append({"sprite": category, "x": x0, "y": chip_y,
-                              "start": 1.15, "dur": 0.5, "mode": "pop",
-                              "dist": int(30 * scale)})
         # Roadmap chips pinned to the bottom of the content box.
         chips = tuple(scene.bullets[:3]) or ("3 key ideas", "Real code", "The trap")
         chip_h = int(88 * scale)
         chip_y2 = y1 - chip_h
-        self._equalizer(x0, chip_y2 - int(150 * scale))
+        # Category chip only when it fits BELOW the title block with
+        # clear space above the equalizer/roadmap chips. Clamping it
+        # upward used to overlap the title text (sample3: REACT chip
+        # over "Inside Them"); the header already carries the category
+        # chip, so skipping here loses nothing.
+        category = _chip_sprite(self.topic.category.upper(), x1 - x0,
+                                int(76 * scale), scale, self.variant,
+                                accent_edge=True)
+        chip_limit = chip_y2 - int(190 * scale)
+        self.hook_layout = {"title_bottom": y, "roadmap_y": chip_y2,
+                            "category_chip": None}
+        if y + category.height <= chip_limit:
+            self.hook_layout["category_chip"] = (
+                x0, y, x0 + category.width, y + category.height)
+            self.elements.append({"sprite": category, "x": x0, "y": y,
+                                  "start": 1.15, "dur": 0.5, "mode": "pop",
+                                  "dist": int(30 * scale)})
+        # Equalizer only in clear space below the title (long hook:
+        # title bottom nearly touches the roadmap chips, and the bars
+        # used to draw across the title's second line).
+        eq_y = chip_y2 - int(150 * scale)
+        self.hook_layout["equalizer_y"] = eq_y if eq_y > y + int(24 * scale) else None
+        if self.hook_layout["equalizer_y"] is not None:
+            self._equalizer(x0, eq_y)
         gap = int(20 * scale)
         chip_w = (x1 - x0 - gap * (len(chips) - 1)) // len(chips)
         for i, text in enumerate(chips):
@@ -2047,7 +2131,7 @@ class SceneAnimator:
             max_h = int(104 * scale)
             reveal = ease_out_cubic(clamp01((t - 0.8) / 0.8))
             for i in range(bars):
-                wave = 0.5 + 0.5 * math.sin(t * 2.6 + i * 0.72)
+                wave = 0.5 + 0.5 * math.sin(t * 4.4 + i * 0.72)
                 wave *= 0.55 + 0.45 * math.sin(t * 0.9 + i * 0.21)
                 h = max(int(max_h * wave * reveal), 4)
                 bx = _x + i * (bar_w + gap)
@@ -2139,7 +2223,10 @@ class SceneAnimator:
         lines = prepared["lines"]
         n = len(lines)
         for i, line in enumerate(lines):
-            line["start"] = self._spread(i, n, base=0.6, span_fraction=0.68)
+            # First line is pre-filled (fully entered at t=0) so the
+            # editor never appears empty at scene start (sample3).
+            line["start"] = -0.45 if i == 0 else self._spread(
+                i, n, base=0.45, span_fraction=0.68)
         panel = prepared["panel"]
         mode_text = f"{self.scene.heading} {self.scene.body} {' '.join(self.scene.bullets)}".lower()
         code_mode = "bad" if ("bad" in mode_text or "✗" in self.scene.heading) else \
