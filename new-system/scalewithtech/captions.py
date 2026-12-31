@@ -1,0 +1,125 @@
+"""Caption timing, SRT and ASS generation.
+
+Captions are derived from the narration text and the measured duration of
+each scene's audio, split into short readable phrases. This keeps captions
+honest (they always match what is spoken) without needing a speech
+recognition model.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from .models import Scene
+
+MAX_PHRASE_CHARS = 44
+MAX_PHRASE_WORDS = 8
+
+
+@dataclass
+class Caption:
+    start: float
+    end: float
+    text: str
+    scene_index: int
+
+
+def split_phrases(text: str) -> list[str]:
+    """Split narration into caption-sized phrases on natural boundaries."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    phrases: list[str] = []
+    for sentence in sentences:
+        words = sentence.split()
+        current: list[str] = []
+        for word in words:
+            candidate = " ".join([*current, word])
+            if current and (len(candidate) > MAX_PHRASE_CHARS or len(current) >= MAX_PHRASE_WORDS):
+                phrases.append(" ".join(current))
+                current = [word]
+            else:
+                current.append(word)
+            if word.endswith((",", ";", ":")) and len(current) >= 4:
+                phrases.append(" ".join(current))
+                current = []
+        if current:
+            phrases.append(" ".join(current))
+    return [p.strip() for p in phrases if p.strip()]
+
+
+def build_captions(scenes: list[Scene], scene_durations: list[float],
+                   gap: float = 0.25) -> list[Caption]:
+    """Allocate each scene's measured audio duration across its phrases."""
+    captions: list[Caption] = []
+    cursor = 0.0
+    for index, (scene, duration) in enumerate(zip(scenes, scene_durations)):
+        phrases = split_phrases(scene.narration)
+        if not phrases:
+            cursor += duration + gap
+            continue
+        weights = [max(len(p), 8) for p in phrases]
+        total = sum(weights)
+        scene_cursor = cursor
+        for phrase, weight in zip(phrases, weights):
+            span = duration * weight / total
+            captions.append(Caption(scene_cursor, scene_cursor + span, phrase, index))
+            scene_cursor += span
+        cursor += duration + gap
+    return captions
+
+
+def _srt_time(seconds: float) -> str:
+    ms = int(round(seconds * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def _ass_time(seconds: float) -> str:
+    cs = int(round(seconds * 100))
+    h, cs = divmod(cs, 360_000)
+    m, cs = divmod(cs, 6_000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def to_srt(captions: list[Caption]) -> str:
+    blocks = []
+    for i, cap in enumerate(captions, 1):
+        blocks.append(f"{i}\n{_srt_time(cap.start)} --> {_srt_time(cap.end)}\n{cap.text}\n")
+    return "\n".join(blocks)
+
+
+def to_ass(captions: list[Caption], width: int, height: int, font_size: int) -> str:
+    """ASS with word-by-word karaoke timing for long-form burned captions."""
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: SWT,DejaVu Sans,{font_size},&H00FFFFFF,&H00FFD42D,&HCC0A0F20,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,2,90,90,{int(height * 0.10)},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = []
+    for cap in captions:
+        words = cap.text.split()
+        span_cs = max(int(round((cap.end - cap.start) * 100)), len(words))
+        per_word = max(span_cs // max(len(words), 1), 1)
+        karaoke = "".join(f"{{\\k{per_word}}}{word} " for word in words).strip()
+        lines.append(
+            f"Dialogue: 0,{_ass_time(cap.start)},{_ass_time(cap.end)},SWT,,0,0,0,,{karaoke}"
+        )
+    return header + "\n".join(lines) + "\n"
+
+
+def caption_coverage(captions: list[Caption], total_duration: float) -> float:
+    if total_duration <= 0:
+        return 0.0
+    covered = sum(max(c.end - c.start, 0.0) for c in captions)
+    return min(covered / total_duration, 1.0)

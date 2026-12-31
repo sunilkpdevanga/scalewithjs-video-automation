@@ -1,0 +1,218 @@
+"""Inexhaustible evergreen backup catalogue (fully offline, embedded).
+
+Layers, in selection order (see pipeline.py):
+1. Trending topics from free public sources (trending.py).
+2. This evergreen engine: several hundred concept entries with real
+   definitions/pitfalls/facts (concepts_data.py), combinatorially expanded
+   by editorial angle x level x focus into a virtual catalogue of tens of
+   thousands of distinct episodes.
+3. The 80 hand-curated seed topics (topics_data.py), interleaved into the
+   backup rotation so the premium seeds keep appearing with rotating angles.
+
+Maths: concepts x 10 angles x 3 levels x 6 focuses. With ~320 concepts
+that is ~57,600 distinct combinations per format — at 3 Shorts/day, over
+50 years before a combination repeats, and the trending layer means most
+days use a fresh topic anyway. Selection is a deterministic hash
+permutation over the virtual space (Feistel + cycle-walking), so episodes
+never repeat within the space and re-runs are reproducible.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from datetime import date
+
+from .config import ANGLE_IDS
+from .concepts_data import CONCEPTS
+from .models import Topic
+from .topics import EPOCH, rotation_pick
+
+LEVELS = ("beginner", "intermediate", "advanced")
+FOCUSES = ("fundamentals", "debugging", "performance", "testing",
+           "production", "interview-prep")
+
+_CATEGORY_APPLICATION = {
+    "JavaScript": "You meet {name} in everyday JavaScript, and understanding it explains behaviour that otherwise looks like magic in reviews and debugging",
+    "TypeScript": "In a TypeScript codebase, {name} is where type safety either protects you or quietly stops helping",
+    "React": "In React, {name} shapes how components render, update and stay predictable as an app grows",
+    "Next.js": "In Next.js, {name} affects what runs on the server, what ships to the browser, and how fast pages feel",
+    "Node.js": "On the server with Node.js, {name} influences throughput, reliability and how failures behave under load",
+    "Backend": "In backend engineering, {name} is a design decision with consequences for correctness, scale and operability",
+    "Databases": "With databases, {name} decides whether queries stay fast and data stays correct as tables grow",
+    "APIs": "In API design, {name} determines whether clients can evolve safely or break with every release",
+    "Security": "For security, {name} is about safe defaults: the protection must hold even when developers are in a hurry",
+    "Testing": "In testing, {name} separates suites that catch real bugs from suites that only slow the team down",
+    "Browser & Performance": "In the browser, {name} directly affects how fast and responsive a page feels to real users",
+    "DevOps & Cloud": "In DevOps and cloud work, {name} is what keeps deployments boring, observable and reversible",
+    "System Design": "In system design, {name} is a trade-off you choose deliberately, with costs you can explain",
+    "AI Engineering": "In AI engineering, {name} separates demos that impress from systems that behave reliably in production",
+    "Career": "For your career, {name} is visible in interviews, code reviews and the work senior engineers trust you with",
+    "Tech Facts": "Knowing {name} explains why modern tools behave the way they do, instead of treating them as magic",
+}
+
+_LEVEL_POINT = {
+    "beginner": "Start with the smallest example that shows {name} working, run it, and change one thing at a time until the behaviour is predictable",
+    "intermediate": "The next step is edge cases: where {name} breaks, what it costs, and how it interacts with the code around it",
+    "advanced": "At senior level the discussion is trade-offs: when {name} is the right tool, when it is not, and how you would prove it",
+}
+
+_FOCUS_POINT = {
+    "fundamentals": "The fundamentals to lock in are the mechanism, the inputs and outputs, and the failure mode at the edge",
+    "debugging": "When {name} misbehaves, shrink the problem to the smallest reproduction and inspect actual values instead of guessing",
+    "performance": "For performance, measure before optimising: {name} only matters where profiling shows real cost",
+    "testing": "Test {name} at the boundary: the happy path, the empty case, and the failure you most fear in production",
+    "production": "In production, make {name} explicit in code, observable in logs, and covered by a test named after the failure",
+    "interview-prep": "In an interview, explain {name} as mechanism, trade-off and example, in that order, without memorised definitions",
+}
+
+_ANGLE_POINT = {
+    "core": "Keep the mental model simple: what goes in, what the mechanism does, what comes out, and what can fail",
+    "common-mistake": "The mistake survives code review because it looks reasonable, so name it explicitly and test against it",
+    "interview": "A strong answer adds the trade-off and an example; that is what separates memorisation from understanding",
+    "real-world": "Real projects add messy data, deadlines and legacy code, so the robust version matters more than the clever one",
+    "comparison": "Compare options on correctness, cost and operational burden, then choose for your constraints, not fashion",
+    "checklist": "Turn it into a checklist you run before shipping, so quality does not depend on memory or mood",
+    "myth-busting": "Check the claim against documentation and a tiny experiment; folklore is not evidence",
+    "performance": "Profile first, optimise the measured bottleneck, and re-measure; intuition about speed is often wrong",
+    "security": "Assume hostile input and tired developers: safe defaults and explicit validation beat good intentions",
+    "career": "Being able to explain this clearly is itself a career skill, in reviews, interviews and design discussions",
+}
+
+
+@dataclass(frozen=True)
+class Concept:
+    category: str
+    name: str
+    definition: str
+    pitfall: str
+    fact: str
+    source: str
+
+    @property
+    def slug(self) -> str:
+        return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+
+
+def all_concepts() -> list[Concept]:
+    concepts: list[Concept] = []
+    for category, (source, entries) in CONCEPTS.items():
+        for name, definition, pitfall, fact in entries:
+            concepts.append(Concept(category, name, definition, pitfall, fact, source))
+    return concepts
+
+
+def virtual_catalogue_size() -> int:
+    """Distinct evergreen combinations available per format."""
+    return len(all_concepts()) * len(ANGLE_IDS) * len(LEVELS) * len(FOCUSES)
+
+
+def _feistel(index: int, bits: int, seed: int) -> int:
+    half = bits // 2
+    left, right = index >> half, index & ((1 << half) - 1)
+    for round_no in range(6):
+        digest = hashlib.sha256(f"{seed}:{round_no}:{right}".encode()).digest()
+        f = int.from_bytes(digest[:4], "big") & ((1 << half) - 1)
+        left, right = right, left ^ f
+    return (left << half) | right
+
+
+def permute(index: int, size: int, seed: int = 20261231) -> int:
+    """Deterministic permutation of range(size) via Feistel + cycle-walking."""
+    if size <= 1:
+        return 0
+    bits = max(2, (size - 1).bit_length())
+    if bits % 2:
+        bits += 1
+    value = index % size
+    while True:
+        value = _feistel(value, bits, seed)
+        if value < size:
+            return value
+
+
+@dataclass(frozen=True)
+class EvergreenPick:
+    topic: Topic
+    angle: str
+    cycle: int
+    combination: int  # index into the virtual catalogue
+
+
+def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
+    slug = f"ev-{concept.slug}-{angle}-{level}-{focus}"
+    definition = concept.definition.rstrip(".")
+    return Topic(
+        slug=slug[:90],
+        category=concept.category,
+        title=f"{concept.name} ({level.title()})",
+        hook=f"{concept.name}, from the {focus.replace('-', ' ')} angle, "
+             f"for {level} developers.",
+        points=(
+            definition,
+            _CATEGORY_APPLICATION.get(
+                concept.category,
+                "Understanding {name} explains behaviour that otherwise "
+                "looks like magic").format(name=concept.name),
+            _LEVEL_POINT[level].format(name=concept.name),
+            _FOCUS_POINT[focus].format(name=concept.name) + ". "
+            + _ANGLE_POINT[angle],
+        ),
+        code="",
+        language="javascript",
+        misconception=concept.pitfall.rstrip("."),
+        fact=concept.fact.rstrip("."),
+        sources=(concept.source,),
+        tags=(concept.category.lower(), level, focus.replace("-", " ")),
+        origin="evergreen",
+    )
+
+
+def evergreen_pick(fmt: str, on: date, slot: int = 0,
+                   attempt: int = 0) -> EvergreenPick:
+    """Deterministic evergreen episode for a date/slot (+ uniqueness attempt)."""
+    concepts = all_concepts()
+    size = virtual_catalogue_size()
+    steps_per_day = 3 if fmt == "short" else 1
+    steps = (on - EPOCH).days * steps_per_day + slot + attempt
+    if fmt == "long":
+        steps += size // 2  # formats never collide on the same combination
+    cycle, position = divmod(steps, size)
+    combination = permute(position, size, seed=20261231 + cycle)
+    # Mixed-radix decode: concept x angle x level x focus.
+    rest, focus_i = divmod(combination, len(FOCUSES))
+    rest, level_i = divmod(rest, len(LEVELS))
+    concept_i, angle_i = divmod(rest, len(ANGLE_IDS))
+    concept = concepts[concept_i % len(concepts)]
+    angle = ANGLE_IDS[angle_i]
+    topic = _topic_for(concept, angle, LEVELS[level_i], FOCUSES[focus_i])
+    return EvergreenPick(topic=topic, angle=angle, cycle=cycle,
+                         combination=combination)
+
+
+@dataclass(frozen=True)
+class BackupPick:
+    topic: Topic
+    angle: str
+    cycle: int
+    source_kind: str  # curated | evergreen
+
+
+def backup_pick(fmt: str, on: date, slot: int = 0,
+                attempt: int = 0) -> BackupPick:
+    """Backup rotation: curated seeds interleaved with evergreen episodes.
+
+    Every fourth backup slot uses the hand-curated catalogue (with rotating
+    angles per cycle); the rest draw from the virtual evergreen space, so
+    backup content effectively never runs out.
+    """
+    steps_per_day = 3 if fmt == "short" else 1
+    steps = (on - EPOCH).days * steps_per_day + slot + attempt
+    if steps % 4 == 0:
+        pick = rotation_pick(fmt, on, slot=slot, attempt=attempt)
+        return BackupPick(topic=pick.topic, angle=pick.angle,
+                          cycle=pick.cycle, source_kind="curated")
+    pick = evergreen_pick(fmt, on, slot=slot, attempt=attempt)
+    return BackupPick(topic=pick.topic, angle=pick.angle, cycle=pick.cycle,
+                      source_kind="evergreen")

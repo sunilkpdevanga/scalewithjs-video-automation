@@ -1,0 +1,100 @@
+# Content guide
+
+Topics are the product. A great topic entry produces a good Short *and* a
+good long-form lesson with no other changes.
+
+## Schema (`scalewithtech/topics_data.py`)
+
+Each topic is a dict with:
+
+| Field | Notes |
+| --- | --- |
+| `slug` | Unique kebab-case id, used in `--topic` and the duplicate marker |
+| `category` | One of the existing categories (drives the on-screen chip) |
+| `title` | Teaching title, ≤ 70 chars, no clickbait |
+| `hook` | One true, punchy sentence; the first two seconds of the Short |
+| `points` | Exactly 4 accurate learning points, each self-contained |
+| `code` | 3–8 lines; plain JavaScript must pass `node --check` |
+| `language` | `javascript`, `typescript`, `jsx`, `bash`, or `sql` |
+| `misconception` | The trap working developers actually fall into |
+| `fact` | Interesting and verifiably true; no invented statistics |
+| `sources` | 1–2 official documentation URLs, linked in the description |
+| `tags` | 3–5 lowercase search tags |
+
+## Quality bar
+
+- **Accuracy first.** If a claim needs a number, it needs a source. Prefer
+  mechanisms ("the event loop runs microtasks before timers") over stats.
+- **One idea per Short.** The four points support one mental model; if a
+  point needs its own video, make it its own topic.
+- **Code that runs.** Smallest example that shows the idea working. No
+  pseudocode in `javascript` snippets.
+- **Hooks without lies.** Curiosity is fine; promising what the video does
+  not deliver is not. Retention comes from clarity, not bait.
+- **Evergreen over hype.** Trending topics are welcome only when they
+  teach a mechanism; the script must stay accurate after the news cycle
+  moves on, and must never invent statistics, versions or quotes.
+
+## Where topics come from (never out of stock)
+
+Selection order per run: manual `--topic` override → **trending** →
+**evergreen backup**. Content stock is designed for decades, not weeks:
+
+1. **Trending first** (`scalewithtech/trending.py`): latest premium tech
+   topics from free public sources — Hacker News (Algolia), dev.to
+   (tag-filtered), GitHub repository search, and official RSS feeds
+   (Node.js, React, Vercel, GitHub Changelog, OpenAI). Candidates are
+   scored (source quality, recency, pillar relevance, engagement,
+   teachability), brand-safety filtered (no politics, crypto, gossip,
+   layoffs, rumours/leaks, clickbait), de-duplicated, and checked against
+   uploaded videos. The episode is grounded only in the fetched
+   title/summary, cites the source in the description, and teaches
+   "what it is, why it matters, how to evaluate it, the trap". Bounded
+   (~25s budget), no keys, and any failure falls through to backup.
+2. **Evergreen backup** (`scalewithtech/evergreen.py` +
+   `concepts_data.py`): several hundred concept entries (definition,
+   pitfall, fact, official source) across the 16 pillars, combinatorially
+   expanded by 10 angles × 3 levels × 6 focuses = **50,000+ distinct
+   combinations per format**. At 3 Shorts/day that is 40+ years before a
+   combination repeats; long-form draws from the same space with a
+   different offset. Deterministic hash permutation = no repeats within
+   the space, reproducible re-runs.
+3. **Curated seeds** (`topics_data.py`, schema above): the 80 hand-written
+   premium topics, interleaved into the backup rotation (every fourth
+   backup slot) with rotating angles per cycle.
+
+**Uniqueness is enforced against the channel itself**: marker +
+fingerprint + topic tags on every upload; pre-generation check advances
+past repeats automatically; upload-time gate refuses marker/fingerprint/
+topic+format+angle/title-similarity repeats. A returning topic always
+arrives from a new angle with a new title, script and visual variant.
+
+## Rotation
+
+`topics.py` shuffles the curated catalogue with a fixed seed and advances
+per slot; `evergreen.py` permutes the virtual catalogue by date+slot.
+Shorts and long-form use different offsets. To feature a topic on a
+specific day, run the workflow manually with its slug (or `--source
+backup`/`trending`) instead of editing the rotation.
+
+## Adding content
+
+- **New curated topic**: add a dict to `topics_data.py` (schema above).
+- **New evergreen concepts**: append `(name, definition, pitfall, fact)`
+  tuples to a category in `concepts_data.py` — each one multiplies into
+  180 new combinations. Keep definitions accurate and specific.
+- **New trending source**: add a fetcher in `trending.py` (public API/RSS
+  only, no auth, short timeout, clear User-Agent, respect rate limits)
+  and a source-quality weight. Sources can die over the years; that is
+  expected, and the backup layers cover it. Review sources yearly.
+
+## 100-year maintainability (honest version)
+
+No system can literally guarantee a century of external platforms. What
+this design guarantees is that content stock and money are never the
+reason it stops: trending sources are plural and replaceable, the
+evergreen engine is fully offline and embedded, costs are zero by
+default, and the code is one small stdlib-first Python package. The
+human jobs that remain are small and periodic: yearly source review,
+occasional OAuth re-authorisation if Google revokes the token, and
+watching analytics so quality — not volume — sets the cadence.

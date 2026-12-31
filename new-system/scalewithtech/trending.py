@@ -1,0 +1,493 @@
+"""Trending-first topic discovery from free public sources.
+
+No API keys, no credits, no scraping: official/public APIs and RSS feeds
+only, with a clear User-Agent, short timeouts, a total time budget, and
+graceful failure everywhere. If nothing premium passes scoring, the caller
+falls back to the evergreen backup catalogue — trending can never fail a job.
+
+Sources (all unauthenticated):
+- Hacker News via the Algolia API (hn.algolia.com/api/v1)
+- dev.to public API, tag-filtered (dev.to/api/articles)
+- GitHub public repository search (api.github.com/search/repositories;
+  unauthenticated search is rate-limited, so we make at most 2 calls/run)
+- Official RSS/Atom feeds: Node.js blog, React blog, Vercel, GitHub
+  Changelog, OpenAI news. Feed URLs occasionally move; a dead feed is
+  skipped silently and the remaining sources still work.
+
+Candidates are scored on source quality, recency, pillar relevance,
+engagement and teachability, filtered for brand safety, de-duplicated, and
+only then turned into a Topic grounded solely in the fetched title/summary
+(no invented statistics, versions, dates or quotes).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from xml.etree import ElementTree
+
+from .metadata import normalise_text
+from .models import Topic
+from .youtube import title_similarity
+
+log = logging.getLogger(__name__)
+
+USER_AGENT = "ScaleWithTech-VideoAutomation/1.0 (+https://www.youtube.com/@ScaleWithTech)"
+DEFAULT_BUDGET_SECONDS = 25.0
+SCORE_THRESHOLD = 55.0
+MAX_CANDIDATE_AGE_DAYS = 45
+
+RSS_FEEDS = (
+    ("Node.js Blog", "https://nodejs.org/en/feed/blog.xml"),
+    ("React Blog", "https://react.dev/rss.xml"),
+    ("Vercel Blog", "https://vercel.com/atom"),
+    ("GitHub Changelog", "https://github.blog/changelog/feed/"),
+    ("OpenAI News", "https://openai.com/news/rss.xml"),
+)
+
+DEVTO_TAGS = ("javascript", "react", "node", "webdev", "ai")
+
+# Pillar relevance: keyword -> weight. Title hits count double in scoring.
+PILLAR_KEYWORDS = {
+    "javascript": 10, "typescript": 10, "react": 10, "next.js": 10,
+    "nextjs": 10, "node": 9, "deno": 7, "bun": 7, "frontend": 8,
+    "backend": 8, "api": 7, "database": 7, "postgres": 7, "sql": 6,
+    "redis": 6, "security": 7, "authentication": 7, "testing": 6,
+    "performance": 7, "browser": 7, "css": 6, "html": 5, "devops": 6,
+    "kubernetes": 6, "docker": 6, "cloud": 5, "system design": 8,
+    "ai": 8, "llm": 9, "agent": 8, "machine learning": 7, "openai": 7,
+    "developer": 5, "programming": 6, "software": 5, "open source": 6,
+    "framework": 6, "library": 5, "runtime": 7, "compiler": 6,
+    "webassembly": 6, "graphql": 7, "websocket": 6, "serverless": 6,
+}
+
+CATEGORY_HINTS = (
+    ("React", ("react", "jsx", "hooks")),
+    ("Next.js", ("next.js", "nextjs", "vercel")),
+    ("TypeScript", ("typescript",)),
+    ("Node.js", ("node", "deno", "bun", "npm")),
+    ("Databases", ("database", "postgres", "sql", "redis", "mongodb")),
+    ("Security", ("security", "vulnerability", "authentication", "oauth")),
+    ("AI Engineering", ("ai", "llm", "agent", "openai", "machine learning")),
+    ("DevOps & Cloud", ("kubernetes", "docker", "devops", "cloud", "ci/cd")),
+    ("System Design", ("system design", "distributed", "scaling", "architecture")),
+    ("Browser & Performance", ("browser", "performance", "webassembly", "css", "html")),
+    ("APIs", ("api", "graphql", "websocket", "rest")),
+    ("Testing", ("testing", "test", "playwright", "vitest", "jest")),
+    ("Backend", ("backend", "server", "microservice")),
+    ("JavaScript", ("javascript", "ecmascript", "tc39")),
+)
+
+# Brand safety: never teach from drama, scams or rumours.
+BLOCKLIST = (
+    "politics", "election", "president", "senator", "congress", "war ",
+    "crypto", "bitcoin", "ethereum", "nft", "token sale", "get rich",
+    "gambling", "casino", "adult", "porn", "celebrity", "gossip",
+    "layoff", "laid off", "fired", "rumour", "rumor", "leaked", "leak:",
+    "you won't believe", "you wont believe", "shocking", "secret trick",
+    "doctors hate", "miracle", "scam", "fraud", "lawsuit", "arrested",
+    "divorce", "dating", "horoscope",
+)
+
+
+@dataclass
+class Candidate:
+    title: str
+    summary: str
+    url: str
+    source: str
+    published_at: datetime | None = None
+    engagement: int = 0
+    tags: tuple[str, ...] = ()
+    score: float = 0.0
+    relevance: int = 0
+    score_reasons: tuple[str, ...] = field(default_factory=tuple)
+
+
+# --------------------------------------------------------------------------
+# Fetching (stdlib only, every failure is non-fatal)
+
+
+def _get(url: str, timeout: float, accept: str) -> bytes:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read(2_000_000)
+
+
+def _get_json(url: str, timeout: float) -> dict | list:
+    return json.loads(_get(url, timeout, "application/json").decode("utf-8", "replace"))
+
+
+def _clean(text: str, limit: int = 400) -> str:
+    text = re.sub(r"<[^>]+>", " ", text or "")
+    return " ".join(text.split())[:limit].strip()
+
+
+def fetch_hacker_news(timeout: float = 6.0) -> list[Candidate]:
+    since = int((datetime.now(timezone.utc) - timedelta(days=3)).timestamp())
+    query = urllib.parse.urlencode({
+        "tags": "story",
+        "query": "javascript react node typescript AI developer programming",
+        "numericFilters": f"points>40,created_at_i>{since}",
+        "hitsPerPage": 30,
+    })
+    data = _get_json(f"https://hn.algolia.com/api/v1/search?{query}", timeout)
+    candidates = []
+    for hit in data.get("hits", []):
+        title = _clean(hit.get("title", ""), 160)
+        url = hit.get("url") or f"https://news.ycombinator.com/item?id={hit.get('objectID')}"
+        if not title or not url:
+            continue
+        candidates.append(Candidate(
+            title=title, summary=_clean(hit.get("story_text", "")),
+            url=url, source="Hacker News",
+            published_at=datetime.fromtimestamp(
+                hit.get("created_at_i", 0), timezone.utc) if hit.get("created_at_i") else None,
+            engagement=int(hit.get("points") or 0),
+            tags=tuple(hit.get("_tags") or ())))
+    return candidates
+
+
+def fetch_devto(tag: str, timeout: float = 6.0) -> list[Candidate]:
+    query = urllib.parse.urlencode({"tag": tag, "top": 2, "per_page": 15})
+    data = _get_json(f"https://dev.to/api/articles?{query}", timeout)
+    candidates = []
+    for article in data if isinstance(data, list) else []:
+        published = None
+        if article.get("published_at"):
+            try:
+                published = datetime.fromisoformat(
+                    article["published_at"].replace("Z", "+00:00"))
+            except ValueError:
+                published = None
+        candidates.append(Candidate(
+            title=_clean(article.get("title", ""), 160),
+            summary=_clean(article.get("description", "")),
+            url=article.get("url", ""), source="dev.to",
+            published_at=published,
+            engagement=int(article.get("public_reactions_count") or 0),
+            tags=tuple(article.get("tag_list") or (tag,))))
+    return [c for c in candidates if c.title and c.url]
+
+
+def fetch_github(language: str, timeout: float = 6.0) -> list[Candidate]:
+    since = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
+    query = urllib.parse.urlencode({
+        "q": f"created:>{since} stars:>150 language:{language}",
+        "sort": "stars", "order": "desc", "per_page": 15,
+    })
+    data = _get_json(f"https://api.github.com/search/repositories?{query}", timeout)
+    candidates = []
+    for repo in data.get("items", []):
+        published = None
+        if repo.get("created_at"):
+            try:
+                published = datetime.fromisoformat(
+                    repo["created_at"].replace("Z", "+00:00"))
+            except ValueError:
+                published = None
+        name = repo.get("full_name", "")
+        description = _clean(repo.get("description") or "", 300)
+        candidates.append(Candidate(
+            title=f"{name.split('/')[-1]}: {description}"[:160] if description else name,
+            summary=description, url=repo.get("html_url", ""),
+            source="GitHub", published_at=published,
+            engagement=int(repo.get("stargazers_count") or 0),
+            tags=tuple(repo.get("topics") or (language.lower(),))))
+    return [c for c in candidates if c.title and c.url]
+
+
+def _localname(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def parse_feed(xml_bytes: bytes, source: str) -> list[Candidate]:
+    """Parse RSS 2.0 or Atom without caring about namespaces."""
+    root = ElementTree.fromstring(xml_bytes)
+    candidates = []
+    for item in root.iter():
+        if _localname(item.tag) not in ("item", "entry"):
+            continue
+        fields: dict[str, str] = {}
+        for child in item:
+            name = _localname(child.tag)
+            if name == "link":
+                fields["link"] = child.get("href") or (child.text or "").strip()
+            elif name in ("title", "description", "summary", "pubdate",
+                          "published", "updated"):
+                fields.setdefault(name, _clean(child.text or "", 400))
+        title = _clean(fields.get("title", ""), 160)
+        url = fields.get("link", "")
+        if not title or not url:
+            continue
+        published = None
+        raw_date = fields.get("pubdate") or fields.get("published") or fields.get("updated")
+        if raw_date:
+            for fmt in ("%a, %d %b %Y %H:%M:%S %z", "%a, %d %b %Y %H:%M:%S %Z",
+                        "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%SZ"):
+                try:
+                    published = datetime.strptime(
+                        raw_date.replace("Z", "+0000") if fmt.endswith("%z") else raw_date,
+                        fmt)
+                    if published.tzinfo is None:
+                        published = published.replace(tzinfo=timezone.utc)
+                    break
+                except ValueError:
+                    continue
+        candidates.append(Candidate(
+            title=title,
+            summary=fields.get("description") or fields.get("summary", ""),
+            url=url, source=source, published_at=published))
+    return candidates
+
+
+def fetch_feed(source: str, url: str, timeout: float = 6.0) -> list[Candidate]:
+    return parse_feed(_get(url, timeout, "application/rss+xml, application/atom+xml, text/xml"),
+                      source)[:12]
+
+
+def _fetchers() -> list[tuple[str, object]]:
+    jobs: list[tuple[str, object]] = [("Hacker News", fetch_hacker_news)]
+    jobs += [(f"dev.to:{tag}", (lambda t=tag: fetch_devto(t))) for tag in DEVTO_TAGS]
+    jobs += [(f"GitHub:{lang}", (lambda l=lang: fetch_github(l)))
+             for lang in ("JavaScript", "TypeScript")]
+    jobs += [(name, (lambda n=name, u=url: fetch_feed(n, u))) for name, url in RSS_FEEDS]
+    return jobs
+
+
+def fetch_all(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> list[Candidate]:
+    """Fetch every source in parallel within a total time budget.
+
+    Any source may fail, time out or return junk; the rest still count.
+    """
+    started = time.monotonic()
+    candidates: list[Candidate] = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {pool.submit(fn): name for name, fn in _fetchers()}  # type: ignore[arg-type]
+        done, pending = wait(futures, timeout=budget_seconds)
+        for future in done:
+            name = futures[future]
+            try:
+                found = future.result()
+                candidates.extend(found)
+                log.info("Trending source %s: %d candidates", name, len(found))
+            except Exception as exc:  # noqa: BLE001 - non-fatal by design
+                log.info("Trending source %s unavailable (%s)", name, type(exc).__name__)
+        for future in pending:
+            future.cancel()
+            log.info("Trending source %s exceeded budget; skipped", futures[future])
+    log.info("Trending fetch: %d raw candidates in %.1fs",
+             len(candidates), time.monotonic() - started)
+    return candidates
+
+
+# --------------------------------------------------------------------------
+# Scoring and safety
+
+
+def is_brand_safe(candidate: Candidate) -> bool:
+    text = f"{candidate.title} {candidate.summary}".lower()
+    if any(term in text for term in BLOCKLIST):
+        return False
+    # Mostly-ASCII titles only; the channel teaches in English.
+    if candidate.title:
+        ascii_ratio = sum(ord(c) < 128 for c in candidate.title) / len(candidate.title)
+        if ascii_ratio < 0.85:
+            return False
+    return True
+
+
+_SOURCE_QUALITY = {"Node.js Blog": 30, "React Blog": 30, "Vercel Blog": 28,
+                   "GitHub Changelog": 28, "OpenAI News": 28,
+                   "GitHub": 22, "Hacker News": 20, "dev.to": 16}
+
+
+def score_candidate(candidate: Candidate, now: datetime | None = None) -> float:
+    now = now or datetime.now(timezone.utc)
+    reasons: list[str] = []
+    score = float(_SOURCE_QUALITY.get(candidate.source, 14))
+    reasons.append(f"source {candidate.source} +{score:.0f}")
+
+    if candidate.published_at is not None:
+        age_hours = max((now - candidate.published_at).total_seconds() / 3600, 0)
+        if age_hours <= 24:
+            score += 25; reasons.append("last 24h +25")
+        elif age_hours <= 72:
+            score += 18; reasons.append("last 3 days +18")
+        elif age_hours <= 24 * 7:
+            score += 10; reasons.append("last week +10")
+        elif age_hours <= 24 * 30:
+            score += 4; reasons.append("last month +4")
+        else:
+            score -= 20; reasons.append("stale -20")
+    else:
+        score += 6; reasons.append("undated +6")
+
+    title_text = candidate.title.lower()
+    body_text = f"{candidate.summary} {' '.join(candidate.tags)}".lower()
+    relevance = 0
+    for keyword, weight in PILLAR_KEYWORDS.items():
+        # Word-boundary matching: "ai" must not match "bakery"/"regional".
+        pattern = r"(?<![a-z0-9])" + re.escape(keyword) + r"(?![a-z0-9])"
+        if re.search(pattern, title_text):
+            relevance += weight
+        elif re.search(pattern, body_text):
+            relevance += weight // 2
+    relevance = min(relevance, 35)
+    score += relevance
+    reasons.append(f"pillar relevance +{relevance}")
+
+    if candidate.engagement > 0:
+        engagement = min(20.0, math.log10(candidate.engagement + 1) * 8)
+        score += engagement
+        reasons.append(f"engagement {candidate.engagement} +{engagement:.0f}")
+
+    words = len(candidate.title.split())
+    if 4 <= words <= 14:
+        score += 10; reasons.append("teachable title +10")
+    if len(candidate.summary.split()) >= 8:
+        score += 5; reasons.append("has summary +5")
+    if re.search(r"\b(how|why|guide|introducing|announcing|release|explained|"
+                 r"patterns|best practices|deep dive)\b", title_text):
+        score += 5; reasons.append("teaching framing +5")
+
+    candidate.score = round(score, 1)
+    candidate.score_reasons = tuple(reasons)
+    candidate.relevance = relevance
+    return candidate.score
+
+
+def rank_candidates(candidates: list[Candidate],
+                    now: datetime | None = None) -> list[Candidate]:
+    """Brand-safety filter, score, threshold, de-duplicate, sort best first."""
+    now = now or datetime.now(timezone.utc)
+    kept: list[Candidate] = []
+    for candidate in candidates:
+        if not candidate.title or not candidate.url.startswith("http"):
+            continue
+        if not is_brand_safe(candidate):
+            continue
+        if candidate.published_at is not None and \
+                (now - candidate.published_at).days > MAX_CANDIDATE_AGE_DAYS:
+            continue
+        if score_candidate(candidate, now) < SCORE_THRESHOLD:
+            continue
+        if candidate.relevance < 10:
+            # Fresh + popular is not enough: it must be about our pillars.
+            continue
+        kept.append(candidate)
+    kept.sort(key=lambda c: c.score, reverse=True)
+    deduped: list[Candidate] = []
+    for candidate in kept:
+        if any(title_similarity(candidate.title, other.title) >= 0.8
+               for other in deduped):
+            continue
+        deduped.append(candidate)
+    return deduped
+
+
+# --------------------------------------------------------------------------
+# Dynamic topic construction (grounded only in fetched text)
+
+
+def infer_category(candidate: Candidate) -> str:
+    text = f"{candidate.title} {candidate.summary} {' '.join(candidate.tags)}".lower()
+    for category, hints in CATEGORY_HINTS:
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(hint) + r"(?![a-z0-9])",
+                         text) for hint in hints):
+            return category
+    return "Tech Facts"
+
+
+def _slugify(text: str, limit: int = 44) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return slug[:limit].strip("-") or "topic"
+
+
+def _first_sentence(text: str, limit: int = 220) -> str:
+    text = _clean(text, limit)
+    match = re.split(r"(?<=[.!?])\s+", text)
+    return match[0].strip() if match else text
+
+
+def topic_from_candidate(candidate: Candidate) -> Topic:
+    """Build a teachable Topic grounded only in the fetched title/summary.
+
+    Points follow a teaching structure (what it is, why it matters, how to
+    evaluate it, the trap) without inventing facts about the subject: the
+    only subject-specific claims come from the source text itself, and the
+    source is cited in the description.
+    """
+    category = infer_category(candidate)
+    title = _clean(candidate.title, 92)
+    summary_sentence = _first_sentence(candidate.summary)
+    if summary_sentence and len(summary_sentence.split()) >= 6:
+        what = summary_sentence.rstrip(".")
+    else:
+        what = (f"{candidate.source} is highlighting this now, and the linked "
+                f"source has the full details")
+    digest = hashlib.sha256(candidate.url.encode()).hexdigest()[:6]
+    return Topic(
+        slug=f"trend-{_slugify(title)}-{digest}",
+        category=category,
+        title=title,
+        hook=f"This just started trending in {category}, and it is worth "
+             f"understanding properly: {title}.",
+        points=(
+            f"What it is: {what}",
+            f"Why it matters: ideas like this change how {category} work is "
+            f"done day to day, so understanding the mechanism early is an "
+            f"advantage, not trivia",
+            "How to evaluate it: read the primary source, try the smallest "
+            "example yourself, and check the limits and trade-offs before "
+            "adopting anything",
+            "What to try first: reproduce the core idea in a throwaway "
+            "project, measure the result, and only then decide if it earns "
+            "a place in real code",
+        ),
+        code="",  # no invented code for a news topic; diagram/checklist scenes
+        language="javascript",
+        misconception="Assuming a trending announcement is production-ready "
+                      "without checking the documentation, limits and "
+                      "migration cost first",
+        fact=f"This topic is trending now via {candidate.source}; the "
+             f"original source is linked in the description",
+        sources=(candidate.url,),
+        tags=tuple(t.lower() for t in candidate.tags[:4]) + ("trending",),
+        origin="trending",
+        source_name=candidate.source,
+        source_url=candidate.url,
+    )
+
+
+def trending_topics(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+                    fetcher=None) -> list[Topic]:
+    """Ranked trending Topics, best first. Empty list means use backup.
+
+    ``fetcher`` is injectable for tests: a callable returning Candidates.
+    """
+    try:
+        candidates = fetcher() if fetcher is not None else fetch_all(budget_seconds)
+    except Exception as exc:  # noqa: BLE001 - trending must never fail a job
+        log.warning("Trending fetch failed (%s); using evergreen backup",
+                    type(exc).__name__)
+        return []
+    ranked = rank_candidates(candidates)
+    topics = [topic_from_candidate(c) for c in ranked]
+    for candidate, topic in zip(ranked, topics):
+        log.info("Trending candidate %.0f pts: %s (%s) -> %s",
+                 candidate.score, candidate.title, candidate.source, topic.slug)
+    if not topics:
+        log.info("No trending candidate passed scoring; using evergreen backup")
+    return topics

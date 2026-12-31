@@ -1,0 +1,347 @@
+"""YouTube publishing via the official Data API v3.
+
+Credentials come from the YOUTUBE_OAUTH_JSON secret: JSON containing
+client_id, client_secret and refresh_token for the channel owner. Secrets are
+never logged.
+
+Uniqueness: every upload carries marker + content-fingerprint + topic tags
+(see metadata.py). check_uniqueness() compares those, plus title similarity,
+against the channel's recent uploads (capped, quota-aware) both before
+generation (pipeline pre-check, so a repeat topic is skipped) and again at
+upload time (final gate). A flagged episode is never inserted.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from pathlib import Path
+
+from .config import expected_channel_id
+from .metadata import content_fingerprint, normalise_text
+
+log = logging.getLogger(__name__)
+VISIBILITIES = ("private", "unlisted", "public")
+
+
+class YouTubeError(RuntimeError):
+    pass
+
+
+class YouTubeQuotaError(YouTubeError):
+    """Data API quota or channel upload limit reached.
+
+    Callers must keep the rendered artifact and must NOT retry the insert
+    blindly: the upload may or may not have been accepted, and quota resets
+    daily (midnight Pacific). See docs/SETUP.md for quota increase requests.
+    """
+
+
+class YouTubeDuplicateError(YouTubeError):
+    """Uniqueness gate refused the upload; carries structured reasons."""
+
+    def __init__(self, reasons: list[dict]):
+        self.reasons = reasons
+        summary = "; ".join(
+            f"{r['code']} (video {r.get('video_id')})" for r in reasons)
+        super().__init__(
+            "Uniqueness check failed, nothing uploaded: " + summary +
+            ". The artifact is kept. Pick another topic/date, or pass "
+            "--allow-repeat only if you deliberately want this episode again.")
+
+
+# Most recent uploads scanned for uniqueness. At 3 Shorts + ~0.6 long/day
+# this covers roughly two months, i.e. more than a full Shorts topic cycle,
+# for about 9 quota units (1 channels.list + 4 playlistItems + 4 videos).
+MAX_UPLOADS_SCANNED = 200
+TITLE_SIMILARITY_THRESHOLD = 0.85
+
+_MARKER_RE = re.compile(
+    r"^swt-(short|long)-(.+)-(\d{8})-s(\d+)(?:-([a-z-]+))?$")
+
+
+def is_quota_error(exc: Exception) -> bool:
+    """Detect quotaExceeded / uploadLimitExceeded from a Google API error."""
+    content = getattr(exc, "content", b"") or b""
+    if isinstance(content, bytes):
+        content = content.decode("utf-8", "replace")
+    text = f"{content} {exc}".lower()
+    return ("quotaexceeded" in text or "uploadlimitexceeded" in text
+            or "quota exceeded" in text or "upload limit" in text)
+
+
+def _raise_if_quota(exc: Exception) -> None:
+    if is_quota_error(exc):
+        raise YouTubeQuotaError(
+            "YouTube Data API quota or channel upload limit reached. "
+            "The video artifact is kept; publish it manually from the artifact "
+            "or after quota resets (midnight Pacific). Do not re-run publish "
+            "for this slot without checking YouTube Studio first."
+        ) from None
+
+
+def find_duplicate(uploads: list[dict], marker: str) -> str | None:
+    """Return the video id of an existing upload carrying the marker tag."""
+    for upload in uploads:
+        tags = upload.get("tags") or []
+        if marker in tags:
+            return upload.get("video_id")
+    return None
+
+
+def _title_tokens(title: str) -> set[str]:
+    tokens = set(normalise_text(title).split())
+    return tokens - {"shorts", "scalewithtech", "the", "a", "an", "in", "of",
+                     "to", "and", "for", "with", "how", "what", "why"}
+
+
+def title_similarity(a: str, b: str) -> float:
+    """Token Jaccard similarity of two titles (0..1)."""
+    ta, tb = _title_tokens(a), _title_tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
+def _upload_format_angle(tags: list[str]) -> tuple[str | None, str | None]:
+    for tag in tags:
+        match = _MARKER_RE.match(tag)
+        if match:
+            return match.group(1), match.group(5) or "core"
+    return None, None
+
+
+def check_uniqueness(uploads: list[dict], metadata: dict,
+                     script=None) -> dict:
+    """Compare a planned episode against recent channel uploads.
+
+    Pure function (testable with fakes). Flags, with structured reasons:
+    same episode marker, same content fingerprint, same topic already
+    uploaded in this format from the same angle (a returning topic from a
+    NEW angle is a new episode, by design), and near-duplicate titles
+    (token Jaccard >= 0.85). Legacy uploads without angle tags are treated
+    as angle "core"/unknown and therefore block a same-topic repeat.
+    """
+    fmt = metadata.get("format")
+    slug = metadata.get("topic_slug")
+    angle = metadata.get("angle", "core")
+    marker = metadata.get("marker")
+    fingerprint = metadata.get("fingerprint") or (
+        content_fingerprint(script) if script is not None else None)
+    fingerprint_tag = metadata.get("fingerprint_tag") or (
+        f"swt-fp-{fingerprint}" if fingerprint else None)
+    topic_tag = metadata.get("topic_tag") or (f"swt-topic-{slug}" if slug else None)
+    title = metadata.get("title", "")
+
+    reasons: list[dict] = []
+    for upload in uploads:
+        tags = upload.get("tags") or []
+        video_id = upload.get("video_id")
+        up_title = upload.get("title", "")
+        if marker and marker in tags:
+            reasons.append({"code": "same_marker", "video_id": video_id,
+                            "title": up_title,
+                            "detail": f"episode marker {marker} already uploaded"})
+            continue
+        if fingerprint_tag and fingerprint_tag in tags:
+            reasons.append({"code": "same_fingerprint", "video_id": video_id,
+                            "title": up_title,
+                            "detail": "identical script content already uploaded"})
+            continue
+        up_fmt, up_angle = _upload_format_angle(tags)
+        same_topic = topic_tag in tags or (
+            up_fmt is not None and slug and any(
+                _MARKER_RE.match(t) and _MARKER_RE.match(t).group(2) == slug
+                for t in tags))
+        if same_topic and (up_fmt is None or up_fmt == fmt) \
+                and (up_angle is None or up_angle == angle):
+            reasons.append({"code": "same_topic_format", "video_id": video_id,
+                            "title": up_title,
+                            "detail": f"topic {slug} already uploaded as {fmt} "
+                                      f"from angle {up_angle or 'unknown'}"})
+            continue
+        similarity = title_similarity(title, up_title)
+        if similarity >= TITLE_SIMILARITY_THRESHOLD:
+            reasons.append({"code": "similar_title", "video_id": video_id,
+                            "title": up_title, "similarity": round(similarity, 3),
+                            "detail": f"title {similarity:.0%} similar to an "
+                                      "existing upload"})
+    return {"unique": not reasons, "reasons": reasons,
+            "checked_uploads": len(uploads)}
+
+
+def build_insert_body(metadata: dict, visibility: str) -> dict:
+    if visibility not in VISIBILITIES:
+        raise YouTubeError(f"Invalid visibility: {visibility!r}")
+    return {
+        "snippet": {
+            "title": metadata["title"][:100],
+            "description": metadata["description"][:4900],
+            "tags": metadata["tags"],
+            "categoryId": metadata.get("category_id", "28"),
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en",
+        },
+        "status": {
+            "privacyStatus": visibility,
+            "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": True,
+        },
+    }
+
+
+def _credentials():
+    raw = os.environ.get("YOUTUBE_OAUTH_JSON", "")
+    if not raw:
+        raise YouTubeError("YOUTUBE_OAUTH_JSON secret is not set")
+    try:
+        info = json.loads(raw)
+        client_id = info["client_id"]
+        client_secret = info["client_secret"]
+        refresh_token = info["refresh_token"]
+    except (ValueError, KeyError, TypeError):
+        raise YouTubeError(
+            "YOUTUBE_OAUTH_JSON must be JSON with client_id, client_secret, refresh_token"
+        ) from None
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    credentials = Credentials(
+        token=None, refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id, client_secret=client_secret,
+        scopes=["https://www.googleapis.com/auth/youtube.upload",
+                "https://www.googleapis.com/auth/youtube.force-ssl"])
+    credentials.refresh(Request())
+    return credentials
+
+
+def _service():
+    from googleapiclient.discovery import build
+
+    return build("youtube", "v3", credentials=_credentials(), cache_discovery=False)
+
+
+def _channel_uploads(youtube, limit: int = MAX_UPLOADS_SCANNED) -> tuple[str, list[dict]]:
+    response = youtube.channels().list(part="snippet,contentDetails", mine=True).execute()
+    items = response.get("items", [])
+    if len(items) != 1:
+        raise YouTubeError(f"Expected exactly one channel, found {len(items)}")
+    channel = items[0]
+    expected = expected_channel_id()
+    if expected and channel["id"] != expected:
+        raise YouTubeError(
+            f"Signed-in channel {channel['id']} does not match EXPECTED_CHANNEL_ID")
+    playlist = channel["contentDetails"]["relatedPlaylists"]["uploads"]
+    uploads: list[dict] = []
+    page_token = None
+    while True:
+        page = youtube.playlistItems().list(
+            part="contentDetails", playlistId=playlist,
+            maxResults=50, pageToken=page_token).execute()
+        video_ids = [item["contentDetails"]["videoId"] for item in page.get("items", [])]
+        if video_ids:
+            videos = youtube.videos().list(
+                part="snippet,status", id=",".join(video_ids)).execute()
+            for video in videos.get("items", []):
+                if video.get("status", {}).get("uploadStatus") in ("failed", "deleted", "rejected"):
+                    continue
+                uploads.append({
+                    "video_id": video["id"],
+                    "title": video["snippet"].get("title", ""),
+                    "tags": video["snippet"].get("tags", []),
+                })
+        if len(uploads) >= limit:
+            return channel["id"], uploads[:limit]
+        page_token = page.get("nextPageToken")
+        if not page_token:
+            return channel["id"], uploads
+
+
+def fetch_channel_uploads(limit: int = MAX_UPLOADS_SCANNED) -> tuple[str, list[dict]]:
+    """Fetch recent uploads for the uniqueness pre-check (quota-aware cap).
+
+    Raises YouTubeError/YouTubeQuotaError on failure; callers that only use
+    this for pre-generation avoidance may log and continue, because the
+    upload-time gate re-checks before inserting.
+    """
+    youtube = _service()
+    try:
+        return _channel_uploads(youtube, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        _raise_if_quota(exc)
+        raise
+
+
+def upload_video(video_path: Path, thumbnail_path: Path, captions_path: Path,
+                 metadata: dict, visibility: str,
+                 uploads: list[dict] | None = None, channel_id: str | None = None,
+                 script=None,
+                 allow_repeat: bool = False) -> dict:
+    """Upload once, behind the uniqueness gate. Thumbnail/caption failures
+    are reported but never trigger a re-upload.
+
+    ``uploads`` may carry the pipeline pre-check's fetched history so one
+    run pays the (small) history-scan quota only once.
+    """
+    from googleapiclient.http import MediaFileUpload
+
+    youtube = _service()
+    if uploads is None:
+        try:
+            channel_id, uploads = _channel_uploads(youtube)
+        except Exception as exc:  # noqa: BLE001
+            _raise_if_quota(exc)
+            raise
+    uniqueness = check_uniqueness(uploads, metadata, script=script)
+    if not uniqueness["unique"]:
+        if allow_repeat:
+            log.warning("Uniqueness gate overridden by --allow-repeat: %s",
+                        uniqueness["reasons"])
+        else:
+            log.warning("Upload refused by uniqueness gate: %s",
+                        uniqueness["reasons"])
+            raise YouTubeDuplicateError(uniqueness["reasons"])
+
+    media = MediaFileUpload(str(video_path), mimetype="video/mp4",
+                            resumable=True, chunksize=8 * 1024 * 1024)
+    request = youtube.videos().insert(
+        part="snippet,status", body=build_insert_body(metadata, visibility),
+        media_body=media, notifySubscribers=(visibility == "public"))
+    response = None
+    try:
+        while response is None:
+            _status, response = request.next_chunk()
+    except Exception as exc:  # noqa: BLE001
+        _raise_if_quota(exc)
+        raise
+    video_id = response["id"]
+    result = {"video_id": video_id,
+              "url": f"https://www.youtube.com/watch?v={video_id}",
+              "duplicate": False, "channel_id": channel_id,
+              "thumbnail": "not attempted", "captions": "not attempted"}
+
+    try:
+        youtube.thumbnails().set(
+            videoId=video_id,
+            media_body=MediaFileUpload(str(thumbnail_path), mimetype="image/jpeg")
+        ).execute()
+        result["thumbnail"] = "set"
+    except Exception as exc:  # noqa: BLE001 - report, never re-upload
+        result["thumbnail"] = f"failed ({type(exc).__name__}); set it in YouTube Studio"
+        log.warning("Thumbnail set failed for %s: %s", video_id, type(exc).__name__)
+
+    try:
+        youtube.captions().insert(
+            part="snippet",
+            body={"snippet": {"videoId": video_id, "language": "en",
+                              "name": "English", "isDraft": False}},
+            media_body=MediaFileUpload(str(captions_path), mimetype="text/plain")
+        ).execute()
+        result["captions"] = "inserted"
+    except Exception as exc:  # noqa: BLE001
+        result["captions"] = f"failed ({type(exc).__name__}); burned captions remain"
+        log.warning("Caption insert failed for %s: %s", video_id, type(exc).__name__)
+    return result
