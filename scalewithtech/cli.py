@@ -58,6 +58,10 @@ def build_parser() -> argparse.ArgumentParser:
                               "evergreen backup (default)")
         cmd.add_argument("--no-trending", action="store_true",
                          help="Skip trending; use the evergreen backup only")
+        cmd.add_argument("--rotation-offset", type=int, default=None,
+                         help="Manual-rerun candidate offset (default: "
+                              "GITHUB_RUN_NUMBER on workflow_dispatch, "
+                              "else 0 = deterministic scheduled pick)")
         cmd.add_argument("--allow-repeat", action="store_true",
                          help="Publish even if uniqueness check finds this "
                               "episode already uploaded (deliberate repeats only)")
@@ -97,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             voice=args.voice, dry_run=args.dry_run, max_scenes=args.max_scenes,
             use_llm=not args.no_llm, slot=slot,
             allow_repeat=args.allow_repeat,
+            rotation_offset=args.rotation_offset,
             source="backup" if args.no_trending else args.source)
     except (KeyError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

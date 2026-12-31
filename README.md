@@ -21,8 +21,9 @@ neural voice (edge-tts), loudness-normalised audio with an original ambient
 music bed, branded thumbnails, chapters, and SEO metadata. By default it
 spends **zero paid credits**: workflows pass no LLM keys, and the optional
 paid LLM path additionally requires `ENABLE_PAID_LLM=true`. Content never
-runs out: trending topics are pulled from free public sources first, with
-an inexhaustible evergreen backup catalogue behind them (see below).
+runs out: every run curates a 200-candidate quality pool (wide trending
+fetch from free public sources, evergreen top-up only if trending falls
+short) and weighted-randomly selects from it (see below).
 
 ## How it works
 
@@ -39,13 +40,18 @@ flowchart LR
     G -->|fail| I[Artifact kept<br/>nothing published]
 ```
 
-- **Content never runs out** (three layers): (1) *trending first* — latest
-  premium tech topics from free public sources (Hacker News, dev.to, GitHub
-  search, official RSS feeds), scored for relevance/recency/engagement and
-  brand-safety filtered, grounded only in the fetched source; (2) *evergreen
+- **Content never runs out**: every run gathers a **200-candidate quality
+  pool** — wide trending fetch from free public sources (Hacker News ×3
+  queries, dev.to ×14 tags, GitHub search, 9 official RSS feeds; parallel,
+  ~35s budget, zero paid), scored for relevance/recency/engagement,
+  brand-safety filtered, deduped — then **quality-weighted random
+  selection** (scheduled seed = date+slot, reproducible; manual reruns
+  rotate by run number so the same video never regenerates; published
+  fingerprint/topic repeats are excluded). Evergreen top-up only when
+  trending < 200 after the quality gate: (1) *evergreen
   backup* — several hundred concept entries combinatorially expanded by
   angle × level × focus into 50,000+ distinct episodes (at 3 Shorts/day,
-  40+ years before a combination repeats); (3) the 80 hand-curated seed
+  40+ years before a combination repeats); (2) the 80 hand-curated seed
   topics interleaved into the backup rotation. Any trending failure simply
   falls back — a job never fails for lack of a topic.
 - **No repeats, ever**: every upload carries marker + content-fingerprint +
@@ -133,7 +139,7 @@ python -m unittest discover -s tests -v
 ```
 
 Useful flags: `--date YYYY-MM-DD`, `--topic SLUG`,
-`--source auto|trending|backup` (default auto = trending first),
+`--source auto|trending|backup` (default auto = 200-pool weighted draw),
 `--no-trending`, `--allow-repeat` (deliberate re-publish only), `--silent`
 (test audio), `--no-music`, `--no-llm`, `--voice en-US-AriaNeural`,
 `--max-scenes N` (dev renders). Output lands in `output/short` or `output/long`:

@@ -2061,8 +2061,8 @@ def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int,
     """Land long-form in the tier word band without repeating content.
 
     Floor raised from 1,280: GitHub run 53026603432 voiced 1,302 words
-    in 477s, below the 480s premium target. At Christopher +3%
-    (~160 wpm effective) 1,420 words is ~533s, >=480s even at 175 wpm,
+    in 477s, below the 480s premium target. At Eric +3%
+    (~155 wpm effective) 1,420 words is ~550s, >=480s even at 175 wpm,
     with scene gaps on top.
     """
     def total() -> int:
@@ -2105,8 +2105,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     0-2s pattern interrupt, open loop ("number three breaks production"),
     beats 1/2/3, bad-code vs fix-code contrast, pitfall, recap chips,
     payoff, loopable comment-choice CTA. BrainBite reference style:
-    short clauses, numbered beats. Target 100-112 words at Christopher
-    +14% (~150 wpm spoken, ~132 effective), landing 48-56s.
+    short clauses, numbered beats. Target 100-112 words at Eric
+    +14% (~150 wpm spoken, ~128 effective conservative), landing ~49-55s.
     (Sample5: 122 words voiced 69.2s with slower Prabhat — rejected.)
     """
     lesson = _lesson_for(topic)

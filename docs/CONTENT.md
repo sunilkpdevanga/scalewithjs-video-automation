@@ -37,20 +37,29 @@ Each topic is a dict with:
 
 ## Where topics come from (never out of stock)
 
-Selection order per run: manual `--topic` override → **trending** →
-**evergreen backup**. Content stock is designed for decades, not weeks:
+Selection per run: manual `--topic` override, else a **200-candidate
+quality pool** with **quality-weighted random selection**. Content
+stock is designed for decades, not weeks:
 
-1. **Trending first** (`scalewithtech/trending.py`): latest premium tech
-   topics from free public sources — Hacker News (Algolia), dev.to
-   (tag-filtered), GitHub repository search, and official RSS feeds
-   (Node.js, React, Vercel, GitHub Changelog, OpenAI). Candidates are
-   scored (source quality, recency, pillar relevance, engagement,
-   teachability), brand-safety filtered (no politics, crypto, gossip,
-   layoffs, rumours/leaks, clickbait), de-duplicated, and checked against
-   uploaded videos. The episode is grounded only in the fetched
-   title/summary, cites the source in the description, and teaches
-   "what it is, why it matters, how to evaluate it, the trap". Bounded
-   (~25s budget), no keys, and any failure falls through to backup.
+1. **Trending pool** (`scalewithtech/trending.py`): wide fetch of latest
+   premium tech topics from free public sources — Hacker News (Algolia,
+   3 pillar queries × 100), dev.to (14 tags × 100), GitHub repository
+   search (2 × 100), and 9 official RSS feeds (Node.js, React,
+   TypeScript, Vercel, GitHub Changelog, OpenAI, Cloudflare, Kubernetes,
+   PostgreSQL). Candidates are scored (source quality, recency, pillar
+   relevance, engagement, teachability; threshold 68), brand-safety
+   filtered (no politics, crypto, gossip, layoffs, rumours/leaks,
+   clickbait), de-duplicated, capped at 200, and checked against
+   uploaded videos (published fingerprint/topic/title repeats excluded,
+   advancing through the drawn order). Selection is weighted-random by
+   quality: scheduled seed = date+slot (reproducible per slot), manual
+   reruns rotate by `GITHUB_RUN_NUMBER` so pressing Run again never
+   regenerates the same video. Pool size, trending/top-up counts and
+   selected rank/score are logged and recorded in `result.json`. The
+   episode is grounded only in the fetched title/summary, cites the
+   source in the description, and teaches "what it is, why it matters,
+   how to evaluate it, the trap". Bounded (~35s parallel budget), no
+   keys, and any failure falls through to backup top-up.
 2. **Evergreen backup** (`scalewithtech/evergreen.py` +
    `concepts_data.py`): several hundred concept entries (definition,
    pitfall, fact, official source) across the 16 pillars, combinatorially

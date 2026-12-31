@@ -5,11 +5,14 @@ Fallback: espeak-ng (offline, robotic but dependable).
 Last resort / test mode: generated silence of the estimated duration, so a
 voice outage can never break the whole pipeline.
 
-House voice (user choice 2027-01-01, style 3 smooth seasoned mature
-confident; Prabhat was auditioned and rejected): en-US-ChristopherNeural
-— deep, smooth male. Shorts use the user-approved BrainBite reference style
+House voice (user choice 2027-01-01: audition "C", deep warm, for BOTH
+Shorts and long-form; Prabhat and Christopher were auditioned and
+rejected — Christopher did not match the liked preview voice):
+en-US-EricNeural — the closest edge-tts match to choice C (deep, smooth,
+warm male; Andrew is lighter/less deep, so Eric wins). Shorts use the
+user-approved BrainBite reference style
 (facebook.com/share/r/1ReK26ajKY: brisk punchy numbered-list narration,
-~150 wpm spoken pace, short clauses): Christopher +14% rate, -2Hz pitch,
+~150 wpm spoken pace, short clauses): Eric +14% rate, -2Hz pitch,
 +3% volume. Long-form stays calm and pleasant (+3%, -2Hz, +2%). edge-tts does not accept
 arbitrary SSML (the library escapes the text into its own SSML), so emphasis
 is expressed through prosody the voice *does* honour: punctuation pauses
@@ -60,14 +63,14 @@ class VoiceProfile:
     volume: str  # edge-tts prosody volume, e.g. "+5%"
 
 
-# Smooth seasoned mature confident male (user-selected style 3),
+# Deep warm male (user-selected audition C, both formats),
 # Shorts tuned to BrainBite reference: brisk, punchy, numbered beats;
 # long-form calm. Do not change voice or raise
 # pitch/rate back to presenter-style without user approval.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile("en-US-ChristopherNeural", rate="+14%",
+    "short": VoiceProfile("en-US-EricNeural", rate="+14%",
                           pitch="-2Hz", volume="+3%"),
-    "long": VoiceProfile("en-US-ChristopherNeural", rate="+3%",
+    "long": VoiceProfile("en-US-EricNeural", rate="+3%",
                          pitch="-2Hz", volume="+2%"),
 }
 HOUSE_VOICE = VOICE_PROFILES["short"].voice
@@ -288,7 +291,7 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
     spoken = prepare_narration(text)
     pitch = pitch or _pitch_for(voice, rate)
     volume = volume or _volume_for(voice, rate)
-    # Christopher base pace estimate; silence/fallback timing only.
+    # Eric base pace estimate; silence/fallback timing only.
     wpm = 150.0 * (1 + _rate_percent(rate) / 100)
     if silent:
         _silence(dst_wav, estimate_seconds(spoken, wpm))

@@ -396,15 +396,34 @@ Seamless 4-bar loops (delay tails wrap), energy arc across loops,
 soft-clipped peak-normalised bed, sidechain ducking + presence-band EQ
 under narration, loudnorm -14 LUFS in the final mix. Bed volume is
 deliberately low (user choice): Short 0.10, long 0.08 before ducking —
-narration clearly dominant, music as background only. House voice (user-approved style 3, smooth seasoned mature confident;
-Prabhat auditioned and rejected): en-US-ChristopherNeural
+narration clearly dominant, music as background only. House voice
+(user choice 2027-01-01: audition "C", deep warm, for BOTH Shorts and
+long-form; Prabhat and Christopher auditioned and rejected):
+en-US-EricNeural, the closest edge-tts match to choice C (deep, smooth,
+warm; Andrew is lighter/less deep)
 (Short +14% rate / -2Hz pitch / +3% volume; long +3% / -2Hz / +2%).
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses, ~150 wpm spoken pace; large bold captions with the
 current word highlighted. Short scripts target 100-112 words
-(~132 wpm effective incl. pauses) to land 48-56s, hard QA fail >60s.
+(~128 wpm effective incl. pauses, conservative until Eric is measured
+in a GitHub sample) to land ~49-55s, hard QA fail >60s.
 Long-form remains calm and pleasant — do not make it brisk.
+
+Topic pool (invariant): every auto run curates **200 quality
+candidates** — wide trending fetch (HN 3×100, dev.to 14 tags×100,
+GitHub 2×100, 9 RSS×50; parallel, ~35s budget, zero paid), scored
+(threshold 68), brand-safety filtered, deduped; evergreen/curated
+top-up **only when trending < 200** after the quality gate. Selection
+is quality-weighted random (Efraimidis-Spirakis): scheduled seed =
+date+slot (reproducible, slots distinct), manual `workflow_dispatch`
+rotates the drawn order by `GITHUB_RUN_NUMBER` (+ attempt) so pressing
+"Run workflow" again always generates a different topic/video.
+Uniqueness vs published uploads (marker/fingerprint/topic/title)
+advances through the drawn order; pool size + selected rank/score are
+logged and in `result.json` (`topic_pool`). Explicit `--topic` stays
+exact (only visual/music seed varies by run). Coding-demo days keep
+demos first with the pool as fall-through.
 Do not replace with a static drone or copyrighted audio, and do not
 raise music volume or voice pitch/rate without user approval.
 
@@ -421,7 +440,7 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   Express REST API, React hooks, array methods, async/await, error
   handling, file upload, pagination, search/filter, dark mode, rate
   limiter). Every third long-form day is a demo (`demos.is_demo_day`);
-  other days stay trending-first, evergreen/curated backup untouched,
+  other days draw from the 200-pool,
   uniqueness advance falls through to trending/backup candidates.
   Manual `--topic demo-...` works any day. Paid-LLM scripts never
   replace a demo.

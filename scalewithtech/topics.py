@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import random
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import date
 
@@ -256,13 +257,14 @@ class ConceptEntry:
     source: str
 
 
-def concept_entries() -> list[ConceptEntry]:
+@lru_cache(maxsize=1)
+def concept_entries() -> tuple[ConceptEntry, ...]:
     entries: list[ConceptEntry] = []
     for category, (source, rows) in _CONCEPTS.items():
         for name, definition, pitfall, fact in rows:
             entries.append(ConceptEntry(category, name, definition,
                                         pitfall, fact, source))
-    return entries
+    return tuple(entries)
 
 
 _STOPWORDS = frozenset(

@@ -8,12 +8,14 @@ Owner email notifications (notify.py, Gmail SMTP): one mail after
 generation completes, a second with the YouTube link (plus Instagram
 status) after publishing. Fail-soft — email can never fail a run.
 
-Topic selection order (never runs out of content):
-1. Manual --topic override (never silently changed).
-2. Trending topics from free public sources (trending.py), scored and
-   brand-safety filtered; any failure falls through to backup.
-3. Evergreen backup (evergreen.py): curated seeds interleaved with a
-   combinatorial virtual catalogue of tens of thousands of episodes.
+Topic selection (never runs out of content): a quality pool of 200
+candidates is curated per run — scored trending topics from free
+public sources (trending.py, wide fetch across HN/dev.to/GitHub/RSS,
+brand-safety filtered, deduped), topped up with evergreen/curated
+backup (evergreen.py) when trending is thin — then ordered by
+quality-weighted random selection. Scheduled slots seed the draw by
+date+slot (reproducible); manual reruns seed/rotate by run number so
+the same video never regenerates. Manual --topic overrides exactly.
 
 Uniqueness: when publishing is intended and YouTube credentials are
 available, recent uploads are fetched once (quota-aware cap) and candidates
@@ -21,13 +23,23 @@ are checked before generation — a repeat advances to the next candidate.
 The upload-time gate re-checks marker/fingerprint/topic/title similarity
 and refuses repeats. Every video also gets a deterministic visual variant
 seeded by format+slug+date+slot+angle.
+
+Manual reruns rotate: scheduled slots stay deterministic (date+slot),
+but a manual workflow_dispatch run offsets the candidate pool by
+GITHUB_RUN_NUMBER (+ run attempt), so pressing "Run workflow" again
+generates a different topic/video instead of re-rendering the same
+trending pick (uniqueness only ever compared against *published*
+videos, so publish-off samples used to repeat forever). An explicit
+--topic stays exact; only its visual/music seed varies by run.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import random
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -42,6 +54,7 @@ from .topics import get_topic, rotation_pick
 log = logging.getLogger(__name__)
 
 MAX_CANDIDATE_ATTEMPTS = 10
+POOL_TARGET = trending.POOL_TARGET  # 200 quality candidates per run
 
 
 def instagram_step(fmt: str, publish: str | None, youtube_status: str,
@@ -129,38 +142,154 @@ class Candidate:
     topic: Topic
     angle: str
     cycle: int
-    source_kind: str  # manual | trending | curated | evergreen
+    source_kind: str  # manual | trending | curated | evergreen | coding-demo
+    score: float = 0.0    # trending score, or pseudo-score for backup
+    weight: float = 1.0   # quality weight for the random draw
+    pool_rank: int = 0    # rank in the curated pool before the draw
+
+
+def manual_run_offset(env: dict | None = None) -> int:
+    """Candidate offset for manual reruns; 0 for scheduled/local runs.
+
+    Only ``workflow_dispatch`` rotates: scheduled slots must stay
+    deterministic per date+slot (and distinct across slots). The
+    offset is GITHUB_RUN_NUMBER plus run attempt, so both a fresh
+    dispatch and a re-run attempt of the same run move to a new
+    candidate. Missing/garbage values mean no rotation.
+    """
+    env = os.environ if env is None else env
+    if (env.get("GITHUB_EVENT_NAME") or "").strip() != "workflow_dispatch":
+        return 0
+    try:
+        run_number = int(env.get("GITHUB_RUN_NUMBER") or 0)
+        attempt = int(env.get("GITHUB_RUN_ATTEMPT") or 1)
+    except (TypeError, ValueError):
+        return 0
+    if run_number <= 0:
+        return 0
+    return run_number + max(attempt - 1, 0)
+
+
+def _dedupe_pool(candidates: list[Candidate]) -> list[Candidate]:
+    """Drop slug/title duplicates, keeping the highest-quality first."""
+    seen_slugs: set[str] = set()
+    seen_titles: set[str] = set()
+    pool: list[Candidate] = []
+    for candidate in candidates:
+        title_key = " ".join(candidate.topic.title.lower().split())
+        if candidate.topic.slug in seen_slugs or title_key in seen_titles:
+            continue
+        seen_slugs.add(candidate.topic.slug)
+        seen_titles.add(title_key)
+        pool.append(candidate)
+    return pool
+
+
+def _weighted_order(pool: list[Candidate], seed: str) -> list[Candidate]:
+    """Quality-weighted random order (Efraimidis-Spirakis sampling).
+
+    Each candidate draws key u**(1/weight); sorting by key descending
+    samples without replacement with probability proportional to
+    weight, and the tail stays as uniqueness fallbacks. Seeded, so a
+    scheduled slot reproduces its draw exactly.
+    """
+    rng = random.Random(
+        int.from_bytes(hashlib.sha256(seed.encode()).digest()[:8], "big"))
+    keyed = []
+    for candidate in pool:
+        weight = max(candidate.weight, 0.01)
+        keyed.append((rng.random() ** (1.0 / weight), candidate))
+    keyed.sort(key=lambda item: item[0], reverse=True)
+    return [candidate for _key, candidate in keyed]
+
+
+def _rotate_candidates(candidates: list[Candidate],
+                       offset: int) -> list[Candidate]:
+    """Rotate a drawn order so consecutive manual runs differ.
+
+    Weighted-random alone can re-pick the same head by chance; the
+    run-number rotation over the drawn pool guarantees the next
+    manual rerun starts from a different candidate (the exact bug:
+    one trending winner regenerating forever on publish-off runs).
+    """
+    if not candidates or not offset:
+        return candidates
+    shift = offset % len(candidates)
+    return candidates[shift:] + candidates[:shift]
 
 
 def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
-                source: str, trending_fetcher=None) -> list[Candidate]:
-    """Ordered candidate episodes for this run (best first)."""
+                source: str, trending_fetcher=None,
+                rotation_offset: int = 0) -> list[Candidate]:
+    """Curated 200-candidate pool in weighted-random selection order.
+
+    Pool: scored trending topics (up to POOL_TARGET) topped up with
+    evergreen/curated backup to POOL_TARGET only when trending falls
+    short of 200 after the quality gate, so the draw always has 200
+    quality options. Draw seed: date+slot
+    for scheduled reproducibility; manual reruns additionally rotate
+    by run number (rotation_offset), guaranteeing a different head.
+    Coding-demo days keep demos first (rotated on manual reruns) with
+    the pool as uniqueness fall-through. A manual --topic is always
+    the only candidate, never randomised away.
+    """
     if topic_slug:
         pick = rotation_pick(fmt, on, slot=slot)
-        return [Candidate(get_topic(topic_slug), pick.angle, pick.cycle, "manual")]
+        return [Candidate(get_topic(topic_slug), pick.angle, pick.cycle,
+                          "manual", score=100.0, weight=1.0, pool_rank=1)]
 
-    candidates: list[Candidate] = []
+    demo_candidates: list[Candidate] = []
     if fmt == "long" and source in ("auto", "backup") \
             and demos.is_demo_day(on):
         # Every third long-form day is a coding demo (write code from
-        # scratch, run it, read output). Other days stay trending-
-        # first; uniqueness advance can still fall through to the
-        # trending/backup candidates appended below.
+        # scratch, run it, read output). Demos stay first; the pool
+        # below is the uniqueness fall-through.
         for attempt in range(3):
             demo, cycle = demos.demo_pick(on, attempt=attempt)
-            candidates.append(Candidate(
-                demo.topic(), "core", cycle, "coding-demo"))
+            demo_candidates.append(Candidate(
+                demo.topic(), "core", cycle, "coding-demo",
+                score=92.0, weight=80.0, pool_rank=attempt + 1))
+
+    pool: list[Candidate] = []
     if source in ("auto", "trending"):
-        for topic in trending.trending_topics(fetcher=trending_fetcher):
-            candidates.append(Candidate(topic, "core", 0, "trending"))
-            if len(candidates) >= 5:
-                break
-    # Backup always appended: trending failure/repeat can never stall a job.
-    for attempt in range(MAX_CANDIDATE_ATTEMPTS):
+        for entry in trending.trending_pool(fetcher=trending_fetcher,
+                                            limit=POOL_TARGET):
+            pool.append(Candidate(
+                entry.topic, "core", 0, "trending", score=entry.score,
+                # Quality weight: a 100-pt trending topic draws ~8x an
+                # evergreen top-up, a threshold 68-pt one ~1.3x.
+                weight=max(2.0, (entry.score - 60.0) * 2.0),
+                pool_rank=entry.rank))
+    trending_count = len(pool)
+    # Top up to 200 with evergreen/curated backup only when
+    # trending < 200 after quality gate: the draw always
+    # has a full pool, and trending failure can never stall a job.
+    attempt = 0
+    while len(_dedupe_pool(pool)) < POOL_TARGET and attempt < POOL_TARGET * 4:
         pick = evergreen.backup_pick(fmt, on, slot=slot, attempt=attempt)
-        candidates.append(Candidate(pick.topic, pick.angle, pick.cycle,
-                                    pick.source_kind))
-    return candidates
+        attempt += 1
+        if pick.source_kind == "curated":
+            score, weight = 76.0, 24.0
+        else:
+            score, weight = 70.0, 12.0
+        pool.append(Candidate(pick.topic, pick.angle, pick.cycle,
+                              pick.source_kind, score=score,
+                              weight=weight,
+                              pool_rank=len(pool) + 1))
+    pool = _dedupe_pool(pool)[:POOL_TARGET]
+    for rank, candidate in enumerate(pool, start=1):
+        if candidate.source_kind != "trending":
+            candidate.pool_rank = rank
+    log.info("Topic pool: %d candidate(s) (%d trending, %d backup top-up), "
+             "target %d", len(pool), trending_count,
+             len(pool) - trending_count, POOL_TARGET)
+
+    seed = f"{fmt}|{on.isoformat()}|s{slot}|{source}"
+    ordered = _rotate_candidates(_weighted_order(pool, seed),
+                                 rotation_offset)
+    if demo_candidates:
+        return _rotate_candidates(demo_candidates, rotation_offset) + ordered
+    return ordered
 
 
 def _provisional_metadata(candidate: Candidate, fmt: str, on: date, slot: int):
@@ -177,11 +306,25 @@ def _select_candidate(candidates: list[Candidate], fmt: str, on: date, slot: int
     from .youtube import check_uniqueness
 
     report: dict = {"checked_uploads": len(uploads) if uploads else 0,
-                    "attempts": [], "advanced": False}
+                    "attempts": [], "advanced": False,
+                    "pool_size": len(candidates)}
+
+    def _selected(candidate: Candidate) -> Candidate:
+        report["selected"] = {
+            "topic": candidate.topic.slug,
+            "source": candidate.source_kind,
+            "pool_rank": candidate.pool_rank,
+            "score": candidate.score}
+        log.info("Topic pool selected: %s (%s, pool rank %d/%d, "
+                 "score %.0f)", candidate.topic.slug,
+                 candidate.source_kind, candidate.pool_rank,
+                 len(candidates), candidate.score)
+        return candidate
+
     if not uploads:
         report["note"] = ("no upload history available for pre-check; "
                           "upload-time gate still applies")
-        return candidates[0], report
+        return _selected(candidates[0]), report
     for index, candidate in enumerate(candidates):
         _script, meta = _provisional_metadata(candidate, fmt, on, slot)
         verdict = check_uniqueness(uploads, meta)
@@ -194,7 +337,7 @@ def _select_candidate(candidates: list[Candidate], fmt: str, on: date, slot: int
             if index > 0:
                 log.info("Uniqueness pre-check advanced past %d repeat "
                          "candidate(s) to %s", index, candidate.topic.slug)
-            return candidate, report
+            return _selected(candidate), report
         log.info("Candidate %s (%s) already uploaded (%s); advancing",
                  candidate.topic.slug, candidate.source_kind,
                  [r["code"] for r in verdict["reasons"]])
@@ -216,7 +359,7 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         music: bool = True, voice: str | None = None, dry_run: bool = False,
         max_scenes: int | None = None, use_llm: bool = True, slot: int = 0,
         allow_repeat: bool = False, source: str = "auto",
-        trending_fetcher=None) -> dict:
+        trending_fetcher=None, rotation_offset: int | None = None) -> dict:
     spec = FORMATS[fmt]
     if source not in ("auto", "trending", "backup"):
         raise ValueError(f"Invalid source: {source!r} (auto|trending|backup)")
@@ -252,8 +395,13 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
             log.info("No YOUTUBE_OAUTH_JSON; skipping uniqueness pre-check, "
                      "upload-time gate still applies")
 
+    # Manual dispatch rotates by run number; scheduled stays
+    # deterministic. An explicit rotation_offset (CLI/tests) wins.
+    if rotation_offset is None:
+        rotation_offset = manual_run_offset()
     candidates = _candidates(fmt, on, slot, topic_slug, source,
-                             trending_fetcher=trending_fetcher)
+                             trending_fetcher=trending_fetcher,
+                             rotation_offset=rotation_offset)
     candidate, uniqueness_report = _select_candidate(
         candidates, fmt, on, slot, uploads,
         manual=bool(topic_slug), allow_repeat=allow_repeat)
@@ -262,8 +410,12 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
              fmt, on, slot, candidate.source_kind, topic.slug, topic.category,
              angle, cycle)
 
-    variant = variant_for_seed(variant_seed(fmt, topic.slug, on.isoformat(),
-                                            slot, angle))
+    seed = variant_seed(fmt, topic.slug, on.isoformat(), slot, angle)
+    if rotation_offset:
+        # Manual rerun: same exact --topic still gets a fresh visual/
+        # music seed; auto topics already differ via candidate rotation.
+        seed = f"{seed}|run{rotation_offset}"
+    variant = variant_for_seed(seed)
     visuals.set_active_variant(variant)
     log.info("Visual variant: palette=%s pattern=%s progress=%s",
              variant.palette.name, variant.pattern, variant.progress_style)
@@ -308,6 +460,13 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "source_name": topic.source_name,
                     "source_url": topic.source_url,
                     "angle": angle, "cycle": cycle,
+                    "rotation_offset": rotation_offset,
+                    "topic_pool": {
+                        "pool_size": uniqueness_report.get("pool_size"),
+                        "selected_rank": (uniqueness_report.get("selected")
+                                          or {}).get("pool_rank"),
+                        "selected_score": (uniqueness_report.get("selected")
+                                           or {}).get("score")},
                     "lesson_format": script.lesson_format,
                     "duration_tier": script.duration_tier,
                     "fingerprint": meta["fingerprint"],

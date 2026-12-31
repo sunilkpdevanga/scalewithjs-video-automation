@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import date
 
 from .config import ANGLE_IDS
@@ -95,7 +96,8 @@ class Concept:
         return re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
 
 
-def all_concepts() -> list[Concept]:
+@lru_cache(maxsize=1)
+def all_concepts() -> tuple[Concept, ...]:
     concepts: list[Concept] = []
     for category, (source, entries) in CONCEPTS.items():
         for name, definition, pitfall, fact in entries:

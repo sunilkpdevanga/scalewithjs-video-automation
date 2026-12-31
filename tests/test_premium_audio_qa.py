@@ -13,7 +13,7 @@ from unittest import mock
 
 from scalewithtech import quality, tts
 from scalewithtech.captions import Caption
-from scalewithtech.config import LONG, SHORT
+from scalewithtech.config import DEFAULT_VOICE, LONG, SHORT
 from scalewithtech.models import Scene
 
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
@@ -47,13 +47,15 @@ def good_long_scenes():
 
 
 class TestVoiceProfiles(unittest.TestCase):
-    def test_house_voice_is_smooth_seasoned_male(self):
-        # Style 3 + BrainBite reference: deep confident, Shorts brisk punchy
-        # numbered-list ~150wpm spoken; long calm.
+    def test_house_voice_is_deep_warm_choice_c(self):
+        # User choice C (deep warm) both formats -> en-US-EricNeural,
+        # closest edge-tts match; BrainBite reference: Shorts brisk
+        # punchy numbered-list ~150wpm spoken; long calm.
         short = tts.voice_profile("short")
         long = tts.voice_profile("long")
-        self.assertEqual(short.voice, "en-US-ChristopherNeural")
-        self.assertEqual(long.voice, "en-US-ChristopherNeural")
+        self.assertEqual(DEFAULT_VOICE, "en-US-EricNeural")
+        self.assertEqual(short.voice, "en-US-EricNeural")
+        self.assertEqual(long.voice, "en-US-EricNeural")
         self.assertEqual((short.rate, short.pitch, short.volume),
                          ("+14%", "-2Hz", "+3%"))
         self.assertEqual((long.rate, long.pitch, long.volume),
@@ -61,10 +63,10 @@ class TestVoiceProfiles(unittest.TestCase):
 
     def test_config_default_resolves_to_house_voice(self):
         # CLI passes the config default when the user chose nothing.
-        self.assertEqual(tts.resolve_voice("short", "en-US-ChristopherNeural"),
-                         "en-US-ChristopherNeural")
+        self.assertEqual(tts.resolve_voice("short", "en-US-EricNeural"),
+                         "en-US-EricNeural")
         self.assertEqual(tts.resolve_voice("long", None),
-                         "en-US-ChristopherNeural")
+                         "en-US-EricNeural")
 
     def test_explicit_voice_kept_with_subtle_prosody(self):
         profile = tts.voice_profile("short", "en-GB-RyanNeural")

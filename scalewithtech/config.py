@@ -63,7 +63,7 @@ ANGLE_IDS = ("core", "common-mistake", "interview", "real-world",
              "security", "career")
 
 DEFAULT_CHANNEL_ID = "UCwfSYCXcMwT0FKEsp-TW_bw"
-DEFAULT_VOICE = "en-US-ChristopherNeural"  # house voice, style 3 smooth seasoned
+DEFAULT_VOICE = "en-US-EricNeural"  # house voice: user choice C, deep warm
 
 
 @dataclass(frozen=True)

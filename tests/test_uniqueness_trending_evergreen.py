@@ -9,6 +9,10 @@ from scalewithtech.script import build_long, build_script, build_short, qa_scrip
 from scalewithtech.topics import all_topics, rotation_pick
 
 DAY = date(2026, 12, 31)
+
+
+def trending_module_threshold():
+    return trending.SCORE_THRESHOLD
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
 
 
@@ -274,17 +278,24 @@ class TestSelectionOrder(unittest.TestCase):
             "The React compiler automatically memoizes components, reducing "
             "manual useMemo work in large applications")]
 
-    def test_trending_first_then_backup(self):
+    def test_pool_contains_trending_topped_up_to_200(self):
         candidates = pipeline._candidates(
             "short", DAY, 0, None, "auto",
             trending_fetcher=self._trending_fixture)
-        self.assertEqual(candidates[0].source_kind, "trending")
-        self.assertIn(candidates[1].source_kind, ("curated", "evergreen"))
+        self.assertEqual(len(candidates), 200)
+        trending = [c for c in candidates if c.source_kind == "trending"]
+        self.assertEqual(len(trending), 1)
+        self.assertEqual(trending[0].pool_rank, 1)
+        self.assertGreaterEqual(trending[0].score, trending_module_threshold())
+        self.assertTrue(all(c.source_kind in ("curated", "evergreen")
+                            for c in candidates if c not in trending))
 
     def test_backup_when_trending_empty(self):
         candidates = pipeline._candidates(
             "short", DAY, 0, None, "auto", trending_fetcher=lambda: [])
-        self.assertIn(candidates[0].source_kind, ("curated", "evergreen"))
+        self.assertEqual(len(candidates), 200)
+        self.assertTrue(all(c.source_kind in ("curated", "evergreen")
+                            for c in candidates))
 
     def test_manual_override_is_only_candidate(self):
         slug = all_topics()[0].slug
@@ -322,6 +333,187 @@ class TestSelectionOrder(unittest.TestCase):
             candidates, "short", DAY, 0, history,
             manual=True, allow_repeat=True)
         self.assertEqual(chosen.topic.slug, slug)
+
+
+class TestManualRerunRotation(unittest.TestCase):
+    """Manual reruns must not regenerate the same video.
+
+    Cause of the bug: one trending topic won every day and uniqueness
+    only compared against published uploads, so publish-off manual
+    samples repeated forever. Manual dispatch now offsets the pool
+    by GITHUB_RUN_NUMBER; scheduled slots stay deterministic.
+    """
+
+    def _one_trending(self):
+        return [candidate(
+            "React compiler release explained for developers",
+            "The React compiler automatically memoizes components, reducing "
+            "manual useMemo work in large applications")]
+
+    def test_offset_only_for_workflow_dispatch(self):
+        base = {"GITHUB_RUN_NUMBER": "7", "GITHUB_RUN_ATTEMPT": "1"}
+        self.assertEqual(pipeline.manual_run_offset(
+            {**base, "GITHUB_EVENT_NAME": "workflow_dispatch"}), 7)
+        # Re-run attempt of the same run also moves.
+        self.assertEqual(pipeline.manual_run_offset(
+            {"GITHUB_EVENT_NAME": "workflow_dispatch",
+             "GITHUB_RUN_NUMBER": "7", "GITHUB_RUN_ATTEMPT": "2"}), 8)
+        # Scheduled (even publish-paused) and local runs: deterministic.
+        self.assertEqual(pipeline.manual_run_offset(
+            {**base, "GITHUB_EVENT_NAME": "schedule"}), 0)
+        self.assertEqual(pipeline.manual_run_offset(base), 0)
+        self.assertEqual(pipeline.manual_run_offset(
+            {"GITHUB_EVENT_NAME": "workflow_dispatch",
+             "GITHUB_RUN_NUMBER": "junk"}), 0)
+
+    def test_consecutive_run_numbers_pick_different_topics(self):
+        heads = []
+        for run_number in range(5, 13):
+            offset = pipeline.manual_run_offset(
+                {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                 "GITHUB_RUN_NUMBER": str(run_number),
+                 "GITHUB_RUN_ATTEMPT": "1"})
+            candidates = pipeline._candidates(
+                "short", DAY, 0, None, "auto",
+                trending_fetcher=self._one_trending,
+                rotation_offset=offset)
+            heads.append(candidates[0].topic.slug)
+        self.assertEqual(len(set(heads)), len(heads), heads)
+
+    def test_scheduled_pick_unchanged_and_slots_distinct(self):
+        for slot in range(3):
+            a = pipeline._candidates("short", DAY, slot, None, "auto",
+                                     trending_fetcher=self._one_trending)
+            b = pipeline._candidates("short", DAY, slot, None, "auto",
+                                     trending_fetcher=self._one_trending,
+                                     rotation_offset=0)
+            self.assertEqual([c.topic.slug for c in a],
+                             [c.topic.slug for c in b])
+            # Weighted draw: head need not be trending, but the
+            # trending candidate is in the 200-pool every slot.
+            self.assertEqual(len(a), 200)
+            self.assertIn("trending", {c.source_kind for c in a})
+        slot_heads = {pipeline._candidates(
+            "short", DAY, slot, None, "backup")[0].topic.slug
+            for slot in range(3)}
+        self.assertEqual(len(slot_heads), 3)
+
+    def test_manual_topic_exact_under_rotation(self):
+        slug = all_topics()[0].slug
+        for offset in (0, 1, 7, 42):
+            candidates = pipeline._candidates(
+                "short", DAY, 0, slug, "auto",
+                trending_fetcher=self._one_trending,
+                rotation_offset=offset)
+            self.assertEqual([c.topic.slug for c in candidates], [slug])
+
+    def test_rotation_still_advances_past_published_repeat(self):
+        candidates = pipeline._candidates(
+            "short", DAY, 0, None, "auto",
+            trending_fetcher=self._one_trending, rotation_offset=3)
+        first = candidates[0]
+        script = build_script(first.topic, "short", angle=first.angle,
+                              cycle=first.cycle)
+        data = meta.build_metadata(script, first.topic, DAY)
+        history = [upload(tags=data["tags"], title=data["title"])]
+        chosen, report = pipeline._select_candidate(
+            candidates, "short", DAY, 0, history,
+            manual=False, allow_repeat=False)
+        self.assertNotEqual(chosen.topic.slug, first.topic.slug)
+        self.assertTrue(report["advanced"])
+
+    def test_long_manual_rotation_differs(self):
+        heads = {pipeline._candidates(
+            "long", DAY, 0, None, "auto",
+            trending_fetcher=self._one_trending,
+            rotation_offset=offset)[0].topic.slug
+            for offset in range(1, 7)}
+        self.assertEqual(len(heads), 6)
+
+
+class TestTopicPool200(unittest.TestCase):
+    """200-candidate quality pool, weighted-random selection."""
+
+    def _many_trending(self, count=260):
+        topics = ("react hooks", "node streams", "typescript generics",
+                  "postgres indexing", "redis caching", "api design",
+                  "jwt authentication", "docker deployment",
+                  "kubernetes scaling", "graphql federation")
+        return [candidate(
+            f"{topics[i % len(topics)]} pattern {i} explained for developers",
+            f"How {topics[i % len(topics)]} works in production systems "
+            f"with example number {i} and measurable trade-offs today",
+            source="dev.to", engagement=50 + i, tags=("react", "node"))
+            for i in range(count)]
+
+    def test_trending_pool_caps_at_200_scored_deduped(self):
+        pool = trending.trending_pool(fetcher=lambda: self._many_trending())
+        self.assertEqual(len(pool), 200)
+        self.assertEqual([e.rank for e in pool[:3]], [1, 2, 3])
+        self.assertTrue(all(e.score >= trending.SCORE_THRESHOLD
+                            for e in pool))
+        self.assertEqual(len({e.topic.slug for e in pool}), 200)
+        scores = [e.score for e in pool]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_pool_no_topup_when_trending_fills_200(self):
+        candidates = pipeline._candidates(
+            "short", DAY, 0, None, "auto",
+            trending_fetcher=lambda: self._many_trending())
+        self.assertEqual(len(candidates), 200)
+        self.assertTrue(all(c.source_kind == "trending"
+                            for c in candidates))
+
+    def test_weighted_order_deterministic_and_quality_biased(self):
+        def cand(slug, weight):
+            topic = all_topics()[0]
+            from dataclasses import replace
+            return pipeline.Candidate(replace(topic, slug=slug),
+                                      "core", 0, "trending",
+                                      weight=weight)
+        pool = [cand("heavy", 100.0), cand("light", 1.0)]
+        first = pipeline._weighted_order(pool, "seed-a")
+        self.assertEqual([c.topic.slug for c in first],
+                         [c.topic.slug for c in
+                          pipeline._weighted_order(pool, "seed-a")])
+        wins = sum(pipeline._weighted_order(pool, f"seed-{i}")[0]
+                   .topic.slug == "heavy" for i in range(40))
+        self.assertGreater(wins, 30)  # ~99% expected at 100:1
+
+    def test_scheduled_draw_reproducible_manual_differs(self):
+        fixture = lambda: self._many_trending(20)  # noqa: E731
+        a = pipeline._candidates("short", DAY, 1, None, "auto",
+                                 trending_fetcher=fixture)
+        b = pipeline._candidates("short", DAY, 1, None, "auto",
+                                 trending_fetcher=fixture)
+        self.assertEqual([c.topic.slug for c in a],
+                         [c.topic.slug for c in b])
+        manual = pipeline._candidates("short", DAY, 1, None, "auto",
+                                      trending_fetcher=fixture,
+                                      rotation_offset=9)
+        self.assertNotEqual(manual[0].topic.slug, a[0].topic.slug)
+        # Different slot draws differently (scheduled slots distinct).
+        other_slot = pipeline._candidates("short", DAY, 2, None, "auto",
+                                          trending_fetcher=fixture)
+        self.assertNotEqual([c.topic.slug for c in other_slot],
+                            [c.topic.slug for c in a])
+
+    def test_pool_excludes_published_fingerprint_and_topic(self):
+        candidates = pipeline._candidates(
+            "short", DAY, 0, None, "auto",
+            trending_fetcher=lambda: self._many_trending(20))
+        first = candidates[0]
+        script = build_script(first.topic, "short", angle=first.angle,
+                              cycle=first.cycle)
+        data = meta.build_metadata(script, first.topic, DAY)
+        history = [upload(tags=data["tags"], title=data["title"])]
+        chosen, report = pipeline._select_candidate(
+            candidates, "short", DAY, 0, history,
+            manual=False, allow_repeat=False)
+        self.assertNotEqual(chosen.topic.slug, first.topic.slug)
+        self.assertEqual(report["pool_size"], 200)
+        self.assertEqual(report["selected"]["topic"], chosen.topic.slug)
+        self.assertGreater(report["selected"]["score"], 0)
 
 
 if __name__ == "__main__":

@@ -5,14 +5,21 @@ only, with a clear User-Agent, short timeouts, a total time budget, and
 graceful failure everywhere. If nothing premium passes scoring, the caller
 falls back to the evergreen backup catalogue — trending can never fail a job.
 
-Sources (all unauthenticated):
-- Hacker News via the Algolia API (hn.algolia.com/api/v1)
-- dev.to public API, tag-filtered (dev.to/api/articles)
+Sources (all unauthenticated, randomised pool — see pipeline.py):
+- Hacker News via the Algolia API (hn.algolia.com/api/v1), two
+  pillar queries (frontend/AI and backend/infra)
+- dev.to public API across twelve pillar tags (dev.to/api/articles)
 - GitHub public repository search (api.github.com/search/repositories;
   unauthenticated search is rate-limited, so we make at most 2 calls/run)
-- Official RSS/Atom feeds: Node.js blog, React blog, Vercel, GitHub
-  Changelog, OpenAI news. Feed URLs occasionally move; a dead feed is
-  skipped silently and the remaining sources still work.
+- Official RSS/Atom feeds: Node.js, React, TypeScript, Vercel, GitHub
+  Changelog, OpenAI, Cloudflare, Kubernetes, PostgreSQL. Feed URLs
+  occasionally move; a dead feed is skipped silently and the
+  remaining sources still work.
+
+The fetch is deliberately wide (200 quality candidates after scoring,
+dedupe and the score threshold; evergreen top-up only when trending
+falls short) so selection can weighted-randomise across sources
+instead of always taking the single top trending item.
 
 Candidates are scored on source quality, recency, pillar relevance,
 engagement and teachability, filtered for brand safety, de-duplicated, and
@@ -54,19 +61,37 @@ from .youtube import title_similarity
 log = logging.getLogger(__name__)
 
 USER_AGENT = "ScaleWithTech-VideoAutomation/1.0 (+https://www.youtube.com/@ScaleWithTech)"
-DEFAULT_BUDGET_SECONDS = 25.0
+DEFAULT_BUDGET_SECONDS = 35.0
 SCORE_THRESHOLD = 68.0
 MAX_CANDIDATE_AGE_DAYS = 45
 
 RSS_FEEDS = (
     ("Node.js Blog", "https://nodejs.org/en/feed/blog.xml"),
     ("React Blog", "https://react.dev/rss.xml"),
+    ("TypeScript Blog", "https://devblogs.microsoft.com/typescript/feed/"),
     ("Vercel Blog", "https://vercel.com/atom"),
     ("GitHub Changelog", "https://github.blog/changelog/feed/"),
     ("OpenAI News", "https://openai.com/news/rss.xml"),
+    ("Cloudflare Blog", "https://blog.cloudflare.com/rss/"),
+    ("Kubernetes Blog", "https://kubernetes.io/feed.xml"),
+    ("PostgreSQL News", "https://www.postgresql.org/news.rss"),
 )
 
-DEVTO_TAGS = ("javascript", "react", "node", "webdev", "ai")
+DEVTO_TAGS = ("javascript", "react", "node", "webdev", "ai",
+              "typescript", "nextjs", "backend", "database",
+              "security", "devops", "programming",
+              "machinelearning", "opensource")
+
+HN_QUERIES = (
+    "javascript react node typescript AI developer programming",
+    "backend database security devops system design API performance",
+    "open source framework library runtime compiler testing cloud",
+)
+
+# Quality pool target: selection weighted-randomises across up to
+# this many scored, deduped trending candidates (pipeline tops the
+# pool up with evergreen/curated when trending is thin).
+POOL_TARGET = 200
 
 # Pillar relevance: keyword -> weight. Title hits count double in scoring.
 PILLAR_KEYWORDS = {
@@ -154,13 +179,14 @@ def _clean(text: str, limit: int = 400) -> str:
     return " ".join(text.split())[:limit].strip()
 
 
-def fetch_hacker_news(timeout: float = 6.0) -> list[Candidate]:
-    since = int((datetime.now(timezone.utc) - timedelta(days=3)).timestamp())
+def fetch_hacker_news(timeout: float = 8.0,
+                      search: str = HN_QUERIES[0]) -> list[Candidate]:
+    since = int((datetime.now(timezone.utc) - timedelta(days=14)).timestamp())
     query = urllib.parse.urlencode({
         "tags": "story",
-        "query": "javascript react node typescript AI developer programming",
-        "numericFilters": f"points>40,created_at_i>{since}",
-        "hitsPerPage": 30,
+        "query": search,
+        "numericFilters": f"points>15,created_at_i>{since}",
+        "hitsPerPage": 100,
     })
     data = _get_json(f"https://hn.algolia.com/api/v1/search?{query}", timeout)
     candidates = []
@@ -179,8 +205,8 @@ def fetch_hacker_news(timeout: float = 6.0) -> list[Candidate]:
     return candidates
 
 
-def fetch_devto(tag: str, timeout: float = 6.0) -> list[Candidate]:
-    query = urllib.parse.urlencode({"tag": tag, "top": 2, "per_page": 15})
+def fetch_devto(tag: str, timeout: float = 8.0) -> list[Candidate]:
+    query = urllib.parse.urlencode({"tag": tag, "top": 14, "per_page": 100})
     data = _get_json(f"https://dev.to/api/articles?{query}", timeout)
     candidates = []
     for article in data if isinstance(data, list) else []:
@@ -201,11 +227,11 @@ def fetch_devto(tag: str, timeout: float = 6.0) -> list[Candidate]:
     return [c for c in candidates if c.title and c.url]
 
 
-def fetch_github(language: str, timeout: float = 6.0) -> list[Candidate]:
-    since = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
+def fetch_github(language: str, timeout: float = 8.0) -> list[Candidate]:
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).date().isoformat()
     query = urllib.parse.urlencode({
-        "q": f"created:>{since} stars:>150 language:{language}",
-        "sort": "stars", "order": "desc", "per_page": 15,
+        "q": f"created:>{since} stars:>75 language:{language}",
+        "sort": "stars", "order": "desc", "per_page": 100,
     })
     data = _get_json(f"https://api.github.com/search/repositories?{query}", timeout)
     candidates = []
@@ -272,13 +298,15 @@ def parse_feed(xml_bytes: bytes, source: str) -> list[Candidate]:
     return candidates
 
 
-def fetch_feed(source: str, url: str, timeout: float = 6.0) -> list[Candidate]:
+def fetch_feed(source: str, url: str, timeout: float = 8.0) -> list[Candidate]:
     return parse_feed(_get(url, timeout, "application/rss+xml, application/atom+xml, text/xml"),
-                      source)[:12]
+                      source)[:50]
 
 
 def _fetchers() -> list[tuple[str, object]]:
-    jobs: list[tuple[str, object]] = [("Hacker News", fetch_hacker_news)]
+    jobs: list[tuple[str, object]] = [
+        (f"Hacker News:{i}", (lambda q=query: fetch_hacker_news(search=q)))
+        for i, query in enumerate(HN_QUERIES)]
     jobs += [(f"dev.to:{tag}", (lambda t=tag: fetch_devto(t))) for tag in DEVTO_TAGS]
     jobs += [(f"GitHub:{lang}", (lambda l=lang: fetch_github(l)))
              for lang in ("JavaScript", "TypeScript")]
@@ -293,7 +321,7 @@ def fetch_all(budget_seconds: float = DEFAULT_BUDGET_SECONDS) -> list[Candidate]
     """
     started = time.monotonic()
     candidates: list[Candidate] = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         futures = {pool.submit(fn): name for name, fn in _fetchers()}  # type: ignore[arg-type]
         done, pending = wait(futures, timeout=budget_seconds)
         for future in done:
@@ -349,7 +377,9 @@ def is_brand_safe(candidate: Candidate) -> bool:
 
 
 _SOURCE_QUALITY = {"Node.js Blog": 30, "React Blog": 30, "Vercel Blog": 28,
-                   "GitHub Changelog": 28, "OpenAI News": 28,
+                   "TypeScript Blog": 30, "GitHub Changelog": 28,
+                   "OpenAI News": 28, "Cloudflare Blog": 26,
+                   "Kubernetes Blog": 26, "PostgreSQL News": 26,
                    "GitHub": 16, "Hacker News": 20, "dev.to": 12}
 
 
@@ -416,15 +446,18 @@ def rank_candidates(candidates: list[Candidate],
     for candidate in candidates:
         if not candidate.title or not candidate.url.startswith("http"):
             continue
-        if not is_brand_safe(candidate):
-            continue
         if candidate.published_at is not None and \
                 (now - candidate.published_at).days > MAX_CANDIDATE_AGE_DAYS:
             continue
+        # Cheap gates first: with ~200-pool wide fetching, the
+        # teachability check in is_brand_safe (concept matching) only
+        # runs on candidates that already pass score + relevance.
         if score_candidate(candidate, now) < SCORE_THRESHOLD:
             continue
         if candidate.relevance < 10:
             # Fresh + popular is not enough: it must be about our pillars.
+            continue
+        if not is_brand_safe(candidate):
             continue
         kept.append(candidate)
     kept.sort(key=lambda c: c.score, reverse=True)
@@ -544,11 +577,26 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
     )
 
 
-def trending_topics(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
-                    fetcher=None) -> list[Topic]:
-    """Ranked trending Topics, best first. Empty list means use backup.
+@dataclass(frozen=True)
+class TrendingTopic:
+    """A scored trending Topic in the quality pool (rank 1 = best)."""
 
-    ``fetcher`` is injectable for tests: a callable returning Candidates.
+    topic: Topic
+    score: float
+    rank: int
+    source: str
+
+
+def trending_pool(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+                  fetcher=None, limit: int = POOL_TARGET
+                  ) -> list[TrendingTopic]:
+    """Up to ``limit`` quality trending Topics, best first, with scores.
+
+    Brand-safety, relevance, age and SCORE_THRESHOLD filtering plus
+    title dedupe happen in rank_candidates; candidates that cannot be
+    grounded into a teachable lesson are dropped here. Empty list
+    means the caller tops up / falls back to the evergreen backup —
+    trending can never fail a job.
     """
     try:
         candidates = fetcher() if fetcher is not None else fetch_all(budget_seconds)
@@ -556,12 +604,31 @@ def trending_topics(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
         log.warning("Trending fetch failed (%s); using evergreen backup",
                     type(exc).__name__)
         return []
-    ranked = rank_candidates(candidates)
-    topics = [t for t in (topic_from_candidate(c) for c in ranked)
-              if t is not None]
-    for candidate, topic in zip(ranked, topics):
-        log.info("Trending candidate %.0f pts: %s (%s) -> %s",
-                 candidate.score, candidate.title, candidate.source, topic.slug)
-    if not topics:
+    pool: list[TrendingTopic] = []
+    seen_slugs: set[str] = set()
+    for candidate in rank_candidates(candidates):
+        topic = topic_from_candidate(candidate)
+        if topic is None or topic.slug in seen_slugs:
+            continue
+        seen_slugs.add(topic.slug)
+        pool.append(TrendingTopic(topic=topic, score=candidate.score,
+                                  rank=len(pool) + 1,
+                                  source=candidate.source))
+        if len(pool) >= limit:
+            break
+    for entry in pool:
+        log.info("Trending pool #%d %.0f pts: %s (%s) -> %s",
+                 entry.rank, entry.score, entry.topic.title,
+                 entry.source, entry.topic.slug)
+    log.info("Trending pool: %d quality candidate(s) (target %d)",
+             len(pool), limit)
+    if not pool:
         log.info("No trending candidate passed scoring; using evergreen backup")
-    return topics
+    return pool
+
+
+def trending_topics(budget_seconds: float = DEFAULT_BUDGET_SECONDS,
+                    fetcher=None) -> list[Topic]:
+    """Ranked trending Topics, best first. Empty list means use backup."""
+    return [entry.topic for entry in
+            trending_pool(budget_seconds, fetcher=fetcher)]
