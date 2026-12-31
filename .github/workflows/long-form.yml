@@ -57,13 +57,21 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install system dependencies
+      - name: Install system dependencies (only what's missing)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core fonts-noto-core nodejs
+          missing=()
+          command -v ffmpeg >/dev/null 2>&1 || missing+=(ffmpeg)
+          command -v espeak-ng >/dev/null 2>&1 || missing+=(espeak-ng)
+          [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ] || missing+=(fonts-dejavu-core)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${missing[@]}"
+          else
+            echo "ffmpeg, espeak-ng and DejaVu already present; skipping apt."
+          fi
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: pip install -q -r requirements.txt
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
@@ -142,3 +150,4 @@ jobs:
             output/long/pinned-comment.txt
           if-no-files-found: warn
           retention-days: 7
+          compression-level: 0
