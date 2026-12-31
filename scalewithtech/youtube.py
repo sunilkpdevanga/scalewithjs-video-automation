@@ -4,6 +4,16 @@ Credentials come from the YOUTUBE_OAUTH_JSON secret: JSON containing
 client_id, client_secret and refresh_token for the channel owner. Secrets are
 never logged.
 
+Token upkeep is automatic: the refresh token mints a fresh access token
+on every run and does not expire while it is used regularly (this
+pipeline uses it daily) and the OAuth consent screen is published (not
+Testing mode). There is nothing to rotate on a schedule. token_health()
+checks it before publishing and only warns — clearly, in the result and
+job summary — if Google reports it revoked/invalid (password change,
+access withdrawn, long disuse, Testing-mode expiry); the one manual fix
+then is re-authorisation (docs/SETUP.md section 1). Renders and
+Instagram are never blocked by a YouTube token problem.
+
 Uniqueness: every upload carries marker + content-fingerprint + topic tags
 (see metadata.py). check_uniqueness() compares those, plus title similarity,
 against the channel's recent uploads (capped, quota-aware) both before
@@ -192,30 +202,91 @@ def build_insert_body(metadata: dict, visibility: str) -> dict:
     }
 
 
-def _credentials():
-    raw = os.environ.get("YOUTUBE_OAUTH_JSON", "")
+def _oauth_info(env: dict | None = None) -> dict:
+    """Parsed YOUTUBE_OAUTH_JSON or a clear YouTubeError (no secrets in it)."""
+    env = os.environ if env is None else env
+    raw = env.get("YOUTUBE_OAUTH_JSON", "")
     if not raw:
         raise YouTubeError("YOUTUBE_OAUTH_JSON secret is not set")
     try:
         info = json.loads(raw)
-        client_id = info["client_id"]
-        client_secret = info["client_secret"]
-        refresh_token = info["refresh_token"]
+        return {"client_id": info["client_id"],
+                "client_secret": info["client_secret"],
+                "refresh_token": info["refresh_token"]}
     except (ValueError, KeyError, TypeError):
         raise YouTubeError(
             "YOUTUBE_OAUTH_JSON must be JSON with client_id, client_secret, refresh_token"
         ) from None
+
+
+def _is_revoked(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return ("invalid_grant" in text or "token has been expired or revoked" in text
+            or "refresherror" in text)
+
+
+REVOKED_MESSAGE = (
+    "YouTube OAuth refresh token was rejected by Google (revoked or "
+    "expired). This is the one manual case: re-authorise once and update "
+    "the YOUTUBE_OAUTH_JSON secret (docs/SETUP.md section 1). Causes: "
+    "Google password change, access withdrawn, OAuth consent screen left "
+    "in Testing mode, or very long disuse. Renders and Instagram are "
+    "unaffected; the artifact is kept.")
+
+
+def _default_refresher(info: dict) -> None:
+    """Mint an access token from the refresh token (raises on failure)."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
     credentials = Credentials(
-        token=None, refresh_token=refresh_token,
+        token=None, refresh_token=info["refresh_token"],
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=client_id, client_secret=client_secret,
+        client_id=info["client_id"], client_secret=info["client_secret"],
         scopes=["https://www.googleapis.com/auth/youtube.upload",
                 "https://www.googleapis.com/auth/youtube.force-ssl"])
     credentials.refresh(Request())
     return credentials
+
+
+def token_health(env: dict | None = None, refresher=None) -> dict:
+    """YouTube refresh-token health check. Never raises, no secrets out.
+
+    status: "healthy" | "revoked" | "not_configured" | "error".
+    A healthy refresh token needs no rotation: it self-refreshes every
+    run and does not expire while used regularly with a published
+    consent screen. Only "revoked" needs a human (re-authorise once).
+    """
+    try:
+        info = _oauth_info(env)
+    except YouTubeError as exc:
+        return {"platform": "youtube", "status": "not_configured",
+                "warning": str(exc)}
+    try:
+        (refresher or _default_refresher)(info)
+    except Exception as exc:  # noqa: BLE001 - report, never crash the run
+        if _is_revoked(exc):
+            log.warning(REVOKED_MESSAGE)
+            return {"platform": "youtube", "status": "revoked",
+                    "warning": REVOKED_MESSAGE}
+        warning = (f"YouTube token check failed ({type(exc).__name__}); "
+                   "publishing will be attempted anyway and the artifact "
+                   "is kept if it fails.")
+        log.warning(warning)
+        return {"platform": "youtube", "status": "error", "warning": warning}
+    return {"platform": "youtube", "status": "healthy",
+            "detail": "refresh token valid; access tokens auto-refresh "
+                      "every run, no rotation needed"}
+
+
+def _credentials():
+    info = _oauth_info()
+    try:
+        return _default_refresher(info)
+    except Exception as exc:
+        if _is_revoked(exc):
+            raise YouTubeError(REVOKED_MESSAGE) from None
+        raise
 
 
 def _service():

@@ -20,6 +20,20 @@ Reel on @scalewithtech.daily. Design rules:
 - Failures return a status dict, never raise into the pipeline: an
   Instagram outage/token problem must not fail the run or YouTube.
 - Token expiry (Graph error 190) gets an explicit, actionable message.
+- Zero-manual token upkeep (pre-upload, never blocks YouTube):
+    * health check via debug_token (app creds) or GET /me, every run;
+    * a non-expiring PAGE access token is preferred: when the stored
+      token is a user token, the linked Page token is derived from
+      /me/accounts (a Page token minted from a long-lived user token
+      does not expire) and used for the run;
+    * if expiry is within 10 days and IG_APP_ID + IG_APP_SECRET are
+      set, the token is exchanged (fb_exchange_token) and a Page token
+      derived from the fresh user token;
+    * when GH_SECRETS_PAT is set, the resulting token is written back
+      to the IG_ACCESS_TOKEN repo secret automatically (tokens.py,
+      libsodium sealed box) and IG_TOKEN_EXPIRES_AT synced. Without
+      the PAT the fresh token serves this run only and the summary
+      warns — see docs/SETUP.md section 6.
 - Stdlib urllib only. All network goes through an injectable opener:
   opener(method, url, headers, data, timeout) -> (status, body_bytes),
   so tests drive the whole flow with fakes and zero network.
@@ -43,6 +57,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from . import tokens as token_store
 
 log = logging.getLogger(__name__)
 
@@ -90,8 +106,10 @@ def token_days_left(env: dict | None = None,
 
     Accepts an ISO date/datetime (2027-03-01, 2027-03-01T00:00:00Z) or a
     unix timestamp. None when unset/unparseable (expiry unknown).
-    Long-lived tokens last ~60 days; record the expiry when rotating
-    (docs/SETUP.md) so runs can warn before publishing breaks.
+    Long-lived user tokens last ~60 days; Page tokens derived from them
+    do not expire. The variable is a fallback expiry signal for when
+    app credentials (debug_token) are not configured, and is kept in
+    sync automatically when GH_SECRETS_PAT allows variable writes.
     """
     env = os.environ if env is None else env
     raw = (env.get("IG_TOKEN_EXPIRES_AT") or "").strip()
@@ -110,44 +128,222 @@ def token_days_left(env: dict | None = None,
     return (expires - now).total_seconds() / 86400.0
 
 
-def _maybe_refresh_token(env: dict, token: str, opener,
-                         warnings: list[str]) -> str:
-    """Warn/refresh when the long-lived token nears expiry (<7 days).
+REFRESH_WINDOW_DAYS = 10.0  # exchange/rotate when expiry is this near
 
-    If IG_APP_ID + IG_APP_SECRET are also configured, attempt an
-    fb_exchange_token refresh and use the fresh token for THIS run.
-    GitHub Actions cannot write the refreshed token back into repo
-    secrets without an extra PAT (deliberately not used), so a human
-    must still rotate IG_ACCESS_TOKEN manually — the warning says so.
-    Returns the token to use; never raises.
+
+def token_health(env: dict, token: str, opener,
+                 now: datetime | None = None) -> dict:
+    """Pre-upload token health check. Never raises, never returns secrets.
+
+    With IG_APP_ID + IG_APP_SECRET, uses debug_token (authoritative:
+    validity, type USER/PAGE, expires_at where 0 means never expires).
+    Without app credentials, falls back to GET /me for validity and
+    the IG_TOKEN_EXPIRES_AT variable for expiry. Result keys: valid
+    (True/False/None=unknown), token_type, never_expires, days_left,
+    checked_via, detail.
     """
-    days = token_days_left(env)
-    if days is None or days >= 7:
-        return token
-    warning = (f"IG_ACCESS_TOKEN expires in {days:.1f} days; rotate it "
-               "manually before expiry (docs/SETUP.md) — refreshed "
-               "tokens cannot be written back to GitHub secrets by "
-               "Actions.")
+    now = now or datetime.now(timezone.utc)
+    health = {"valid": None, "token_type": None, "never_expires": False,
+              "days_left": token_days_left(env, now=now),
+              "checked_via": None, "detail": ""}
+    app_id = (env.get("IG_APP_ID") or "").strip()
+    app_secret = (env.get("IG_APP_SECRET") or "").strip()
+    try:
+        if app_id and app_secret:
+            url = _graph_url(api_version(env), "debug_token", {
+                "input_token": token,
+                "access_token": f"{app_id}|{app_secret}"})
+            payload = _call(opener, "GET", url, context="debug IG token")
+            data = payload.get("data") or {}
+            health["checked_via"] = "debug_token"
+            health["valid"] = bool(data.get("is_valid"))
+            health["token_type"] = data.get("type")
+            expires_at = data.get("expires_at")
+            if expires_at == 0:
+                health["never_expires"] = True
+                health["days_left"] = None
+            elif isinstance(expires_at, (int, float)) and expires_at > 0:
+                health["days_left"] = round(
+                    (expires_at - now.timestamp()) / 86400.0, 1)
+            if not health["valid"]:
+                error = data.get("error") or {}
+                health["detail"] = str(error.get("message") or
+                                       "token reported invalid by Meta")
+            return health
+        url = _graph_url(api_version(env), "me",
+                         {"fields": "id,name", "access_token": token})
+        payload = _call(opener, "GET", url, context="check IG token via /me")
+        health["checked_via"] = "me"
+        health["valid"] = bool(payload.get("id"))
+        return health
+    except Exception as exc:  # noqa: BLE001 - health check must not break runs
+        health["detail"] = f"health check unavailable ({type(exc).__name__})"
+        log.warning("IG token health check failed: %s", health["detail"])
+        return health
+
+
+def derive_page_token(env: dict, user_token: str, opener) -> str | None:
+    """Non-expiring Page access token for the linked Facebook Page.
+
+    GET /me/accounts with a long-lived USER token returns Page tokens
+    that do not expire. Picks the Page matching IG_PAGE_ID when set,
+    else the Page whose instagram_business_account.id equals
+    IG_USER_ID, else the only Page if there is exactly one. Returns
+    None (never raises) when no match/token is available.
+    """
+    try:
+        url = _graph_url(api_version(env), "me/accounts", {
+            "fields": "id,name,access_token,instagram_business_account",
+            "access_token": user_token})
+        payload = _call(opener, "GET", url, context="list Pages for IG token")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Page-token derivation unavailable (%s)",
+                    type(exc).__name__)
+        return None
+    pages = [p for p in (payload.get("data") or []) if p.get("access_token")]
+    if not pages:
+        return None
+    page_id = (env.get("IG_PAGE_ID") or "").strip()
+    ig_user_id = (env.get("IG_USER_ID") or "").strip()
+    for page in pages:
+        if page_id and str(page.get("id")) == page_id:
+            return page["access_token"]
+    for page in pages:
+        ig = page.get("instagram_business_account") or {}
+        if ig_user_id and str(ig.get("id")) == ig_user_id:
+            return page["access_token"]
+    if len(pages) == 1 and not page_id:
+        return pages[0]["access_token"]
+    return None
+
+
+def _persist_token(env: dict, new_token: str, expires_at_value: str,
+                   warnings: list[str], *, github_opener=None,
+                   sealer=None) -> bool:
+    """Write a refreshed token back to GitHub secrets when possible."""
+    result = token_store.update_github_secret(
+        "IG_ACCESS_TOKEN", new_token, env=env, opener=github_opener,
+        sealer=sealer)
+    if result["status"] == "updated":
+        token_store.update_github_variable(
+            "IG_TOKEN_EXPIRES_AT", expires_at_value, env=env,
+            opener=github_opener)
+        note = ("IG_ACCESS_TOKEN secret rotated automatically; no manual "
+                "token upkeep needed.")
+        log.info(note)
+        warnings.append(note)
+        return True
+    warning = ("Refreshed Instagram token is in use for this run only: "
+               + result["reason"] + ". Add GH_SECRETS_PAT (fine-grained, "
+               "this repo only, Secrets read/write) for fully automatic "
+               "rotation, or rotate manually before expiry "
+               "(docs/SETUP.md section 6).")
+    log.warning(warning)
+    warnings.append(warning)
+    return False
+
+
+def ensure_fresh_token(env: dict, token: str, opener,
+                       warnings: list[str], *,
+                       now: datetime | None = None,
+                       github_opener=None, sealer=None) -> tuple[str, dict]:
+    """Health-check + auto-refresh/upgrade the IG token. Never raises.
+
+    Order: health check -> if the token already never expires (Page
+    token), done -> if it is a user token, derive the non-expiring
+    Page token and persist it -> else if expiry is within
+    REFRESH_WINDOW_DAYS and app credentials exist, exchange for a
+    fresh long-lived token, derive a Page token from it, persist.
+    Returns (token_to_use, sanitized health dict for result/summary).
+    YouTube publishing is never affected by anything here.
+    """
+    now = now or datetime.now(timezone.utc)
+    health = token_health(env, token, opener, now=now)
+    health.update({"refreshed": False, "secret_updated": False,
+                   "page_token": health.get("token_type") == "PAGE"})
+    if health["valid"] is False:
+        warning = ("Instagram token health check: token is invalid/"
+                   f"expired ({health['detail']}). Reels will fail until "
+                   "IG_ACCESS_TOKEN is replaced (docs/SETUP.md); YouTube "
+                   "is unaffected.")
+        log.warning(warning)
+        warnings.append(warning)
+        return token, health
+    if health["never_expires"]:
+        log.info("IG token is non-expiring (%s); no refresh needed",
+                 health.get("token_type") or "page")
+        return token, health
+
+    days = health.get("days_left")
+    expiring_soon = days is not None and days < REFRESH_WINDOW_DAYS
+    if days is not None and days < 0:
+        warning = (f"IG_ACCESS_TOKEN expired {-days:.1f} days ago; "
+                   "replace it (docs/SETUP.md). YouTube is unaffected.")
+        log.warning(warning)
+        warnings.append(warning)
+        return token, health
+
+    # Prefer the non-expiring Page token: deriving it now, while the
+    # user token is still valid, ends the 60-day rotation cycle.
+    if health.get("token_type") != "PAGE":
+        page_token = derive_page_token(env, token, opener)
+        if page_token and page_token != token:
+            health.update({"refreshed": True, "page_token": True,
+                           "never_expires": True, "days_left": None})
+            health["secret_updated"] = _persist_token(
+                env, page_token, "never", warnings,
+                github_opener=github_opener, sealer=sealer)
+            return page_token, health
+
+    if not expiring_soon:
+        if days is not None:
+            log.info("IG token healthy: %.1f days left", days)
+        return token, health
+
+    warning = (f"IG_ACCESS_TOKEN expires in {days:.1f} days; attempting "
+               "automatic refresh (docs/SETUP.md section 6).")
     log.warning(warning)
     warnings.append(warning)
     app_id = (env.get("IG_APP_ID") or "").strip()
     app_secret = (env.get("IG_APP_SECRET") or "").strip()
     if not (app_id and app_secret):
-        return token
+        warnings.append(
+            "IG_APP_ID/IG_APP_SECRET secrets are not set, so the token "
+            "cannot auto-refresh; add them (Meta app settings) plus "
+            "GH_SECRETS_PAT for zero-manual rotation, or rotate "
+            "IG_ACCESS_TOKEN manually before expiry.")
+        return token, health
     refreshed = refresh_long_lived_token(app_id, app_secret, token,
                                          env=env, opener=opener)
-    if refreshed.get("access_token"):
-        note = ("Token refresh succeeded for this run only; update the "
-                "IG_ACCESS_TOKEN secret with a fresh long-lived token "
-                "and IG_TOKEN_EXPIRES_AT with its expiry date.")
-        log.warning(note)
-        warnings.append(note)
-        return refreshed["access_token"]
-    log.warning("IG token refresh attempt failed: %s",
-                refreshed.get("error"))
-    warnings.append("IG token refresh attempt failed; continuing with "
-                    "the existing token.")
-    return token
+    if not refreshed.get("access_token"):
+        warnings.append("IG token auto-refresh failed "
+                        f"({refreshed.get('error')}); continuing with "
+                        "the existing token. Rotate manually before "
+                        "expiry (docs/SETUP.md).")
+        return token, health
+    fresh = refreshed["access_token"]
+    expires_in = refreshed.get("expires_in")
+    expires_value = "never"
+    if isinstance(expires_in, (int, float)) and expires_in > 0:
+        from datetime import timedelta
+        expires_value = (now + timedelta(seconds=expires_in)).date().isoformat()
+    page_token = derive_page_token(env, fresh, opener)
+    final = page_token or fresh
+    health.update({"refreshed": True, "page_token": bool(page_token),
+                   "never_expires": bool(page_token),
+                   "days_left": None if page_token else
+                   (round(expires_in / 86400.0, 1)
+                    if isinstance(expires_in, (int, float)) else None)})
+    health["secret_updated"] = _persist_token(
+        env, final, "never" if page_token else expires_value, warnings,
+        github_opener=github_opener, sealer=sealer)
+    return final, health
+
+
+# Backwards-compatible alias (older name for the refresh step).
+def _maybe_refresh_token(env: dict, token: str, opener,
+                         warnings: list[str]) -> str:
+    return ensure_fresh_token(env, token, opener, warnings)[0]
 
 
 def _urllib_opener(method: str, url: str, headers: dict,
@@ -277,7 +473,7 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
                  chunk_size: int = DEFAULT_CHUNK_SIZE,
                  poll_attempts: int = DEFAULT_POLL_ATTEMPTS,
                  poll_interval: float = DEFAULT_POLL_INTERVAL,
-                 sleeper=time.sleep) -> dict:
+                 sleeper=time.sleep, github_opener=None, sealer=None) -> dict:
     """Publish one Reel; ALWAYS returns a status dict, never raises.
 
     status: "published" | "skipped" | "failed", with a human reason.
@@ -301,17 +497,21 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
     caption = _fit_caption(caption or "", marker)
     container_id = None
     warnings: list[str] = []
-    days_left = token_days_left(env)
+    health: dict = {}
 
     def finish(result: dict) -> dict:
         if warnings:
             result["warnings"] = warnings
-        if days_left is not None:
-            result["token_days_left"] = round(days_left, 1)
+        if health:
+            result["token_health"] = health
+            if health.get("days_left") is not None:
+                result["token_days_left"] = health["days_left"]
         return result
 
     try:
-        token = _maybe_refresh_token(env, token, opener, warnings)
+        token, health = ensure_fresh_token(
+            env, token, opener, warnings,
+            github_opener=github_opener, sealer=sealer)
         duplicate = find_duplicate(opener, version, user_id, token, marker)
         if duplicate:
             return finish(_result(
@@ -415,13 +615,14 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
 
 def refresh_long_lived_token(app_id: str, app_secret: str, token: str, *,
                              env: dict | None = None, opener=None) -> dict:
-    """Exchange/refresh a long-lived user token (manual maintenance).
+    """Exchange/refresh a long-lived user token (fb_exchange_token).
 
-    Facebook-Login flow: GET /oauth/access_token with
-    grant_type=fb_exchange_token. Returns {access_token, expires_in} or
-    {error: ...}; never raises. Run by a human before the 60-day expiry
-    and store the result as the IG_ACCESS_TOKEN secret — the pipeline
-    itself never sees the app secret. See docs/SETUP.md.
+    GET /oauth/access_token with grant_type=fb_exchange_token. Returns
+    {access_token, expires_in} or {error: ...}; never raises. Called
+    automatically by ensure_fresh_token when IG_APP_ID/IG_APP_SECRET
+    are configured and expiry is within REFRESH_WINDOW_DAYS; the fresh
+    token is persisted to GitHub secrets when GH_SECRETS_PAT exists.
+    See docs/SETUP.md section 6.
     """
     opener = opener or _urllib_opener
     url = _graph_url(api_version(env), "oauth/access_token", {

@@ -173,7 +173,20 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     # Fetch upload history once, only when publishing is intended.
     uploads: list[dict] | None = None
     channel_id: str | None = None
+    youtube_token_health: dict | None = None
     if publish and not dry_run:
+        # Zero-manual token upkeep: refresh-token health is checked and
+        # reported; only a revoked token warns (re-authorise once,
+        # docs/SETUP.md). Never blocks rendering or Instagram.
+        try:
+            from .youtube import token_health as _yt_token_health
+            youtube_token_health = _yt_token_health()
+            if youtube_token_health.get("warning"):
+                log.warning("YouTube token: %s",
+                            youtube_token_health["warning"])
+        except Exception as exc:  # noqa: BLE001 - advisory only
+            log.warning("YouTube token health check unavailable (%s)",
+                        type(exc).__name__)
         if os.environ.get("YOUTUBE_OAUTH_JSON"):
             try:
                 from .youtube import fetch_channel_uploads
@@ -254,7 +267,8 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                                 "visibility": publish},
                     "instagram": {"platform": "instagram",
                                   "status": "skipped",
-                                  "reason": "not attempted yet"}}
+                                  "reason": "not attempted yet"},
+                    "youtube_token_health": youtube_token_health}
     if dry_run:
         result["instagram"] = {"platform": "instagram", "status": "skipped",
                                "reason": "dry run"}
@@ -345,8 +359,8 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         if not script_qa["passed"] or not video_qa["passed"]:
             raise RuntimeError("Quality gates failed; artifact kept, nothing "
                                "published. See qa-report.json")
-        from .youtube import (YouTubeDuplicateError, YouTubeQuotaError,
-                              upload_video)
+        from .youtube import (YouTubeDuplicateError, YouTubeError,
+                              YouTubeQuotaError, upload_video)
 
         try:
             result["published"] = upload_video(
@@ -372,6 +386,13 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                                  "visibility": publish, "error": str(exc)}
             result["uniqueness"]["upload_gate_reasons"] = exc.reasons
             log.error("Publishing refused (uniqueness): %s", exc)
+        except YouTubeError as exc:
+            # Auth revoked / API error: artifact kept, clear summary,
+            # Instagram step below still runs (platforms independent).
+            result["publish_error"] = str(exc)
+            result["youtube"] = {"status": "auth_failed",
+                                 "visibility": publish, "error": str(exc)}
+            log.error("YouTube publishing failed: %s", exc)
 
     # Dual-platform: Shorts also go to Instagram Reels. Independent of
     # the YouTube outcome above (see instagram_step policy); its result

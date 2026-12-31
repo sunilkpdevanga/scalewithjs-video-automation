@@ -30,6 +30,17 @@ The uploader verifies the signed-in channel ID against
 `EXPECTED_CHANNEL_ID` (default: the ScaleWithTech channel) before uploading,
 so a wrong-account token fails safely instead of posting elsewhere.
 
+**No rotation, ever, in normal operation:** the refresh token mints a
+fresh access token automatically on every run and does not expire while
+it is used regularly (this pipeline uses it daily) and the OAuth consent
+screen is **published** (not left in Testing mode — publish it in Google
+Cloud Console → APIs & Services → OAuth consent screen). Every publish
+run health-checks the token first and reports `youtube_token_health` in
+`result.json`; only if Google reports it **revoked** (password change,
+access withdrawn, Testing-mode expiry, very long disuse) does the job
+summary warn, and the one manual fix is repeating the authorisation
+above once. See section 6.
+
 ## 2. Instagram Reels dual-publish (`IG_USER_ID` + `IG_ACCESS_TOKEN`)
 
 Every public Short is also published as a Reel on **@scalewithtech.daily**
@@ -90,54 +101,66 @@ professional Instagram account linked to a Facebook Page.
    (never in chat):
    `GET https://graph.facebook.com/v23.0/oauth/access_token?grant_type=fb_exchange_token&client_id=<APP_ID>&client_secret=<APP_SECRET>&fb_exchange_token=<SHORT_LIVED_TOKEN>`
    (paste into a browser or use curl). The JSON response contains
-   `access_token` (the long-lived token) and `expires_in` (seconds,
-   ~5,184,000 = 60 days). Note the expiry date — you will store it as a
-   repository *variable* in step 8 and set a calendar reminder.
-7. **Find the Instagram user ID.** In Graph API Explorer with the
-   long-lived token: `GET /me/accounts` → find the ScaleWithTech Page
-   and copy its `id`. Then
-   `GET /<PAGE_ID>?fields=instagram_business_account` → the returned
+   `access_token` (the long-lived *user* token) and `expires_in`
+   (seconds, ~5,184,000 = 60 days).
+7. **Prefer the non-expiring Page token.** A Page access token minted
+   from a long-lived user token **does not expire**, which ends the
+   60-day rotation cycle. In Graph API Explorer with the long-lived
+   user token: `GET /me/accounts?fields=id,name,access_token,instagram_business_account`
+   → find the ScaleWithTech Page; its `access_token` is the token to
+   store as `IG_ACCESS_TOKEN`, its `id` is the Page ID, and its
    `instagram_business_account.id` is your `IG_USER_ID` (a long number,
-   not the @handle).
+   not the @handle). If you store the 60-day user token instead, the
+   workflow derives the Page token itself on the next public run and,
+   with `GH_SECRETS_PAT` configured (section 6), writes it back to the
+   secret automatically.
 8. **Add the GitHub secrets.** In the repository: **Settings → Secrets
-   and variables → Actions → New repository secret**, twice:
-   - `IG_ACCESS_TOKEN` = the long-lived token from step 6
+   and variables → Actions → New repository secret**:
+   - `IG_ACCESS_TOKEN` = the Page token from step 7 (preferred) or the
+     long-lived user token from step 6
    - `IG_USER_ID` = the numeric ID from step 7
+   - `IG_APP_ID` + `IG_APP_SECRET` = from App settings → Basic; these
+     enable the `debug_token` health check and automatic exchange
+     before expiry (section 6)
+   - `GH_SECRETS_PAT` = optional but recommended for fully automatic
+     secret rotation (section 6)
 
-   Also add a repository **variable** (same screen, *Variables* tab):
-   `IG_TOKEN_EXPIRES_AT` = the expiry date from step 6 (e.g.
-   `2027-03-01`). Optional: `IG_APP_ID` + `IG_APP_SECRET` secrets enable
-   an automatic refresh *attempt* when expiry is near (see below);
-   without them, rotation is fully manual. Secrets live only in GitHub
-   — never commit them, never paste them into chat or Muse.
+   Optional repository **variables** (same screen, *Variables* tab):
+   `IG_PAGE_ID` = the Page ID (disambiguates Page-token derivation if
+   the account admins several Pages) and `IG_TOKEN_EXPIRES_AT` = expiry
+   date if you stored a 60-day user token (fallback signal; kept in
+   sync automatically when the PAT can write variables). Secrets live
+   only in GitHub — never commit them, never paste them into chat or
+   Muse.
 
-### Token refresh and expiry (read this — it is the main upkeep)
+### Token refresh and expiry (automatic — see section 6)
 
-Long-lived tokens expire after ~60 days. There is no way around a
-human touching this periodically:
+With the Page token stored (step 7), there is **no expiry and no
+rotation**: the token does not expire, and every run's health check
+confirms it (`IG token: non-expiring Page token` in the job summary).
 
-- **Calendar reminder:** set one for **50 days** after each rotation.
-- **Manual rotation:** repeat steps 5–6 (generate a fresh short-lived
-  token in Graph API Explorer, exchange it), then update the
-  `IG_ACCESS_TOKEN` secret and the `IG_TOKEN_EXPIRES_AT` variable.
-  Refresh must happen **before** expiry; an already-expired token
-  cannot be exchanged and you start again from step 5.
-- **Automatic attempt (optional):** if `IG_APP_ID`/`IG_APP_SECRET`
-  secrets are set and `IG_TOKEN_EXPIRES_AT` is within 7 days, the
-  workflow attempts an `fb_exchange_token` refresh and uses the fresh
-  token for that run, logging a warning. **Actions cannot write the
-  refreshed token back into GitHub secrets** (that would need an extra
-  personal access token with secrets-write permission — deliberately
-  not used), so manual rotation is still required.
-- **Warning:** with `IG_TOKEN_EXPIRES_AT` set, every run inside the
-  last 7 days logs `IG_ACCESS_TOKEN expires in … days` and the job
-  summary/result carry the warning.
-- **On expiry:** Instagram reports `failed` in the job summary with
-  "Instagram access token expired or invalid … update the
-  IG_ACCESS_TOKEN secret". YouTube publishing, rendering and artifacts
-  are unaffected; missed Reels are not backfilled automatically (the
-  duplicate guard keys on each episode's marker, so a deliberate manual
-  re-run of the same slot is safe once the token is rotated).
+If a 60-day user token is stored instead, the workflow still handles
+upkeep by itself on every public Short run, before uploading:
+
+1. **Health check** via `debug_token` (needs `IG_APP_ID`/`IG_APP_SECRET`;
+   otherwise `GET /me` + the `IG_TOKEN_EXPIRES_AT` variable).
+2. **Page-token upgrade:** derives the non-expiring Page token from
+   `/me/accounts` and uses it immediately.
+3. **Auto-exchange:** if expiry is within **10 days**, exchanges the
+   token (`fb_exchange_token`) and derives a Page token from the fresh
+   user token.
+4. **Write-back:** with `GH_SECRETS_PAT` set, the resulting token is
+   written back to the `IG_ACCESS_TOKEN` secret automatically
+   (libsodium sealed box, GitHub REST API) and `IG_TOKEN_EXPIRES_AT`
+   synced. Without the PAT, the fresh token serves that run only and
+   the summary warns — add the PAT (section 6) or rotate manually
+   before expiry.
+
+**On expiry/revocation:** Instagram reports `failed` in the job summary
+with a clear reason. YouTube publishing, rendering and artifacts are
+unaffected; missed Reels are not backfilled automatically (the
+duplicate guard keys on each episode's marker, so a deliberate manual
+re-run of the same slot is safe once the token is fixed).
 
 ### How publishing behaves
 
@@ -162,7 +185,7 @@ human touching this periodically:
 | Symptom in job summary | Likely cause / fix |
 | --- | --- |
 | `skipped — secrets not configured` | `IG_USER_ID`/`IG_ACCESS_TOKEN` secrets missing (step 8) |
-| `token expired or invalid` (code 190) | 60-day expiry or revoked token: rotate (steps 5–6, 8) |
+| `token expired or invalid` (code 190) | Revoked token, or a 60-day user token that expired before auto-refresh could run: redo steps 5–8, storing the Page token; check `IG_APP_ID`/`IG_APP_SECRET`/`GH_SECRETS_PAT` (section 6) |
 | Permission error (code 10/200) | Missing `instagram_content_publish`, app not in development mode with your account as app admin, or App Review required |
 | "not a professional account" / no IG account found | Steps 2–3 not done: Creator/Business account linked to the Page in Accounts Centre |
 | Container `error` after upload | Video spec rejected (must be MP4/H.264, 9:16, ≤60s for this pipeline's Shorts — normally fine); check the artifact plays |
@@ -204,6 +227,64 @@ publishing while keeping daily renders as artifacts. Remove it (or set
    the Reel permalink (once section 2 secrets exist). Remember the duplicate marker: re-publishing the
    same day/topic is intentionally blocked.
 
+## 6. Zero-manual token upkeep (auto-refresh for everything)
+
+Goal: nobody touches tokens again after one-time setup. What happens
+automatically, what never expires, and the only manual cases:
+
+| Credential | Expiry | Automatic behaviour |
+| --- | --- | --- |
+| `YOUTUBE_OAUTH_JSON` refresh token | **Never**, while used regularly + consent screen published | Fresh access token minted every run; health-checked before publishing; summary warns only if revoked |
+| `IG_ACCESS_TOKEN` as **Page token** (preferred) | **Never** | Health-checked via `debug_token` every public Short run; nothing to rotate |
+| `IG_ACCESS_TOKEN` as 60-day user token | ~60 days | Auto-upgraded to the Page token on the next run; auto-exchanged within 10 days of expiry (`IG_APP_ID`/`IG_APP_SECRET`); written back to the secret when `GH_SECRETS_PAT` is set |
+| `GH_SECRETS_PAT` (optional) | **Never**, if created with no expiration | Only used to write refreshed IG tokens back to repo secrets/variables |
+| `IG_APP_ID` / `IG_APP_SECRET` | Never (until reset in Meta app settings) | Enable `debug_token` health checks + `fb_exchange_token` refresh |
+
+### Optional but recommended: `GH_SECRETS_PAT`
+
+The default `GITHUB_TOKEN` in Actions cannot write repository secrets,
+so fully automatic write-back needs one extra free credential:
+
+1. GitHub → Settings → Developer settings → **Fine-grained personal
+   access tokens** → Generate new token.
+2. **Resource owner:** the repo owner. **Repository access:** *Only
+   select repositories* → this repository only.
+3. **Permissions:** Repository permissions → **Secrets: Read and
+   write**; optionally **Variables: Read and write** (keeps
+   `IG_TOKEN_EXPIRES_AT` in sync). Nothing else.
+4. **Expiration:** *No expiration* (so the PAT itself never needs
+   rotating). Name it e.g. `scalewithtech-secret-rotation`.
+5. Store it as the repository secret `GH_SECRETS_PAT`. Never commit it
+   or paste it into chat.
+
+Scope is deliberately minimal: this one repository, secrets/variables
+only — it cannot read code, push, or touch other repos. Secret values
+are encrypted client-side with libsodium sealed boxes (PyNaCl, pinned
+in `requirements.txt`) before being sent to the GitHub API; values and
+the PAT are never logged or shown in summaries.
+
+Without the PAT everything still works: refresh/upgrade happens for
+the current run and the summary explains that persistence is manual.
+With it, rotation is fully hands-off.
+
+### The only manual cases left
+
+No automation can survive these; each is a one-time re-setup, and the
+job summary says exactly which one happened:
+
+- **Revocation:** Google/Meta access withdrawn, account password
+  changed (can revoke tokens), app secret reset, or the Facebook Page
+  / Instagram link removed. Fix: repeat section 1 (YouTube) or
+  section 2 steps 5–8 (Instagram) once.
+- **Policy/platform change:** Meta or Google changes API terms, app
+  review requirements, or token rules; Graph API version deprecation
+  (bump `IG_GRAPH_API_VERSION`, ~every 2 years).
+- **Long total disuse:** refresh tokens can lapse after many months
+  unused — irrelevant while the schedule runs daily.
+
+In all cases rendering continues, artifacts are kept, the other
+platform still publishes, and nothing fails silently.
+
 ## Running costs & limits
 
 **Default cost per video: zero.** Every component is free:
@@ -235,15 +316,18 @@ these are the external ones, and how the design handles each:
    free quota increase (Google Cloud Console → APIs & Services → YouTube
    Data API v3 → Quotas; audit form explaining legitimate publishing use).
    Separately, YouTube may apply a channel upload limit; same handling.
-2. **OAuth refresh token** (`YOUTUBE_OAUTH_JSON`): normally long-lived and
-   self-refreshing — no new tokens needed. It can be revoked if the Google
-   password changes, access is withdrawn, the consent screen stays in
-   Testing mode, or the token is unused for a long period. Fix is a
-   one-time re-authorisation (section 1); renders keep working meanwhile.
-3. **Instagram token** (`IG_ACCESS_TOKEN`): long-lived tokens expire
-   every ~60 days and only a human can rotate the GitHub secret
-   (section 2). Expiry degrades Instagram only — YouTube and renders
-   continue, and the job summary says exactly what to rotate.
+2. **OAuth refresh token** (`YOUTUBE_OAUTH_JSON`): self-refreshing and
+   non-expiring while used regularly with a published consent screen —
+   no rotation (section 6). It can be revoked if the Google password
+   changes, access is withdrawn, the consent screen stays in Testing
+   mode, or the token is unused for a long period. Fix is a one-time
+   re-authorisation (section 1); renders and Instagram keep working.
+3. **Instagram token** (`IG_ACCESS_TOKEN`): stored as a Page token it
+   never expires; stored as a 60-day user token it is auto-upgraded /
+   auto-exchanged and written back to the secret when `GH_SECRETS_PAT`
+   is configured (section 6). Only revocation or policy change needs a
+   human, and expiry degrades Instagram only — YouTube and renders
+   continue, with the exact fix in the job summary.
 4. **Free-source drift**: trending feeds/APIs and edge-tts are free public
    services whose endpoints or policies can change over years. Multiple
    independent sources plus the fully offline evergreen backup mean the

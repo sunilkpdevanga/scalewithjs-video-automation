@@ -120,7 +120,7 @@ Useful flags: `--date YYYY-MM-DD`, `--topic SLUG`,
 `video.mp4`, `thumbnail.jpg`, `captions.srt`, `script.json`,
 `upload-metadata.json`, `qa-report.json`, `result.json`, `pinned-comment.txt`,
 and for Shorts an Instagram package (`instagram-caption.txt`, `reel-cover.jpg`;
-the 9:16 master is the Reel for `@scalewithtech.daily`, posted manually for now).
+the 9:16 master is the Reel for `@scalewithtech.daily`, auto-published by the Shorts workflow when the Instagram secrets are configured, with zero-manual token upkeep — see docs/SETUP.md section 6).
 
 ## Adding content
 

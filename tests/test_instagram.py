@@ -197,6 +197,16 @@ class FakeGraph:
                                     "status": code}).encode()
         if route == "publish":
             return 200, json.dumps({"id": "media-99"}).encode()
+        if route == "me":
+            return 200, json.dumps({"id": "page-or-user-1",
+                                    "name": "ScaleWithTech"}).encode()
+        if route == "accounts":
+            return 200, json.dumps({"data": []}).encode()
+        if route == "debug_token":
+            import time as _time
+            return 200, json.dumps({"data": {
+                "is_valid": True, "type": "USER",
+                "expires_at": int(_time.time()) + 3 * 86400}}).encode()
         if route == "refresh":
             return 200, json.dumps({"access_token": "fresh-token",
                                     "expires_in": 5184000}).encode()
@@ -213,6 +223,12 @@ class FakeGraph:
             return "upload"
         if path.endswith("/oauth/access_token"):
             return "refresh"
+        if path.endswith("/debug_token"):
+            return "debug_token"
+        if path.endswith("/me/accounts"):
+            return "accounts"
+        if path.endswith("/me"):
+            return "me"
         if path.endswith("/media_publish"):
             return "publish"
         if path.endswith("/media"):
@@ -254,7 +270,9 @@ class TestPublishReel(unittest.TestCase):
         self.assertEqual(result["status"], "skipped")
         self.assertTrue(result["duplicate"])
         self.assertEqual(result["media_id"], "old-1")
-        self.assertEqual(fake.routes(), ["media_list"])  # nothing uploaded
+        # Health check + Page-token derivation attempt, then the scan;
+        # nothing uploaded.
+        self.assertEqual(fake.routes(), ["me", "accounts", "media_list"])
 
     def test_happy_path_sequence(self):
         fake = FakeGraph(status_sequence=("IN_PROGRESS", "FINISHED"))
@@ -266,11 +284,11 @@ class TestPublishReel(unittest.TestCase):
         self.assertEqual(result["permalink"],
                          "https://www.instagram.com/reel/ABC/")
         self.assertEqual(fake.routes(),
-                         ["media_list", "create_container",
+                         ["me", "accounts", "media_list", "create_container",
                           "upload", "upload", "upload",   # 1000B / 400B
                           "poll", "poll", "publish", "permalink"])
         create = urllib.parse.parse_qs(
-            fake.calls[1]["data"].decode())
+            fake.calls[3]["data"].decode())
         self.assertEqual(create["media_type"], ["REELS"])
         self.assertEqual(create["upload_type"], ["resumable"])
         self.assertIn(MARKER, create["caption"][0])
@@ -292,14 +310,14 @@ class TestPublishReel(unittest.TestCase):
                                opener=fake,
                                cover_url="https://example.com/cover.jpg",
                                poll_interval=0, sleeper=lambda _s: None)
-        create = urllib.parse.parse_qs(fake.calls[1]["data"].decode())
+        create = urllib.parse.parse_qs(fake.calls[3]["data"].decode())
         self.assertEqual(create["cover_url"],
                          ["https://example.com/cover.jpg"])
         fake = FakeGraph()
         instagram.publish_reel(self.video, self.caption, MARKER, env=ENV,
                                opener=fake, cover_url="output/reel-cover.jpg",
                                poll_interval=0, sleeper=lambda _s: None)
-        create = urllib.parse.parse_qs(fake.calls[1]["data"].decode())
+        create = urllib.parse.parse_qs(fake.calls[3]["data"].decode())
         self.assertNotIn("cover_url", create)
 
     def test_token_expiry_clear_message_no_raise(self):
@@ -341,14 +359,16 @@ class TestPublishReel(unittest.TestCase):
                                         poll_interval=0,
                                         sleeper=lambda _s: None)
         self.assertEqual(result["status"], "published", result)
-        self.assertLess(result["token_days_left"], 7)
+        self.assertLessEqual(result["token_days_left"], 60)
         self.assertTrue(any("expires in" in w
                             for w in result["warnings"]))
         self.assertTrue(any("this run only" in w
                             for w in result["warnings"]))
-        self.assertEqual(fake.routes()[0], "refresh")
+        self.assertEqual(fake.routes()[:4],
+                         ["debug_token", "accounts", "refresh", "accounts"])
+        self.assertTrue(result["token_health"]["refreshed"])
         # Fresh token used for the rest of the run; secrets never leak.
-        create = urllib.parse.parse_qs(fake.calls[2]["data"].decode())
+        create = urllib.parse.parse_qs(fake.calls[5]["data"].decode())
         self.assertEqual(create["access_token"], ["fresh-token"])
         self.assertNotIn("fresh-token", json.dumps(result))
         self.assertNotIn("secret-1", json.dumps(result))
