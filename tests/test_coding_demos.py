@@ -215,7 +215,7 @@ class CalmPacingTests(unittest.TestCase):
         self.assertLess(REVEAL_SPAN_BY_FORMAT["long"],
                         REVEAL_SPAN_BY_FORMAT["short"])
 
-    def test_long_captions_shorter_phrases(self):
+    def test_caption_phrase_limits_by_format(self):
         text = " ".join(["word"] * 24) + "."
         scene = Scene(kind="point", heading="H", narration=text)
         long_caps = build_captions([scene], [12.0], gap=0.65, fmt="long")
@@ -223,7 +223,9 @@ class CalmPacingTests(unittest.TestCase):
                                     fmt="short")
         self.assertTrue(all(len(c.text.split()) <= 6
                             for c in long_caps))
-        self.assertLess(len(short_caps), len(long_caps))
+        # Shorts now use 5-word phrases (less text wall / tighter sync).
+        self.assertTrue(all(len(c.text.split()) <= 5
+                            for c in short_caps))
         self.assertEqual(len(split_phrases(text, 6)), 4)
 
     def test_demo_scenes_render_and_type(self):

@@ -84,14 +84,13 @@ class Script:
 
     def estimated_seconds(self,
                           words_per_minute: float | None = None) -> float:
-        # Effective pace incl. pronunciation expansion + emphasis pauses
-        # for en-US-EricNeural (user choice C, deep warm; Short +14%
-        # BrainBite-style brisk, long +3% calm). Eric has no measured
-        # sample yet, so estimates stay conservative vs the previous
-        # voice: 128 wpm effective Short (100-112 words -> ~49-55s,
-        # hard QA fail >60s) and 155 wpm long.
+        # Kokoro run #10 measured 108 words in 44.27s at speed 1.08.
+        # At the corrected Short speed 0.92 that pace scales to
+        # ~0.481s/word incl. gaps; 112-118 words therefore lands
+        # ~54-57s before topic variance. 132 wpm here plus the explicit
+        # per-scene gap below reproduces that measured scaling.
         if words_per_minute is None:
-            words_per_minute = 128.0 if self.format == "short" else 155.0
+            words_per_minute = 132.0 if self.format == "short" else 155.0
         return self.word_count / words_per_minute * 60 + len(self.scenes) * 0.25
 
     def to_dict(self) -> dict:

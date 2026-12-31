@@ -4,8 +4,9 @@ User-approved 2027-01-01 after auditioning library voices against the
 liked Muse "C" deep-warm preview (that exact voice has no GitHub API):
 blend 60% ``am_onyx`` (deep) + 40% ``am_michael`` (warm narrator).
 Apache-2.0 code+weights, ONNX int8 model, CPU synthesis on GitHub
-runners. Shorts speak briskly (speed 1.08, BrainBite pace), long-form
-calmly (0.95). Any failure here raises, and tts.synthesize_scenes
+runners. Shorts speak at speed 0.92 (run #10 measured 108 words in
+44.27s at 1.08 — too short; 0.92 plus 112-118 words lands 52-57s),
+long-form calmly (0.95). Any failure here raises, and tts.synthesize_scenes
 falls back to the whole edge-tts batch so a video never mixes voices.
 """
 
@@ -22,7 +23,7 @@ log = logging.getLogger(__name__)
 
 BLEND = (("am_onyx", 0.60), ("am_michael", 0.40))
 HOUSE_VOICE_NAME = "kokoro:am_onyx60+am_michael40"
-SPEEDS = {"short": 1.08, "long": 0.95}
+SPEEDS = {"short": 0.92, "long": 0.95}
 LANG = "en-us"
 MODEL_FILE = "kokoro-v1.0.int8.onnx"
 VOICES_FILE = "voices-v1.0.bin"

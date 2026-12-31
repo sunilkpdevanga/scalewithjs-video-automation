@@ -63,7 +63,7 @@ class TestVoiceProfiles(unittest.TestCase):
         self.assertEqual(short.voice, DEFAULT_VOICE)
         self.assertEqual(long.voice, DEFAULT_VOICE)
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("+8%", "-4Hz", "+3%"))  # Kokoro speed 1.08
+                         ("-8%", "-4Hz", "+3%"))  # Kokoro speed 0.92
         self.assertEqual((long.rate, long.pitch, long.volume),
                          ("-5%", "-4Hz", "+2%"))  # Kokoro speed 0.95
         self.assertEqual(short.choice, "kokoro")
@@ -289,8 +289,8 @@ class TestContentQaGates(unittest.TestCase):
 
 class TestDurationAndVoiceGates(unittest.TestCase):
     def test_short_duration_targets(self):
-        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(45, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(54, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(44.27, SHORT)["ok"])
         self.assertTrue(quality.duration_check(58, SHORT)["ok"])
         warn = quality.duration_check(59, SHORT)
         self.assertTrue(warn["ok"])
@@ -320,7 +320,7 @@ class TestDurationAndVoiceGates(unittest.TestCase):
 
 
 class TestVideoQaIntegration(unittest.TestCase):
-    def _qa(self, duration="50", stderr="mean_volume: -16.0 dB\n"
+    def _qa(self, duration="54", stderr="mean_volume: -16.0 dB\n"
                                         "max_volume: -1.0 dB\n", **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "video.mp4"

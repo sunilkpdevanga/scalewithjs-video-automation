@@ -47,12 +47,31 @@ def split_phrases(text: str, max_words: int = MAX_PHRASE_WORDS) -> list[str]:
     return [p.strip() for p in phrases if p.strip()]
 
 
+def _word_weight(word: str) -> float:
+    """Relative spoken duration of one word (length + pause marks)."""
+    clean = re.sub(r"[^A-Za-z0-9]", "", word)
+    weight = 2.2 + len(clean) * 0.62
+    if word.endswith((",", ";", ":")):
+        weight += 1.6
+    if word.endswith((".", "!", "?")):
+        weight += 3.2
+    if word.isupper() and len(clean) > 1:
+        weight += 1.0  # spelled-out acronyms take longer
+    return weight
+
+
+def _phrase_weight(phrase: str) -> float:
+    return sum(_word_weight(w) for w in phrase.split()) or 1.0
+
+
 def build_captions(scenes: list[Scene], scene_durations: list[float],
                    gap: float = 0.25, fmt: str = "short") -> list[Caption]:
     """Allocate each scene's measured audio duration across phrases.
 
-    Calm long-form pacing: shorter caption phrases (6 words) so text
-    never rushes; Shorts keep 8-word punchy phrases.
+    Calm long-form pacing: 6-word phrases; Shorts 5-word phrases.
+    Phrase spans are weighted by spoken-word length plus punctuation
+    pauses (not raw character count), so karaoke starts track speech
+    instead of lagging behind long words / sentence breaks.
     """
     from .config import CAPTION_MAX_WORDS_BY_FORMAT
     max_words = CAPTION_MAX_WORDS_BY_FORMAT.get(fmt, MAX_PHRASE_WORDS)
@@ -63,7 +82,7 @@ def build_captions(scenes: list[Scene], scene_durations: list[float],
         if not phrases:
             cursor += duration + gap
             continue
-        weights = [max(len(p), 8) for p in phrases]
+        weights = [_phrase_weight(p) for p in phrases]
         total = sum(weights)
         scene_cursor = cursor
         for phrase, weight in zip(phrases, weights):
@@ -146,8 +165,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for cap in captions:
         words = cap.text.split()
         span_cs = max(int(round((cap.end - cap.start) * 100)), len(words))
-        per_word = max(span_cs // max(len(words), 1), 1)
-        karaoke = "".join(f"{{\\k{per_word}}}{word} " for word in words).strip()
+        weights = [_word_weight(w) for w in words]
+        total_w = sum(weights) or 1.0
+        karaoke = "".join(
+            f"{{\\k{max(int(round(span_cs * w / total_w)), 1)}}}{word} "
+            for word, w in zip(words, weights)).strip()
         lines.append(
             f"Dialogue: 0,{_ass_time(cap.start)},{_ass_time(cap.end)},SWT,,0,0,0,,{karaoke}"
         )

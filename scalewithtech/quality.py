@@ -96,9 +96,9 @@ _STAKES_WORDS = (
     "waste", "painful", "hard way", "backwards", "myth", "lie",
 )
 
-# Duration targets (seconds). Shorts aim 45-58s; 58-60s warns, >60s is a
-# hard fail (it stops being a Short). Long-form must be a real 8-12 min.
-SHORT_TARGET = (45.0, 58.0)
+# Duration targets (seconds). Shorts aim 52-57s (run #10: 44.27s
+# failed as too short); 57-60s warns, >60s is a hard fail.
+SHORT_TARGET = (52.0, 57.0)
 SHORT_HARD_MAX = 60.0
 LONG_TARGET = (480.0, 720.0)        # standard tier ~9-12 min
 LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 12-20 min

@@ -83,7 +83,7 @@ class FormatSpec:
 
 # Native 1440p-class masters (user: highest quality/size, "2040p"):
 # YouTube serves 1440p VP9 tier; Instagram downscales the Reel.
-SHORT = FormatSpec("short", 1440, 2560, 30, 100, 165, (35, 60))
+SHORT = FormatSpec("short", 1440, 2560, 30, 112, 118, (52, 57))
 LONG = FormatSpec("long", 2560, 1440, 24, 1050, 3200, (480, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
 
@@ -231,7 +231,7 @@ TRANSITION_SECONDS = 0.45        # Shorts push/wipe between scenes
 TRANSITION_SECONDS_BY_FORMAT = {"short": 0.45, "long": 0.75}
 SCENE_GAP_BY_FORMAT = {"short": 0.25, "long": 0.65}
 REVEAL_SPAN_BY_FORMAT = {"short": 0.72, "long": 0.60}
-CAPTION_MAX_WORDS_BY_FORMAT = {"short": 8, "long": 6}
+CAPTION_MAX_WORDS_BY_FORMAT = {"short": 5, "long": 6}
 
 
 def scene_gap_seconds(fmt: str) -> float:

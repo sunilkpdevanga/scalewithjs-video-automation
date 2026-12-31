@@ -103,12 +103,18 @@ def _cap_words(text: str, limit: int) -> str:
     if len(words) <= limit:
         return text
     clipped = " ".join(words[:limit])
-    for sep in ("; ", ", ", " — ", " - ", " and ", " but ", " so "):
+    # Latest clause boundary that keeps a complete thought; checking
+    # separators in fixed order used to strand "...together or roll."
+    candidates = []
+    for sep in ("; ", ", ", " — ", " - ", " and ", " but ", " so ",
+                " or ", " which ", " when ", " because "):
         if sep in clipped:
             head = clipped.rsplit(sep, 1)[0]
-            if len(head.split()) >= max(5, limit // 2):
-                return head.rstrip(",;") + "."
-    return clipped.rstrip(",;") + "."
+            if len(head.split()) >= 5:
+                candidates.append(head)
+    if candidates:
+        return max(candidates, key=lambda h: len(h.split())).rstrip(",;") + "."
+    return _complete_phrase(clipped).rstrip(",;") + "."
 
 
 def _lower_first(text: str) -> str:
@@ -175,22 +181,22 @@ def _chip_label(point: str) -> str:
     """Short COMPLETE recap/hook chip label from a learning point.
 
     Takes the first clause (before a comma / relative clause), caps it
-    at three words, then strips dangling endings — so chips read
-    "useMemo caches" / "React.memo skips re-rendering", never
-    "useMemo caches a"."""
+    at five words, then strips dangling endings — labels must read as
+    complete thoughts ("A transaction groups statements together"),
+    never fragments ("A transaction groups") or dangling cuts."""
     text = " ".join((point or "").split()).rstrip(".")
     clause = re.split(r",|;|\s+—\s+|\s+which\s+|\s+when\s+|"
                       r"\s+because\s+", text, maxsplit=1)[0]
     words = clause.split()
     # "It was first called Mocha" -> "first called Mocha", not "It".
-    while len(words) > 3 and words[0].lower() in ("it", "this", "that"):
+    while len(words) > 5 and words[0].lower() in ("it", "this", "that"):
         words = words[1:]
-        while len(words) > 3 and words[0].lower() in ("was", "is", "are",
+        while len(words) > 5 and words[0].lower() in ("was", "is", "are",
                                                       "were"):
             words = words[1:]
-    label = _complete_phrase(" ".join(words[:3]))
+    label = _complete_phrase(" ".join(words[:5]))
     if len(label.split()) < 2:
-        label = _complete_phrase(_bullet(point, 3))
+        label = _complete_phrase(_bullet(point, 5))
     return label
 
 
@@ -1687,6 +1693,7 @@ class _Lesson:
     technical: bool
     canonical: CanonicalLesson | None
     bad_code: str = ""
+    misconception: str = ""
 
 
 _CATEGORY_CODE = {
@@ -1895,7 +1902,8 @@ def _lesson_for(topic: Topic) -> _Lesson:
                    payoff=_sentence(payoff), fact=_sentence(fact),
                    technical=technical, canonical=canonical,
                    bad_code=BAD_CODE.get(canonical.key, "")
-                   if canonical is not None else "")
+                   if canonical is not None else "",
+                   misconception=misconception)
 
 
 # Elaboration moves: each is a reasoning step applied to the point just
@@ -2099,25 +2107,94 @@ def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int,
         scene.narration = " ".join(parts)
 
 
-def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
-    """Reference structure: huge hook word, numbered beats, bad -> fix.
+def _false_belief(lesson: _Lesson) -> str:
+    """The myth stated in the Short hook's first two seconds.
 
-    0-2s pattern interrupt, open loop ("number three breaks production"),
-    beats 1/2/3, bad-code vs fix-code contrast, pitfall, recap chips,
-    payoff, loopable comment-choice CTA. BrainBite reference style:
-    short clauses, numbered beats. Target 100-112 words at Eric
-    +14% (~150 wpm spoken, ~128 effective conservative), landing ~49-55s.
-    (Sample5: 122 words voiced 69.2s with slower Prabhat — rejected.)
+    Topic misconceptions are usually written as corrections ("Closures
+    do not copy values") or mistake gerunds ("Holding a transaction
+    open..."). Invert the correction / complete the gerund so the hook
+    names the false belief itself, clearly, before debunking it.
+    """
+    raw = clean_lesson_text(lesson.misconception or "")
+    if len(raw.split()) < 4 and lesson.pitfalls:
+        raw = lesson.pitfalls[0]
+    clause = re.split(r";|,\s+(?:so|which|when|because)\b", raw,
+                      maxsplit=1)[0].strip().rstrip(".")
+    clause = re.sub(r"^(assuming|thinking|believing|expecting)\s+",
+                    "", clause, flags=re.IGNORECASE)
+    inversions = (
+        (r"\bdoes not\b", "does"), (r"\bdo not\b", "do"),
+        (r"\bis not\b", "is"), (r"\bare not\b", "are"),
+        (r"\bcannot\b", "can"), (r"\bcan not\b", "can"),
+        (r"\bnever\s+", ""), (r"\bnot\s+", ""),
+    )
+    inverted = clause
+    for pattern, replacement in inversions:
+        new = re.sub(pattern, replacement, inverted, count=1,
+                     flags=re.IGNORECASE)
+        if new != inverted:
+            inverted = new
+            break
+    if inverted == clause and clause:
+        first = clause.split()[0].lower().strip(".,")
+        if first.endswith("ing") and len(first) > 4:
+            inverted = clause + " is safe"
+        elif not re.search(r"\b(is|are|was|were|does|do|can|will|"
+                           r"means|makes|keeps|handles)\b",
+                           clause, re.IGNORECASE):
+            inverted = f"{lesson.name} takes care of itself"
+    if inverted and len(inverted.split()) > 11:
+        clause = re.split(r"\s+(?:that|which|who)\s+", inverted,
+                          maxsplit=1)[0]
+        inverted = clause if len(clause.split()) >= 5 else inverted
+    belief = (_complete_phrase(_cap_words(_sentence(inverted), 11))
+              + ".") if inverted else \
+        f"{lesson.name} takes care of itself."
+    return belief[:1].upper() + belief[1:]
+
+
+def _code_filename(lesson: _Lesson, topic: Topic, language: str) -> str:
+    """Editor tab name matching the lesson/code, never slug fragments.
+
+    Run #10 showed deadlock-detection.sql over transaction SQL because
+    the renderer sliced the topic slug. Canonical lesson key wins
+    (transactions.sql); otherwise derive from the lesson name.
+    """
+    ext = {"javascript": "js", "typescript": "ts", "python": "py",
+           "sql": "sql", "bash": "sh"}.get(language, "js")
+    if lesson.canonical is not None:
+        base = lesson.canonical.key
+    else:
+        words = [w for w in re.findall(r"[a-z0-9]+", lesson.name.lower())
+                 if w not in ("the", "a", "an", "and", "of", "in")]
+        base = "-".join(words[:2]) or "main"
+    return f"{base}.{ext}"
+
+
+def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
+    """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
+
+    First 2s state the false belief ("MYTH. <belief> Wrong.") on screen
+    and in narration. Target 112-118 words at Kokoro speed 0.92,
+    calibrated from run #10 (108 words / 44.27s at 1.08) to land
+    52-57s. On-screen bodies are short complete phrases, not text
+    walls duplicating the caption pill.
     """
     lesson = _lesson_for(topic)
     spec = angle_spec(angle)
-    word = hook_word(angle, topic.slug + str(cycle))
-    chips = tuple(f"{i + 1} · {_chip_label(pt)}"
-                  for i, pt in enumerate(lesson.points[:3]))
+    belief = _false_belief(lesson)
+    # Recap/hook chips use checklist takeaways: complete imperative
+    # phrases, not first-five-words fragments of mechanism sentences.
+    chip_source = (lesson.checklist[:3] if len(lesson.checklist) >= 3
+                   else [_chip_label(pt) for pt in lesson.points[:3]])
+    chips = tuple(f"{i + 1} · {_bullet(text, 7)}"
+                  for i, text in enumerate(chip_source))
     scenes: list[Scene] = [Scene(
-        kind="hook", heading=word, body=angle_title(topic, angle),
-        narration=f"{word} {_cap_words(lesson.hook, 16)} "
-                  f"Number three is the one that breaks production.",
+        kind="hook", heading="MYTH.",
+        body=f"False belief: {belief}",
+        narration=f"MYTH. {belief} Wrong. "
+                  f"{_cap_words(lesson.hook, 11)} "
+                  "Number three breaks production.",
         bullets=chips,
     )]
     leads = ("One. ", "Two. ", "Three. ")
@@ -2125,14 +2202,16 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         scenes.append(Scene(
             kind="point", heading=f"{i + 1}. {_bullet(point, 6)}",
             chapter=f"{i + 1}. {_bullet(point, 5)}",
-            body=_sentence(point),
-            narration=leads[i] + _cap_words(_sentence(point), 13),
+            body=_bullet(point, 9),
+            narration=leads[i] + _cap_words(_sentence(point), 14),
             bullets=(f"{i + 1} / 3",)))
     if lesson.bad_code:
+        bad_lang = _bad_language(lesson.bad_code)
         scenes.append(Scene(
             kind="code", heading="✗ Bad: the mistake", body="bad_code",
             chapter="Bad example", code=lesson.bad_code,
-            language=_bad_language(lesson.bad_code),
+            language=bad_lang, filename=_code_filename(
+                lesson, topic, bad_lang),
             bullets=("bad_code",),
             narration="Here is the bad version. It looks fine. "
                       "It is not."))
@@ -2141,14 +2220,18 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         scenes.append(Scene(
             kind="code", heading="✓ Fix: the mechanism", body="fix_code",
             chapter="The fix", code=lesson.code,
-            language=lesson.language, bullets=("fix_code",),
-            narration="Now the fix. " + _cap_words(_sentence(walk), 13)))
+            language=lesson.language, filename=_code_filename(
+                lesson, topic, lesson.language),
+            bullets=("fix_code",),
+            narration="Now the fix. " + _cap_words(_sentence(walk), 14)))
     else:
         scenes.append(Scene(
-            kind="fact", heading="Worth knowing", body=lesson.fact,
+            kind="fact", heading="Worth knowing",
+            body=_bullet(lesson.fact, 10),
             narration="Worth knowing. " + _cap_words(lesson.fact, 17)))
     scenes.append(Scene(
-        kind="pitfall", heading="The trap", body=" ".join(lesson.pitfalls),
+        kind="pitfall", heading="The trap",
+        body=_bullet(lesson.pitfalls[0], 11),
         narration=spec["pitfall_lead"]
         + _cap_words(lesson.pitfalls[0], 15)))
     scenes.append(Scene(
@@ -2157,50 +2240,56 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         + " That is the whole mechanism."))
     scenes.append(Scene(
         kind="cta", heading="ScaleWithTech Daily",
-        body="Tech, explained clearly.", bullets=chips,
-        narration=f"Comment 1, 2 or 3: which surprised you? "
-                  f"Follow ScaleWithTech Daily. "
-                  f"{word.rstrip('.?!')} guessing. Start checking."))
+        body="daily tech insights and interesting facts",
+        bullets=chips,
+        narration="Comment 1, 2 or 3: which surprised you? "
+                  "Follow ScaleWithTech Daily. "
+                  "Stop believing the myth. Start checking."))
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Target 100-112 words: trim point caps first, then the pitfall.
-    cap = 13
-    while script.word_count > 112 and cap > 7:
+    # Trim to <=118 without touching the myth hook's first sentences.
+    cap = 14
+    while script.word_count > 118 and cap > 8:
         cap -= 2
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             scene.narration = leads[i] + _cap_words(
                 _sentence(lesson.points[i]), cap)
-    if script.word_count > 112:
+    if script.word_count > 118:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall.narration = spec["pitfall_lead"] + _cap_words(
-            lesson.pitfalls[0], 9)
-    if script.word_count > 112:
+            lesson.pitfalls[0], 10)
+    if script.word_count > 118:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         recap.narration = _cap_words(_sentences(lesson.payoff)[0], 10) \
             + " That is the mechanism."
-    if script.word_count > 112 and lesson.code:
+    if script.word_count > 118 and lesson.code:
         fix = [sc for sc in scenes if sc.kind == "code"][-1]
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
         fix.narration = "Now the fix. " + _cap_words(_sentence(walk), 9)
-    if script.word_count > 112:
+    if script.word_count > 118:
         hook = scenes[0]
-        hook.narration = (f"{word} {_cap_words(lesson.hook, 11)} "
+        hook.narration = (f"MYTH. {belief} Wrong. "
+                          f"{_cap_words(lesson.hook, 8)} "
                           "Number three breaks production.")
-        recap = next(sc for sc in scenes if sc.kind == "recap")
-        recap.narration = _cap_words(_sentences(lesson.payoff)[0], 8) \
-            + " That is the mechanism."
-    if script.word_count < 100:
+    # Pad to >=112 with real content (fact, then second pitfall).
+    if script.word_count < 112:
         scenes.insert(len(scenes) - 2, Scene(
-            kind="fact", heading="Worth knowing", body=lesson.fact,
-            narration="Worth knowing. " + _cap_words(lesson.fact, 12)))
-    if script.word_count < 100:
+            kind="fact", heading="Worth knowing",
+            body=_bullet(lesson.fact, 10),
+            narration="Worth knowing. " + _cap_words(
+                lesson.fact, max(5, 114 - script.word_count - 2))))
+    if script.word_count < 112:
         extra = (lesson.pitfalls[1] if len(lesson.pitfalls) > 1
                  else lesson.checklist[0])
         pitfall_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall_scene.narration += " " + _cap_words(
-            _sentence(extra), max(6, 106 - script.word_count))
+            _sentence(extra), max(6, 115 - script.word_count))
+    if script.word_count < 112:
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        recap.narration += " " + _cap_words(
+            _sentence(lesson.example), max(6, 115 - script.word_count))
     return script
 
 
@@ -2255,6 +2344,8 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             body="bad_code", chapter="Bad example",
             code=lesson.bad_code,
             language=_bad_language(lesson.bad_code),
+            filename=_code_filename(lesson, topic,
+                                    _bad_language(lesson.bad_code)),
             bullets=("bad_code",),
             narration="First, the bad version — because this is the code "
                       "that actually ships. Read it and spot the exact "
@@ -2268,7 +2359,9 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             kind="code", heading="✓ Fix: code walkthrough",
             body="fix_code",
             chapter="Code walkthrough", code=lesson.code,
-            language=lesson.language, bullets=("fix_code",),
+            language=lesson.language,
+            filename=_code_filename(lesson, topic, lesson.language),
+            bullets=("fix_code",),
             narration="Now the code. Read it top to bottom. " + walk
             + " Predict before you run: change one input, say the output "
               "out loud, then check. Prediction is where learning happens."))
@@ -2279,6 +2372,8 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 chapter=canonical.extra_heading,
                 code=canonical.extra_code,
                 language=canonical.extra_language,
+                filename=_code_filename(lesson, topic,
+                                        canonical.extra_language),
                 narration="One more piece underneath. This is the "
                           "supporting structure that makes the main code "
                           "fast and correct at real scale, and skipping "
@@ -2937,7 +3032,12 @@ def qa_script(script: Script, topic: Topic) -> dict:
         and not has_first_person_voice(script.title),
         script.title[:80])
 
-    repeats = _repeated_sentences(script.narration)
+    repeat_text = script.narration
+    if script.format == "short" and script.scenes:
+        # Hook states the false belief the pitfall later corrects;
+        # that deliberate restatement is structure, not filler.
+        repeat_text = " ".join(sc.narration for sc in script.scenes[1:])
+    repeats = _repeated_sentences(repeat_text)
     add("no_repeated_sentences", not repeats,
         "; ".join(repeats[:3]) or "no near-duplicate sentences")
 

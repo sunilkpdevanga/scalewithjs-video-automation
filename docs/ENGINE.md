@@ -401,8 +401,8 @@ free voice libraries against the liked Muse "C" deep-warm preview;
 that exact voice has no GitHub API, and generated Eric was rejected
 as not the same): **Kokoro-82M blend 60% am_onyx (deep) + 40%
 am_michael (warm)** for BOTH formats (`tts_kokoro.py`, Apache-2.0,
-ONNX int8, offline CPU, scene-parallel). Speeds: Short **1.08**
-brisk, long **0.95** calm. Workflows cache model+voices (~116MB,
+ONNX int8, offline CPU, scene-parallel). Speeds: Short **0.92**, long **0.95** calm
+(run #10 measured 108 words / 44.27s at 1.08 — too short). Workflows cache model+voices (~116MB,
 actions/cache) and download the pinned release with sha256 checks
 (continue-on-error). ANY Kokoro failure (download/model/synth) falls
 back to the whole edge-tts Eric batch — never a mixed-voice video;
@@ -414,10 +414,11 @@ auditions (`eric/andrew/brian/guy/christopher`) remain via workflow
 kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
-short clauses, ~150 wpm spoken pace; large bold captions with the
-current word highlighted. Short scripts target 100-112 words
-(~128 wpm effective incl. pauses, conservative until Kokoro pace is measured
-in a GitHub sample) to land ~49-55s, hard QA fail >60s.
+short clauses; large bold captions with the current word highlighted.
+Short scripts target 112-118 words at Kokoro 0.92 to land 52-57s
+(calibrated from run #10), hard QA fail >60s. Hook states the false
+belief/myth in the first 2s; burned captions are suppressed when they
+duplicate the on-screen card text.
 Long-form remains calm and pleasant — do not make it brisk.
 
 Topic pool (invariant): every auto run curates **200 quality

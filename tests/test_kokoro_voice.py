@@ -47,7 +47,7 @@ class TestKokoroBlendAndSpeeds(unittest.TestCase):
         self.assertEqual(tts_kokoro.BLEND,
                          (("am_onyx", 0.60), ("am_michael", 0.40)))
         self.assertAlmostEqual(sum(w for _, w in tts_kokoro.BLEND), 1.0)
-        self.assertEqual(tts_kokoro.SPEEDS, {"short": 1.08, "long": 0.95})
+        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.92, "long": 0.95})
 
     def test_blend_style_is_weighted_sum(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,14 +62,14 @@ class TestKokoroBlendAndSpeeds(unittest.TestCase):
     def test_synthesize_uses_speed_and_writes_wav(self):
         fake = FakeKokoro()
         with tempfile.TemporaryDirectory() as tmp:
-            for fmt, speed in (("short", 1.08), ("long", 0.95)):
+            for fmt, speed in (("short", 0.92), ("long", 0.95)):
                 dst = Path(tmp) / f"{fmt}.wav"
                 tts_kokoro.synthesize("Hello world.", dst, fmt=fmt,
                                       engine=fake, style="STYLE")
                 with wave.open(str(dst), "rb") as handle:
                     self.assertEqual(handle.getframerate(), 24000)
                     self.assertGreater(handle.getnframes(), 0)
-            self.assertEqual([c["speed"] for c in fake.calls], [1.08, 0.95])
+            self.assertEqual([c["speed"] for c in fake.calls], [0.92, 0.95])
             self.assertTrue(all(c["voice"] == "STYLE" for c in fake.calls))
             self.assertTrue(all(c["lang"] == "en-us" for c in fake.calls))
 
@@ -100,7 +100,7 @@ class TestKokoroPipeline(unittest.TestCase):
             self.assertTrue(all(p.exists() for p in paths))
         # Pronunciation cleanup reaches Kokoro; speed is brisk.
         self.assertTrue(all("Node J S" in c["text"] for c in fake.calls))
-        self.assertTrue(all(c["speed"] == 1.08 for c in fake.calls))
+        self.assertTrue(all(c["speed"] == 0.92 for c in fake.calls))
 
     def test_any_kokoro_failure_falls_back_to_edge_batch(self):
         fake = FakeKokoro(fail=True)

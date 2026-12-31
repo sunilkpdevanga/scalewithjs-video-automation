@@ -185,8 +185,13 @@ def _caption_at(captions: list[Caption], t: float):
 
 
 def _scene_frame(animator, t: float, global_t: float, captions, progress,
-                 prev_frame, direction: str, variant, fmt: str = "short"):
-    text, cap_progress, cap_age = _caption_at(captions, t)
+                 prev_frame, direction: str, variant, fmt: str = "short",
+                 caption_t: float | None = None, spec=None):
+    # Captions are sliced/re-based to the CHUNK start, while t is
+    # scene-local. Looking captions up with scene time made every
+    # chunk after the first show stale/no captions (karaoke lag).
+    text, cap_progress, cap_age = _caption_at(
+        captions, t if caption_t is None else caption_t)
     frame = animator.frame(t, global_t=global_t, caption_text=text,
                            caption_progress=cap_progress, caption_age=cap_age,
                            progress=progress)
@@ -194,7 +199,8 @@ def _scene_frame(animator, t: float, global_t: float, captions, progress,
     trans = transition_seconds(fmt)
     if prev_frame is not None and t < trans:
         frame = visuals.transition_frame(prev_frame, frame,
-                                         t / trans, direction, variant)
+                                         t / trans, direction, variant,
+                                         spec=spec)
     return frame
 
 
@@ -308,7 +314,8 @@ def _render_chunk(job: dict) -> Path:
             yield _scene_frame(
                 animator, local_t, global_t, job["captions"],
                 min(global_t / job["total_duration"], 1.0),
-                prev_frame, job["direction"], job["variant"], spec.name)
+                prev_frame, job["direction"], job["variant"], spec.name,
+                caption_t=t, spec=spec)
 
     _pipe_frames(cmd, frames(),
                  f"{spec.name} chunk scene {job['index']}")

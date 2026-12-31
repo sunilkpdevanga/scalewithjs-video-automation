@@ -551,13 +551,13 @@ def header_sprite(spec: FormatSpec, topic: Topic, variant: Variant) -> Image.Ima
     chip_right = zone["content"][2] if spec.is_short else spec.width - margin
     max_chip = chip_right - brand_end - int(28 * scale)
     if max_chip > 90 * scale:
-        fit = fit_single_line(category, max_chip - int(44 * scale),
-                              int(26 * scale), int(17 * scale))
-        pad = int(22 * scale)
+        fit = fit_single_line(category, max_chip - int(48 * scale),
+                              int(31 * scale), int(22 * scale))
+        pad = int(24 * scale)
         chip_w = fit["width"] + pad * 2
         x1 = chip_right
-        _rounded(draw, [x1 - chip_w, cy - int(30 * scale), x1, cy + int(30 * scale)],
-                 int(30 * scale), fill=(10, 16, 36, 170),
+        _rounded(draw, [x1 - chip_w, cy - int(36 * scale), x1, cy + int(36 * scale)],
+                 int(36 * scale), fill=(10, 16, 36, 170),
                  outline=colors["panel_edge"], width=max(int(2 * scale), 1))
         draw.text((x1 - pad, cy), category, font=fit["font"],
                   fill=colors["cyan"], anchor="rm")
@@ -1032,7 +1032,8 @@ _KEYWORDS = {"const", "let", "var", "function", "return", "if", "else", "for",
              "print", "None", "True", "False"}
 _TOKEN_RE = re.compile(
     r"(//.*$|#.*$)|('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|`(?:[^`\\]|\\.)*`)"
-    r"|\b(\d+(?:\.\d+)?)\b|([A-Za-z_$][\w$]*)", re.MULTILINE)
+    r"|\b(\d+(?:\.\d+)?)\b|([A-Za-z_$][\w$]*)"
+    r"|([-+*/%=<>!&|]+)", re.MULTILINE)
 
 
 def _code_line_sprite(line: str, number: int, width: int, fnt, line_h: int,
@@ -1058,6 +1059,10 @@ def _code_line_sprite(line: str, number: int, width: int, fnt, line_h: int,
             color = colors["green"]
         elif match.group(3):
             color = colors["amber"]
+        elif match.group(5):
+            # Operators (minus above all) in bright amber: a thin grey
+            # hyphen in "balance - 100" read as missing at phone size.
+            color = colors["amber"]
         elif token in _KEYWORDS:
             color = colors["pink"]
         elif line[match.end():match.end() + 1] == "(":
@@ -1066,6 +1071,10 @@ def _code_line_sprite(line: str, number: int, width: int, fnt, line_h: int,
             color = (228, 236, 252)
         draw.text((x, line_h / 2), token, font=fnt, fill=_rgba(color, 255),
                   anchor="lm")
+        if token.strip("-") == "" and token:
+            # Double-strike minus signs so they survive downscaling.
+            draw.text((x, line_h / 2 + max(int(scale), 1)), token,
+                      font=fnt, fill=_rgba(color, 255), anchor="lm")
         x += _text_w(token, fnt)
         pos = match.end()
     if pos < len(line):
@@ -1176,7 +1185,7 @@ def prepare_code(code: str, box: tuple, scale: float,
         sprite = _code_line_sprite(text, number, w - int(24 * scale), fnt,
                                    line_h, scale, variant)
         dim = sprite.copy()
-        dim.putalpha(dim.getchannel("A").point([int(v * 0.62) for v in range(256)]))
+        dim.putalpha(dim.getchannel("A").point([int(v * 0.80) for v in range(256)]))
         lines.append({"sprite": sprite, "dim": dim, "x": x0 + int(12 * scale),
                       "y": ly, "h": line_h, "text": text,
                       "text_end_x": x0 + int(12 * scale) + sprite.info["text_end_x"]})
@@ -1368,23 +1377,34 @@ def _draw_caption_on(draw, lay: dict, scale: float, progress: float,
              fill=(2, 2, 4, int(208 * alpha / 255)),
              outline=_rgba(lay["accent"], int(220 * alpha / 255)),
              width=max(int(3 * scale), 1))
-    total = max(len(lay["words"]), 1)
-    spoken = clamp01(progress) * total
+    # Weighted by spoken word length so long words hold the highlight
+    # longer (equal slices made karaoke run ahead then lag).
+    weights = [2.2 + len(re.sub(r"[^A-Za-z0-9]", "", w["word"])) * 0.62
+               for w in lay["words"]]
+    total_w = sum(weights) or 1.0
+    spoken_w = clamp01(progress) * total_w
+    bounds, acc = [], 0.0
+    for wgt in weights:
+        bounds.append((acc, acc + wgt))
+        acc += wgt
+    current_i = next((i for i, (a, b) in enumerate(bounds)
+                      if a <= spoken_w < b), len(bounds) - 1)
     for word in lay["words"]:
         i = word["index"]
-        if i < int(spoken):
+        if i < current_i or progress >= 1.0:
             fill = (255, 255, 255, alpha)
-        elif i == int(spoken) and progress < 1.0:
+        elif i == current_i:
             fill = _rgba(lay["accent"], alpha)
         else:
             fill = (205, 216, 240, int(alpha * 0.92))
-        current = i == int(spoken) and progress < 1.0
+        current = i == current_i and progress < 1.0
         draw.text((word["x"], word["y"]), word["word"], font=lay["font"],
                   fill=fill,
                   stroke_width=max(int(2 * scale), 1) if current else 0,
                   stroke_fill=(2, 2, 4, alpha))
-        if i == int(spoken) and progress < 1.0:
-            frac = spoken - int(spoken)
+        if current:
+            a, b = bounds[i]
+            frac = (spoken_w - a) / max(b - a, 0.01)
             uy = word["y"] + lay["font_size"] * 1.08
             underline_w = max(word["w"] * frac, 10 * scale)
             _rounded(draw, 
@@ -1398,12 +1418,13 @@ def draw_caption_animated(img: Image.Image, spec: FormatSpec, text: str,
                           progress: float, scale: float,
                           variant: Variant | None = None,
                           age: float = 9.0) -> tuple[int, int, int, int] | None:
-    """Karaoke caption pill; slides up + fades in over its first 0.2s."""
+    """Karaoke caption pill; slides up + fades in over its first 0.08s
+    (a 0.2s entrance read as caption lag against the voice)."""
     if not text:
         return None
     lay = caption_layout(spec, text, scale, variant)
-    if age < 0.2:
-        p = ease_out_cubic(clamp01(age / 0.2))
+    if age < 0.08:
+        p = ease_out_cubic(clamp01(age / 0.08))
         rise = int((1 - p) * 26 * scale)
         overlay = Image.new("RGBA", (lay["w"], lay["h"]), (0, 0, 0, 0))
         odraw = ImageDraw.Draw(overlay, "RGBA")
@@ -1497,8 +1518,15 @@ def draw_progress(draw: ImageDraw.ImageDraw, spec: FormatSpec, fraction: float,
 
 def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
                      direction: str = "push-left",
-                     variant: Variant | None = None) -> Image.Image:
-    """Blend two scene frames with a push/wipe (never a plain fade)."""
+                     variant: Variant | None = None,
+                     spec: FormatSpec | None = None) -> Image.Image:
+    """Blend two scene frames with a push/wipe (never a plain fade).
+
+    Header/footer chrome is NOT pushed: whole-frame pushes showed two
+    brand headers side by side mid-transition. The current frame's
+    chrome bands are composited back over the blend, so exactly one
+    header exists in every frame.
+    """
     if p <= 0:
         return prev.copy()
     if p >= 1:
@@ -1514,7 +1542,7 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
         draw = ImageDraw.Draw(out, "RGBA")
         draw.rectangle([0, height - offset - 3, width, height - offset + 3],
                        fill=_rgba(accent, 200))
-        return out
+        return _restore_chrome(out, curr, spec)
     if direction == "wipe":
         edge = int(eased * width)
         out = prev.copy()
@@ -1525,7 +1553,7 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
         for r in (26, 14):
             draw.ellipse([edge - r, height // 2 - r, edge + r, height // 2 + r],
                          fill=_rgba(accent, 60))
-        return out
+        return _restore_chrome(out, curr, spec)
     # push-left (default) / push-right
     offset = int(eased * width)
     out = Image.new("RGB", (width, height))
@@ -1539,6 +1567,22 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
         seam = width - offset
     draw = ImageDraw.Draw(out, "RGBA")
     draw.rectangle([seam - 3, 0, seam + 3, height], fill=_rgba(accent, 200))
+    return _restore_chrome(out, curr, spec)
+
+
+def _restore_chrome(out: Image.Image, curr: Image.Image,
+                    spec: FormatSpec | None) -> Image.Image:
+    """Paste current header/footer bands over a transition blend."""
+    if spec is None:
+        return out
+    scale = spec_scale(spec)
+    header_h = min(int(132 * scale) + 8, curr.height)
+    out.paste(curr.crop((0, 0, curr.width, header_h)), (0, 0))
+    if not spec.is_short:
+        footer_h = min(int(96 * scale), curr.height)
+        out.paste(curr.crop((0, curr.height - footer_h,
+                             curr.width, curr.height)),
+                  (0, curr.height - footer_h))
     return out
 
 
@@ -1547,19 +1591,27 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
 
 def _chip_sprite(text: str, max_w: int, height: int, scale: float,
                  variant: Variant, accent_edge: bool = False) -> Image.Image:
+    """Readable chip: wraps inside tall chip at a large floor size instead
+    of shrinking complete labels to tiny single-line text."""
     text = complete_label(text)
     colors = _c(variant)
-    fit = fit_single_line(text, max_w - int(52 * scale), int(34 * scale),
-                          int(20 * scale))
+    fit = fit_text(text, max_w - int(44 * scale), height - int(24 * scale),
+                   int(36 * scale), int(27 * scale), line_spacing=1.12,
+                   max_lines=3)
     w = min(int(max_w), int(fit["width"] + int(52 * scale)))
     img = Image.new("RGBA", (w, height), (0, 0, 0, 0))
+    img.info["font_size"] = fit["size"]
+    img.info["lines"] = fit["lines"]
     draw = ImageDraw.Draw(img, "RGBA")
-    _rounded(draw, [1, 1, w - 2, height - 2], height // 2,
+    _rounded(draw, [1, 1, w - 2, height - 2], int(28 * scale),
              fill=(16, 16, 20, 228),
              outline=_rgba(colors["cyan"] if accent_edge else colors["panel_edge"], 255),
              width=max(int(2 * scale), 1))
-    draw.text((w / 2, height / 2), text, font=fit["font"],
-              fill=_rgba(colors["ink"], 255), anchor="mm")
+    ty = (height - fit["height"]) / 2
+    for line in fit["lines"]:
+        draw.text((w / 2, ty), line, font=fit["font"],
+                  fill=_rgba(colors["ink"], 255), anchor="ma")
+        ty += fit["line_h"]
     return img
 
 
@@ -1590,6 +1642,31 @@ def _readability_scrim(spec: FormatSpec, dim: float) -> Image.Image:
         _SCRIM_CACHE.clear()
     _SCRIM_CACHE[key] = scrim
     return scrim
+
+
+_CAPTION_STOP = frozenset(
+    "a an the and or of to in on for with is are was were be it its "
+    "this that you your we our they their as at by from into".split())
+
+
+def caption_duplicates_card(caption_text: str, scene) -> bool:
+    """True when the burned caption merely repeats on-screen card text.
+
+    SRT/upload captions stay complete; only the burned pill is
+    suppressed so a Short frame is not a wall of the same words twice.
+    """
+    def content(text):
+        return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower())
+                if w not in _CAPTION_STOP and len(w) > 2}
+    cap = content(caption_text)
+    if len(cap) < 3:
+        return False
+    visible = content(" ".join([
+        getattr(scene, "heading", ""), getattr(scene, "body", ""),
+        *getattr(scene, "bullets", ())]))
+    if not visible:
+        return False
+    return len(cap & visible) / len(cap) >= 0.72
 
 
 class SceneAnimator:
@@ -1937,44 +2014,15 @@ class SceneAnimator:
                                   int((68 if self.spec.is_short else 62) * scale),
                                   int(36 * scale), 0.55, 1.3)
             y += fit["height"] + int(40 * scale)
-        # Roadmap chips pinned to the bottom of the content box.
-        chips = tuple(scene.bullets[:3]) or ("3 key ideas", "Real code", "The trap")
-        chip_h = int(88 * scale)
-        chip_y2 = y1 - chip_h
-        # Category chip only when it fits BELOW the title block with
-        # clear space above the equalizer/roadmap chips. Clamping it
-        # upward used to overlap the title text (sample3: REACT chip
-        # over "Inside Them"); the header already carries the category
-        # chip, so skipping here loses nothing.
-        category = _chip_sprite(self.topic.category.upper(), x1 - x0,
-                                int(76 * scale), scale, self.variant,
-                                accent_edge=True)
-        chip_limit = chip_y2 - int(190 * scale)
-        self.hook_layout = {"title_bottom": y, "roadmap_y": chip_y2,
+        # No roadmap/category chips on the hook: complete labels cannot
+        # fit readable in three columns, and tiny chips were clutter.
+        # Recap scene carries the takeaways as large stacked cards.
+        self.hook_layout = {"title_bottom": y, "roadmap_y": y1,
                             "category_chip": None}
-        if y + category.height <= chip_limit:
-            self.hook_layout["category_chip"] = (
-                x0, y, x0 + category.width, y + category.height)
-            self.elements.append({"sprite": category, "x": x0, "y": y,
-                                  "start": 1.15, "dur": 0.5, "mode": "pop",
-                                  "dist": int(30 * scale)})
-        # Equalizer only in clear space below the title (long hook:
-        # title bottom nearly touches the roadmap chips, and the bars
-        # used to draw across the title's second line).
-        eq_y = chip_y2 - int(150 * scale)
+        eq_y = y1 - int(150 * scale)
         self.hook_layout["equalizer_y"] = eq_y if eq_y > y + int(24 * scale) else None
         if self.hook_layout["equalizer_y"] is not None:
             self._equalizer(x0, eq_y)
-        gap = int(20 * scale)
-        chip_w = (x1 - x0 - gap * (len(chips) - 1)) // len(chips)
-        for i, text in enumerate(chips):
-            sprite = _chip_sprite(text, chip_w, chip_h, scale, self.variant)
-            cx = x0 + i * (chip_w + gap) + (chip_w - sprite.width) // 2
-            self.elements.append({
-                "sprite": sprite, "x": cx, "y": chip_y2,
-                "start": self._spread(i, len(chips), base=1.5,
-                                      span_fraction=0.6),
-                "dur": 0.55, "mode": "pop", "dist": int(44 * scale)})
 
     def _build_point(self, x0, y0, x1, y1):
         scene, scale = self.scene, self.scale
@@ -2275,9 +2323,17 @@ class SceneAnimator:
         code_text = self.scene.code or self.topic.code or "// code"
         ext = {"javascript": "js", "typescript": "ts", "python": "py",
                "sql": "sql"}.get(self.scene.language or self.topic.language, "js")
-        slug_words = [w for w in self.topic.slug.split("-") if w]
-        base_name = "-".join(slug_words[1:3]) if len(slug_words) > 2 else \
-            (slug_words[-1] if slug_words else "main")
+        # Fallback only (script sets scene.filename from the lesson):
+        # derive from code content, never slug fragments — slug slicing
+        # produced deadlock-detection.sql over transaction SQL.
+        upper = code_text.upper()
+        if "BEGIN;" in upper or "UPDATE ACCOUNTS" in upper:
+            base_name = "transactions"
+        elif ext == "sql":
+            base_name = "query"
+        else:
+            fn = re.search(r"function\s+([A-Za-z_$][\w$]*)", code_text)
+            base_name = fn.group(1) if fn else "main"
         is_demo = self.scene.kind == "demo_code"
         line_offset = 0
         highlight_from = 0
@@ -2618,34 +2674,16 @@ class SceneAnimator:
         self._accent_bar(cx - int(170 * scale), bar_y, int(340 * scale),
                          start=0.8)
         tag_top = bar_y + int(50 * scale)
-        self._add_words("daily tech insights and interesting",
-                        (x0, tag_top, x1, tag_top + int(100 * scale)),
-                        int(44 * scale), int(28 * scale), 1.0, 0.7,
+        self._add_words("daily tech insights and interesting facts",
+                        (x0, tag_top, x1, tag_top + int(150 * scale)),
+                        int(44 * scale), int(30 * scale), 1.0, 0.7,
                         align="center", color=self.colors["muted"],
                         accent=False)
-        # Recap chips: numbered takeaways pop in one by one.
-        labels = []
-        chip_source = [re.sub(r"^\d+\s*[·.)]\s*", "", b)
-                       for b in self.scene.bullets[:3]] or list(self.topic.points[:3])
-        for i, point in enumerate(chip_source):
-            words = [w.strip(".,") for w in point.split()[:3]]
-            labels.append(f"{i + 1}  {' '.join(words)}")
-        while len(labels) < 3:
-            labels.append(f"{len(labels) + 1}  Key idea")
-        chip_h = int(84 * scale)
-        chip_y = tag_top + int(150 * scale)
-        gap = int(18 * scale)
-        chip_w = (x1 - x0 - gap * 2) // 3
-        for i, text in enumerate(labels):
-            sprite = _chip_sprite(text, chip_w, chip_h, scale, self.variant,
-                                  accent_edge=True)
-            self.elements.append({
-                "sprite": sprite,
-                "x": x0 + i * (chip_w + gap) + (chip_w - sprite.width) // 2,
-                "y": chip_y,
-                "start": self._spread(i, 3, base=max(self.duration * 0.3, 1.6),
-                                      span_fraction=0.55),
-                "dur": 0.55, "mode": "pop", "dist": int(36 * scale)})
+        # No outro recap chips: recap scene already showed complete
+        # takeaways as large stacked cards; tiny outro chips repeated
+        # them unreadably. Outro = brand, full tagline, comment CTA.
+        chip_y = tag_top + int(175 * scale)
+        chip_h = 0
         # Comment 1, 2 or 3 — chat bubble + numbered circles.
         comment_y = chip_y + chip_h + int(56 * scale)
         comment_start = max(self.duration * 0.58, 2.6)
@@ -2747,7 +2785,9 @@ class SceneAnimator:
                                self.scale)
         for fn in self.over:
             fn(img, t)
-        if caption_text:
+        if caption_text and not (
+                spec.is_short
+                and caption_duplicates_card(caption_text, self.scene)):
             draw_caption_animated(img, spec, caption_text, caption_progress,
                                   self.scale, self.variant, age=caption_age)
         if progress is not None:

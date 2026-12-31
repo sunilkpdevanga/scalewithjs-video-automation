@@ -15,8 +15,9 @@ NOT the same voice as the liked Muse preview ("C" deep warm). Honest
 limit: that exact Muse preview voice has no GitHub Actions API. The
 user then auditioned free voice libraries and approved the Kokoro
 blend (60% am_onyx + 40% am_michael) as the house voice for BOTH
-formats: Shorts speed 1.08 (BrainBite brisk punchy numbered-list
-narration, facebook.com/share/r/1ReK26ajKY), long-form 0.95 calm and
+formats: Shorts speed 0.92 (BrainBite punchy numbered-list
+narration, facebook.com/share/r/1ReK26ajKY; slowed from 1.08 after
+run #10 landed 44.27s), long-form 0.95 calm and
 pleasant. Manual edge-tts auditions (eric/andrew/brian/guy/
 christopher) remain available via the workflow_dispatch "voice"
 choice, ``--voice`` CLI flag, or ``SWT_VOICE`` env var; choosing one
@@ -112,11 +113,11 @@ VOICE_AUDITION_PROFILES: dict[str, dict[str, VoiceProfile]] = {
 }
 
 # House/default profiles: Kokoro blend. rate carries the Kokoro speed
-# as a percent (short 1.08 -> "+8%", long 0.95 -> "-5%") so duration
+# as a percent (short 0.92 -> "-8%", long 0.95 -> "-5%") so duration
 # estimates and result.json stay meaningful; pitch/volume are the
 # edge-tts fallback tuning if Kokoro fails.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile(_KOKORO_VOICE, rate="+8%", pitch="-4Hz",
+    "short": VoiceProfile(_KOKORO_VOICE, rate="-8%", pitch="-4Hz",
                           volume="+3%", choice="kokoro"),
     "long": VoiceProfile(_KOKORO_VOICE, rate="-5%", pitch="-4Hz",
                          volume="+2%", choice="kokoro"),
