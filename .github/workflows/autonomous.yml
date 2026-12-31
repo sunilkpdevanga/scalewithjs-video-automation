@@ -26,18 +26,24 @@ jobs:
       - name: Replace main contents with staged new system
         run: |
           set -euo pipefail
-          test -f new-system/.github/workflows/shorts.yml
-          test -f new-system/.github/workflows/long-form.yml
           test -f new-system/README.md
+          test -f .github/workflows/shorts.yml
+          test -f .github/workflows/long-form.yml
           rm -rf /tmp/swt-new
           mkdir -p /tmp/swt-new
           cp -a new-system/. /tmp/swt-new/
-          git rm -r --quiet .
+          rm -rf /tmp/swt-new/.github
+          # GITHUB_TOKEN cannot create/update/delete workflow files, so the
+          # bootstrap push must not touch .github/workflows at all. The two
+          # new workflows are uploaded by the owner first; old workflow
+          # files are deleted by the owner afterwards.
+          git rm -r --quiet -- . ':!.github/workflows'
           cp -a /tmp/swt-new/. .
-          git add -A
-          echo "Workflows after replacement:"
+          git add -A -- . ':!.github/workflows'
+          echo "Workflows present (owner cleans old ones next):"
           ls -1 .github/workflows/
-          test "$(ls -1 .github/workflows/ | wc -l)" = "2"
+          test -f scalewithtech/cli.py
+          test -f README.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit \
