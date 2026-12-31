@@ -32,8 +32,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import (evergreen, instagram, llm, metadata as metadata_mod, notify,
-               quality, render, script as script_mod, trending, tts, visuals)
+from . import (evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
+               notify, quality, render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
 from .config import FORMATS, variant_for_seed, variant_seed
 from .models import Topic
@@ -310,9 +310,16 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     # SFX from scene timings + sidechain-ducked music; both fail-soft
     # inside mix_final_audio, so they can never break the render.
     sfx_events = tts.plan_sfx_events(script.scenes, durations)
+    # Music riser lands on the payoff scene; seed = visual variant seed so
+    # each video's track is unique but reproducible.
+    starts = tts.scene_starts(durations)
+    payoff_at = next((starts[i] for i, sc in enumerate(script.scenes)
+                      if i > 0 and sc.kind in ("pitfall", "fact", "recap",
+                                               "cta")), None)
     final_audio = tts.mix_final_audio(voice_wav, workdir / "final-audio.wav",
                                       music=music, fmt=fmt,
-                                      sfx_events=sfx_events)
+                                      sfx_events=sfx_events,
+                                      seed=variant.seed, payoff_at=payoff_at)
     sfx_kinds: dict[str, int] = {}
     for event in sfx_events:
         sfx_kinds[event.kind] = sfx_kinds.get(event.kind, 0) + 1
@@ -320,7 +327,10 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         "voice": profile.voice, "voice_engine": engine,
         "rate": profile.rate, "pitch": profile.pitch,
         "volume": profile.volume, "music": bool(music),
-        "music_ducking": bool(music), "sfx_events": len(sfx_events),
+        "music_ducking": bool(music),
+        "music_plan": (music_mod.plan_for_seed(variant.seed, fmt).to_dict()
+                       if music else None),
+        "sfx_events": len(sfx_events),
         "sfx_kinds": sfx_kinds,
     }
 

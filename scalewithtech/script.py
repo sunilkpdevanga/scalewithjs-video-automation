@@ -2060,9 +2060,9 @@ def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int) -> None:
     """Land long-form in 1,420-1,520 words without repeating content.
 
     Floor raised from 1,280: GitHub run 53026603432 voiced 1,302 words
-    in 477s (en-US-GuyNeural +6% speaks ~165 wpm), below the 480s
-    premium target. 1,420 words is ~516s at 165 wpm and still >=480s
-    at 175 wpm, with scene gaps on top.
+    in 477s, below the 480s premium target. At Prabhat +2% (~158 wpm
+    effective) 1,420 words is ~539s, still >=480s even at 175 wpm,
+    with scene gaps on top.
     """
     def total() -> int:
         return sum(s.words for s in scenes)
@@ -2103,7 +2103,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
 
     0-2s pattern interrupt, open loop ("number three breaks production"),
     beats 1/2/3, bad-code vs fix-code contrast, pitfall, recap chips,
-    payoff, loopable comment-choice CTA. Target 120-145 words.
+    payoff, loopable comment-choice CTA. Target 108-126 words at the
+    subtle Prabhat +6% pace, landing 45-58s.
     """
     lesson = _lesson_for(topic)
     spec = angle_spec(angle)
@@ -2161,28 +2162,36 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Target 120-145 words: trim point caps first, then the pitfall.
+    # Target 108-126 words: trim point caps first, then the pitfall.
     cap = 15
-    while script.word_count > 145 and cap > 10:
+    while script.word_count > 126 and cap > 9:
         cap -= 2
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             scene.narration = leads[i] + _cap_words(
                 _sentence(lesson.points[i]), cap)
-    if script.word_count > 145:
+    if script.word_count > 126:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall.narration = spec["pitfall_lead"] + _cap_words(
-            lesson.pitfalls[0], 13)
-    if script.word_count < 122:
+            lesson.pitfalls[0], 11)
+    if script.word_count > 126:
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        recap.narration = _cap_words(_sentences(lesson.payoff)[0], 12) \
+            + " That is the mechanism."
+    if script.word_count > 126 and lesson.code:
+        fix = [sc for sc in scenes if sc.kind == "code"][-1]
+        walk = lesson.walkthrough[0] if lesson.walkthrough else ""
+        fix.narration = "Now the fix. " + _cap_words(_sentence(walk), 11)
+    if script.word_count < 112:
         scenes.insert(len(scenes) - 2, Scene(
             kind="fact", heading="Worth knowing", body=lesson.fact,
             narration="Worth knowing. " + _cap_words(lesson.fact, 18)))
-    if script.word_count < 120:
+    if script.word_count < 108:
         extra = (lesson.pitfalls[1] if len(lesson.pitfalls) > 1
                  else lesson.checklist[0])
         pitfall_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         pitfall_scene.narration += " " + _cap_words(
-            _sentence(extra), max(6, 132 - script.word_count))
+            _sentence(extra), max(6, 116 - script.word_count))
     return script
 
 

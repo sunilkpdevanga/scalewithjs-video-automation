@@ -356,3 +356,23 @@ scene — every scene kind, both formats. Regression coverage:
 `tests/test_motion_system.py` (settled-hold frame diff per scene kind,
 blend-filter contract, freeze thresholds) and
 `tests/test_sample3_visual_regressions.py` (layout/label defects).
+
+
+## Music engine (invariant — preserve in future work)
+
+Original composed synth bed (`scalewithtech/music.py`), free synthesis
+only: seeded minor-key progression (Am-F-C-G family / synthwave variants),
+detuned pads, synth bass, pluck arpeggio with ping-pong delay, soft
+kick/hat/clap, riser into the payoff, outro sting. Shorts 124-132 BPM
+punchy; long-form 104-116 BPM calmer. Seed = visual variant seed, so each
+video's key/tempo/patterns are unique but reproducible and brand-consistent.
+Seamless 4-bar loops (delay tails wrap), energy arc across loops,
+soft-clipped peak-normalised bed, sidechain ducking + presence-band EQ
+under narration, loudnorm -14 LUFS in the final mix. Bed volume is
+deliberately low (user choice): Short 0.10, long 0.08 before ducking —
+narration clearly dominant, music as background only. House voice:
+en-IN-PrabhatNeural, deep resonant Indian male, premium/subtle
+(Short +6% rate / -4Hz pitch / +3% volume; long +2% / -4Hz / +2%).
+Short scripts target 108-126 words to land 45-58s at that pace.
+Do not replace with a static drone or copyrighted audio, and do not
+raise music volume or voice pitch/rate without user approval.

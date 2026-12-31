@@ -47,24 +47,25 @@ def good_long_scenes():
 
 
 class TestVoiceProfiles(unittest.TestCase):
-    def test_energetic_default_voice_per_format(self):
+    def test_house_voice_is_deep_resonant_indian_male(self):
+        # User choice style 1: premium, subtle, deep resonant.
         short = tts.voice_profile("short")
         long = tts.voice_profile("long")
-        self.assertEqual(short.voice, "en-US-GuyNeural")
-        self.assertEqual(long.voice, "en-US-GuyNeural")
-        # Shorts faster/punchier than long-form.
-        self.assertGreater(int(short.rate.strip("+%")),
-                           int(long.rate.strip("+%")))
-        self.assertNotEqual(short.pitch, "+0Hz")
+        self.assertEqual(short.voice, "en-IN-PrabhatNeural")
+        self.assertEqual(long.voice, "en-IN-PrabhatNeural")
+        self.assertEqual((short.rate, short.pitch, short.volume),
+                         ("+6%", "-4Hz", "+3%"))
+        self.assertEqual((long.rate, long.pitch, long.volume),
+                         ("+2%", "-4Hz", "+2%"))
 
-    def test_legacy_default_resolves_to_energetic(self):
+    def test_config_default_resolves_to_house_voice(self):
         # CLI passes the config default when the user chose nothing.
-        self.assertEqual(tts.resolve_voice("short", "en-US-AndrewNeural"),
-                         "en-US-GuyNeural")
+        self.assertEqual(tts.resolve_voice("short", "en-IN-PrabhatNeural"),
+                         "en-IN-PrabhatNeural")
         self.assertEqual(tts.resolve_voice("long", None),
-                         "en-US-GuyNeural")
+                         "en-IN-PrabhatNeural")
 
-    def test_explicit_voice_kept_with_energetic_prosody(self):
+    def test_explicit_voice_kept_with_subtle_prosody(self):
         profile = tts.voice_profile("short", "en-GB-RyanNeural")
         self.assertEqual(profile.voice, "en-GB-RyanNeural")
         self.assertEqual(profile.rate, tts.VOICE_PROFILES["short"].rate)
@@ -105,8 +106,8 @@ class TestDuckingGraph(unittest.TestCase):
         graph = tts.build_mix_filter(music=True, sfx=True, duck=True)
         self.assertIn("asplit=2[voice][sidechain]", graph)
         self.assertIn("[music][sidechain]sidechaincompress=", graph)
-        self.assertIn("threshold=0.03", graph)
-        self.assertIn("release=400", graph)
+        self.assertIn("threshold=0.02", graph)
+        self.assertIn("release=350", graph)
         self.assertIn("[2:a]", graph)  # SFX stem is the third input
         self.assertIn("amix=inputs=3", graph)
         self.assertIn("loudnorm=I=-14", graph)

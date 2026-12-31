@@ -5,18 +5,19 @@ Fallback: espeak-ng (offline, robotic but dependable).
 Last resort / test mode: generated silence of the estimated duration, so a
 voice outage can never break the whole pipeline.
 
-Narration energy (the rejected sample sounded flat, so this is deliberate):
-the default voice is en-US-GuyNeural — a bright, presenter-style voice —
-spoken faster and a little higher for Shorts (+14% rate, +10Hz pitch) and
-energetic but clear for long-form (+6%, +5Hz). edge-tts does not accept
+House voice (user choice 2027-01-01, style 1): en-IN-PrabhatNeural —
+Indian English male, deep resonant, premium and subtle. Shorts run a
+little brisker (+6% rate, -4Hz pitch, +3% volume); long-form is calm
+and clear for a ten-minute walkthrough (+2%, -4Hz, +2%). edge-tts does not accept
 arbitrary SSML (the library escapes the text into its own SSML), so emphasis
 is expressed through prosody the voice *does* honour: punctuation pauses
 (em-dashes around **emphasised** words, ellipses for beats) plus the
 rate/pitch/volume parameters of ``edge_tts.Communicate``.
 
-Music is an original synthesized pad + soft pulse (no copyrighted audio),
-ducked under the voice with an ffmpeg sidechain compressor so it swells in
-the pauses and dips while someone is speaking. Sound effects (whoosh on
+Music is an original composed synth bed (music.py: seeded progression,
+pads, bass, pluck arpeggio, soft drums, riser + outro sting; no
+copyrighted audio), ducked under the voice with an ffmpeg sidechain
+compressor so it swells in the pauses and dips while someone is speaking. Sound effects (whoosh on
 scene transitions, pop on reveals, riser into the payoff, soft impact on
 the hook) are synthesized with ffmpeg lavfi sources. Every audio extra is
 fail-soft: if SFX or ducking fails, the mix degrades to plainer audio and
@@ -57,24 +58,26 @@ class VoiceProfile:
     volume: str  # edge-tts prosody volume, e.g. "+5%"
 
 
-# Shorts: fast and punchy. Long-form: energetic but clear enough to follow
-# a code walkthrough for ten minutes.
+# Deep resonant Indian male, premium/subtle (user-selected style 1).
+# Shorts slightly brisker; long-form calm. Do not raise pitch/rate back
+# to presenter-style without user approval.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile("en-US-GuyNeural", rate="+14%", pitch="+10Hz",
-                          volume="+6%"),
-    "long": VoiceProfile("en-US-GuyNeural", rate="+6%", pitch="+5Hz",
-                         volume="+4%"),
+    "short": VoiceProfile("en-IN-PrabhatNeural", rate="+6%", pitch="-4Hz",
+                          volume="+3%"),
+    "long": VoiceProfile("en-IN-PrabhatNeural", rate="+2%", pitch="-4Hz",
+                         volume="+2%"),
 }
-ENERGETIC_VOICE = VOICE_PROFILES["short"].voice
+HOUSE_VOICE = VOICE_PROFILES["short"].voice
+ENERGETIC_VOICE = HOUSE_VOICE  # legacy alias
 
 
 def voice_profile(fmt: str, voice: str | None = None) -> VoiceProfile:
     """Resolve the profile for a format.
 
-    ``voice=None`` or the legacy config default (en-US-AndrewNeural, which
-    the CLI passes when the user did not choose a voice) means "use the
-    energetic house voice". An explicitly chosen different voice is kept,
-    but still gets the format's energetic rate/pitch.
+    ``voice=None`` or the config default (which the CLI passes when the
+    user did not choose a voice) means "use the house voice". An
+    explicitly chosen different voice is kept, but still gets the
+    format's subtle rate/pitch.
     """
     base = VOICE_PROFILES.get(fmt, VOICE_PROFILES["long"])
     if voice and voice != DEFAULT_VOICE:
@@ -99,14 +102,14 @@ def _pitch_for(voice: str, rate: str) -> str:
     for profile in VOICE_PROFILES.values():
         if profile.voice == voice and profile.rate == rate:
             return profile.pitch
-    return "+10Hz" if _rate_percent(rate) >= 10 else "+5Hz"
+    return "-4Hz"
 
 
 def _volume_for(voice: str, rate: str) -> str:
     for profile in VOICE_PROFILES.values():
         if profile.voice == voice and profile.rate == rate:
             return profile.volume
-    return "+5%"
+    return "+3%" if _rate_percent(rate) >= 5 else "+2%"
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +272,7 @@ def _silence(dst_wav: Path, seconds: float) -> None:
           str(dst_wav)])
 
 
-def estimate_seconds(text: str, words_per_minute: float = 165.0) -> float:
+def estimate_seconds(text: str, words_per_minute: float = 150.0) -> float:
     return max(1.6, len(text.split()) / words_per_minute * 60)
 
 
@@ -282,7 +285,8 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
     spoken = prepare_narration(text)
     pitch = pitch or _pitch_for(voice, rate)
     volume = volume or _volume_for(voice, rate)
-    wpm = 165.0 * (1 + _rate_percent(rate) / 100)
+    # Prabhat base pace estimate; silence/fallback timing only.
+    wpm = 150.0 * (1 + _rate_percent(rate) / 100)
     if silent:
         _silence(dst_wav, estimate_seconds(spoken, wpm))
         return "silent"
@@ -384,63 +388,26 @@ def scene_starts(durations: list[float],
 # Music bed (original synthesis) + ducking
 # ---------------------------------------------------------------------------
 
-def synth_music_bed(dst: Path, seconds: float, fmt: str = "long") -> Path:
-    """Generate an energetic ambient pad with a soft pulse.
+def synth_music_bed(dst: Path, seconds: float, fmt: str = "long",
+                    seed: str | None = None,
+                    payoff_at: float | None = None) -> Path:
+    """Composed stereo music bed (see music.py for the arrangement)."""
+    from .music import synth_music_bed as _synth
 
-    Original synthesis (Am-F-C-G roots, fifth/octave harmonics, gentle
-    120/128 BPM sine pulse) — no copyrighted audio, no credits.
-    """
-    import numpy as np
-
-    rate = SAMPLE_RATE
-    total = max(int(seconds * rate), rate)
-    audio = np.zeros(total, dtype=np.float64)
-    chords = [(110.0, 164.8, 261.6), (87.3, 130.8, 220.0),
-              (130.8, 196.0, 261.6), (98.0, 146.8, 246.9)]
-    chord_len = 4 * rate
-    t = np.arange(chord_len) / rate
-    envelope = np.minimum(1.0, np.minimum(t / 0.8, (4 - t) / 0.8))
-    for start in range(0, total, chord_len):
-        chord = chords[(start // chord_len) % len(chords)]
-        segment = np.zeros(chord_len)
-        for freq in chord:
-            segment += np.sin(2 * np.pi * freq * t) \
-                + 0.35 * np.sin(4 * np.pi * freq * t)
-        # Sparkle: soft high fifth, adds lift without masking speech.
-        segment += 0.12 * np.sin(2 * np.pi * chord[0] * 6 * t)
-        segment *= envelope / (len(chord) * 1.35)
-        end = min(start + chord_len, total)
-        audio[start:end] += segment[: end - start]
-    # Soft pulse on the beat: low sine thump with fast decay.
-    bpm = 128.0 if fmt == "short" else 118.0
-    beat = int(60.0 / bpm * rate)
-    pulse_len = min(int(0.16 * rate), beat)
-    pt = np.arange(pulse_len) / rate
-    pulse = 0.22 * np.sin(2 * np.pi * 65.0 * pt) * np.exp(-pt * 22)
-    for start in range(0, total - pulse_len, beat):
-        audio[start:start + pulse_len] += pulse
-    fade = min(int(1.5 * rate), total)
-    if fade:
-        audio[:fade] *= np.linspace(0, 1, fade)
-        audio[-fade:] *= np.linspace(1, 0, fade)
-    pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
-    with wave.open(str(dst), "wb") as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(rate)
-        handle.writeframes(pcm.tobytes())
-    return dst
+    return _synth(dst, seconds, fmt=fmt, seed=seed, payoff_at=payoff_at)
 
 
-# Music level before ducking. The sidechain pulls it well under the voice
-# while speech is present; in pauses it rises back to this level.
-MUSIC_VOLUME = 0.16
+# Music level before ducking (user choice: keep background music low,
+# narration clearly dominant). The sidechain pulls it further under the
+# voice while speech is present; in pauses it rises back to this level.
+MUSIC_VOLUME = 0.08
+MUSIC_VOLUMES = {"short": 0.10, "long": 0.08}
 SFX_VOLUME = 0.9
 LOUDNORM = "loudnorm=I=-14:TP=-1.5:LRA=11"
 
 
 def build_mix_filter(music: bool = True, sfx: bool = False,
-                     duck: bool = True) -> str:
+                     duck: bool = True, fmt: str = "long") -> str:
     """ffmpeg filter graph: voice + (ducked music) + (SFX stem) -> loudnorm.
 
     Input 0 is always the voice; input 1 the music bed when ``music``;
@@ -450,19 +417,25 @@ def build_mix_filter(music: bool = True, sfx: bool = False,
     """
     parts: list[str] = []
     labels = ["[voice]"]
+    music_volume = MUSIC_VOLUMES.get(fmt, MUSIC_VOLUME)
+    # Carve space for narration: trim sub rumble and dip the presence
+    # band where speech intelligibility lives.
+    music_eq = ("highpass=f=55,equalizer=f=2600:width_type=o:width=1.2:g=-3.5,"
+                "equalizer=f=180:width_type=o:width=1:g=-2")
     next_input = 1
     if music and duck:
         parts.append("[0:a]asplit=2[voice][sidechain]")
-        parts.append(f"[1:a]aresample={SAMPLE_RATE},volume={MUSIC_VOLUME}[music]")
+        parts.append(f"[1:a]aresample={SAMPLE_RATE},{music_eq},"
+                     f"volume={music_volume}[music]")
         parts.append(
             "[music][sidechain]sidechaincompress="
-            "threshold=0.03:ratio=10:attack=8:release=400:makeup=1[ducked]")
+            "threshold=0.02:ratio=12:attack=5:release=350:makeup=1[ducked]")
         labels.append("[ducked]")
         next_input = 2
     elif music:
         parts.append("[0:a]anull[voice]")
-        parts.append(f"[1:a]aresample={SAMPLE_RATE},"
-                      f"volume={MUSIC_VOLUME * 0.4:.3f}[ducked]")
+        parts.append(f"[1:a]aresample={SAMPLE_RATE},{music_eq},"
+                      f"volume={music_volume * 0.4:.3f}[ducked]")
         labels.append("[ducked]")
         next_input = 2
     else:
@@ -616,7 +589,9 @@ def build_sfx_track(events: list[SfxEvent], dst: Path,
 
 def mix_final_audio(voice_wav: Path, dst: Path, music: bool = True,
                     fmt: str = "long",
-                    sfx_events: list[SfxEvent] | None = None) -> Path:
+                    sfx_events: list[SfxEvent] | None = None,
+                    seed: str | None = None,
+                    payoff_at: float | None = None) -> Path:
     """Mix ducked music + SFX under voice and loudness-normalise.
 
     Degrades in steps (ducked -> plain low music -> voice only) so an
@@ -631,7 +606,8 @@ def mix_final_audio(voice_wav: Path, dst: Path, music: bool = True,
     if music:
         try:
             bed = synth_music_bed(dst.parent / "music-bed.wav",
-                                  duration + 1, fmt=fmt)
+                                  duration + 1, fmt=fmt, seed=seed,
+                                  payoff_at=payoff_at)
         except Exception as exc:  # noqa: BLE001
             log.warning("Music bed failed (%s); voice only", type(exc).__name__)
             bed = None
@@ -644,7 +620,7 @@ def mix_final_audio(voice_wav: Path, dst: Path, music: bool = True,
             inputs += ["-i", str(sfx_path)]
         graph = build_mix_filter(music=bool(use_music and bed is not None),
                                  sfx=bool(use_sfx and sfx_path is not None),
-                                 duck=duck)
+                                 duck=duck, fmt=fmt)
         _run(["ffmpeg", "-y", "-v", "error", *inputs,
               "-filter_complex", graph, "-map", "[out]",
               "-ar", str(SAMPLE_RATE), "-ac", "2", str(dst)], timeout=600)

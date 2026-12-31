@@ -63,7 +63,7 @@ ANGLE_IDS = ("core", "common-mistake", "interview", "real-world",
              "security", "career")
 
 DEFAULT_CHANNEL_ID = "UCwfSYCXcMwT0FKEsp-TW_bw"
-DEFAULT_VOICE = "en-US-AndrewNeural"
+DEFAULT_VOICE = "en-IN-PrabhatNeural"  # house voice, style 1 deep resonant
 
 
 @dataclass(frozen=True)

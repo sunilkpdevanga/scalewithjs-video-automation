@@ -121,7 +121,7 @@ class TestCursorPaginationLesson(unittest.TestCase):
 
     def test_short_script_word_count_and_qa(self):
         script = build_short(self.topic)
-        self.assertTrue(120 <= script.word_count <= 145,
+        self.assertTrue(108 <= script.word_count <= 126,
                         script.word_count)
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
@@ -245,7 +245,7 @@ class TestWordCounts(unittest.TestCase):
     def test_sample_topics_long_and_short_ranges(self):
         for topic in all_topics()[::13]:
             short = build_short(topic)
-            self.assertTrue(120 <= short.word_count <= 145,
+            self.assertTrue(108 <= short.word_count <= 126,
                             (topic.slug, short.word_count))
             long = build_long(topic)
             self.assertTrue(1200 <= long.word_count <= 1600,

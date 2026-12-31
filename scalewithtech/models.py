@@ -76,10 +76,13 @@ class Script:
     def word_count(self) -> int:
         return len(self.narration.split())
 
-    def estimated_seconds(self, words_per_minute: float = 165.0) -> float:
-        # 165 wpm matches observed en-US-GuyNeural +6% delivery
-        # (1,302 words voiced in 477s, GitHub run 53026603432).
-        # Small pause between scenes is added during audio assembly.
+    def estimated_seconds(self,
+                          words_per_minute: float | None = None) -> float:
+        # Effective pace incl. pronunciation expansion + emphasis pauses
+        # for en-IN-PrabhatNeural (Short +6%, long +2%). Conservative so
+        # Short scripts stay inside 45-58s; verify on GitHub sample.
+        if words_per_minute is None:
+            words_per_minute = 140.0 if self.format == "short" else 158.0
         return self.word_count / words_per_minute * 60 + len(self.scenes) * 0.25
 
     def to_dict(self) -> dict:
