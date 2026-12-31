@@ -85,7 +85,7 @@ class FormatSpec:
 
 # Native 1440p-class masters (user: highest quality/size, "2040p"):
 # YouTube serves 1440p VP9 tier; Instagram downscales the Reel.
-SHORT = FormatSpec("short", 1440, 2560, 30, 112, 118, (52, 57))
+SHORT = FormatSpec("short", 1440, 2560, 30, 112, 118, (50, 57))
 LONG = FormatSpec("long", 2560, 1440, 24, 1050, 3200, (480, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
 

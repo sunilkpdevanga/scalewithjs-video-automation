@@ -5,7 +5,7 @@ liked Muse "C" deep-warm preview (that exact voice has no GitHub API):
 blend 60% ``am_onyx`` (deep) + 40% ``am_michael`` (warm narrator).
 Apache-2.0 code+weights, ONNX int8 model, CPU synthesis on GitHub
 runners. Shorts speak at speed 0.92 (run #10 measured 108 words in
-44.27s at 1.08 — too short; 0.92 plus 112-118 words lands 52-57s),
+44.27s at 1.08 — too short; 0.92 plus 112-118 words lands 50-57s),
 long-form calmly (0.95). Any failure here raises, and tts.synthesize_scenes
 falls back to the whole edge-tts batch so a video never mixes voices.
 """

@@ -2354,7 +2354,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     First 2s state the false belief ("MYTH. <belief> Wrong.") on screen
     and in narration. Target 112-118 words at Kokoro speed 0.92,
     calibrated from run #10 (108 words / 44.27s at 1.08) to land
-    52-57s. On-screen bodies are short complete phrases, not text
+    50-57s. On-screen bodies are short complete phrases, not text
     walls duplicating the caption pill.
     """
     lesson = _lesson_for(topic)

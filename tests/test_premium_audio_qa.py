@@ -290,6 +290,9 @@ class TestContentQaGates(unittest.TestCase):
 class TestDurationAndVoiceGates(unittest.TestCase):
     def test_short_duration_targets(self):
         self.assertTrue(quality.duration_check(54, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(50.93, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(49.9, SHORT)["ok"])
         self.assertFalse(quality.duration_check(44.27, SHORT)["ok"])
         self.assertTrue(quality.duration_check(58, SHORT)["ok"])
         warn = quality.duration_check(59, SHORT)

@@ -415,8 +415,8 @@ kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses; large bold captions with the current word highlighted.
-Short scripts target 112-118 words at Kokoro 0.92 to land 52-57s
-(calibrated from run #10), hard QA fail >60s. Hook states the false
+Short scripts target 112-118 words at Kokoro 0.92 to land 50-57s
+(calibrated from run #10; user-approved minimum 50s), hard QA fail >60s. Hook states the false
 belief/myth in the first 2s; burned captions are suppressed when they
 duplicate the on-screen card text.
 Long-form remains calm and pleasant — do not make it brisk.
