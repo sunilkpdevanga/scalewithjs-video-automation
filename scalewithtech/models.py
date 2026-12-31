@@ -84,14 +84,28 @@ class Script:
 
     def estimated_seconds(self,
                           words_per_minute: float | None = None) -> float:
-        # Kokoro run #10 measured 108 words in 44.27s at speed 1.08.
-        # At the corrected Short speed 0.92 that pace scales to
-        # ~0.481s/word incl. gaps; 112-118 words therefore lands
-        # ~54-57s before topic variance. 132 wpm here plus the explicit
-        # per-scene gap below reproduces that measured scaling.
+        # Expressive prosody: pauses are explicit silence, so the
+        # speech-only rate is faster than the old whole-scene pace
+        # (which hid punctuation pauses inside the measured rate).
+        # Short: 117 words measured 52.2s flat; segment speeds +
+        # ~4s planned pauses at 156 speech-wpm estimates ~54s,
+        # inside the 50-57s band. Long speech 172 wpm + pauses
+        # keeps standard lessons in the 9-12 minute tier.
         if words_per_minute is None:
-            words_per_minute = 132.0 if self.format == "short" else 155.0
-        return self.word_count / words_per_minute * 60 + len(self.scenes) * 0.25
+            words_per_minute = 156.0 if self.format == "short" else 172.0
+        # Expressive prosody: scene-type speed factors scale speech
+        # time and planned pauses are real silence in the scene.
+        from .prosody import plan_narration
+
+        seconds = 0.0
+        for scene in self.scenes:
+            plan = plan_narration(scene.narration, self.format, scene.kind)
+            for seg in plan:
+                words = len(seg.text.split())
+                seconds += (words / words_per_minute * 60
+                            / max(seg.speed_factor, 0.5))
+            seconds += sum(seg.pause_after for seg in plan[:-1])
+        return seconds + len(self.scenes) * 0.25
 
     def to_dict(self) -> dict:
         data = asdict(self)

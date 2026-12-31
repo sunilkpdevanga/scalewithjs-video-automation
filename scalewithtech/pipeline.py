@@ -50,7 +50,7 @@ from datetime import date
 from pathlib import Path
 
 from . import (demos, evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
-               notify, quality, render, script as script_mod, trending, tts, visuals)
+               notify, prosody, quality, render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
 from .config import FORMATS, scene_gap_seconds, variant_for_seed, variant_seed
 from .models import Topic
@@ -521,14 +521,19 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         return result
 
     workdir = out_dir / "work"
-    scene_paths, durations, engine = tts.synthesize_scenes(
-        script.scenes, workdir / "audio", fmt, profile=profile,
-        silent=silent)
+    # Expressive narration (prosody.py): breath-group segments,
+    # planned pauses, scene-type speeds — exact segment timings
+    # keep captions aligned through the pauses.
+    scene_paths, durations, engine, segment_timings = \
+        tts.synthesize_scenes_with_timings(
+            script.scenes, workdir / "audio", fmt, profile=profile,
+            silent=silent)
     result["voice_engine"] = engine
     result["voice"] = profile.voice
     result["voice_choice"] = profile.choice
     gap = scene_gap_seconds(fmt)  # calm long-form breathing room
-    captions = build_captions(script.scenes, durations, gap=gap, fmt=fmt)
+    captions = build_captions(script.scenes, durations, gap=gap, fmt=fmt,
+                              segment_timings=segment_timings)
     captions_path = out_dir / "captions.srt"
     captions_path.write_text(to_srt(captions), encoding="utf-8")
 
@@ -563,6 +568,9 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                        if music else None),
         "sfx_events": len(sfx_events),
         "sfx_kinds": sfx_kinds,
+        # Expressive prosody proof (segments/pauses/scene speeds).
+        "prosody": prosody.plan_summary(script.scenes, fmt,
+                                        segment_timings),
     }
 
     chapters = render.chapter_markers(script.scenes, durations) \

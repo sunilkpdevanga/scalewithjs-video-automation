@@ -83,7 +83,7 @@ class TestParallelTts(unittest.TestCase):
         lock = threading.Lock()
 
         def fake_scene(text, dst, voice, rate, silent=False, skip_edge=False,
-                       edge_dead=None, pitch=None, volume=None):
+                       edge_dead=None, pitch=None, volume=None, **kwargs):
             nonlocal active, peak
             with lock:
                 active += 1

@@ -28,6 +28,17 @@ is expressed through prosody the voice *does* honour: punctuation pauses
 (em-dashes around **emphasised** words, ellipses for beats) plus the
 rate/pitch/volume parameters of ``edge_tts.Communicate``.
 
+Expressive delivery (invariant, user feedback 2027-01-01 on uploaded
+Short UDxoj0Q9toQ — "no expression in narration... realistic, give
+pauses, expressions", Short AND long): narration is never voiced as
+one flat scene-long call. prosody.plan_narration segments every scene
+into breath groups with natural pauses (comma/semicolon/colon/stop/
+question/exclamation/ellipsis/dash/beat), emphasis segments, and
+scene-type speeds (hook deliberate, points energetic, trap serious,
+payoff warm; long-form calmer). Kokoro voices segment-by-segment and
+returns exact timings for captions; edge-tts gets the same plan as
+punctuation shaping plus per-scene rate/pitch deltas.
+
 Music is an original composed synth bed (music.py: seeded progression,
 pads, bass, pluck arpeggio, soft drums, riser + outro sting; no
 copyrighted audio), ducked under the voice with an ffmpeg sidechain
@@ -54,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import DEFAULT_VOICE
-from . import tts_kokoro
+from . import prosody, tts_kokoro
 from .tts_kokoro import HOUSE_VOICE_NAME as _KOKORO_VOICE
 from .models import Scene
 
@@ -368,19 +379,46 @@ def estimate_seconds(text: str, words_per_minute: float = 150.0) -> float:
     return max(1.6, len(text.split()) / words_per_minute * 60)
 
 
+def _shift_rate(rate: str, delta_percent: int) -> str:
+    value = int(round(_rate_percent(rate))) + delta_percent
+    return f"{value:+d}%"
+
+
+def _shift_pitch(pitch: str, delta_hz: int) -> str:
+    try:
+        value = int(round(float(pitch.strip().rstrip("Hz")))) + delta_hz
+    except (ValueError, AttributeError):
+        value = delta_hz
+    return f"{value:+d}Hz"
+
+
 def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
                      silent: bool = False, skip_edge: bool = False,
                      edge_dead: threading.Event | None = None,
                      pitch: str | None = None,
-                     volume: str | None = None) -> str:
-    """Synthesize one scene; returns which engine was used."""
-    spoken = prepare_narration(text)
+                     volume: str | None = None,
+                     fmt: str = "long",
+                     scene_kind: str = "point") -> str:
+    """Synthesize one scene expressively; returns engine used.
+
+    Edge-tts fallback honours the same prosody plan as Kokoro:
+    punctuation-shaped text (emphasis dashes, ellipsis beats, breath
+    commas) plus per-scene rate/pitch deltas (hook deliberate, points
+    energetic, trap serious, payoff warm).
+    """
+    plan = prosody.plan_narration(text, fmt, scene_kind)
+    spoken = prepare_narration(prosody.edge_text(plan))
     pitch = pitch or _pitch_for(voice, rate)
     volume = volume or _volume_for(voice, rate)
-    # Eric base pace estimate; silence/fallback timing only.
+    rate_delta, pitch_delta = prosody.edge_rate_pitch_delta(fmt, scene_kind)
+    rate = _shift_rate(rate, rate_delta)
+    pitch = _shift_pitch(pitch, pitch_delta)
+    # Eric base pace estimate; silence/fallback timing only. Planned
+    # pauses are part of the scene, so estimates include them.
     wpm = 150.0 * (1 + _rate_percent(rate) / 100)
+    pause_total = sum(seg.pause_after for seg in plan[:-1])
     if silent:
-        _silence(dst_wav, estimate_seconds(spoken, wpm))
+        _silence(dst_wav, estimate_seconds(spoken, wpm) + pause_total)
         return "silent"
     last_error: Exception | None = None
     for attempt in range(0 if skip_edge else 3):
@@ -407,36 +445,40 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
     except Exception as exc:  # noqa: BLE001
         log.error("All TTS engines failed (%s / %s); using silence",
                   type(last_error).__name__ if last_error else "-", type(exc).__name__)
-        _silence(dst_wav, estimate_seconds(spoken, wpm))
+        _silence(dst_wav, estimate_seconds(spoken, wpm) + pause_total)
         return "silent-fallback"
 
 
 def _synthesize_scenes_kokoro(scenes: list[Scene], workdir: Path,
-                              fmt: str) -> tuple[list[Path], list[float], str]:
+                              fmt: str) -> tuple[list[Path], list[float],
+                                                  str, list[list[dict]]]:
     """Kokoro blend for every scene, scene-parallel (CPU-bound ONNX).
 
-    Pronunciation cleanup is the shared prepare_narration; caption /
-    karaoke timing is estimated downstream from each scene's measured
-    duration (captions.build_captions), exactly as for edge-tts.
+    Expressive delivery: each scene is segmented by
+    prosody.plan_narration and voiced breath-group by breath-group at
+    scene-type speeds with planned pauses (never one flat call).
+    Pronunciation cleanup is the shared prepare_narration per segment;
+    exact segment timings are returned for caption alignment.
     Raises on any scene failure so the caller can fall back to a
     single consistent edge-tts voice for the whole video.
     """
     engine, style = tts_kokoro._load()
-    results: list[tuple[Path, float] | None] = [None] * len(scenes)
+    results: list[tuple[Path, float, list[dict]] | None] = [None] * len(scenes)
 
     def work(i: int, scene: Scene) -> None:
         dst = workdir / f"scene-{i:02d}.wav"
         raw = workdir / f"scene-{i:02d}.kokoro.wav"
-        tts_kokoro.synthesize(prepare_narration(scene.narration), raw,
-                              fmt=fmt, engine=engine, style=style)
+        timings = tts_kokoro.synthesize(
+            scene.narration, raw, fmt=fmt, engine=engine, style=style,
+            scene_kind=scene.kind, prepare=prepare_narration)
         _to_wav(raw, dst)  # 24kHz -> pipeline 48kHz mono
         raw.unlink(missing_ok=True)
         duration = probe_duration(dst)
         if duration <= 0.3:
             raise RuntimeError(f"Kokoro scene {i} produced empty audio")
-        results[i] = (dst, duration)
-        log.info("Scene %d/%d voiced (%.1fs, kokoro)",
-                 i + 1, len(scenes), duration)
+        results[i] = (dst, duration, timings)
+        log.info("Scene %d/%d voiced (%.1fs, kokoro, %d segments)",
+                 i + 1, len(scenes), duration, len(timings))
 
     workers = min(4, max(len(scenes), 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -444,22 +486,24 @@ def _synthesize_scenes_kokoro(scenes: list[Scene], workdir: Path,
                    for i, scene in enumerate(scenes)]
         for future in as_completed(futures):
             future.result()  # first failure aborts to edge fallback
-    return ([r[0] for r in results if r is not None],
-            [r[1] for r in results if r is not None], "kokoro")
+    done = [r for r in results if r is not None]
+    return ([r[0] for r in done], [r[1] for r in done], "kokoro",
+            [r[2] for r in done])
 
 
-def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
-                      voice: str | None = None, silent: bool = False,
-                      profile: VoiceProfile | None = None
-                      ) -> tuple[list[Path], list[float], str]:
-    """Synthesize all scenes in parallel.
+def synthesize_scenes_with_timings(
+        scenes: list[Scene], workdir: Path, fmt: str,
+        voice: str | None = None, silent: bool = False,
+        profile: VoiceProfile | None = None
+        ) -> tuple[list[Path], list[float], str, list[list[dict]]]:
+    """Synthesize all scenes expressively, with segment timings.
 
-    Kokoro blend by default (CPU, scene-parallel); edge-tts audition
-    voices are network-bound.
-
-    Order and durations are preserved by index. A shared edge_dead event
-    means one edge-tts outage costs at most one scene's retries, not
-    every scene's.
+    Kokoro blend by default (CPU, scene-parallel, exact timings);
+    edge-tts audition/fallback voices get the same prosody plan as
+    punctuation + rate/pitch, with timings estimated inside each
+    measured scene duration. Order/durations preserved by index; a
+    shared edge_dead event means one outage costs at most one
+    scene's retries.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     profile = profile or voice_profile(fmt, voice)
@@ -474,7 +518,8 @@ def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
                 fmt if fmt in VOICE_PROFILES else "long"]
     edge_dead = threading.Event()
     lock = threading.Lock()
-    results: list[tuple[Path, float, str] | None] = [None] * len(scenes)
+    results: list[tuple[Path, float, str, list[dict]] | None] = \
+        [None] * len(scenes)
 
     def work(i: int, scene: Scene) -> None:
         dst = workdir / f"scene-{i:02d}.wav"
@@ -483,22 +528,38 @@ def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
                                   skip_edge=edge_dead.is_set(),
                                   edge_dead=edge_dead,
                                   pitch=profile.pitch,
-                                  volume=profile.volume)
+                                  volume=profile.volume,
+                                  fmt=fmt, scene_kind=scene.kind)
         if engine != "edge-tts" and not silent:
             with lock:
                 edge_dead.set()
-        results[i] = (dst, probe_duration(dst), engine)
-        log.info("Scene %d/%d voiced (%.1fs)", i + 1, len(scenes), results[i][1])
+        duration = probe_duration(dst)
+        timings = prosody.estimate_timings(
+            prosody.plan_narration(scene.narration, fmt, scene.kind),
+            duration)
+        results[i] = (dst, duration, engine, timings)
+        log.info("Scene %d/%d voiced (%.1fs)", i + 1, len(scenes), duration)
 
     workers = min(6, max(len(scenes), 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(work, i, scene) for i, scene in enumerate(scenes)]
         for future in as_completed(futures):
             future.result()
-    paths = [r[0] for r in results if r is not None]
-    durations = [r[1] for r in results if r is not None]
-    engines = {r[2] for r in results if r is not None}
-    return paths, durations, "+".join(sorted(engines))
+    done = [r for r in results if r is not None]
+    engines = {r[2] for r in done}
+    return ([r[0] for r in done], [r[1] for r in done],
+            "+".join(sorted(engines)), [r[3] for r in done])
+
+
+def synthesize_scenes(scenes: list[Scene], workdir: Path, fmt: str,
+                      voice: str | None = None, silent: bool = False,
+                      profile: VoiceProfile | None = None
+                      ) -> tuple[list[Path], list[float], str]:
+    """Backward-compatible wrapper (paths, durations, engine)."""
+    paths, durations, engine, _ = synthesize_scenes_with_timings(
+        scenes, workdir, fmt, voice=voice, silent=silent,
+        profile=profile)
+    return paths, durations, engine
 
 
 def concat_audio(paths: list[Path], dst: Path, gap: float = SCENE_GAP_SECONDS) -> Path:

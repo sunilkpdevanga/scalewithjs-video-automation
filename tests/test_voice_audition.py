@@ -103,7 +103,7 @@ class TestAuditionProfiles(unittest.TestCase):
 
         def fake_scene(text, dst, voice, rate, silent=False,
                        skip_edge=False, edge_dead=None, pitch=None,
-                       volume=None):
+                       volume=None, **kwargs):
             seen.update(voice=voice, rate=rate, pitch=pitch, volume=volume)
             dst.write_bytes(b"wav")
             return "edge-tts"

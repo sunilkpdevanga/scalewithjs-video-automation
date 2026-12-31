@@ -98,9 +98,10 @@ class TestKokoroPipeline(unittest.TestCase):
             self.assertEqual(len(paths), 3)
             self.assertTrue(all(d > 0.3 for d in durations))
             self.assertTrue(all(p.exists() for p in paths))
-        # Pronunciation cleanup reaches Kokoro; speed is brisk.
+        # Pronunciation cleanup reaches Kokoro; point scenes are
+        # energetic (base 0.92 x prosody factor > 1, expressive).
         self.assertTrue(all("Node J S" in c["text"] for c in fake.calls))
-        self.assertTrue(all(c["speed"] == 0.92 for c in fake.calls))
+        self.assertTrue(all(c["speed"] > 0.92 for c in fake.calls))
 
     def test_any_kokoro_failure_falls_back_to_edge_batch(self):
         fake = FakeKokoro(fail=True)
@@ -108,7 +109,7 @@ class TestKokoroPipeline(unittest.TestCase):
 
         def fake_scene(text, dst, voice, rate, silent=False,
                        skip_edge=False, edge_dead=None, pitch=None,
-                       volume=None):
+                       volume=None, **kwargs):
             seen.update(voice=voice, rate=rate)
             dst.write_bytes(b"wav")
             return "edge-tts"

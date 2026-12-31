@@ -51,10 +51,14 @@ def _word_weight(word: str) -> float:
     """Relative spoken duration of one word (length + pause marks)."""
     clean = re.sub(r"[^A-Za-z0-9]", "", word)
     weight = 2.2 + len(clean) * 0.62
-    if word.endswith((",", ";", ":")):
+    if word.endswith("..."):
+        weight += 4.5  # ellipsis suspense beat
+    elif word.endswith((",", ";", ":")):
         weight += 1.6
-    if word.endswith((".", "!", "?")):
+    elif word.endswith((".", "!", "?")):
         weight += 3.2
+    if word.endswith(("—", "–")):
+        weight += 1.8  # em-dash emphasis beat
     if word.isupper() and len(clean) > 1:
         weight += 1.0  # spelled-out acronyms take longer
     return weight
@@ -65,19 +69,46 @@ def _phrase_weight(phrase: str) -> float:
 
 
 def build_captions(scenes: list[Scene], scene_durations: list[float],
-                   gap: float = 0.25, fmt: str = "short") -> list[Caption]:
+                   gap: float = 0.25, fmt: str = "short",
+                   segment_timings: list[list[dict]] | None = None
+                   ) -> list[Caption]:
     """Allocate each scene's measured audio duration across phrases.
 
     Calm long-form pacing: 6-word phrases; Shorts 5-word phrases.
-    Phrase spans are weighted by spoken-word length plus punctuation
-    pauses (not raw character count), so karaoke starts track speech
-    instead of lagging behind long words / sentence breaks.
+    When expressive segment timings are supplied (Kokoro exact,
+    edge-tts estimated from the same prosody plan), phrases are
+    allocated inside each segment's speech span only — captions end
+    before a pause and resume after it, so karaoke tracks the
+    expressive delivery instead of drifting across silences.
+    Without timings, phrase spans are weighted by spoken-word length
+    plus punctuation pauses (not raw character count).
     """
     from .config import CAPTION_MAX_WORDS_BY_FORMAT
     max_words = CAPTION_MAX_WORDS_BY_FORMAT.get(fmt, MAX_PHRASE_WORDS)
     captions: list[Caption] = []
     cursor = 0.0
     for index, (scene, duration) in enumerate(zip(scenes, scene_durations)):
+        timings = (segment_timings[index]
+                   if segment_timings and index < len(segment_timings)
+                   else None)
+        if timings:
+            for seg in timings:
+                phrases = split_phrases(seg["text"], max_words)
+                if not phrases:
+                    continue
+                weights = [_phrase_weight(p) for p in phrases]
+                total = sum(weights) or 1.0
+                span_total = max(seg["end"] - seg["start"], 0.05)
+                seg_cursor = cursor + seg["start"]
+                for phrase, weight in zip(phrases, weights):
+                    span = span_total * weight / total
+                    captions.append(Caption(
+                        seg_cursor,
+                        min(seg_cursor + span, cursor + seg["end"]),
+                        phrase, index))
+                    seg_cursor += span
+            cursor += duration + gap
+            continue
         phrases = split_phrases(scene.narration, max_words)
         if not phrases:
             cursor += duration + gap

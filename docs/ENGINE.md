@@ -407,8 +407,30 @@ actions/cache) and download the pinned release with sha256 checks
 (continue-on-error). ANY Kokoro failure (download/model/synth) falls
 back to the whole edge-tts Eric batch — never a mixed-voice video;
 QA publishing accepts `voice_engine` kokoro or edge-tts only.
-Pronunciation cleanup is shared (`prepare_narration`); caption/karaoke
-timing is estimated from measured scene durations. Manual edge-tts
+Pronunciation cleanup is shared (`prepare_narration`).
+**Expressive narration (invariant — Short AND long, user feedback
+2027-01-01 on uploaded Short UDxoj0Q9toQ: "no expression in
+narration... realistic, give pauses, expressions"):** narration is
+never voiced as one flat scene-long call at one speed.
+`prosody.plan_narration` segments every scene into breath groups
+(sentence/clause split on comma/semicolon/colon/stop/question/
+exclamation/ellipsis/em-dash/[pause], breathing splits in over-long
+clauses) with a natural pause after each segment sized by boundary
+(long-form pauses longer), emphasis segments (**word** slower +
+louder with a beat either side; negations/numbers/ALL-CAPS hook
+words slow down), scene-type speeds (hook deliberate, points
+energetic, trap/pitfall serious, payoff/CTA warm, code careful;
+long-form spread gentler) and deterministic micro-variation so
+neighbouring clauses never share an identical delivery. Kokoro
+voices segment-by-segment (blend unchanged), trims engine padding
+silence so planned pauses are exact, and returns segment timings;
+captions are allocated inside speech spans only, ending before a
+pause and resuming after it. The edge-tts fallback applies the same
+plan as punctuation shaping (emphasis dashes, ellipsis beats, breath
+commas) plus per-scene rate/pitch deltas, with timings estimated
+inside the measured scene duration. `result.json` audio.prosody
+records segments/planned pauses/scene speed factors. Do not revert
+to whole-scene single-speed synthesis. Manual edge-tts
 auditions (`eric/andrew/brian/guy/christopher`) remain via workflow
 `voice` input / `--voice` / `SWT_VOICE` (precedence CLI > env >
 kokoro; scheduled runs always kokoro) and bypass Kokoro.
