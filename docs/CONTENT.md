@@ -71,6 +71,17 @@ coding" chapter; metadata files it under the "Tech Curiosity,
 Explained" series with everyday-tech tags/hashtags, and
 `result.json`/`upload-metadata.json` record `content_kind`.
 
+**Point-heading invariant (sample22):** numbered-point headings
+derive from the point itself, never from diagram labels or
+checklist chips. Diagram labels are an input→mechanism→result
+chain, so label 3 ("New names collide") can name the result while
+point 3 teaches a different mechanism ("Adding numbers works…") —
+that heading/narration mismatch failed video QA grounding on
+Short22. Diagram labels stay in the diagram scene and recap chips.
+Point trims must stay grounded in their heading/title, and script
+QA grounding terms mirror video QA (title + headings + topic
+identity, never the points themselves).
+
 ## Schema (`scalewithtech/topics_data.py`)
 
 Each topic is a dict with:
@@ -239,7 +250,7 @@ coding in every episode, and the same Subscribe + website outro.
 Every Short and Long must teach, not merely define: complete numbered
 points, title-promise delivery (comparison topics teach choose/when
 decision criteria), relevant code or no code, dense Short teaching
-inside 50-57s, and a Subscribe-on-YouTube + scalewithtech.page.dev
+inside tight 42-55s (hard <60s, no filler), and a Subscribe-on-YouTube + scalewithtech.pages.dev
 outro with Instagram follow secondary. See docs/ENGINE.md
 "Teaching-quality invariants" and
 tests/test_review_3of10_regressions.py. Sample17 (6.5/10) adds:
@@ -252,6 +263,6 @@ panels), and a first frame that already shows lesson title + hook
 word + belief as the thumbnail. See
 tests/test_sample17_review_regressions.py. Sample18 adds: no loop
 slogan after the CTA ("Myth checked." banned) — the outro ends
-Subscribe -> scalewithtech.page.dev -> Instagram, nothing after,
+Subscribe -> scalewithtech.pages.dev -> Instagram, nothing after,
 and word count comes from meaningful teaching only. See
 tests/test_sample18_cta_regressions.py.

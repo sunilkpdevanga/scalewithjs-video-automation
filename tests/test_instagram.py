@@ -140,7 +140,7 @@ class TestInstagramCaption(unittest.TestCase):
         self.assertIn("@scalewithtech.daily", self.caption)
         self.assertIn("@ScaleWithTech", self.caption)  # YouTube mention
         self.assertIn("subscribe on youtube", self.caption.lower())
-        self.assertIn("scalewithtech.page.dev", self.caption)
+        self.assertIn("scalewithtech.pages.dev", self.caption)
 
     def test_marker_embedded_for_duplicate_guard(self):
         self.assertIn(self.data["marker"], self.caption)
@@ -160,9 +160,9 @@ class TestInstagramCaption(unittest.TestCase):
         script = build_short(TOPIC)
         cta = script.scenes[-1]
         self.assertEqual(cta.kind, "cta")
-        self.assertIn("Comment 1, 2 or 3", cta.narration)
+        self.assertIn("Comment 1 for", cta.narration)
         self.assertIn("Subscribe on YouTube", cta.narration)
-        self.assertIn("scalewithtech.page.dev", cta.narration)
+        self.assertIn("scalewithtech.pages.dev", cta.narration)
         self.assertIn("Instagram: scalewithtech.daily", cta.narration)
 
 

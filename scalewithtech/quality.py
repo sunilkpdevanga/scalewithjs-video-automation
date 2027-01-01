@@ -107,12 +107,12 @@ _STAKES_WORDS = (
     "waste", "painful", "hard way", "backwards", "myth", "lie",
 )
 
-# Duration targets (seconds). Shorts aim 50-57s (user-approved
-# minimum 50s; run #10: 44.27s failed as too short); 57-60s warns,
-# >60s is a hard fail.
-SHORT_TARGET = (50.0, 57.0)
+# Duration targets (seconds). Sample22: Shorts aim tight
+# 42-55s at Echo 0.94, denser not filler; 55-60s warns,
+# >=60s is a hard fail. The old 50s floor is gone.
+SHORT_TARGET = (42.0, 55.0)
 SHORT_HARD_MAX = 60.0
-LONG_TARGET = (480.0, 900.0)        # standard ~11-12 min (am_echo 1.0), tolerance to 15
+LONG_TARGET = (480.0, 900.0)        # standard ~11-12 min (am_echo 0.96), tolerance to 15
 LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 12-20 min
 
 
@@ -365,9 +365,9 @@ def duration_check(duration: float, spec: FormatSpec,
     """(f) Duration gate for the format (non-preview renders)."""
     if spec.is_short:
         low, high = SHORT_TARGET
-        if duration > SHORT_HARD_MAX:
+        if duration >= SHORT_HARD_MAX:
             return _check("duration", False,
-                          f"{duration:.1f}s exceeds {SHORT_HARD_MAX:.0f}s "
+                          f"{duration:.1f}s reaches {SHORT_HARD_MAX:.0f}s "
                           f"Short hard limit (target {low:.0f}-{high:.0f}s)")
         if duration > high:
             return _check("duration", True,

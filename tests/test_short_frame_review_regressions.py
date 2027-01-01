@@ -30,20 +30,25 @@ TOPIC = Topic(
 
 
 class TestDurationCalibration(unittest.TestCase):
-    def test_kokoro_speed_and_word_band_land_50_to_57(self):
-        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.98)
+    def test_kokoro_speed_and_word_band_land_42_to_55(self):
+        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.94)
         for topic in all_topics():
             script = build_short(topic)
-            self.assertTrue(112 <= script.word_count <= 118,
+            self.assertTrue(100 <= script.word_count <= 112,
                             (topic.slug, script.word_count))
-            self.assertTrue(50 <= script.estimated_seconds() <= 57,
+            self.assertTrue(42 <= script.estimated_seconds() <= 55,
                             (topic.slug, script.estimated_seconds()))
             self.assertTrue(qa_script(script, topic)["passed"], topic.slug)
-        self.assertFalse(quality.duration_check(44.27, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(49.9, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(50.93, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(54, SHORT)["ok"])
+        # Tight 42-55 target, 55-60 warns, >=60 hard-fails, no 50 floor.
+        self.assertTrue(quality.duration_check(42, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(44.27, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(49.9, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(55, SHORT)["ok"])
+        warn = quality.duration_check(58, SHORT)
+        self.assertTrue(warn["ok"])
+        self.assertEqual(warn.get("level"), "warn")
+        self.assertFalse(quality.duration_check(60, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(41.9, SHORT)["ok"])
 
 
 class TestMythHookAndFilenames(unittest.TestCase):
@@ -51,10 +56,11 @@ class TestMythHookAndFilenames(unittest.TestCase):
         script = build_short(TOPIC)
         hook = script.scenes[0]
         self.assertEqual(hook.heading, "MYTH.")
-        self.assertTrue(hook.narration.startswith("MYTH. "))
-        self.assertIn("Wrong.", hook.narration.split(". ")[2] + ".")
+        self.assertTrue(hook.narration.startswith(
+            "My precious viewers. MYTH. "))
+        self.assertIn("Wrong.", hook.narration)
         self.assertTrue(hook.body.startswith("False belief: "))
-        self.assertLessEqual(len(hook.narration.split(".")[1].split()), 11)
+        self.assertLessEqual(len(hook.narration.split(".")[2].split()), 11)
 
     def test_code_filename_matches_lesson_not_slug(self):
         script = build_short(TOPIC)
@@ -111,7 +117,7 @@ class TestVisuals(unittest.TestCase):
     def test_outro_tagline_complete(self):
         script = build_short(TOPIC)
         cta = script.scenes[-1]
-        self.assertEqual(cta.body, "scalewithtech.page.dev")
+        self.assertEqual(cta.body, "scalewithtech.pages.dev")
         self.assertIn("Subscribe", cta.heading)
         animator = visuals.make_animator(cta, SHORT, TOPIC, 8, 9, 6.0,
                                          VARIANT)

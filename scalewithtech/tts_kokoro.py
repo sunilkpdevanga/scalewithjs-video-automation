@@ -10,11 +10,12 @@ audition pace (167 wpm at 0.88) does NOT transfer to real scripts --
 longer technical words plus ~0.47s padding per separate segment
 call. Breath groups are now merged to >=7 words (prosody.py) and
 the same CDN script synthesised locally at speed 1.0 = 55.4s total.
-Run 17 then measured 116 words at speed 1.06 = 48.67s (QA fail
-below the 50s floor), so Shorts speak at speed 0.98: speech
-scales by 1.06/0.98, predicting ~52.5s for that script and
-~50.7-53.5s across the 112-118 word band (~146 speech-wpm).
-Long-form stays calmly at 1.0 (~148 speech-wpm),
+Run 17 then measured 116 words at speed 1.06 = 48.67s, so
+Shorts first slowed to 0.98 (~146 speech-wpm). Sample22 then
+asked for slightly slower still, both formats: Short 0.94
+(~140 speech-wpm; 100-112 words estimates ~46-52s, tight
+42-55s target, hard <60s, no 50s floor) and Long 0.96
+(~142 speech-wpm),
 same voice. Delivery is expressive, never one flat
 scene-long call: prosody.plan_narration segments each scene into
 breath groups voiced at scene-type speeds (hook deliberate, points
@@ -38,7 +39,7 @@ log = logging.getLogger(__name__)
 VOICE = "am_echo"  # preview C, user-chosen 2027-01-01, both formats
 BLEND = ((VOICE, 1.0),)  # pure voice, kept for result metadata compat
 HOUSE_VOICE_NAME = "kokoro:am_echo"
-SPEEDS = {"short": 0.98, "long": 1.0}
+SPEEDS = {"short": 0.94, "long": 0.96}
 LANG = "en-us"
 MODEL_FILE = "kokoro-v1.0.int8.onnx"
 VOICES_FILE = "voices-v1.0.bin"

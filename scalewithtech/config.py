@@ -11,8 +11,8 @@ BRAND_HANDLE = "@ScaleWithTech"
 YOUTUBE_HANDLE = "@ScaleWithTech"
 INSTAGRAM_HANDLE = "@scalewithtech.daily"
 BRAND_TAGLINE = "Tech, explained clearly."
-BRAND_WEBSITE = "scalewithtech.page.dev"
-BRAND_WEBSITE_URL = "https://scalewithtech.page.dev"
+BRAND_WEBSITE = "scalewithtech.pages.dev"
+BRAND_WEBSITE_URL = "https://scalewithtech.pages.dev"
 
 # Series/playlist thinking (18 pillars): every topic belongs to a
 # bingeable series so a viewer who likes one video has an obvious next click.
@@ -92,7 +92,9 @@ class FormatSpec:
 # smaller renders are (a) half-size previews, which pipeline refuses
 # to publish, and (b) the Instagram derivative below, which is made
 # FROM the finished 4K Short master and never replaces it.
-SHORT = FormatSpec("short", 2160, 3840, 30, 112, 118, (50, 57))
+# Shorts: tight 42-55s at Echo 0.94 (~140 speech-wpm + pauses);
+# 55-60s warns in QA, >=60s hard-fails. No 50s floor, no filler.
+SHORT = FormatSpec("short", 2160, 3840, 30, 100, 112, (42, 55))
 LONG = FormatSpec("long", 3840, 2160, 24, 1050, 3200, (480, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
 

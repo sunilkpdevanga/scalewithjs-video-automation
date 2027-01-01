@@ -83,8 +83,14 @@ class TestCaptionSafeZone(unittest.TestCase):
                 self.assertLess(y + h, zone["footer_y"] - int(20 * scale))
 
     def test_caption_overlay_legacy_geometry(self):
+        # Sample22: pill hugs the phrase (not a full-width wall),
+        # centred inside the union-safe caption span.
         overlay, (x, y) = visuals.caption_overlay(SHORT, "Hello premium world", 1.0)
-        self.assertEqual(x, int(SHORT.width * 0.07))
+        zone = visuals.safe_zone(SHORT)
+        self.assertGreaterEqual(x, zone["caption_left"])
+        self.assertLessEqual(x + overlay.width, zone["caption_right"])
+        self.assertLess(overlay.width,
+                        zone["caption_right"] - zone["caption_left"])
         self.assertEqual(y + overlay.height, int(SHORT.height * 0.765))
 
 

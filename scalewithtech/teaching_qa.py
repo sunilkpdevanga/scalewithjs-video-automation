@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-WEBSITE = "scalewithtech.page.dev"
+WEBSITE = "scalewithtech.pages.dev"
 
 DANGLING_ENDINGS = frozenset({
     "the", "a", "an", "and", "or", "but", "to", "of", "with",
@@ -88,7 +88,7 @@ sustains push pushes pull pulls block blocks wait waits retry retries
 share shares isolate isolates group groups sort sorts anchor anchors
 fetch fetches insert inserts update updates delete deletes validate
 validates reject rejects accept accepts allow allows deny denies
-render renders paint paints load loads stress soak soaks expect expects generate keep reproduce teach publish scope verify hash assign
+render renders paint paints load loads stress soak soaks expect expects generate keep reproduce teach publish scope verify hash assign look looks see sees watch watches fetch fetches anchor anchors sort sorts encode encodes decode decodes compare compares match matches pair pairs
 """.split())
 
 _DETAIL_MARKERS = frozenset("""
@@ -151,6 +151,8 @@ def point_fragment_reasons(text: str,
     reasons: list[str] = []
     if re.match(r"^(?:them|they)\b", lowered):
         reasons.append("pronoun fragment without antecedent")
+    if re.match(r"^(?:is|are|was|were) (?:why|how|what)\b", lowered):
+        reasons.append("auxiliary fragment without subject")
     if len(words) < 7:
         reasons.append(f"only {len(words)} words")
     if not sentence.endswith((".", "!", "?")):
@@ -227,7 +229,7 @@ def title_promise_reasons(title: str, narration: str,
                 f"(found {criteria}, need >=2 choose/when rules)")
     if re.search(r"\bhow to\b", title_l):
         if not re.search(r"\bfirst\b|\bstep\b|\bthen\b|\bchecklist\b|"
-                         r"\bcomment 1, 2 or 3\b", text):
+                         r"\bcomment 1\b", text):
             reasons.append("'how to' title without steps")
     if re.search(r"\bwhy\b", title_l):
         if not re.search(r"\bbecause\b|\bso\b|\btherefore\b|that is why|"
@@ -235,7 +237,7 @@ def title_promise_reasons(title: str, narration: str,
                          r"\bcauses\b", text):
             reasons.append("'why' title without a cause")
     if "checklist" in title_l or angle == "checklist":
-        if text.count("check") < 1 and "comment 1, 2 or 3" not in text:
+        if text.count("check") < 1 and "comment 1" not in text:
             reasons.append("checklist title without checks")
     if "myth" in title_l or angle == "myth-busting":
         if "wrong" not in text and "actually" not in text:
@@ -259,12 +261,21 @@ def code_relevance_reasons(code: str,
     return reasons
 
 
+# Labelled choice: each number carries its meaning in narration
+# ("Comment 1 for X, 2 for Y, or 3 for Z"), sample22 — a bare
+# "Comment 1, 2 or 3" left viewers guessing what they were picking.
+LABELLED_COMMENT_RE = re.compile(
+    r"comment 1 for .+?, 2 for .+?, (?:or )?3 for .+?[.?:]",
+    re.IGNORECASE)
+
+
 def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
-    """Outro ends cleanly: Subscribe, then website, then Instagram.
+    """Outro: thank-you, labelled choice, Subscribe, website,
+    Instagram — in that order, nothing after the handle.
 
     Sample18 ended "...scalewithtech.daily. Myth checked." — a
-    meaningless loop slogan after the CTA. Nothing may follow the
-    Instagram handle, and the three beats stay in order."""
+    meaningless loop slogan after the CTA. Sample22: the numbers
+    must say what they mean, and the outro thanks the viewer."""
     text = (narration or "").lower()
     reasons: list[str] = []
     if "subscribe" not in text:
@@ -273,8 +284,12 @@ def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
         reasons.append(f"outro missing website {WEBSITE}")
     if "scalewithtech.daily" not in text:
         reasons.append("outro missing Instagram scalewithtech.daily")
-    if fmt == "short" and "comment 1, 2 or 3" not in text:
-        reasons.append("outro missing comment 1-2-3 choice")
+    if "thank you" not in text:
+        reasons.append("outro missing thank-you")
+    if not LABELLED_COMMENT_RE.search(narration or ""):
+        reasons.append(
+            "outro comment 1/2/3 meanings not labelled "
+            "('Comment 1 for ..., 2 for ..., or 3 for ...')")
     positions = [text.find(marker) for marker in
                  ("subscribe", WEBSITE, "scalewithtech.daily")]
     if all(pos >= 0 for pos in positions) \
@@ -381,10 +396,51 @@ def _field(scene, name: str, default=""):
     return getattr(scene, name, default)
 
 
+_STRETCHED_CONSEQUENCE_RE = re.compile(
+    r"\b(?:attackers?|hackers?|criminals?|thieves|scammers?)\b",
+    re.IGNORECASE)
+_SECURITY_CONTEXT_RE = re.compile(
+    r"\b(?:security|password|phishing|scam|fraud|breach|stolen|"
+    r"attack|hack|credential|malware|spam|spoof\w*|privacy|"
+    r"tracking|surveillance|strangers?|encrypt\w*|weak|expos\w*|risk|danger|fake|hotspot)\b", re.IGNORECASE)
+
+
+def stretched_point_reasons(scenes: list) -> list[str]:
+    """Sample22 point-3 defect: a numbered point that wanders into
+    an attacker/security consequence the lesson never set up
+    (username point 3: predictable numbers -> attackers guessing).
+    The mechanism must stay grounded in the title/hook/other
+    scenes; a security consequence is only grounded when the rest
+    of the script is actually about security."""
+    points = [s for s in scenes
+              if str(_field(s, "kind", "")) == "point"]
+    reasons: list[str] = []
+    for scene in points:
+        narration = _strip_lead(
+            str(_field(scene, "narration", "") or ""))
+        opening = re.split(r"(?<=[.!?])\s+", narration.strip())[0] \
+            if narration.strip() else ""
+        if not _STRETCHED_CONSEQUENCE_RE.search(opening):
+            continue
+        context = " ".join(
+            str(_field(other, field, "") or "")
+            for other in scenes if other is not scene
+            for field in ("narration", "heading", "body"))
+        context += " " + " ".join(
+            str(bullet) for other in scenes if other is not scene
+            for bullet in (_field(other, "bullets", ()) or ()))
+        if not _SECURITY_CONTEXT_RE.search(context):
+            reasons.append(
+                "stretched point consequence not grounded in the "
+                f"lesson: '{opening[:70]}'")
+    return reasons
+
+
 def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
     """Both formats teach concretely: no generic template filler,
-    clear hook grammar, complete recap/hook labels. Shorts also
-    need three numbered points inside the >=50s floor."""
+    clear hook grammar, complete recap/hook labels, grounded
+    points. Shorts: three numbered points and a brief one-sentence
+    recap (decision/bridge), never a repeat of all three points."""
     reasons: list[str] = []
     narration = " ".join(str(_field(s, "narration", "") or "")
                          for s in scenes)
@@ -406,9 +462,21 @@ def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
                     for reason in label_fragment_reasons(str(bullet)):
                         reasons.append(
                             f"truncated recap label '{bullet}': {reason}")
+    reasons += stretched_point_reasons(scenes)
     if fmt == "short":
         points = [s for s in scenes
                   if str(_field(s, "kind", "")) == "point"]
         if len(points) < 3:
             reasons.append(f"only {len(points)} teaching points")
+        for scene in scenes:
+            if str(_field(scene, "kind", "")) != "recap":
+                continue
+            recap = str(_field(scene, "narration", "") or "").strip()
+            sentences = [s for s in re.split(
+                r"(?<=[.!?])\s+", recap) if s.strip()]
+            if len(sentences) > 1 or len(recap.split()) > 16:
+                reasons.append(
+                    "short recap must be one brief decision/bridge "
+                    f"sentence, not a repeat ({len(recap.split())} "
+                    f"words, {len(sentences)} sentences)")
     return reasons

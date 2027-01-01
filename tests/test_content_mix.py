@@ -265,7 +265,7 @@ class TestCuriosityScripts(unittest.TestCase):
         self.assertEqual(kinds.count("point"), 3)
         self.assertIn("diagram", kinds)
         self.assertNotIn("code", kinds)
-        self.assertTrue(112 <= script.word_count <= 118)
+        self.assertTrue(100 <= script.word_count <= 112)
         narration = script.narration.lower()
         self.assertGreaterEqual(narration.count("choose "), 2)
         self.assertIn("code", narration)  # bridge to coding

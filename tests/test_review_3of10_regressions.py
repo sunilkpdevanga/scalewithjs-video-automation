@@ -54,13 +54,13 @@ class TestPerformanceLessonCorrected(unittest.TestCase):
         self.assertIn("expected peak", text)
         self.assertIn("beyond capacity", text)
         self.assertIn("sustained hours", text)
-        self.assertIn("comment 1, 2 or 3", text)
+        self.assertIn("comment 1 for", text)
         self.assertIn("subscribe on youtube", text)
-        self.assertIn("scalewithtech.page.dev", text)
+        self.assertIn("scalewithtech.pages.dev", text)
         self.assertIn("instagram: scalewithtech.daily", text)
-        self.assertTrue(112 <= script.word_count <= 118,
+        self.assertTrue(100 <= script.word_count <= 112,
                         script.word_count)
-        self.assertGreaterEqual(script.estimated_seconds(), 50)
+        self.assertTrue(42 <= script.estimated_seconds() <= 55)
         self.assertTrue(qa_script(script, topic)["passed"],
                         qa_script(script, topic)["checks"])
         code = "\n".join(s.code for s in script.scenes if s.code)
@@ -77,7 +77,7 @@ class TestPerformanceLessonCorrected(unittest.TestCase):
         text = script.narration.lower()
         for phrase in ("expected peak", "beyond capacity",
                        "sustained hours", "subscribe",
-                       "scalewithtech.page.dev",
+                       "scalewithtech.pages.dev",
                        "instagram: scalewithtech.daily"):
             self.assertIn(phrase, text)
         self.assertTrue(qa_script(script, topic)["passed"],
@@ -102,8 +102,9 @@ class TestTitlePromiseAndCode(unittest.TestCase):
         self.assertTrue(cta_reasons(
             "Comment 1, 2 or 3. Follow ScaleWithTech Daily."))
         self.assertEqual(cta_reasons(
-            "Comment 1, 2 or 3. Subscribe on YouTube. "
-            "scalewithtech.page.dev. Instagram: scalewithtech.daily."),
+            "Thank you. Comment 1 for load, 2 for stress, or 3 "
+            "for soak. Subscribe on YouTube. "
+            "scalewithtech.pages.dev. Instagram: scalewithtech.daily."),
             [])
 
 
@@ -125,10 +126,10 @@ class TestCatalogueSample(unittest.TestCase):
         data = build_metadata(build_short(topic, "comparison"), topic,
                               date(2027, 1, 1), slot=0)
         self.assertIn("Subscribe", data["description"])
-        self.assertIn("scalewithtech.page.dev", data["description"])
+        self.assertIn("scalewithtech.pages.dev", data["description"])
         self.assertIn("Subscribe on YouTube",
                       data["instagram_caption"])
-        self.assertIn("scalewithtech.page.dev",
+        self.assertIn("scalewithtech.pages.dev",
                       data["instagram_caption"])
 
 

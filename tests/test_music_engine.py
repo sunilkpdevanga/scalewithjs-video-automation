@@ -31,12 +31,31 @@ class TestMusicPlan(unittest.TestCase):
         self.assertGreater(len(plans), 8)  # real per-video variation
 
     def test_format_tempo_energy(self):
+        # Lively house tempos: Short drives hardest, long lively-but-calm.
+        self.assertEqual(music.SHORT_BPM_RANGE, (132.0, 140.0))
+        self.assertEqual(music.LONG_BPM_RANGE, (112.0, 122.0))
         for i in range(30):
             short = music.plan_for_seed(f"s{i}", "short")
             long = music.plan_for_seed(f"s{i}", "long")
-            self.assertTrue(124 <= short.bpm <= 132)
-            self.assertTrue(104 <= long.bpm <= 116)
+            self.assertTrue(132 <= short.bpm <= 140)
+            self.assertTrue(112 <= long.bpm <= 122)
             self.assertGreater(short.bpm, long.bpm)
+
+    def test_lively_arrangement(self):
+        # Short opens on the lift; long opens on main (no sleepy intro).
+        self.assertEqual(music._SEQUENCES["short"][0], 2)
+        self.assertEqual(music._SEQUENCES["long"][0], 1)
+        self.assertGreaterEqual(music._SEQUENCES["short"].count(2), 4)
+        # Bright/driving, not a drone: main loops carry real high-frequency
+        # rhythm/arp energy (hats, claps, bright pluck) in both formats.
+        for fmt, floor in (("short", 0.010), ("long", 0.007)):
+            plan = music.plan_for_seed("preview|lively", fmt)
+            for energy in (1, 2):
+                loop = music.render_loop(plan, energy)
+                hf = float(np.sqrt(np.mean(np.diff(loop.mean(1)) ** 2)))
+                self.assertGreater(hf, floor, f"{fmt} energy {energy}")
+                rms = float(np.sqrt(np.mean(loop ** 2)))
+                self.assertGreater(rms, 0.10, f"{fmt} energy {energy}")
 
 
 class TestMusicBed(unittest.TestCase):
@@ -103,9 +122,11 @@ class TestMusicBed(unittest.TestCase):
         self.assertIn("sidechaincompress=threshold=0.02:ratio=12", graph)
         self.assertIn("equalizer=f=2600", graph)
         self.assertIn(f"volume={tts.MUSIC_VOLUMES['short']}", graph)
-        # User choice: background music low, narration dominant.
-        self.assertEqual(tts.MUSIC_VOLUMES, {"short": 0.10, "long": 0.08})
-        self.assertEqual(tts.MUSIC_VOLUME, 0.08)
+        # User choice: lively bed, still background, narration dominant.
+        # Modest bump only — never overpowering (ducking on top of this).
+        self.assertEqual(tts.MUSIC_VOLUMES, {"short": 0.12, "long": 0.09})
+        self.assertEqual(tts.MUSIC_VOLUME, 0.09)
+        self.assertLessEqual(max(tts.MUSIC_VOLUMES.values()), 0.12)
 
 
 if __name__ == "__main__":

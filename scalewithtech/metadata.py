@@ -341,7 +341,7 @@ def instagram_caption(script: Script, topic: Topic,
     YouTube, follow/YouTube lines, <=15 hashtags, and a subtle marker
     line carrying the episode marker — instagram.py searches recent
     captions for that marker as its duplicate guard, so it must survive
-    verbatim. YouTube Subscribe + scalewithtech.page.dev are primary;
+    verbatim. YouTube Subscribe + scalewithtech.pages.dev are primary;
     Instagram follow is secondary (UDxoj0Q9toQ 3/10 review).
     """
     hook = clean_lesson_text(topic.hook)

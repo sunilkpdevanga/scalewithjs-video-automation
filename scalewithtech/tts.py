@@ -15,11 +15,12 @@ NOT the same voice as the liked Muse preview ("C" deep warm). Honest
 limit: that exact Muse preview voice has no GitHub Actions API. The
 user then auditioned BrainBite-style Kokoro previews A-D and chose
 preview C — pure am_echo, exactly the same voice for BOTH formats:
-Shorts speed 0.98 (~146 speech-wpm; run 17 measured 116 words
-at 1.06 = 48.67s, below the 50s floor, so slowed to land 52-55s;
-BrainBite punchy numbered-list narration,
+Shorts speed 0.94 (~140 speech-wpm; sample22 slowed both
+formats slightly from 0.98/1.0; 100-112 words estimates
+~46-52s inside the tight 42-55s target, hard <60s, no 50s
+floor; BrainBite punchy numbered-list narration,
 facebook.com/share/r/1ReK26ajKY; preview C auditioned at 0.88),
-long-form 1.0 calm and pleasant, same voice. Manual edge-tts auditions (eric/andrew/brian/guy/
+long-form 0.96 calm and pleasant, same voice. Manual edge-tts auditions (eric/andrew/brian/guy/
 christopher) remain available via the workflow_dispatch "voice"
 choice, ``--voice`` CLI flag, or ``SWT_VOICE`` env var; choosing one
 bypasses Kokoro. Any Kokoro failure falls back to the whole edge-tts
@@ -125,13 +126,13 @@ VOICE_AUDITION_PROFILES: dict[str, dict[str, VoiceProfile]] = {
 }
 
 # House/default profiles: Kokoro am_echo. rate carries Kokoro speed
-# as a percent (short 0.98 -> "-2%", long 1.0 -> "+0%") so duration
+# as a percent (short 0.94 -> "-6%", long 0.96 -> "-4%") so duration
 # estimates and result.json stay meaningful; pitch/volume are the
 # edge-tts fallback tuning if Kokoro fails.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile(_KOKORO_VOICE, rate="-2%", pitch="-4Hz",
+    "short": VoiceProfile(_KOKORO_VOICE, rate="-6%", pitch="-4Hz",
                           volume="+3%", choice="kokoro"),
-    "long": VoiceProfile(_KOKORO_VOICE, rate="+0%", pitch="-4Hz",
+    "long": VoiceProfile(_KOKORO_VOICE, rate="-4%", pitch="-4Hz",
                          volume="+2%", choice="kokoro"),
 }
 HOUSE_VOICE = VOICE_PROFILES["short"].voice
@@ -603,11 +604,12 @@ def synth_music_bed(dst: Path, seconds: float, fmt: str = "long",
     return _synth(dst, seconds, fmt=fmt, seed=seed, payoff_at=payoff_at)
 
 
-# Music level before ducking (user choice: keep background music low,
-# narration clearly dominant). The sidechain pulls it further under the
-# voice while speech is present; in pauses it rises back to this level.
-MUSIC_VOLUME = 0.08
-MUSIC_VOLUMES = {"short": 0.10, "long": 0.08}
+# Music level before ducking (user choice: lively bed, still background —
+# narration clearly dominant). Modest bump for the livelier arrangement;
+# the sidechain pulls it further under the voice while speech is present,
+# and in pauses it rises back to this level. Do not raise further.
+MUSIC_VOLUME = 0.09
+MUSIC_VOLUMES = {"short": 0.12, "long": 0.09}
 SFX_VOLUME = 0.9
 LOUDNORM = "loudnorm=I=-14:TP=-1.5:LRA=11"
 

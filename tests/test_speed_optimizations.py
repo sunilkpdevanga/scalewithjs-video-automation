@@ -41,7 +41,14 @@ class TestCachedOverlays(unittest.TestCase):
         self.assertIsNotNone(result)
         overlay, (x, y) = result
         self.assertEqual(overlay.mode, "RGBA")
-        self.assertEqual(x, int(SHORT.width * 0.07))
+        # Sample22: pill hugs the phrase, centred in the union-safe
+        # span instead of a full-width wall starting at the margin.
+        zone = visuals.safe_zone(SHORT)
+        self.assertGreaterEqual(x, zone["caption_left"])
+        self.assertLessEqual(x + overlay.width, zone["caption_right"])
+        centre = x + overlay.width / 2
+        span_centre = (zone["caption_left"] + zone["caption_right"]) / 2
+        self.assertAlmostEqual(centre, span_centre, delta=2)
         self.assertEqual(y + overlay.height, int(SHORT.height * 0.765))
         self.assertIsNone(visuals.caption_overlay(SHORT, "", 1.0))
 

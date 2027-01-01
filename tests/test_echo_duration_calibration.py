@@ -7,9 +7,11 @@ Kokoro segment call adds ~0.47s padding (25 segments = 79.7s raw vs
 to technical scripts. Fix: merge breath groups to >=7 words (Short)
 and recalibrate speeds/estimates from real synthesis (merged CDN
 script at speed 1.0 = 55.4s total; Short 1.06, Long 1.0).
-Run 17 then rendered 116 words at 1.06 in 48.67s (below the
-50s floor): Short slowed to 0.98, predicting 48.67*1.06/0.98
-= ~52.6s for that script (pauses fixed, so ~52.5s).
+Run 17 then rendered 116 words at 1.06 in 48.67s. Sample22:
+Short slowed 0.98 -> 0.94 and Long 1.0 -> 0.96, word band
+100-112, tight 42-55s target (55-60 warns, >=60 fails, no
+50s floor). The old 116-word script would predict
+48.67*1.06/0.94 = ~54.9s; new scripts are denser.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from scalewithtech import prosody, script, topics, tts_kokoro
 class TestEchoDurationCalibration(unittest.TestCase):
     def test_speeds_recalibrated_same_voice(self):
         self.assertEqual(tts_kokoro.VOICE, "am_echo")
-        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.98, "long": 1.0})
+        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.94, "long": 0.96})
 
     def test_tiny_segments_merged(self):
         plan = prosody.plan_narration(
@@ -42,24 +44,25 @@ class TestEchoDurationCalibration(unittest.TestCase):
     def test_cdn_short_estimate_in_band(self):
         short = script.build_short(
             topics.get_topic("system-design-cdn-edge-caching"))
-        self.assertTrue(112 <= short.word_count <= 118)
-        self.assertTrue(50 <= short.estimated_seconds() <= 57,
+        self.assertTrue(100 <= short.word_count <= 112)
+        self.assertTrue(42 <= short.estimated_seconds() <= 55,
                         short.estimated_seconds())
 
-    def test_run17_script_predicted_52_to_55(self):
+    def test_run17_script_predicted_at_sample22_speed(self):
         # Measured run 17: 116 words at speed 1.06 = 48.67s.
-        # Speech time scales inversely with Kokoro speed.
+        # Speech time scales inversely with Kokoro speed; at 0.94
+        # that old script predicts ~54.9s, inside 42-55s target.
         predicted = 48.67 * 1.06 / tts_kokoro.SPEEDS["short"]
-        self.assertTrue(52 <= predicted <= 55, predicted)
-        # Whole 112-118 word band stays above the 50s floor.
-        for words in (112, 118):
+        self.assertTrue(54 <= predicted <= 55, predicted)
+        # New 100-112 word band scales inside the tight target.
+        for words in (100, 112):
             scaled = predicted * words / 116
-            self.assertTrue(50 <= scaled <= 57, (words, scaled))
+            self.assertTrue(42 <= scaled <= 55, (words, scaled))
 
     def test_catalogue_short_estimates_in_band(self):
         for topic in topics.all_topics():
             short = script.build_short(topic)
-            self.assertTrue(50 <= short.estimated_seconds() <= 57,
+            self.assertTrue(42 <= short.estimated_seconds() < 60,
                             (topic.slug, short.estimated_seconds()))
 
     def test_long_estimate_in_tier(self):

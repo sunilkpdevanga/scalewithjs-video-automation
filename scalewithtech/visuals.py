@@ -44,7 +44,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from .config import (BRAND_HANDLE, BRAND_NAME, BRAND_WEBSITE, CAPTION_BOTTOM_FRACTIONS,
+from .config import (BRAND_HANDLE, BRAND_NAME, CAPTION_BOTTOM_FRACTIONS,
                      CAPTION_MARGIN_FRACTION, COLORS, CONTENT_BOTTOM_FRACTION,
                      CONTENT_MARGIN_FRACTION, CONTENT_RIGHT_FRACTION,
                      CONTENT_TOP_FRACTION, DEFAULT_VARIANT,
@@ -57,6 +57,15 @@ from . import scene3d
 from .models import Scene, Topic
 
 _ACTIVE_VARIANT: Variant = DEFAULT_VARIANT
+
+# Website shown ON SCREEN (sample22 review): scalewithtech.pages.dev
+# everywhere — narration, metadata, and burned frames agree.
+DISPLAY_WEBSITE = "scalewithtech.pages.dev"
+
+# Tasteful house greeting chip on hook + outro (visible even when the
+# narration does not say it; wording mirrors the narration when it does).
+GREETING_HOOK = "Hello, precious viewers"
+GREETING_OUTRO = "Thank you, precious viewers"
 
 
 def set_active_variant(variant: Variant) -> Variant:
@@ -1545,17 +1554,21 @@ def caption_layout(spec: FormatSpec, text: str, scale: float,
         return cached
     zone = safe_zone(spec)
     max_pill_w = zone["caption_right"] - zone["caption_left"]
-    pad_x = int(34 * scale)
-    start = int((64 if spec.is_short else 46) * scale)  # BrainBite: large bold Short captions
-    fit = fit_text(text, (max_pill_w - pad_x * 2) * 0.95, int(210 * scale), start,
-                   int((38 if spec.is_short else 30) * scale), line_spacing=1.22, max_lines=2)
+    pad_x = int(32 * scale)
+    # Large bold karaoke, but not a full-width wall (sample22: caption
+    # + card + title crowded the frame). Slightly smaller start size
+    # and a pill that hugs the phrase inside the safe zone.
+    start = int((60 if spec.is_short else 46) * scale)
+    fit = fit_text(text, (max_pill_w - pad_x * 2) * 0.95, int(200 * scale), start,
+                   int((36 if spec.is_short else 30) * scale), line_spacing=1.22, max_lines=2)
     line_h = fit["line_h"]
-    pill_h = line_h * len(fit["lines"]) + int(40 * scale)
+    pill_h = line_h * len(fit["lines"]) + int(34 * scale)
+    pill_w = int(min(max(fit["width"] + pad_x * 2, 340 * scale), max_pill_w))
     if spec.is_short:
-        pill_w = max_pill_w
-        x = zone["caption_left"]
+        # Centre inside the union-safe caption span (never the frame:
+        # the right rail starts at 82% width).
+        x = zone["caption_left"] + (max_pill_w - pill_w) // 2
     else:
-        pill_w = int(min(max(fit["width"] + pad_x * 2, 380 * scale), max_pill_w))
         x = (spec.width - pill_w) // 2
     bottom = zone["caption_bottom"]
     y = bottom - pill_h
@@ -1569,7 +1582,7 @@ def caption_layout(spec: FormatSpec, text: str, scale: float,
         widths = [_text_w(w, fnt) for w in words]
         line_w = sum(widths) + space * max(len(words) - 1, 0)
         wx = x + (pill_w - line_w) / 2
-        wy = y + int(20 * scale) + li * line_h
+        wy = y + int(17 * scale) + li * line_h
         placed = []
         for word, w in zip(words, widths):
             placed.append({"word": word, "x": wx, "y": wy, "w": w,
@@ -1932,25 +1945,714 @@ _CAPTION_STOP = frozenset(
     "this that you your we our they their as at by from into".split())
 
 
-def caption_duplicates_card(caption_text: str, scene) -> bool:
-    """True when the burned caption merely repeats on-screen card text.
+def caption_duplicates_card(caption_text: str, scene,
+                            extra_visible: str = "") -> bool:
+    """True when the burned caption merely repeats on-screen text.
 
     SRT/upload captions stay complete; only the burned pill is
-    suppressed so a Short frame is not a wall of the same words twice.
+    suppressed so a Short frame is not a wall of the same words twice
+    (sample22: lesson title + duplicate body + caption of the title).
+    `extra_visible` carries text the scene object does not: topic
+    title, website, greeting chip, recap takeaway, CTA labels.
+
+    Strengthened rules: a caption whose content words are mostly
+    (>=55%) already on screen, a caption that is a contiguous slice
+    of the visible text, or a short caption fully contained in it,
+    is a duplicate. A caption carrying new information still shows.
     """
     def content(text):
         return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower())
                 if w not in _CAPTION_STOP and len(w) > 2}
     cap = content(caption_text)
-    if len(cap) < 3:
+    if not cap:
         return False
-    visible = content(" ".join([
-        getattr(scene, "heading", ""), getattr(scene, "body", ""),
-        *getattr(scene, "bullets", ())]))
+    visible_text = " ".join([
+        getattr(scene, "heading", "") or "",
+        getattr(scene, "body", "") or "",
+        getattr(scene, "chapter", "") or "",
+        " ".join(getattr(scene, "bullets", ()) or ()),
+        extra_visible or ""])
+    visible = content(visible_text)
     if not visible:
         return False
-    return len(cap & visible) / len(cap) >= 0.72
+    if cap <= visible:
+        return True
+    if len(cap) >= 3 and len(cap & visible) / len(cap) >= 0.55:
+        return True
+    cap_norm = _norm_text(caption_text)
+    return len(cap_norm.split()) >= 3 and cap_norm in _norm_text(visible_text)
 
+
+
+# ---------------------------------------------------------------------------
+# Text de-duplication (sample22: title burned three times on frame one)
+
+def _norm_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", (text or "").lower())
+
+
+def _norm_text(text: str) -> str:
+    return " ".join(_norm_words(text))
+
+
+def text_duplicates(a: str, b: str) -> bool:
+    """True when two on-screen strings say the same thing: equal after
+    normalising, or one contains the other (min 3 words, so a one-word
+    heading like "WHY?" never swallows a full title by accident in
+    body checks — the hook handles that case explicitly)."""
+    na, nb = _norm_text(a), _norm_text(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    short, long = (na, nb) if len(na) <= len(nb) else (nb, na)
+    return len(short.split()) >= 3 and short in long
+
+
+def greeting_text(scene, outro: bool = False) -> str:
+    """Precious-viewers greeting for the hook/outro chip. Mirrors the
+    narration wording when the script says it; otherwise the tasteful
+    house chip still shows (sample22 review)."""
+    narration = getattr(scene, "narration", "") or ""
+    match = re.search(r"[^.!?]*precious viewers[^.!?]*", narration,
+                      flags=re.IGNORECASE)
+    if match:
+        phrase = " ".join(match.group(0).split()).strip(" ,.!?")
+        if 2 <= len(phrase.split()) <= 6:
+            return phrase[:1].upper() + phrase[1:]
+    return GREETING_OUTRO if outro else GREETING_HOOK
+
+
+def cta_choice_labels(scene) -> list[str]:
+    """Comment 1/2/3 meanings from scene.bullets ("1 · Millions
+    registered" -> "Millions registered"), complete-labelled, max 3.
+    No new Scene field needed: bullets already carry the labels."""
+    labels = []
+    for bullet in getattr(scene, "bullets", ()) or ():
+        label = complete_label(re.sub(r"^\d+\s*[·.)]\s*", "",
+                                      str(bullet).strip()))
+        if label and not re.fullmatch(r"\d+\s*/\s*\d+", label):
+            labels.append(label)
+    return labels[:3]
+
+
+def recap_takeaway(scene) -> str:
+    """The single compact recap takeaway: explicit body first, then a
+    "Remember:" narration sentence, then the first narration sentence.
+    Never the three point cards repeated in full."""
+    body = (getattr(scene, "body", "") or "").strip()
+    if body:
+        return complete_label(body)
+    narration = (getattr(scene, "narration", "") or "").strip()
+    sentences = [s.strip() for s in
+                 re.split(r"(?<=[.!?])\s+", narration) if s.strip()]
+    for i, sentence in enumerate(sentences):
+        if re.match(r"(remember|key takeaway|takeaway)\b", sentence,
+                    flags=re.IGNORECASE):
+            stripped = re.sub(
+                r"^(remember|key takeaway|takeaway)\s*[:,-]?\s*", "",
+                sentence, flags=re.IGNORECASE)
+            # "Remember: millions registered." is a fragment; the
+            # sentence before it carries the actual takeaway.
+            if len(stripped.split()) < 6 and i > 0:
+                stripped = sentences[i - 1]
+            text = complete_label(stripped)
+            return text[:1].upper() + text[1:]
+    if sentences:
+        return complete_label(sentences[0])
+    labels = cta_choice_labels(scene)
+    return labels[0] if labels else "The key idea"
+
+
+# ---------------------------------------------------------------------------
+# Animated UI mocks: the visual story, not a text slide (sample22).
+#
+# One generic system for curiosity + coding topics. The mock kind is
+# picked by keywords over topic + scene text; labels come from the
+# scene bullets/heading so the mock teaches this lesson, not a stock
+# picture. Every mock animates across the scene (typing, rows landing,
+# bars growing, toggles flipping, bubbles arriving) and then keeps a
+# live pulse/cursor — motion with meaning, no filler equalizer holds.
+# All geometry is inside the caller's box (the safe-zone content box),
+# in scale-multiplied design units, so 4K and previews match.
+
+_UI_MOCK_KEYWORDS = (
+    ("signup", ("username", "sign up", "signup", "log in", "login",
+                "password", "register", "already taken", "account")),
+    ("database", ("database", "sql", "table", "query", "index",
+                  "transaction", "record", "storage", "unique",
+                  "constraint", "rows", "cache", "identity",
+                  "identities", "reserved")),
+    ("browser", ("browser", "search", "google", "website", "url",
+                 "http", "dns", "captcha", "loading", "web page",
+                 "webpage", "internet")),
+    ("chat", ("chat", "message", "notification", "comment", "email",
+              "social", "inbox", "reply")),
+    ("settings", ("settings", "toggle", "permission", "privacy",
+                  "dark mode", "option", "enable", "disable",
+                  "preference", "mode")),
+    ("chart", ("chart", "percent", "faster", "slower", "speed",
+               "performance", "battery", "growth", "scale", "traffic",
+               "latency", "memory", "cpu", "buffer", "streaming",
+               "data", "rate", "refresh")),
+    ("phone", ("phone", "app", "camera", "screen", "mobile",
+               "instagram", "photo", "video")),
+)
+
+UI_MOCK_KINDS = ("signup", "database", "browser", "chart", "chat",
+                 "settings", "phone")
+
+
+def ui_mock_kind(scene, topic=None) -> str:
+    """Relevant generic UI mock for a scene, by keyword score.
+
+    Scene text outweighs topic text (a database point inside a
+    username lesson shows identity cards); signup wins ties so the
+    username story opens on the phone, not a generic table."""
+    scene_text = " ".join([
+        getattr(scene, "heading", "") or "",
+        getattr(scene, "body", "") or "",
+        getattr(scene, "chapter", "") or "",
+        " ".join(getattr(scene, "bullets", ()) or ()),
+    ]).lower()
+    topic_text = ""
+    if topic is not None:
+        topic_text = " ".join([
+            getattr(topic, "title", "") or "",
+            getattr(topic, "category", "") or "",
+            getattr(topic, "domain", "") or "",
+            " ".join(getattr(topic, "tags", ()) or ()),
+            " ".join(getattr(topic, "diagram", ()) or ()),
+        ]).lower()
+    def hits(keywords, text):
+        # Word boundaries: "rate" must not fire on "deliberately",
+        # "app" must not fire on "happy".
+        return sum(1 for kw in keywords
+                   if re.search(r"\b" + re.escape(kw) + r"\b", text))
+    best_kind, best_score = "phone", 0
+    for kind, keywords in _UI_MOCK_KEYWORDS:
+        score = 3 * hits(keywords, scene_text) + hits(keywords, topic_text)
+        if score > best_score:
+            best_kind, best_score = kind, score
+    return best_kind
+
+
+def _mock_labels(labels, defaults, count):
+    cleaned = []
+    for label in labels or ():
+        text = complete_label(re.sub(r"^\d+\s*[·.)]\s*", "",
+                                     str(label).strip()))
+        if text and not re.fullmatch(r"\d+\s*/\s*\d+", text):
+            cleaned.append(text)
+    out = cleaned[:count]
+    for default in defaults:
+        if len(out) >= count:
+            break
+        out.append(default)
+    return out[:count]
+
+
+def _mock_text(draw, xy, text, max_w, size, scale, color,
+               anchor="lm", kind="bold"):
+    fit = fit_single_line(str(text), max(max_w, 20), int(size),
+                          int(20 * scale), kind=kind)
+    draw.text(xy, str(text), font=fit["font"], fill=_rgba(color, 255),
+              anchor=anchor)
+    return fit
+
+
+def _mock_label(draw, xy, text, max_w, max_h, size, scale, color,
+                kind="regular"):
+    """Card label wrapped to at most two readable lines (never shrunk
+    to tiny single-line text). xy is the left-centre anchor."""
+    fit = fit_text(str(text), max(max_w, 20), max(max_h, 20), int(size),
+                   int(24 * scale), kind=kind, line_spacing=1.12,
+                   max_lines=2)
+    ty = xy[1] - fit["height"] / 2
+    for line in fit["lines"]:
+        draw.text((xy[0], ty), line, font=fit["font"],
+                  fill=_rgba(color, 255))
+        ty += fit["line_h"]
+    return fit
+
+
+def _mock_pill(draw, box, text, scale, fill, text_color):
+    x0, y0, x1, y1 = box
+    _rounded(draw, [x0, y0, x1, y1], int((y1 - y0) / 2),
+             fill=_rgba(fill, 255))
+    _mock_text(draw, ((x0 + x1) / 2, (y0 + y1) / 2), text,
+               (x1 - x0) - int(24 * scale), int(27 * scale), scale,
+               text_color, anchor="mm")
+
+
+def _mock_avatar(draw, cx, cy, r, color, letter, scale):
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=_rgba(color, 255))
+    draw.text((cx, cy), letter, font=font("bold", int(r * 1.05)),
+              fill=(10, 10, 12, 255), anchor="mm")
+
+
+def _mock_check(draw, cx, cy, r, color, scale, p=1.0):
+    pts = [(cx - r * 0.55, cy + r * 0.05), (cx - r * 0.15, cy + r * 0.5),
+           (cx + r * 0.6, cy - r * 0.5)]
+    if p >= 1.0:
+        draw.line(pts, fill=_rgba(color, 255),
+                  width=max(int(6 * scale), 3))
+    elif p > 0.5:
+        draw.line([pts[0], pts[1]], fill=_rgba(color, 255),
+                  width=max(int(6 * scale), 3))
+
+
+def _mock_x(draw, cx, cy, r, color, scale, p=1.0):
+    width = max(int(7 * scale), 3)
+    first, second = clamp01(p * 2), clamp01(p * 2 - 1)
+    if first > 0:
+        draw.line([(cx - r, cy - r),
+                   (cx - r + 2 * r * first, cy - r + 2 * r * first)],
+                  fill=_rgba(color, 255), width=width)
+    if second > 0:
+        draw.line([(cx + r, cy - r),
+                   (cx + r - 2 * r * second, cy - r + 2 * r * second)],
+                  fill=_rgba(color, 255), width=width)
+
+
+def _mock_panel(draw, box, scale, colors, title, accent=None):
+    """App-window panel: shadow, glass face, rim light, header row."""
+    x0, y0, x1, y1 = box
+    accent = accent or colors["cyan"]
+    _rounded(draw, [x0 + int(9 * scale), y0 + int(13 * scale), x1, y1],
+             int(30 * scale), fill=(0, 0, 0, 130))
+    _rounded(draw, [x0, y0, x1 - int(9 * scale), y1 - int(13 * scale)],
+             int(30 * scale), fill=(16, 16, 22, 242),
+             outline=_rgba(colors["panel_edge"], 255),
+             width=max(int(2 * scale), 1))
+    draw.line([(x0 + int(30 * scale), y0 + 2),
+               (x1 - int(40 * scale), y0 + 2)],
+              fill=_rgba(accent, 235), width=max(int(3 * scale), 1))
+    header_h = min(int(78 * scale), int((y1 - y0) * 0.24))
+    for i, color in enumerate([(255, 95, 86), (255, 189, 46),
+                               (39, 201, 63)]):
+        cx = x0 + int((40 + i * 40) * scale)
+        cy = y0 + header_h / 2
+        r = min(int(11 * scale), header_h * 0.22)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                     fill=_rgba(color, 255))
+    _mock_text(draw, (x1 - int(36 * scale), y0 + header_h / 2), title,
+               (x1 - x0) * 0.62, int(30 * scale), scale, colors["muted"],
+               anchor="rm")
+    return (x0 + int(30 * scale), y0 + header_h + int(10 * scale),
+            x1 - int(40 * scale),
+            y1 - min(int(40 * scale), int((y1 - y0) * 0.09)))
+
+
+def _row_reveal(p, i, count):
+    """Staggered row entrance: (alpha 0..1, slide fraction)."""
+    start = 0.12 + 0.55 * (i / max(count, 1))
+    local = ease_out_cubic(clamp01((p - start) / 0.22))
+    return local, (1 - local)
+
+
+def _mock_signup(draw, box, p, t, scale, colors, labels, stage):
+    """Phone typing a username -> Taken X, identity cards beside it."""
+    x0, y0, x1, y1 = box
+    inner = _mock_panel(draw, box, scale, colors, "Create account")
+    ix0, iy0, ix1, iy1 = inner
+    phone_w = min((ix1 - ix0) * 0.50, 370 * scale)
+    px0, py0, px1, py1 = ix0, iy0, ix0 + phone_w, iy1
+    shake = 0.0
+    if 0.60 < p < 0.78:  # rejection shake, then settles
+        shake = math.sin((p - 0.60) * 90) * 7 * scale * (1 - (p - 0.60) / 0.18)
+    px0, px1 = px0 + shake, px1 + shake
+    _rounded(draw, [px0, py0, px1, py1], int(34 * scale),
+             fill=(24, 24, 32, 255), outline=_rgba(colors["muted"], 170),
+             width=max(int(3 * scale), 2))
+    notch_w = int(90 * scale)
+    _rounded(draw, [(px0 + px1) / 2 - notch_w / 2, py0 + int(12 * scale),
+                    (px0 + px1) / 2 + notch_w / 2, py0 + int(30 * scale)],
+             int(9 * scale), fill=(8, 8, 12, 255))
+    phone_h = py1 - py0
+    _mock_avatar(draw, (px0 + px1) / 2, py0 + phone_h * 0.17,
+                 int(34 * scale), colors["cyan"], "@", scale)
+    _mock_text(draw, ((px0 + px1) / 2, py0 + phone_h * 0.31),
+               "Pick a username", phone_w - int(40 * scale),
+               int(31 * scale), scale, colors["ink"], anchor="mm")
+    field = (px0 + int(24 * scale), py0 + phone_h * 0.38,
+             px1 - int(24 * scale), py0 + phone_h * 0.53)
+    taken = p >= 0.62
+    _rounded(draw, list(field), int(16 * scale), fill=(10, 10, 15, 255),
+             outline=_rgba(colors["red"] if taken else colors["cyan"], 255),
+             width=max(int(3 * scale), 2))
+    typed_full = "alex.codes"
+    typed = typed_full[:int(clamp01(p / 0.58) * len(typed_full))]
+    shown = "@" + typed
+    fit = _mock_text(draw, (field[0] + int(20 * scale),
+                            (field[1] + field[3]) / 2), shown,
+                     (field[2] - field[0]) - int(70 * scale),
+                     int(34 * scale), scale, colors["ink"], kind="mono")
+    if not taken and int(t / 0.45) % 2 == 0:  # blinking cursor
+        cx = field[0] + int(20 * scale) + fit["width"] + int(8 * scale)
+        inset = min(int(16 * scale), (field[3] - field[1]) * 0.28)
+        draw.rectangle([cx, field[1] + inset,
+                        cx + max(int(5 * scale), 2),
+                        field[3] - inset],
+                       fill=_rgba(colors["cyan"], 255))
+    status_y = py0 + phone_h * 0.63
+    if taken:
+        pop = ease_out_back(clamp01((p - 0.62) / 0.16))
+        r = int(24 * scale) * max(pop, 0.01)
+        cx = px0 + int(52 * scale)
+        draw.ellipse([cx - r, status_y - r, cx + r, status_y + r],
+                     fill=_rgba(colors["red"], 255))
+        _mock_x(draw, cx, status_y, r * 0.52, (255, 255, 255), scale,
+                clamp01((p - 0.66) / 0.18))
+        _mock_text(draw, (cx + int(40 * scale), status_y), "Username taken",
+                   phone_w - int(120 * scale), int(32 * scale), scale,
+                   colors["red"])
+    else:
+        dots = "." * (1 + int(t / 0.4) % 3)
+        _mock_text(draw, (px0 + int(28 * scale), status_y),
+                   f"Checking{dots}", phone_w - int(56 * scale),
+                   int(29 * scale), scale, colors["muted"])
+    if stage >= 3:  # the way out: a distinctive phrase (point 3+)
+        chip = (px0 + int(24 * scale), py0 + phone_h * 0.76,
+                px1 - int(24 * scale), py0 + phone_h * 0.93)
+        _rounded(draw, list(chip), int(16 * scale), fill=(12, 26, 20, 255),
+                 outline=_rgba(colors["green"], 255),
+                 width=max(int(3 * scale), 2))
+        _mock_check(draw, chip[0] + int(34 * scale),
+                    (chip[1] + chip[3]) / 2, int(17 * scale),
+                    colors["green"], scale)
+        _mock_text(draw, (chip[0] + int(66 * scale),
+                          (chip[1] + chip[3]) / 2), "@alex.codes.dev",
+                   (chip[2] - chip[0]) - int(84 * scale),
+                   int(29 * scale), scale, colors["green"], kind="mono")
+    # Identity cards: who already owns names like this.
+    cards_x0 = ix0 + phone_w + int(28 * scale)
+    if ix1 - cards_x0 < 200 * scale:
+        return
+    handles = (("@alex.codes", "Taken"), ("@alex", "Reserved"),
+               ("@codes.alex", "Taken"))
+    row_h = (iy1 - iy0 - int(24 * scale)) / 3
+    for i, (handle, status) in enumerate(handles):
+        alpha, slide = _row_reveal(p, i, 3)
+        if alpha <= 0:
+            continue
+        ry0 = iy0 + i * (row_h + int(12 * scale)) + slide * 36 * scale
+        ry1 = ry0 + row_h
+        highlight = stage == 2 and i == 1
+        pulse = 0.5 + 0.5 * math.sin(t * 4.0) if highlight else 0
+        _rounded(draw, [cards_x0, ry0, ix1, ry1], int(20 * scale),
+                 fill=(26, 26, 34, int(255 * alpha)),
+                 outline=_rgba(colors["amber"] if highlight
+                               else colors["panel_edge"],
+                               int((150 + 105 * pulse) * alpha)),
+                 width=max(int(3 * scale), 2))
+        cy = (ry0 + ry1) / 2
+        _mock_avatar(draw, cards_x0 + int(44 * scale), cy, int(27 * scale),
+                     colors["violet"] if i % 2 else colors["cyan"],
+                     handle[1].upper(), scale)
+        _mock_text(draw, (cards_x0 + int(88 * scale), cy - int(20 * scale)),
+                   handle, (ix1 - cards_x0) - int(110 * scale),
+                   int(30 * scale), scale, colors["ink"], kind="mono")
+        badge_w = int(150 * scale)
+        _mock_pill(draw, (cards_x0 + int(88 * scale), cy + int(12 * scale),
+                          cards_x0 + int(88 * scale) + badge_w,
+                          cy + int(52 * scale)), status, scale,
+                   colors["red"] if status == "Taken" else colors["amber"],
+                   (12, 10, 8))
+
+
+def _mock_database(draw, box, p, t, scale, colors, labels, stage):
+    """Identity/table cards: rows land, one highlighted, duplicate X."""
+    inner = _mock_panel(draw, box, scale, colors, "users · database")
+    ix0, iy0, ix1, iy1 = inner
+    rows = _mock_labels(labels, ("First record saved",
+                                 "Second record saved",
+                                 "Duplicate rejected"), 3)
+    chip_h = int(62 * scale)
+    rows_h = (iy1 - iy0) - chip_h - int(28 * scale)
+    row_h = rows_h / max(len(rows), 1)
+    active = int(t / 1.5) % max(len(rows), 1) if p > 0.7 else -1
+    for i, label in enumerate(rows):
+        alpha, slide = _row_reveal(p, i, len(rows))
+        if alpha <= 0:
+            continue
+        ry0 = iy0 + i * row_h + slide * 34 * scale
+        ry1 = ry0 + row_h - int(14 * scale)
+        cy = (ry0 + ry1) / 2
+        _rounded(draw, [ix0, ry0, ix1, ry1], int(20 * scale),
+                 fill=(26, 26, 34, int(255 * alpha)),
+                 outline=_rgba(colors["cyan"] if i == active
+                               else colors["panel_edge"],
+                               int(255 * alpha)),
+                 width=max(int(3 * scale), 2))
+        _mock_avatar(draw, ix0 + int(48 * scale), cy, int(28 * scale),
+                     colors["cyan"] if i % 2 == 0 else colors["violet"],
+                     str(i + 1), scale)
+        _mock_label(draw, (ix0 + int(96 * scale), cy), label,
+                    (ix1 - ix0) - int(300 * scale), ry1 - ry0,
+                    int(33 * scale), scale, colors["ink"])
+        badge_w = int(170 * scale)
+        _mock_pill(draw, (ix1 - badge_w, cy - int(24 * scale), ix1,
+                          cy + int(24 * scale)),
+                   "Saved" if i < 2 else "Unique", scale,
+                   colors["green"] if i < 2 else colors["amber"],
+                   (10, 14, 10))
+    chip_y = iy1 - chip_h
+    _rounded(draw, [ix0, chip_y, ix1, iy1], int(18 * scale),
+             fill=(30, 24, 8, 255), outline=_rgba(colors["amber"], 255),
+             width=max(int(3 * scale), 2))
+    _mock_text(draw, (ix0 + int(28 * scale), (chip_y + iy1) / 2),
+               "UNIQUE constraint · duplicates rejected",
+               (ix1 - ix0) - int(120 * scale), int(30 * scale), scale,
+               colors["amber"], kind="mono")
+    if p > 0.72:  # duplicate attempt bounces off the constraint
+        cx = ix1 - int(48 * scale)
+        cy = (chip_y + iy1) / 2
+        r = int(24 * scale) * ease_out_back(clamp01((p - 0.72) / 0.16))
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                     fill=_rgba(colors["red"], 255))
+        _mock_x(draw, cx, cy, r * 0.52, (255, 255, 255), scale,
+                clamp01((p - 0.78) / 0.18))
+
+
+def _mock_browser(draw, box, p, t, scale, colors, labels, stage):
+    inner = _mock_panel(draw, box, scale, colors, "Browser")
+    ix0, iy0, ix1, iy1 = inner
+    query = _mock_labels(labels, ("how does this work",), 1)[0]
+    bar = (ix0, iy0, ix1, iy0 + int(72 * scale))
+    _rounded(draw, list(bar), int(36 * scale), fill=(10, 10, 15, 255),
+             outline=_rgba(colors["cyan"], 255),
+             width=max(int(3 * scale), 2))
+    typed = query[:int(clamp01(p / 0.45) * len(query))]
+    fit = _mock_text(draw, (bar[0] + int(34 * scale),
+                            (bar[1] + bar[3]) / 2), typed or "Search",
+                     (bar[2] - bar[0]) - int(90 * scale), int(32 * scale),
+                     scale, colors["ink"], kind="regular")
+    if p < 0.5 and int(t / 0.45) % 2 == 0:
+        cx = bar[0] + int(34 * scale) + fit["width"] + int(8 * scale)
+        inset = min(int(18 * scale), (bar[3] - bar[1]) * 0.28)
+        draw.rectangle([cx, bar[1] + inset,
+                        cx + max(int(5 * scale), 2),
+                        bar[3] - inset],
+                       fill=_rgba(colors["cyan"], 255))
+    results = _mock_labels(labels, ("First result", "Second result",
+                                    "Third result"), 3)
+    top = bar[3] + int(26 * scale)
+    row_h = (iy1 - top) / max(len(results), 1)
+    for i, label in enumerate(results):
+        alpha, slide = _row_reveal(max(p - 0.25, 0) / 0.75, i,
+                                   len(results))
+        if alpha <= 0:
+            continue
+        ry0 = top + i * row_h + slide * 30 * scale
+        cy = ry0 + row_h / 2
+        _mock_avatar(draw, ix0 + int(34 * scale), cy, int(24 * scale),
+                     colors["cyan"] if i % 2 == 0 else colors["violet"],
+                     label[:1].upper(), scale)
+        _mock_label(draw, (ix0 + int(80 * scale), cy - int(18 * scale)),
+                    label, (ix1 - ix0) - int(110 * scale),
+                    int(64 * scale), int(32 * scale), scale,
+                    colors["cyan"])
+        bar_w = (ix1 - ix0 - int(80 * scale)) * (0.72 - i * 0.14)
+        _rounded(draw, [ix0 + int(80 * scale), cy + int(16 * scale),
+                        ix0 + int(80 * scale) + bar_w * alpha,
+                        cy + int(34 * scale)], int(9 * scale),
+                 fill=(90, 92, 104, int(255 * alpha)))
+
+
+def _mock_chart(draw, box, p, t, scale, colors, labels, stage):
+    inner = _mock_panel(draw, box, scale, colors, "Live results")
+    ix0, iy0, ix1, iy1 = inner
+    names = _mock_labels(labels, ("Before", "During", "After", "Peak"), 4)
+    heights = (0.38, 0.62, 0.48, 0.92)
+    base_y = iy1 - int(58 * scale)
+    top_y = iy0 + int(26 * scale)
+    draw.line([(ix0, base_y), (ix1, base_y)],
+              fill=_rgba(colors["muted"], 160),
+              width=max(int(3 * scale), 2))
+    slot = (ix1 - ix0) / len(names)
+    points = []
+    for i, (name, frac) in enumerate(zip(names, heights)):
+        grow = ease_out_cubic(clamp01((p - i * 0.14) / 0.5))
+        bar_w = slot * 0.52
+        bx0 = ix0 + i * slot + (slot - bar_w) / 2
+        by0 = base_y - (base_y - top_y) * frac * grow
+        color = colors["cyan"] if i % 2 == 0 else colors["violet"]
+        _rounded(draw, [bx0, by0, bx0 + bar_w, base_y], int(14 * scale),
+                 fill=_rgba(color, 235))
+        points.append((bx0 + bar_w / 2, by0))
+        _mock_text(draw, (bx0 + bar_w / 2, by0 - int(28 * scale)),
+                   f"{int(frac * 100 * grow)}%", slot - int(16 * scale),
+                   int(30 * scale), scale, color, anchor="mm")
+        _mock_text(draw, (bx0 + bar_w / 2, base_y + int(32 * scale)), name,
+                   slot - int(12 * scale), int(27 * scale), scale,
+                   colors["muted"], anchor="mm", kind="regular")
+    if len(points) > 1 and p > 0.35:  # trend line draws across bar tops
+        line_p = clamp01((p - 0.35) / 0.55)
+        total = len(points) - 1
+        upto = line_p * total
+        drawn = points[:int(upto) + 1]
+        if int(upto) < total:
+            a, b = points[int(upto)], points[int(upto) + 1]
+            f = upto - int(upto)
+            drawn = drawn + [(a[0] + (b[0] - a[0]) * f,
+                              a[1] + (b[1] - a[1]) * f)]
+        if len(drawn) > 1:
+            draw.line(drawn, fill=(255, 255, 255, 235),
+                      width=max(int(5 * scale), 3))
+            hx, hy = drawn[-1]
+            r = int(11 * scale) * (1 + 0.25 * math.sin(t * 5))
+            draw.ellipse([hx - r, hy - r, hx + r, hy + r],
+                         fill=_rgba(colors["amber"], 255))
+
+
+def _mock_chat(draw, box, p, t, scale, colors, labels, stage):
+    inner = _mock_panel(draw, box, scale, colors, "Messages")
+    ix0, iy0, ix1, iy1 = inner
+    lines = _mock_labels(labels, ("Did you see this?",
+                                  "Yes — checking now",
+                                  "Done, it worked"), 3)
+    row_h = (iy1 - iy0) / (len(lines) + 0.7)
+    for i, label in enumerate(lines):
+        alpha, slide = _row_reveal(p, i, len(lines))
+        if alpha <= 0:
+            continue
+        mine = i % 2 == 1
+        bubble_w = (ix1 - ix0) * 0.74
+        bx0 = ix1 - bubble_w if mine else ix0
+        bx0 += (slide * 60 * scale) * (1 if mine else -1)
+        by0 = iy0 + i * row_h
+        by1 = by0 + row_h - int(18 * scale)
+        _rounded(draw, [bx0, by0, bx0 + bubble_w, by1], int(24 * scale),
+                 fill=_rgba(colors["cyan"] if mine else (38, 38, 48),
+                            int(255 * alpha)))
+        _mock_label(draw, (bx0 + int(28 * scale), (by0 + by1) / 2), label,
+                    bubble_w - int(56 * scale), by1 - by0,
+                    int(31 * scale), scale,
+                    (12, 12, 10) if mine else colors["ink"])
+    if p > 0.75:  # typing dots: the conversation is alive
+        cy = iy1 - row_h * 0.35
+        for i in range(3):
+            r = int(10 * scale) * (1 + 0.45 * max(
+                math.sin(t * 6 - i * 0.9), 0))
+            cx = ix0 + int((40 + i * 44) * scale)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=_rgba(colors["muted"], 255))
+
+
+def _mock_settings(draw, box, p, t, scale, colors, labels, stage):
+    inner = _mock_panel(draw, box, scale, colors, "Settings")
+    ix0, iy0, ix1, iy1 = inner
+    rows = _mock_labels(labels, ("Notifications", "Privacy",
+                                 "Dark mode"), 3)
+    row_h = (iy1 - iy0) / max(len(rows), 1)
+    for i, label in enumerate(rows):
+        alpha, slide = _row_reveal(p, i, len(rows))
+        if alpha <= 0:
+            continue
+        ry0 = iy0 + i * row_h + slide * 30 * scale
+        ry1 = ry0 + row_h - int(14 * scale)
+        cy = (ry0 + ry1) / 2
+        _rounded(draw, [ix0, ry0, ix1, ry1], int(20 * scale),
+                 fill=(26, 26, 34, int(255 * alpha)),
+                 outline=_rgba(colors["panel_edge"], int(255 * alpha)),
+                 width=max(int(2 * scale), 1))
+        _mock_avatar(draw, ix0 + int(48 * scale), cy, int(27 * scale),
+                     colors["violet"] if i % 2 else colors["cyan"],
+                     label[:1].upper(), scale)
+        _mock_label(draw, (ix0 + int(96 * scale), cy), label,
+                    (ix1 - ix0) - int(320 * scale), ry1 - ry0,
+                    int(33 * scale), scale, colors["ink"])
+        # Toggle flips on, staggered; knob travels, track recolours.
+        flip = ease_in_out_cubic(clamp01((p - 0.3 - i * 0.18) / 0.3))
+        on = flip if i % 2 == 0 else 1 - flip
+        track_w, track_h = int(118 * scale), int(58 * scale)
+        tx1, tx0 = ix1 - int(10 * scale), ix1 - int(10 * scale) - track_w
+        track = _lerp((70, 72, 84), colors["green"], on)
+        _rounded(draw, [tx0, cy - track_h / 2, tx1, cy + track_h / 2],
+                 int(track_h / 2), fill=_rgba(track, 255))
+        knob_r = track_h / 2 - int(7 * scale)
+        kx = tx0 + track_h / 2 + on * (track_w - track_h)
+        draw.ellipse([kx - knob_r, cy - knob_r, kx + knob_r, cy + knob_r],
+                     fill=(248, 248, 244, 255))
+
+
+def _mock_phone(draw, box, p, t, scale, colors, labels, stage):
+    """Generic phone/app card: notifications + progress ring."""
+    inner = _mock_panel(draw, box, scale, colors, "App")
+    ix0, iy0, ix1, iy1 = inner
+    phone_w = min((ix1 - ix0) * 0.44, 340 * scale)
+    px0, py0, px1, py1 = ix0, iy0, ix0 + phone_w, iy1
+    _rounded(draw, [px0, py0, px1, py1], int(34 * scale),
+             fill=(24, 24, 32, 255), outline=_rgba(colors["muted"], 170),
+             width=max(int(3 * scale), 2))
+    phone_h = py1 - py0
+    _mock_text(draw, ((px0 + px1) / 2, py0 + phone_h * 0.16), "Today",
+               phone_w - int(40 * scale), int(34 * scale), scale,
+               colors["ink"], anchor="mm")
+    ring_c = ((px0 + px1) / 2, py0 + phone_h * 0.58)
+    ring_r = min(int(74 * scale), phone_h * 0.26, phone_w * 0.34)
+    draw.arc([ring_c[0] - ring_r, ring_c[1] - ring_r,
+              ring_c[0] + ring_r, ring_c[1] + ring_r], start=0, end=360,
+             fill=(52, 54, 66, 255), width=max(int(14 * scale), 4))
+    draw.arc([ring_c[0] - ring_r, ring_c[1] - ring_r,
+              ring_c[0] + ring_r, ring_c[1] + ring_r], start=-90,
+             end=-90 + 360 * ease_out_cubic(p),
+             fill=_rgba(colors["cyan"], 255),
+             width=max(int(14 * scale), 4))
+    _mock_text(draw, ring_c, f"{int(100 * ease_out_cubic(p))}%",
+               phone_w - int(60 * scale), int(40 * scale), scale,
+               colors["cyan"], anchor="mm")
+    cards_x0 = ix0 + phone_w + int(28 * scale)
+    if ix1 - cards_x0 < 200 * scale:
+        return
+    rows = _mock_labels(labels, ("New update ready", "Sync complete",
+                                 "Tip of the day"), 3)
+    row_h = (iy1 - iy0 - int(24 * scale)) / 3
+    for i, label in enumerate(rows):
+        alpha, slide = _row_reveal(p, i, 3)
+        if alpha <= 0:
+            continue
+        ry0 = iy0 + i * (row_h + int(12 * scale)) + slide * 36 * scale
+        ry1 = ry0 + row_h
+        cy = (ry0 + ry1) / 2
+        _rounded(draw, [cards_x0, ry0, ix1, ry1], int(20 * scale),
+                 fill=(26, 26, 34, int(255 * alpha)),
+                 outline=_rgba(colors["panel_edge"], int(255 * alpha)),
+                 width=max(int(2 * scale), 1))
+        _mock_avatar(draw, cards_x0 + int(46 * scale), cy, int(28 * scale),
+                     colors["cyan"] if i % 2 == 0 else colors["violet"],
+                     label[:1].upper(), scale)
+        _mock_label(draw, (cards_x0 + int(94 * scale), cy), label,
+                    (ix1 - cards_x0) - int(120 * scale), ry1 - ry0,
+                    int(31 * scale), scale, colors["ink"])
+
+
+_MOCK_DRAWERS = {
+    "signup": _mock_signup, "database": _mock_database,
+    "browser": _mock_browser, "chart": _mock_chart, "chat": _mock_chat,
+    "settings": _mock_settings, "phone": _mock_phone,
+}
+
+
+def draw_ui_mock(img, box, kind, t, duration, scale, variant,
+                 labels=(), stage=0):
+    """Draw the animated UI mock for `kind` inside `box` at time `t`.
+
+    Story progress completes by ~72% of the scene (slower-voice Short
+    pacing: the visual lands, then pulses/cursor-blinks while the
+    narration finishes — no stretched filler reveal)."""
+    x0, y0, x1, y1 = (float(v) for v in box)
+    if x1 - x0 < 160 * scale or y1 - y0 < 160 * scale:
+        return
+    colors = _c(variant)
+    span = max(min(duration * 0.72, duration - 0.35), 0.8)
+    p = clamp01((t - 0.2) / span)
+    bob = math.sin(t * 1.5) * 3 * scale
+    drawer = _MOCK_DRAWERS.get(kind, _mock_phone)
+    draw = ImageDraw.Draw(img, "RGBA")
+    drawer(draw, (x0, y0 + bob, x1, y1 + bob), p, t, scale, colors,
+           labels, stage)
 
 # ---------------------------------------------------------------------------
 # Cinematic foreground + beat overlay (drawn over content, under captions)
@@ -2140,6 +2842,10 @@ class SceneAnimator:
         self.under: list = []                # dynamic draws below elements
         self.over: list = []                 # dynamic draws above elements
         self.word_elements: list[dict] = []  # for accent sweeps
+        self.ui_mock: dict | None = None     # {kind, box, stage}
+        self.greeting: str = ""
+        self.cta_layout: dict = {}
+        self.recap_layout: dict = {}
         self._build()
         if (not spec.is_short and self.duration > 20
                 and self.total // 3 <= index <= 2 * self.total // 3):
@@ -2157,6 +2863,11 @@ class SceneAnimator:
             span_fraction = REVEAL_SPAN_BY_FORMAT.get(
                 self.spec.name, REVEAL_SPAN_FRACTION)
         end = max(self.duration * span_fraction, base + 0.4)
+        if self.spec.is_short:
+            # 42-55s Short, slower voice: items stagger ~0.65s apart
+            # and finish early; the UI mock story carries the rest of
+            # the scene instead of a stretched reveal / filler hold.
+            end = min(end, base + max(n - 1, 0) * 0.65 + 0.4)
         if n <= 1:
             return base
         return base + (end - base) * i / n
@@ -2305,6 +3016,56 @@ class SceneAnimator:
             "start": self.duration * 0.55, "dur": 0.55, "mode": "pop",
             "dist": int(36 * scale)})
 
+    def _greeting_chip(self, x, y, text, start=0.05, center=False):
+        """Tasteful precious-viewers pill; returns its height."""
+        scale = self.scale
+        fit = fit_single_line(text, (self.content[2] - self.content[0])
+                              - int(90 * scale), int(34 * scale),
+                              int(24 * scale))
+        w = int(fit["width"] + int(76 * scale))
+        h = int(62 * scale)
+        sprite = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(sprite, "RGBA")
+        _rounded(draw, [1, 1, w - 2, h - 2], int(h / 2),
+                 fill=(18, 16, 10, 235),
+                 outline=_rgba(self.colors["cyan"], 255),
+                 width=max(int(2 * scale), 1))
+        draw.ellipse([int(24 * scale), h / 2 - int(7 * scale),
+                      int(38 * scale), h / 2 + int(7 * scale)],
+                     fill=_rgba(self.colors["cyan"], 255))
+        draw.text((int(52 * scale), h / 2), text, font=fit["font"],
+                  fill=_rgba(self.colors["ink"], 255), anchor="lm")
+        px = (self.content[0] + self.content[2] - w) / 2 if center else x
+        self.elements.append({"sprite": sprite, "x": px, "y": y,
+                              "start": start, "dur": 0.5, "mode": "pop",
+                              "dist": int(28 * scale)})
+        return h
+
+    def _add_ui_mock(self, box, labels=(), stage=0, kind=None,
+                     t_offset=0.0):
+        """Register the animated UI story for this scene."""
+        kind = kind or ui_mock_kind(self.scene, self.topic)
+        self.ui_mock = {"kind": kind, "box": tuple(box), "stage": stage,
+                        "labels": list(labels)}
+        duration, scale, variant = self.duration, self.scale, self.variant
+
+        def draw_mock(img, t, _box=tuple(box), _kind=kind,
+                      _labels=tuple(labels), _stage=stage,
+                      _off=t_offset):
+            draw_ui_mock(img, _box, _kind, t + _off, duration + _off,
+                         scale, variant, labels=_labels, stage=_stage)
+        self.over.append(draw_mock)
+        return kind
+
+    def _visible_extra(self) -> str:
+        """On-screen text not in scene fields, for caption de-dup."""
+        parts = [self.topic.title or "", DISPLAY_WEBSITE, self.greeting]
+        if self.recap_layout:
+            parts.append(self.recap_layout.get("takeaway", ""))
+        if self.cta_layout:
+            parts.extend(self.cta_layout.get("labels", []))
+        return " ".join(parts)
+
     # -- per-kind build -----------------------------------------------------
     def _build(self):
         scene, scale = self.scene, self.scale
@@ -2342,117 +3103,158 @@ class SceneAnimator:
             self._bullet_cards(scene.bullets, (x0, top, x1, y1),
                                check=False, numbered=(kind == "chapter"),
                                pitfall=(kind == "pitfall"))
-        elif kind in ("roadmap", "recap"):
+        elif kind == "recap":
+            self._build_recap(x0, y0, x1, y1)
+        elif kind == "roadmap":
             top = self._heading_block(scene.heading, y0)
             self._bullet_cards(scene.bullets, (x0, top, x1, y1),
-                               check=(kind == "recap" and not self.spec.is_short),
-                               numbered=(kind in ("roadmap", "recap")),
-                               fill=not (kind == "recap" and self.spec.is_short))
-            if kind == "recap" and self.spec.is_short:
-                self._equalizer(x0, y1 - int(130 * scale))
+                               numbered=True)
         elif kind == "diagram":
             top = self._heading_block(scene.heading, y0)
-            if scene.body:
-                split = top + int((y1 - top) * 0.74)
-                self._build_diagram((x0, top, x1, split))
-                self._add_words(scene.body,
-                                (x0, split + int(26 * scale), x1, y1),
-                                int(40 * scale), int(26 * scale),
-                                self.duration * 0.55, 1.2, align="center",
-                                color=self.colors["muted"])
-            else:
-                self._build_diagram((x0, top, x1, y1))
+            self._build_diagram((x0, top, x1, y1))
         elif kind == "cta" and scene.bullets and not self.spec.is_short:
             top = self._heading_block(scene.heading or "Recap", y0)
             cards_bottom = y1 - int(96 * scale)
+            # Numbered so Comment 1/2/3 meanings read beside numbers
+            # on long-form too; website is pages.dev on screen.
+            self.greeting = greeting_text(scene, outro=True)
             self._bullet_cards(scene.bullets, (x0, top, x1, cards_bottom),
-                               check=True)
+                               numbered=True)
             self._handle_chip(
-                y1 - int(78 * scale), start=self.duration * 0.78,
-                label=f"Subscribe · {BRAND_WEBSITE}")
+                y1 - int(78 * scale),
+                start=min(max(self.duration * 0.6, 2.4), 4.0),
+                label=f"Subscribe · {DISPLAY_WEBSITE}")
+            self.cta_layout = {"labels": cta_choice_labels(scene),
+                               "website": DISPLAY_WEBSITE,
+                               "greeting": self.greeting}
         elif kind == "cta":
             self._build_cta(x0, y0, x1, y1)
         else:  # point, pitfall, fact, chapter, exercise, anything else
             self._build_point(x0, y0, x1, y1)
 
     def _build_hook(self, x0, y0, x1, y1):
+        """First frame = thumbnail: greeting chip, lesson title ONCE,
+        hook slam (only when it adds words the title does not have),
+        then the animated UI story. Sample22 burned the title as
+        lesson title + body + caption; body/caption duplicates are
+        suppressed and the phone-typing mock fills the frame instead
+        of an equalizer."""
         scene, scale = self.scene, self.scale
         self._ring(x1 - int(120 * scale), y0 + int(190 * scale), int(210 * scale))
         bar_len = (240, 360, 170)[self.variant.card_style]
         self._accent_bar(x0, y0 + int(6 * scale), int(bar_len * scale), start=-0.4)
-        words = scene.heading.split()
-        accent_idx = _accent_word_indexes(words)
-        huge_i = max(accent_idx, key=lambda i: len(words[i])) if accent_idx \
-            else min(range(len(words)), key=lambda i: -len(words[i]))
-        before = " ".join(words[:huge_i])
-        huge = words[huge_i].strip(":")
-        after = " ".join(words[huge_i + 1:])
-        # Huge glowing key word fills the content width (reference: STOP).
-        # Reserve glow-pad room so even the glow stays inside the
-        # union-safe right edge on Shorts.
-        huge_w = (x1 - x0) - (int(56 * scale) if self.spec.is_short else 0)
-        huge_fit = fit_single_line(huge, huge_w, int(210 * scale),
-                                   int(64 * scale))
-        huge_h = int(huge_fit["size"] * 1.32)
-        # First frame is the thumbnail: lesson title + huge hook
-        # word + belief are already on screen at t=0 (entrances
-        # start negative and settle), never a blank background.
-        title_top = y0 + int((y1 - y0) * 0.04)
-        y = title_top
         lesson_title = re.sub(r"\s*\((?:Beginner|Intermediate|"
                               r"Advanced)\)\s*$", "",
                               self.topic.title or "").strip()
-        if lesson_title and lesson_title.upper() != scene.heading.upper():
+        heading = (scene.heading or "").strip()
+        # Heading is a fragment of the title ("WHY?" inside "Why Is
+        # Every Username Already Taken?"): the title is the headline,
+        # rendered once, larger; no slam repeat, no body repeat.
+        heading_in_title = bool(
+            lesson_title and heading
+            and _norm_text(heading)
+            and _norm_text(heading) in _norm_text(lesson_title)
+            and len(_norm_words(heading)) <= 2)
+        body = (scene.body or "").strip()
+        body_is_new = bool(body) and not text_duplicates(body, lesson_title) \
+            and not text_duplicates(body, heading) \
+            and body.upper() != self.topic.category.upper()
+        title_shown = ""
+        y = y0 + int(30 * scale)
+        # Tasteful greeting chip, visible on the first frame.
+        self.greeting = greeting_text(scene)
+        y += self._greeting_chip(x0, y, self.greeting, start=-0.6)
+        y += int(28 * scale)
+        if lesson_title and not text_duplicates(lesson_title, heading):
+            if self.spec.is_short:
+                size = int((66 if heading_in_title
+                            else 44 if body_is_new else 52) * scale)
+            else:
+                size = int(48 * scale)
             fit = self._add_words(
-                lesson_title, (x0, y, x1, y + int(150 * scale)),
-                int((52 if self.spec.is_short else 48) * scale),
-                int(32 * scale), -0.45, 0.35,
-                color=self.colors["muted"])
-            y += fit["height"] + int(22 * scale)
-            self.hook_layout_title = lesson_title
-        if before:
-            fit = self._add_words(before, (x0, y, x1, y + int(240 * scale)),
-                                  int((76 if self.spec.is_short else 70) * scale),
-                                  int(40 * scale), -0.4, 0.4)
-            y += fit["height"] + int(18 * scale)
-        sprite = glow_text_sprite(huge, huge_fit["font"], self.colors["cyan"],
-                                  scale)
-        self.elements.append({
-            "sprite": sprite, "x": x0 - sprite.info["pad"],
-            "y": y - sprite.info["pad"] // 2, "start": -0.38, "dur": 0.55,
-            "mode": "slam", "dist": int(30 * scale), "depth": 0.9})
-        y += huge_h + int(26 * scale)
-        if after:
-            fit = self._add_words(after, (x0, y, x1, y + int(300 * scale)),
-                                  int((72 if self.spec.is_short else 66) * scale),
-                                  int(38 * scale), -0.85, 0.9)
-            y += fit["height"] + int(40 * scale)
-        if not after and scene.body and scene.body.upper() != self.topic.category.upper():
-            # Dark backdrop panel so 3D UI bars can never cross the
-            # belief text (sample17 visual-bars overlap).
-            panel_y = y - int(18 * scale)
-            def _hook_panel(img, t, _y=panel_y, _x0=x0, _x1=x1):
+                lesson_title, (x0, y, x1, y + int(210 * scale)),
+                size, int(32 * scale), -0.95, 0.35,
+                color=self.colors["ink"] if heading_in_title
+                else self.colors["muted"])
+            y += fit["height"] + int(24 * scale)
+            title_shown = lesson_title
+        self.hook_layout_title = title_shown
+        if not heading_in_title and heading:
+            words = heading.split()
+            accent_idx = _accent_word_indexes(words)
+            huge_i = max(accent_idx, key=lambda i: len(words[i])) \
+                if accent_idx else min(range(len(words)),
+                                       key=lambda i: -len(words[i]))
+            before = " ".join(words[:huge_i])
+            huge = words[huge_i].strip(":")
+            after = " ".join(words[huge_i + 1:])
+            huge_w = (x1 - x0) - (int(56 * scale) if self.spec.is_short else 0)
+            huge_cap = int((132 if body_is_new else 210) * scale)
+            huge_fit = fit_single_line(huge, huge_w, huge_cap,
+                                       int(64 * scale))
+            huge_h = int(huge_fit["size"] * 1.32)
+            if before:
+                fit = self._add_words(
+                    before, (x0, y, x1, y + int(240 * scale)),
+                    int((76 if self.spec.is_short else 70) * scale),
+                    int(40 * scale), -0.4, 0.4)
+                y += fit["height"] + int(18 * scale)
+            sprite = glow_text_sprite(huge, huge_fit["font"],
+                                      self.colors["cyan"], scale)
+            self.elements.append({
+                "sprite": sprite, "x": x0 - sprite.info["pad"],
+                "y": y - sprite.info["pad"] // 2, "start": -0.38,
+                "dur": 0.55, "mode": "slam", "dist": int(30 * scale),
+                "depth": 0.9})
+            y += huge_h + int(26 * scale)
+            if after:
+                fit = self._add_words(
+                    after, (x0, y, x1, y + int(300 * scale)),
+                    int((72 if self.spec.is_short else 66) * scale),
+                    int(38 * scale), -0.85, 0.9)
+                y += fit["height"] + int(36 * scale)
+        # Reserve the lower frame for the UI story; body (false belief
+        # etc.) only renders when it adds information AND fits above
+        # the mock without crowding.
+        if self.spec.is_short:
+            mock_h = int(min((y1 - y0) * 0.46,
+                             (350 if body_is_new else 470) * scale))
+        else:
+            mock_h = int(min((y1 - y0) * 0.44, 460 * scale))
+        mock_box = (x0, y1 - mock_h, x1, y1)
+        body_shown = False
+        if body_is_new and mock_box[1] - y > int(150 * scale):
+            body_shown = True
+            panel_y = y - int(14 * scale)
+            panel_h = min(int(340 * scale), mock_box[1] - y - int(20 * scale))
+
+            def _hook_panel(img, t, _y=panel_y, _x0=x0, _x1=x1,
+                            _h=panel_h):
                 draw = ImageDraw.Draw(img, "RGBA")
                 _rounded(draw, [_x0 - int(14 * scale), _y,
-                                _x1 + int(6 * scale),
-                                _y + int(380 * scale)],
+                                _x1 + int(6 * scale), _y + _h],
                          int(28 * scale), fill=(8, 8, 12, 205))
             self.under.append(_hook_panel)
-            fit = self._add_words(scene.body, (x0, y, x1, y + int(340 * scale)),
-                                  int((68 if self.spec.is_short else 62) * scale),
-                                  int(36 * scale), -0.85, 0.9)
-            y += fit["height"] + int(40 * scale)
-        # No roadmap/category chips on the hook: complete labels cannot
-        # fit readable in three columns, and tiny chips were clutter.
-        # Recap scene carries the takeaways as large stacked cards.
-        self.hook_layout = {"title_bottom": y, "roadmap_y": y1,
-                            "category_chip": None,
-                            "lesson_title": getattr(
-                                self, "hook_layout_title", "")}
-        eq_y = y1 - int(150 * scale)
-        self.hook_layout["equalizer_y"] = eq_y if eq_y > y + int(24 * scale) else None
-        if self.hook_layout["equalizer_y"] is not None:
-            self._equalizer(x0, eq_y)
+            fit = self._add_words(
+                body, (x0, y, x1, y + panel_h - int(20 * scale)),
+                int((62 if self.spec.is_short else 56) * scale),
+                int(34 * scale), -1.1, 0.7)
+            y += fit["height"] + int(36 * scale)
+        # Animated UI story (signup phone for username topics, else the
+        # keyword-matched mock). t_offset puts frame one mid-typing so
+        # the thumbnail already shows the story, not an empty phone.
+        labels = list(scene.bullets) or list(
+            getattr(self.topic, "diagram", ()) or ())
+        self._add_ui_mock(mock_box, labels=labels, stage=0, t_offset=1.9)
+        self.hook_layout = {
+            "title_bottom": y, "roadmap_y": y1, "category_chip": None,
+            "lesson_title": title_shown, "title_count": 1 if title_shown else 0,
+            "heading_in_title": heading_in_title,
+            "body_shown": body_shown,
+            "greeting": self.greeting,
+            "ui_mock": dict(self.ui_mock or {}),
+            "equalizer_y": None,
+        }
 
     def _build_point(self, x0, y0, x1, y1):
         scene, scale = self.scene, self.scale
@@ -2502,8 +3304,18 @@ class SceneAnimator:
         # at a fraction of the content height and always leave a
         # readable body band.
         content_h = y1 - y0
+        # Animated UI story under the body card (sample22: point
+        # scenes were pure text + equalizer). Stat/exercise scenes
+        # already carry a visual, so they keep their reserve.
+        mock_h = 0
+        if not stat and kind != "exercise" and content_h > 520 * scale:
+            mock_h = int(min(content_h * (0.40 if self.spec.is_short
+                                          else 0.34),
+                             (440 if self.spec.is_short else 340) * scale))
         bottom_reserve = int(min((230 if stat else 170) * scale,
                                  content_h * 0.30))
+        if mock_h:
+            bottom_reserve = mock_h + int(24 * scale)
         if kind == "exercise":
             bottom_reserve = int(min(430 * scale, content_h * 0.42))
         body_top = y0 + label_h + int(86 * scale)
@@ -2569,6 +3381,11 @@ class SceneAnimator:
         elif kind == "exercise":
             cal_h = min(int(400 * scale), bottom_reserve - int(16 * scale))
             self._streak_calendar((x0, y1 - cal_h, x1, y1))
+        elif mock_h:
+            labels = list(scene.bullets) + list(
+                getattr(self.topic, "diagram", ()) or ())
+            self._add_ui_mock((x0, y1 - mock_h, x1, y1), labels=labels,
+                              stage=point_no or 1)
         else:
             self._equalizer(x0, y1 - int(120 * scale))
         if kind == "pitfall":
@@ -2710,45 +3527,114 @@ class SceneAnimator:
         self.over.append(draw_dots)
 
     def _build_diagram(self, box):
+        """Diagram scene = the UI mock with the lesson labels inside it
+        (database/identity cards, browser results, chart bars...),
+        not three text boxes plus a body line repeating them."""
         scale = self.scale
-        boxes, arrows = layout_diagram(self.scene.bullets, box, scale,
-                                       horizontal=not self.spec.is_short)
-        n = len(boxes)
-        for i, b in enumerate(boxes):
-            start = self._spread(i, n, base=0.55, span_fraction=0.66)
-            b["start"] = start
-            self.elements.append({
-                "sprite": diagram_box_sprite(b, scale, self.variant),
-                "x": b["x"], "y": b["y"], "start": start, "dur": 0.6,
-                "mode": "pop", "dist": int(36 * scale)})
-        for i, arrow in enumerate(arrows):
-            arrow["start"] = boxes[i]["start"] + 0.45
+        x0, y0, x1, y1 = box
+        labels = list(self.scene.bullets) or list(
+            getattr(self.topic, "diagram", ()) or ())
+        body = (self.scene.body or "").strip()
+        # Body that merely joins the bullet labels with arrows (or
+        # repeats the title) is not rendered again under the mock.
+        body_is_new = bool(body) and not text_duplicates(
+            body, " ".join(labels)) and not text_duplicates(
+            body, self.topic.title or "")
+        mock_box = box
+        if body_is_new and y1 - y0 > int(420 * scale):
+            split = y1 - int(120 * scale)
+            mock_box = (x0, y0, x1, split)
+            self._add_words(body, (x0, split + int(24 * scale), x1, y1),
+                            int(38 * scale), int(26 * scale),
+                            min(self.duration * 0.5, 2.2), 1.0,
+                            align="center", color=self.colors["muted"])
+        kind = ui_mock_kind(self.scene, self.topic)
+        if kind == "signup":
+            kind = "database"  # mechanism = identity cards / constraint
+        self._add_ui_mock(mock_box, labels=labels, stage=9, kind=kind)
 
-        def draw_diagram_fx(img, t, _boxes=boxes, _arrows=arrows):
-            draw = ImageDraw.Draw(img, "RGBA")
-            for arrow in _arrows:
-                draw_arrow(img, arrow, scale, self.variant,
-                           clamp01((t - arrow["start"]) / 0.55), t)
-            # Active box: latest revealed, then cycles once all are in.
-            revealed = [b for b in _boxes if t >= b["start"] + 0.5]
-            if not revealed:
-                return
-            if len(revealed) < len(_boxes):
-                active = revealed[-1]
-            else:
-                cycle = int(max(t - _boxes[-1]["start"] - 0.6, 0) / 1.6)
-                active = _boxes[cycle % len(_boxes)]
-            pulse = 0.5 + 0.5 * math.sin(t * 4.4)
-            for grow, alpha in ((10, 36), (5, 80)):
-                g = int(grow * scale)
-                _rounded(draw, [active["x"] - g, active["y"] - g,
-                                active["x"] + active["w"] + g,
-                                active["y"] + active["h"] + g],
-                         int(34 * scale),
-                         outline=_rgba(self.colors["cyan"],
-                                       int(alpha * (0.5 + pulse))),
-                         width=max(int(3 * scale), 2))
-        self.over.append(draw_diagram_fx)
+    def _build_recap(self, x0, y0, x1, y1):
+        """Brief recap (42-55s Short pacing): ONE compact takeaway
+        card + small numbered labels. Not three full point cards
+        repeated; reveals land fast, then the scene ends — no
+        equalizer filler hold."""
+        scene, scale = self.scene, self.scale
+        labels = cta_choice_labels(scene)
+        takeaway = recap_takeaway(scene)
+        self._label(scene.heading or "Recap", self.colors["cyan"],
+                    x0, y0 + int(10 * scale), start=0.05)
+        self._accent_bar(x0, y0 + int(74 * scale), int(190 * scale),
+                         start=0.12)
+        probe = fit_text(takeaway, (x1 - x0 - int(76 * scale)) * 0.94,
+                         int(300 * scale),
+                         int((58 if self.spec.is_short else 52) * scale),
+                         int(32 * scale), line_spacing=1.16)
+        take_h = int(min(max(probe["height"] + int(72 * scale),
+                             int(150 * scale)), int(320 * scale)))
+        stack_h = int(118 * scale) + take_h + int(36 * scale) + \
+            len(labels) * int(112 * scale)
+        take_top = y0 + int(118 * scale) + max(
+            int(((y1 - y0) - stack_h) * 0.45), 0)
+        panel = glass_panel_sprite(int(x1 - x0), take_h, scale,
+                                   self.variant, accent=self.colors["cyan"],
+                                   radius=int(30 * scale), fill_alpha=238)
+        pdraw = ImageDraw.Draw(panel, "RGBA")
+        _rounded(pdraw, [1, int(24 * scale), int(10 * scale),
+                         panel.height - int(24 * scale)],
+                 radius=int(5 * scale),
+                 fill=_rgba(self.colors["cyan"], 235))
+        self.elements.append({"sprite": panel, "x": x0, "y": take_top,
+                              "start": 0.15, "dur": 0.5, "mode": "pop",
+                              "dist": int(34 * scale)})
+        self._add_words(takeaway,
+                        (x0 + int(44 * scale), take_top + int(34 * scale),
+                         x1 - int(32 * scale), take_top + take_h - int(24 * scale)),
+                        int((58 if self.spec.is_short else 52) * scale),
+                        int(32 * scale), 0.25,
+                        min(self.duration * 0.3, 1.4))
+        # Small numbered labels: one compact row each, staggered fast.
+        label_top = take_top + take_h + int(36 * scale)
+        avail = y1 - label_top
+        n = max(len(labels), 1)
+        row_h = int(min(92 * scale, (avail - int(20 * scale) * (n - 1)) / n)) \
+            if labels else 0
+        rows = []
+        for i, label in enumerate(labels):
+            ry = label_top + i * (row_h + int(20 * scale))
+            rows.append((x0, ry, x1, ry + row_h))
+            sprite = Image.new("RGBA", (int(x1 - x0), row_h), (0, 0, 0, 0))
+            sdraw = ImageDraw.Draw(sprite, "RGBA")
+            _rounded(sdraw, [1, 1, int(x1 - x0) - 10, row_h - 10],
+                     int(22 * scale), fill=(20, 20, 28, 232),
+                     outline=_rgba(self.colors["panel_edge"], 255),
+                     width=max(int(2 * scale), 1))
+            cx, cy, r = int(52 * scale), row_h // 2, int(30 * scale)
+            sdraw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                          fill=_rgba(self.colors["cyan"], 255))
+            sdraw.text((cx, cy), str(i + 1),
+                       font=font("bold", int(34 * scale)),
+                       fill=(10, 10, 10, 255), anchor="mm")
+            fit = fit_single_line(label, (x1 - x0) - int(150 * scale),
+                                  int(40 * scale), int(26 * scale),
+                                  kind="regular")
+            sdraw.text((int(108 * scale), cy), label, font=fit["font"],
+                       fill=_rgba(self.colors["ink"], 255), anchor="lm")
+            # Check draws on after the row lands (dynamic, in over).
+            self.elements.append({
+                "sprite": sprite, "x": x0, "y": ry,
+                "start": 0.55 + i * 0.28, "dur": 0.45, "mode": "left",
+                "dist": int(70 * scale)})
+
+            def draw_check(img, t, _ry=ry, _row_h=row_h, _i=i):
+                p = clamp01((t - 0.95 - _i * 0.28) / 0.4)
+                if p <= 0:
+                    return
+                draw = ImageDraw.Draw(img, "RGBA")
+                _mock_check(draw, x1 - int(58 * scale), _ry + _row_h / 2,
+                            int(24 * scale), self.colors["green"], scale, p)
+            self.over.append(draw_check)
+        self.recap_layout = {"takeaway": takeaway, "labels": labels,
+                             "rows": rows, "compact": True}
 
     def code_visible_count(self, t: float) -> int:
         if not hasattr(self, "_code"):
@@ -3104,120 +3990,152 @@ class SceneAnimator:
                               "mode": "pop", "dist": int(36 * scale)})
 
     def _build_cta(self, x0, y0, x1, y1):
+        """Outro: greeting chip, brand, Subscribe + pages.dev website,
+        Comment 1/2/3 WITH their meanings labelled beside the numbers
+        (scene.bullets), Instagram chip secondary. Everything lands
+        by ~3.5s — no stretched filler hold at the end of a 42-55s
+        Short."""
         scale = self.scale
         cx = (x0 + x1) / 2
-        # Glowing </> outro mark.
-        icon_y = y0 + int(30 * scale)
-        icon = Image.new("RGBA", (int(240 * scale), int(190 * scale)),
+        labels = cta_choice_labels(self.scene)
+        self.greeting = greeting_text(self.scene, outro=True)
+        y = y0
+        y += self._greeting_chip(x0, y, self.greeting, start=0.05,
+                                 center=True)
+        y += int(14 * scale)
+        # Glowing </> outro mark (compact: labelled rows need the room).
+        icon = Image.new("RGBA", (int(210 * scale), int(150 * scale)),
                          (0, 0, 0, 0))
         idraw = ImageDraw.Draw(icon, "RGBA")
-        _rounded(idraw, [int(45 * scale), int(20 * scale), int(195 * scale),
-                         int(150 * scale)], int(34 * scale),
-                 fill=(14, 14, 10, 235),
+        _rounded(idraw, [int(40 * scale), int(16 * scale),
+                         int(170 * scale), int(128 * scale)],
+                 int(30 * scale), fill=(14, 14, 10, 235),
                  outline=_rgba(self.colors["cyan"], 255),
                  width=max(int(5 * scale), 2))
-        idraw.text((int(120 * scale), int(85 * scale)), "</>",
-                   font=font("mono_bold", int(72 * scale)),
+        idraw.text((int(105 * scale), int(72 * scale)), "</>",
+                   font=font("mono_bold", int(62 * scale)),
                    fill=_rgba(self.colors["cyan"], 255), anchor="mm")
-        glow = icon.filter(ImageFilter.GaussianBlur(radius=max(int(18 * scale), 4)))
+        glow = icon.filter(ImageFilter.GaussianBlur(
+            radius=max(int(16 * scale), 4)))
         icon_sprite = Image.new("RGBA", icon.size, (0, 0, 0, 0))
         icon_sprite.paste(glow, (0, 0), glow)
         icon_sprite.paste(icon, (0, 0), icon)
         self.elements.append({"sprite": icon_sprite,
-                              "x": cx - icon_sprite.width / 2, "y": icon_y,
-                              "start": 0.1, "dur": 0.6, "mode": "pop",
-                              "dist": int(30 * scale)})
-        brand_top = icon_y + int(175 * scale)
-        fit = self._add_words(BRAND_NAME, (x0, brand_top, x1,
-                                           brand_top + int(120 * scale)),
-                              int(88 * scale), int(48 * scale), 0.35, 0.6,
+                              "x": cx - icon_sprite.width / 2, "y": y,
+                              "start": 0.12, "dur": 0.55, "mode": "pop",
+                              "dist": int(28 * scale)})
+        y += int(128 * scale)
+        fit = self._add_words(BRAND_NAME, (x0, y, x1, y + int(88 * scale)),
+                              int(68 * scale), int(42 * scale), 0.3, 0.55,
                               align="center", accent=False)
-        bar_y = brand_top + fit["height"] + int(22 * scale)
-        self._accent_bar(cx - int(170 * scale), bar_y, int(340 * scale),
-                         start=0.8)
-        tag_top = bar_y + int(38 * scale)
-        self._add_words("daily tech insights and interesting facts",
-                        (x0, tag_top, x1, tag_top + int(95 * scale)),
-                        int(40 * scale), int(28 * scale), 1.0, 0.7,
-                        align="center", color=self.colors["muted"],
-                        accent=False)
-        # No outro recap chips: recap scene already showed complete
-        # takeaways as large stacked cards; tiny outro chips repeated
-        # them unreadably. Outro = brand, full tagline, comment CTA.
-        subscribe_top = tag_top + int(105 * scale)
-        self._add_words("Subscribe on YouTube",
-                        (x0, subscribe_top, x1,
-                         subscribe_top + int(80 * scale)),
-                        int(62 * scale), int(40 * scale), 1.25, 0.6,
-                        align="center", accent=True)
-        website_top = subscribe_top + int(88 * scale)
-        self._add_words(BRAND_WEBSITE,
-                        (x0, website_top, x1,
-                         website_top + int(62 * scale)),
-                        int(44 * scale), int(30 * scale), 1.5, 0.6,
-                        align="center", color=self.colors["muted"],
-                        accent=False)
-        chip_y = website_top + int(72 * scale)
-        chip_h = 0
-        # Comment 1, 2 or 3 — chat bubble + numbered circles.
-        comment_y = chip_y + chip_h + int(28 * scale)
-        comment_start = max(self.duration * 0.58, 2.6)
-        bubble = Image.new("RGBA", (int(120 * scale), int(104 * scale)),
+        y += fit["height"] + int(16 * scale)
+        self._accent_bar(cx - int(150 * scale), y, int(300 * scale),
+                         start=0.55)
+        y += int(30 * scale)
+        fit = self._add_words(
+            "daily tech insights and interesting facts",
+            (x0, y, x1, y + int(52 * scale)), int(37 * scale),
+            int(26 * scale), 0.7, 0.55, align="center",
+            color=self.colors["muted"], accent=False)
+        y += fit["height"] + int(18 * scale)
+        fit = self._add_words("Subscribe on YouTube",
+                              (x0, y, x1, y + int(76 * scale)),
+                              int(54 * scale), int(36 * scale), 0.9, 0.55,
+                              align="center", accent=True)
+        y += fit["height"] + int(10 * scale)
+        fit = self._add_words(DISPLAY_WEBSITE,
+                              (x0, y, x1, y + int(58 * scale)),
+                              int(42 * scale), int(28 * scale), 1.1, 0.55,
+                              align="center", color=self.colors["muted"],
+                              accent=False)
+        y += fit["height"] + int(26 * scale)
+        comment_start = min(max(self.duration * 0.32, 1.25), 2.4)
+        # Comment heading: bubble + word, centred as one row.
+        bubble = Image.new("RGBA", (int(104 * scale), int(90 * scale)),
                            (0, 0, 0, 0))
         bdraw = ImageDraw.Draw(bubble, "RGBA")
-        _rounded(bdraw, [int(8 * scale), int(8 * scale), int(112 * scale),
-                         int(78 * scale)], int(26 * scale),
-                 outline=(248, 248, 244, 255), width=max(int(6 * scale), 3))
-        bdraw.polygon([(int(34 * scale), int(76 * scale)),
-                       (int(34 * scale), int(100 * scale)),
-                       (int(62 * scale), int(76 * scale))],
+        _rounded(bdraw, [int(7 * scale), int(7 * scale), int(97 * scale),
+                         int(68 * scale)], int(22 * scale),
+                 outline=(248, 248, 244, 255),
+                 width=max(int(6 * scale), 3))
+        bdraw.polygon([(int(30 * scale), int(66 * scale)),
+                       (int(30 * scale), int(88 * scale)),
+                       (int(54 * scale), int(66 * scale))],
                       fill=(248, 248, 244, 255))
-        # Row is designed 852 wide (last circle ends at 849); on Shorts
-        # the union-safe content box is narrower, so the whole row
-        # scales down to fit inside it (previously it ran to x=960,
-        # under both right rails).
-        row_k = min(1.0, (x1 - x0) / (852 * scale))
-        total_w = 852 * scale * row_k
-        row_x = cx - total_w / 2
-
-        def _scaled(sprite):
-            if row_k >= 0.999:
-                return sprite
-            return sprite.resize(
-                (max(int(sprite.width * row_k), 2),
-                 max(int(sprite.height * row_k), 2)), Image.BILINEAR)
-
-        self.elements.append({"sprite": _scaled(bubble), "x": row_x,
-                              "y": comment_y,
-                              "start": comment_start, "dur": 0.5,
-                              "mode": "pop", "dist": int(30 * scale)})
-        word = glow_text_sprite("Comment", font("bold", int(76 * scale)),
+        word = glow_text_sprite("Comment", font("bold", int(64 * scale)),
                                 self.colors["ink"], scale, glow_alpha=60)
+        row_w = bubble.width + word.width - word.info["pad"]
+        row_x = cx - row_w / 2
+        self.elements.append({"sprite": bubble, "x": row_x, "y": y,
+                              "start": comment_start, "dur": 0.45,
+                              "mode": "pop", "dist": int(26 * scale)})
         self.elements.append({
-            "sprite": _scaled(word),
-            "x": row_x + (140 * scale - word.info["pad"]) * row_k,
-            "y": comment_y + (-word.info["pad"] // 2 + 8 * scale) * row_k,
-            "start": comment_start + 0.25, "dur": 0.5, "mode": "pop",
-            "dist": int(26 * scale)})
-        for i in range(3):
-            circle = Image.new("RGBA", (int(96 * scale), int(96 * scale)),
-                               (0, 0, 0, 0))
-            cdraw = ImageDraw.Draw(circle, "RGBA")
-            r = int(42 * scale)
-            cdraw.ellipse([int(48 * scale) - r, int(48 * scale) - r,
-                           int(48 * scale) + r, int(48 * scale) + r],
-                          fill=_rgba(self.colors["cyan"], 255))
-            cdraw.text((int(48 * scale), int(48 * scale)), str(i + 1),
-                       font=font("bold", int(48 * scale)), fill=(10, 10, 10, 255),
-                       anchor="mm")
-            self.elements.append({
-                "sprite": _scaled(circle),
-                "x": row_x + (545 + i * 104) * scale * row_k,
-                "y": comment_y,
-                "start": comment_start + 0.55 + i * 0.45, "dur": 0.5,
-                "mode": "pop", "dist": int(26 * scale)})
-        handle_y = min(comment_y + int(150 * scale), y1 - int(84 * scale))
-        self._handle_chip(handle_y, start=max(self.duration * 0.82, 3.4))
+            "sprite": word,
+            "x": row_x + bubble.width - word.info["pad"] + int(10 * scale),
+            "y": y - word.info["pad"] // 2 + int(6 * scale),
+            "start": comment_start + 0.15, "dur": 0.45, "mode": "pop",
+            "dist": int(24 * scale)})
+        y += int(94 * scale)
+        # Numbered meaning rows: "1  Millions registered" etc.
+        rows = []
+        if labels:
+            label_w = min(x1 - x0, int(920 * scale))
+            label_x = cx - label_w / 2
+            row_h = int(72 * scale)
+            for i, label in enumerate(labels):
+                ry = y + i * (row_h + int(14 * scale))
+                rows.append((label_x, ry, label_x + label_w, ry + row_h))
+                sprite = Image.new("RGBA", (int(label_w), row_h),
+                                   (0, 0, 0, 0))
+                sdraw = ImageDraw.Draw(sprite, "RGBA")
+                _rounded(sdraw, [1, 1, int(label_w) - 10, row_h - 10],
+                         int(22 * scale), fill=(20, 20, 28, 235),
+                         outline=_rgba(self.colors["panel_edge"], 255),
+                         width=max(int(2 * scale), 1))
+                ccx, ccy, r = int(52 * scale), row_h // 2, int(31 * scale)
+                sdraw.ellipse([ccx - r, ccy - r, ccx + r, ccy + r],
+                              fill=_rgba(self.colors["cyan"], 255))
+                sdraw.text((ccx, ccy), str(i + 1),
+                           font=font("bold", int(36 * scale)),
+                           fill=(10, 10, 10, 255), anchor="mm")
+                fit = fit_single_line(label, label_w - int(140 * scale),
+                                      int(40 * scale), int(26 * scale),
+                                      kind="regular")
+                sdraw.text((int(108 * scale), ccy), label,
+                           font=fit["font"],
+                           fill=_rgba(self.colors["ink"], 255), anchor="lm")
+                self.elements.append({
+                    "sprite": sprite, "x": label_x, "y": ry,
+                    "start": comment_start + 0.35 + i * 0.32, "dur": 0.45,
+                    "mode": "left", "dist": int(70 * scale)})
+            y += len(labels) * (row_h + int(14 * scale)) + int(8 * scale)
+        else:
+            # No meanings supplied: numbered circles only (legacy).
+            for i in range(3):
+                circle = Image.new("RGBA", (int(96 * scale),
+                                            int(96 * scale)), (0, 0, 0, 0))
+                cdraw = ImageDraw.Draw(circle, "RGBA")
+                r = int(42 * scale)
+                cdraw.ellipse([int(48 * scale) - r, int(48 * scale) - r,
+                               int(48 * scale) + r, int(48 * scale) + r],
+                              fill=_rgba(self.colors["cyan"], 255))
+                cdraw.text((int(48 * scale), int(48 * scale)), str(i + 1),
+                           font=font("bold", int(48 * scale)),
+                           fill=(10, 10, 10, 255), anchor="mm")
+                self.elements.append({
+                    "sprite": circle,
+                    "x": cx + (i - 1) * int(124 * scale) - int(48 * scale),
+                    "y": y, "start": comment_start + 0.35 + i * 0.32,
+                    "dur": 0.45, "mode": "pop", "dist": int(26 * scale)})
+            y += int(122 * scale)
+        handle_y = min(y, y1 - int(84 * scale))
+        self._handle_chip(handle_y,
+                          start=min(max(self.duration * 0.7, 2.6), 3.6))
+        self.cta_layout = {"labels": labels, "rows": rows,
+                           "website": DISPLAY_WEBSITE,
+                           "greeting": self.greeting,
+                           "handle_y": handle_y,
+                           "comment_start": comment_start}
 
     # -- frame --------------------------------------------------------------
     def frame(self, t: float, global_t: float | None = None,
@@ -3264,7 +4182,8 @@ class SceneAnimator:
         draw_cinematic_beat(img, spec, self.variant, t)
         if caption_text and not (
                 spec.is_short
-                and caption_duplicates_card(caption_text, self.scene)):
+                and caption_duplicates_card(caption_text, self.scene,
+                                            self._visible_extra())):
             draw_caption_animated(img, spec, caption_text, caption_progress,
                                   self.scale, self.variant, age=caption_age)
         if progress is not None:

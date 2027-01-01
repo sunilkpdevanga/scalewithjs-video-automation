@@ -465,7 +465,7 @@ def upload_video(video_path: Path, thumbnail_path: Path, captions_path: Path,
 # Automatic category playlists (videos are never left scattered)
 # ---------------------------------------------------------------------------
 
-WEBSITE_URL = "https://scalewithtech.page.dev"
+WEBSITE_URL = "https://scalewithtech.pages.dev"
 CHANNEL_URL = "https://www.youtube.com/@ScaleWithTech"
 
 # All 18 coding/facts pillars plus Tech Curiosity, sensibly grouped so a viewer bingeing one

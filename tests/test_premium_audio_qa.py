@@ -43,7 +43,9 @@ def good_long_scenes():
         Scene(kind="cta", heading="Recap",
               narration="Try rebuilding the counter from memory today, "
                         "then break it on purpose and observe the result. "
-                        "Subscribe on YouTube. scalewithtech.page.dev. "
+                        "Thank you for learning with me. Comment 1 for "
+                        "capture, 2 for latest value, or 3 for the trap. "
+                        "Subscribe on YouTube. scalewithtech.pages.dev. "
                         "Instagram: scalewithtech.daily."),
     ]
 
@@ -65,9 +67,9 @@ class TestVoiceProfiles(unittest.TestCase):
         self.assertEqual(short.voice, DEFAULT_VOICE)
         self.assertEqual(long.voice, DEFAULT_VOICE)
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("-2%", "-4Hz", "+3%"))  # Kokoro speed 0.98
+                         ("-6%", "-4Hz", "+3%"))  # Kokoro speed 0.94
         self.assertEqual((long.rate, long.pitch, long.volume),
-                         ("+0%", "-4Hz", "+2%"))  # Kokoro speed 1.0
+                         ("-4%", "-4Hz", "+2%"))  # Kokoro speed 0.96
         self.assertEqual(short.choice, "kokoro")
         self.assertEqual(long.choice, "kokoro")
 
@@ -293,17 +295,19 @@ class TestContentQaGates(unittest.TestCase):
 
 class TestDurationAndVoiceGates(unittest.TestCase):
     def test_short_duration_targets(self):
+        # Tight 42-55 target, 55-60 warns, >=60 hard-fails, no 50 floor.
+        self.assertTrue(quality.duration_check(42, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(44.27, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(49.9, SHORT)["ok"])
         self.assertTrue(quality.duration_check(54, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(50.93, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(49.9, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(44.27, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(58, SHORT)["ok"])
-        warn = quality.duration_check(59, SHORT)
+        self.assertTrue(quality.duration_check(55, SHORT)["ok"])
+        warn = quality.duration_check(58, SHORT)
         self.assertTrue(warn["ok"])
         self.assertEqual(warn.get("level"), "warn")
+        self.assertTrue(quality.duration_check(59, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(60, SHORT)["ok"])
         self.assertFalse(quality.duration_check(60.5, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(40, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(41.9, SHORT)["ok"])
 
     def test_long_duration_targets(self):
         self.assertTrue(quality.duration_check(600, LONG)["ok"])

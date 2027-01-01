@@ -211,6 +211,44 @@ def _chip_label(point: str) -> str:
     return label
 
 
+# Warm address (sample22): every episode, both formats, opens by
+# greeting "my precious viewers" and closes with a thank-you in the
+# CTA (teaching_qa.cta_reasons enforces the thank-you + labelled
+# comment choice). Tasteful and brief: one greeting, one thanks.
+WARM_INTRO = "My precious viewers. "
+WARM_INTRO_LONG = "My precious viewers, welcome. "
+
+
+def _chip_labels(chips) -> list[str]:
+    """Chip texts without their "N ·" prefix, for CTA meanings."""
+    return [str(chip).split("·", 1)[-1].strip() for chip in chips]
+
+
+def _comment_choice(labels, limit: int = 3) -> str:
+    """Labelled 1/2/3 choice: each number says what it means.
+
+    "Comment 1 for millions registered first, 2 for names stay
+    reserved, or 3 for new names collide." Labels are the brief
+    recap-chip texts (also the CTA bullets), capped complete."""
+    short = []
+    for label in list(labels)[:3]:
+        text = _bullet(str(label), limit)
+        short.append(text[:1].lower() + text[1:] if text else text)
+    while len(short) < 3:
+        short.append("the next beat")
+    return (f"Comment 1 for {short[0]}, 2 for {short[1]}, "
+            f"or 3 for {short[2]}.")
+
+
+def _short_cta(chips) -> str:
+    """Short outro: thank-you, labelled choice, Subscribe, website,
+    Instagram last (nothing after the handle)."""
+    return ("Thank you for watching. "
+            + _comment_choice(_chip_labels(chips))
+            + f" Subscribe on YouTube. {WEBSITE}. "
+              "Instagram: scalewithtech.daily.")
+
+
 # ---------------------------------------------------------------------------
 # Canonical lesson library.
 #
@@ -2083,7 +2121,7 @@ def _lesson_for(topic: Topic) -> _Lesson:
             f"appears: {trap} Work through the mechanism against "
             f"that case and the design choices stop being abstract.")
         walkthrough = [
-            f"The code shows {name} handling the boundary case, "
+            f"The code shows {name} at the boundary, "
             "not only the happy path.",
             "Then change one input — empty, late, or malformed — and "
             "predict the output before running it.",
@@ -2091,9 +2129,8 @@ def _lesson_for(topic: Topic) -> _Lesson:
         checklist = [_bullet(p, 7) for p in points[:4]]
         short_payoff_name = " ".join(name.split()[:3])
         payoff = (
-            f"Before shipping, verify the {short_payoff_name} "
-            f"behaviour users actually see, then keep the test "
-            f"that proves it.")
+            f"Verify {short_payoff_name} behaviour users see, "
+            "then keep the proving test.")
 
     framing = _sentences(problem) + _sentences(example)
     if canonical is not None and any(
@@ -2484,9 +2521,17 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
         head = sentence.split(sep, 1)[0].rstrip(",;:") + "."
         if sep in (", and ", " and ") and "," in head:
             continue  # "empty, duplicate" list cut before its end
-        if 7 <= len(head.split()) <= limit and is_complete_point(head):
+        if (7 <= len(head.split()) <= limit
+                and head.rstrip(".").split()[-1].lower()
+                not in (DANGLING_ENDINGS - {"all", "any", "each",
+                        "every", "one", "two", "three", "first",
+                        "second", "third", "single"})
+                and is_complete_point(head)):
             return head
         tail = sentence.split(sep, 1)[1].strip()
+        if re.match(r"^\w+ed\s+\w+\s+(?:against|for|with|into|on)\b",
+                    tail, re.IGNORECASE):
+            continue  # participle fragment, not a clause
         tail = tail[:1].upper() + tail[1:]
         if not tail.endswith((".", "!", "?")):
             tail += "."
@@ -2499,8 +2544,39 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
         head = sentence.split(sep, 1)[0].rstrip(",;:") + "."
         if "," in head and sep == " and ":
             continue
-        if 7 <= len(head.split()) <= limit and is_complete_point(head):
+        if (7 <= len(head.split()) <= limit
+                and head.rstrip(".").split()[-1].lower()
+                not in (DANGLING_ENDINGS - {"all", "any", "each",
+                        "every", "one", "two", "three", "first",
+                        "second", "third", "single"})
+                and is_complete_point(head)):
             return head
+    # Clause-boundary cap as a last resort (sample22 denser Shorts):
+    # accept only if the capped text is still a complete point.
+    capped = _complete_phrase(
+        " ".join(sentence.split()[:limit])) + "."
+    # Reject a cut that strands a subordinate clause ("Choose a
+    # battery replacement when the phone."): after when/because/
+    # which/so there must be a real clause, not a noun fragment.
+    subordinate_ok = True
+    for marker in (" when ", " because ", " which ", " so ",
+                   " but ", " and "):
+        if marker in capped.lower():
+            tail = capped.lower().rsplit(marker, 1)[1].rstrip(".")
+            tail_words = tail.split()
+            if len(tail_words) < 3 or not any(
+                    w.endswith(("s", "ed")) or w in
+                    ("is", "are", "was", "were", "can", "will")
+                    for w in tail_words):
+                subordinate_ok = False
+    last = capped.rstrip(".").split()[-1].lower() if capped.split() else ""
+    if (subordinate_ok and len(capped.split()) <= limit
+            and last not in DANGLING_ENDINGS
+            and last not in {"actually", "must", "come", "using",
+                             "share", "estimate", "long", "ago"}
+            and not last.endswith("ly")
+            and is_complete_point(capped)):
+        return capped
     # Never strand the last content word ("...inside your latency."):
     # a complete sentence over the soft limit beats a fragment.
     return sentence
@@ -2514,7 +2590,73 @@ def _point_heading(point: str, checklist_item: str = "") -> str:
     head = re.split(r"[:;—]", point, maxsplit=1)[0]
     if 2 <= len(head.split()) <= 7:
         return _complete_phrase(head)
+    # Complete first clause beats first-five-words ("Popular
+    # services host enormous user bases", not "...enormous user").
+    clause = re.split(r",|\s+—\s+", point, maxsplit=1)[0]
+    if 3 <= len(clause.split()) <= 7:
+        return _complete_phrase(clause)
     return _chip_label(point)
+
+
+def _compress_tradeoff(text: str, per_rule: int = 8) -> str:
+    """Both choose/when rules, denser: cap each rule at a clause
+    boundary, keep the pair only if both rules survive complete."""
+    sentence = _sentence(text)
+    parts = [part.strip() for part in sentence.rstrip(".").split(";")]
+    if len(parts) != 2:
+        return sentence
+    compressed = []
+    for part in parts:
+        # Clause-complete shortening only: an arbitrary word cap
+        # strands the rule ("when only one device.").
+        candidate = _complete_point_sentence(part, per_rule)
+        compressed.append(candidate.rstrip("."))
+    joined = "; ".join(
+        [compressed[0], _lower_first(compressed[1])]) + "."
+    if (joined.lower().count("choose") >= 2
+            and joined.lower().count("when") >= 2
+            and len(joined.split()) < len(sentence.split())):
+        return joined
+    return sentence
+
+
+def _dense_point(point: str, cap: int, context: str) -> str:
+    """Clause-dense point narration, only when the trim stays
+    grounded in its heading/title context; otherwise the full
+    authored sentence (a consequence-only clause strands the
+    mechanism and fails grounding QA)."""
+    candidate = _complete_point_sentence(point, cap)
+    if len(candidate.split()) >= len(_sentence(point).split()):
+        return _sentence(point)
+    if content_words(candidate) & content_words(context):
+        return candidate
+    return _sentence(point)
+
+
+def _brief_bridge(text: str, cap: int = 12,
+                  require_coding: bool = True) -> str:
+    """One brief bridge/decision sentence for the Short recap:
+    the shortest complete clause that still names coding."""
+    sentence = _sentence(text)
+    if len(sentence.split()) <= cap:
+        return sentence
+    coding = ("code", "coding", "developer", "software",
+              "programmer", "programming")
+    clauses = [c.strip() for c in re.split(
+        r";|,\s+(?:while|because|so|which|when|and)\s+|,\s+",
+        sentence.rstrip(".")) if c.strip()]
+    candidates = []
+    for clause in clauses:
+        candidate = clause[:1].upper() + clause[1:] + "."
+        if (5 <= len(candidate.split()) <= cap
+                and (not require_coding or any(
+                    word in candidate.lower() for word in coding))
+                and not re.match(r"^(?:is|are|was|were)\b",
+                                 candidate, re.IGNORECASE)):
+            candidates.append(candidate)
+    if candidates:
+        return min(candidates, key=lambda c: len(c.split()))
+    return _complete_point_sentence(sentence, cap)
 
 
 # ---------------------------------------------------------------------------
@@ -2606,19 +2748,25 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
     scenes: list[Scene] = [Scene(
         kind="hook", heading=_curiosity_hook_word(topic),
         body=angle_title(topic, angle),
-        narration=f"{lead}{topic.title} Third: "
+        narration=f"{WARM_INTRO}{lead}{topic.title} Third: "
                   f"{third[:1].lower()}{third[1:]}.",
         bullets=chips)]
     leads = ("One. ", "Two. ", "Three. ")
     for i, point in enumerate(lesson.points[:3]):
-        heading = (_bullet(topic.diagram[i], 7)
-                   if i < len(topic.diagram)
-                   else _point_heading(point))
+        # Heading from the point itself, never the diagram label:
+        # diagram labels are an input->mechanism->result chain, so
+        # label 3 ("New names collide") often names the result while
+        # point 3 teaches a different mechanism ("Name-plus-number
+        # combinations are limited...") — sample22 QA failed that
+        # mismatch as "not grounded in the lesson topic". Diagram
+        # labels stay in the diagram scene and recap chips.
+        heading = _point_heading(point)
         scenes.append(Scene(
             kind="point", heading=f"{i + 1}. {heading}",
             chapter=f"{i + 1}. {heading}",
             body=_sentence(point),
-            narration=leads[i] + _sentence(point),
+            narration=leads[i] + _dense_point(
+                point, 13, f"{topic.title} {heading}"),
             bullets=(f"{i + 1} / 3",)))
     # Diagram/UI-mock scene carries the tradeoff — the visual a
     # generic episode needs, instead of irrelevant code.
@@ -2628,33 +2776,35 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         chapter="The tradeoff",
         body=" → ".join(topic.diagram),
         bullets=tuple(topic.diagram),
-        narration=diagram_lead + _sentence(topic.tradeoff)))
+        narration=diagram_lead + _compress_tradeoff(topic.tradeoff, 7)))
     scenes.append(Scene(
         kind="pitfall", heading="The trap", chapter="The trap",
         body=_bullet(topic.misconception, 11),
-        narration="Trap. Actually, "
-        + _lower_first(_sentence(topic.misconception))))
-    recap_lead = "Save this checklist. " if angle == "checklist" else ""
+        narration="Trap. Actually, " + _lower_first(
+            _dense_point(topic.misconception, 11,
+                         f"{topic.title} {' '.join(topic.diagram)}"))))
+    # Brief recap: ONE bridge sentence (bullets carry the brief
+    # labels); never a spoken repeat of all three points.
+    recap_bridge = _brief_bridge(topic.bridge, 12)
+    if not any(word in recap_bridge.lower() for word in
+               ("code", "coding", "developer", "software",
+                "programmer", "programming")):
+        recap_bridge = _sentence(topic.bridge)
     scenes.append(Scene(
         kind="recap", heading="Recap", bullets=chips,
-        narration=recap_lead + _sentence(topic.bridge)))
+        narration=recap_bridge))
     scenes.append(Scene(
         kind="cta", heading="Subscribe to ScaleWithTech",
         body=WEBSITE, bullets=chips,
-        narration="Comment 1, 2 or 3. Subscribe on YouTube. "
-                  f"{WEBSITE}. Instagram: scalewithtech.daily."))
-    # A "why" title must state a cause in the narration.
-    if "why" in topic.title.lower() and not any(
-            marker in " ".join(sc.narration for sc in scenes).lower()
-            for marker in ("because", "therefore", "that is why")):
-        recap = next(sc for sc in scenes if sc.kind == "recap")
-        recap.narration = "That is why. " + recap.narration
+        narration=_short_cta(chips)))
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Land in the 112-118 word band (and over the 50s floor) with
-    # real content only: clause-complete trims shrink first, then
-    # authored fact/hook sentences and recap reminders pad. No filler.
+    # Land in the 100-112 word band (Echo 0.94, tight 42-55s,
+    # hard <60s, no 50s floor) with real content only:
+    # clause-complete trims shrink first; authored fact/hook
+    # sentences pad only below the band. No filler, no Remember
+    # recap repeats.
     # Trim hook/trap/bridge before touching numbered points, and
     # only accept trims that stay complete sentences (authored
     # points are already concise; fragments are a named defect).
@@ -2666,13 +2816,13 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         return bool(words) and is_complete_point(text) \
             and words[-1].lower() not in _trim_dangling
 
-    if script.word_count > 118:
+    if script.word_count > 112:
         short_third = _bullet(third, 3)
         scenes[0].narration = (
-            f"{lead}{topic.title} Third: "
+            f"{WARM_INTRO}{lead}{topic.title} Third: "
             f"{short_third[:1].lower()}{short_third[1:]}.")
-    for cap in (13, 12, 11, 10):
-        if script.word_count <= 118:
+    for cap in (13, 12, 11, 10, 9, 8):
+        if script.word_count <= 112:
             break
         trap = next(sc for sc in scenes if sc.kind == "pitfall")
         trimmed = _complete_point_sentence(topic.misconception, cap)
@@ -2680,67 +2830,126 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         if _acceptable(trimmed) and len(candidate.split()) \
                 < len(trap.narration.split()):
             trap.narration = candidate
-    for cap in (14, 13, 12, 11):
-        if script.word_count <= 118:
+    for cap in (14, 13, 12, 11, 10, 9):
+        if script.word_count <= 112:
             break
         recap = next(sc for sc in scenes if sc.kind == "recap")
         trimmed = _complete_point_sentence(topic.bridge, cap)
-        candidate = recap_lead + trimmed
+        candidate = trimmed
         if _acceptable(trimmed) and len(candidate.split()) \
                 < len(recap.narration.split()) and any(
                     word in trimmed.lower() for word in
                     ("code", "coding", "developer", "software",
                      "programmer", "programming")):
             recap.narration = candidate
+    for cap in (16, 14, 12):
+        if script.word_count <= 112:
+            break
+        diagram = next(sc for sc in scenes if sc.kind == "diagram")
+        trimmed = _complete_point_sentence(topic.tradeoff, cap)
+        candidate = diagram_lead + trimmed
+        # Tradeoff must keep both choose/when rules.
+        if _acceptable(trimmed) and trimmed.lower().count("choose") >= 2 \
+                and trimmed.lower().count("when") >= 2 and len(
+                    candidate.split()) < len(diagram.narration.split()):
+            diagram.narration = candidate
+    if script.word_count > 112:
+        # Shorten CTA labels/thanks before cutting teaching points;
+        # CTA bullets still carry the full chip meanings.
+        cta = next(sc for sc in scenes if sc.kind == "cta")
+        cta.narration = (
+            "Thank you. "
+            + _comment_choice(_chip_labels(chips), limit=2)
+            + f" Subscribe on YouTube. {WEBSITE}. "
+              "Instagram: scalewithtech.daily.")
     cap = 18
-    while script.word_count > 118 and cap > 11:
+    while script.word_count > 112 and cap > 9:
         cap -= 1
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             trimmed = _complete_point_sentence(lesson.points[i], cap)
             candidate = leads[i] + trimmed
+            # A trim that keeps only the consequence clause ("Photos
+            # stay cleaner...") strands the heading's mechanism and
+            # fails grounding; keep trims sharing heading/title
+            # vocabulary with the point they shorten.
+            grounded = bool(content_words(trimmed) & content_words(
+                f"{topic.title} {scene.heading}"))
             if len(candidate.split()) < len(scene.narration.split()) \
-                    and _acceptable(trimmed):
+                    and _acceptable(trimmed) and grounded:
                 scene.narration = candidate
     # Trims must not delete the why-title cause.
-    if "why" in topic.title.lower() and not any(
-            marker in script.narration.lower()
-            for marker in ("because", "therefore", "that is why",
-                           " so ")):
+    if "why" in topic.title.lower() and not re.search(
+            r"\b(?:because|therefore|so|makes|causes|before|after|"
+            r"first)\b|that is why", script.narration.lower()):
+        # Cause folded into the one recap sentence, not a second
+        # sentence repeating the points.
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        if script.word_count + 3 > 118:
+        if script.word_count + 3 > 112:
+            cta = next(sc for sc in scenes if sc.kind == "cta")
+            cta.narration = (
+                "Thank you. "
+                + _comment_choice(_chip_labels(chips), limit=2)
+                + f" Subscribe on YouTube. {WEBSITE}. "
+                  "Instagram: scalewithtech.daily.")
+        if script.word_count + 3 > 112:
             short_third = _bullet(third, 2)
             scenes[0].narration = (
-                f"{lead}{topic.title} Third: "
+                f"{WARM_INTRO}{lead}{topic.title} Third: "
                 f"{short_third[:1].lower()}{short_third[1:]}.")
-        recap.narration = "That is why. " + recap.narration
-        if script.word_count > 118 and recap_lead:
-            recap.narration = recap.narration.replace(recap_lead, "", 1)
-    # Pad toward 116 words / 50.5s with authored sentences that fit.
+        recap.narration = ("That is why " + _lower_first(
+            recap.narration))
+    # Trap caps can strip the consequence tail that separated the
+    # trap from point 1, recreating a repeated sentence (evergreen
+    # guardrails/server-actions). Restore a distinct trap sentence.
+    _trap_scene = next((sc for sc in scenes if sc.kind == "pitfall"),
+                       None)
+    if _trap_scene is not None:
+        _point_said = [sent for sc in scenes if sc.kind == "point"
+                       for sent in _sentences(sc.narration)]
+        if any(_similar(_trap_scene.narration, said) >= 0.35
+               for said in _point_said if len(said.split()) >= 5):
+            _trap_scene.narration = (
+                "Trap. That assumption breaks in production, "
+                "silently, until real users report it.")
+    # Pad only below the 100-word / 42s floor, with authored
+    # fact/hook material in its own fact scene — never recap
+    # repeats. Denser, not filler: a script already in band ships
+    # as authored.
     pad_candidates = [
         _complete_point_sentence(topic.fact, 16),
         _complete_point_sentence(topic.hook, 14),
-    ] + [f"Remember: {_bullet(chip.split('·', 1)[1].strip(), 5).lower()}."
-         for chip in chips] + [
-        f"Remember: {_bullet(chip.split('·', 1)[1].strip(), 3).lower()}."
-        for chip in chips]
+        _complete_point_sentence(topic.fact, 11),
+    ]
     for extra in pad_candidates:
-        if script.word_count >= 116 \
-                and script.estimated_seconds() >= 50.5:
+        if script.word_count >= 100 \
+                and script.estimated_seconds() >= 42:
             break
-        if script.word_count + len(extra.split()) > 118:
+        if script.word_count + len(extra.split()) > 112:
             continue
         if any(_similar(extra, said) >= 0.5
                for sc in scenes for said in _sentences(sc.narration)):
             continue
-        if extra == pad_candidates[0] and not any(
-                sc.kind == "fact" for sc in scenes):
+        fact_scene = next((sc for sc in scenes
+                           if sc.kind == "fact"), None)
+        if fact_scene is None:
             scenes.insert(len(scenes) - 2, Scene(
                 kind="fact", heading="Worth knowing",
                 body=_bullet(topic.fact, 10), narration=extra))
         else:
-            recap = next(sc for sc in scenes if sc.kind == "recap")
-            recap.narration += " " + extra
+            fact_scene.narration += " " + extra
+    if script.word_count > 112:
+        # Angle framing words go before teaching words.
+        if lead and lead in scenes[0].narration:
+            scenes[0].narration = scenes[0].narration.replace(lead, "", 1)
+        diagram = next(sc for sc in scenes if sc.kind == "diagram")
+        if diagram_lead and diagram.narration.startswith(diagram_lead):
+            diagram.narration = diagram.narration[len(diagram_lead):]
+    if script.word_count > 112:
+        short_third = _bullet(third, 2)
+        scenes[0].narration = (
+            f"{WARM_INTRO}{topic.title} Third: "
+            f"{short_third[:1].lower()}{short_third[1:]}.")
     return script
 
 
@@ -2765,7 +2974,7 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
     scenes: list[Scene] = [
         Scene(kind="hook", heading=_curiosity_hook_word(topic),
               body=angle_title(topic, angle), chapter="Introduction",
-              narration=f"{topic.title} {lesson.hook} "
+              narration=f"{WARM_INTRO_LONG}{topic.title} {lesson.hook} "
                         f"Third: {third[:1].lower()}{third[1:]} "
                         "is where simple explanations break, because "
                         "the answer is a visible tradeoff.",
@@ -2801,8 +3010,11 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
             move.format(label=label[:1].lower() + label[1:],
                         domain=topic.domain or "everyday tech")
             for move in moves)
-        heading = (_bullet(labels[i], 7) if i < len(labels)
-                   else "The tradeoff")
+        # Same sample22 rule as Short: heading from the point
+        # itself (point 4 is the tradeoff sentence, so its heading
+        # is that sentence's own clause, not a bare "The tradeoff"
+        # the narration never repeats).
+        heading = _point_heading(point)
         scenes.append(Scene(
             kind="point", heading=f"{i + 1}. {heading}",
             chapter=f"{i + 1}. {heading}",
@@ -2921,12 +3133,13 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
               bullets=chips,
               narration="Everyday tech and coding share the same "
-                        "tradeoffs. If this made "
-                        "everyday tech click, subscribe to "
-                        "ScaleWithTech for Tech Curiosity, Explained "
-                        "and our coding lessons — the next lesson "
-                        "builds directly on this one. Comment 1, 2 "
-                        f"or 3: which beat surprised you most? More "
+                        "tradeoffs. Thank you for learning with me. "
+                        "If this made everyday tech click, subscribe "
+                        "to ScaleWithTech for Tech Curiosity, "
+                        "Explained and our coding lessons — the "
+                        "next lesson builds directly on this one. "
+                        + _comment_choice(_chip_labels(chips), 4)[:-1]
+                        + ": which beat surprised you most? More "
                         f"lessons at {WEBSITE}. Daily Shorts on "
                         "Instagram: scalewithtech.daily."),
     ]
@@ -2939,11 +3152,13 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
 def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
 
-    First 2s state the false belief ("MYTH. <belief> Wrong.") on screen
-    and in narration. Target 112-118 words at Kokoro am_echo speed 0.98
-    (~146 speech-wpm + expressive pauses; run 17: 116 words at
-    1.06 rendered 48.67s) to land ~51-54s, inside 50-57s. On-screen bodies are short complete phrases, not text
-    walls duplicating the caption pill.
+    Opens "My precious viewers." then states the false belief
+    ("MYTH. <belief> Wrong."). Target 100-112 words at Kokoro
+    am_echo speed 0.94 (~140 speech-wpm + expressive pauses) to
+    land ~46-52s, inside the tight 42-55s target (55-60 warns,
+    >=60 hard-fails, no 50s floor). Recap is one brief decision
+    sentence; CTA thanks viewers and labels Comment 1/2/3
+    meanings. On-screen bodies are short complete phrases.
     """
     if getattr(topic, "content_kind", "coding") == "curiosity":
         return build_curiosity_short(topic, angle=angle, cycle=cycle)
@@ -2983,19 +3198,23 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     scenes: list[Scene] = [Scene(
         kind="hook", heading="MYTH.",
         body=f"False belief: {belief}",
-        narration=f"MYTH. {belief} Wrong. " + _claim(8)
+        narration=f"{WARM_INTRO}MYTH. {belief} Wrong. " + _claim(8)
                   + third_preview,
         bullets=chips,
     )]
     leads = ("One. ", "Two. ", "Three. ")
     for i, point in enumerate(lesson.points[:3]):
-        heading = _point_heading(
-            point, chip_source[i] if i < len(chip_source) else "")
+        # Heading from the point itself: checklist chips are
+        # takeaways in checklist order, not labels for mechanism
+        # point i, so chip headings mismatched narration and
+        # failed grounding QA (sample22 class, coding included).
+        heading = _point_heading(point)
         scenes.append(Scene(
             kind="point", heading=f"{i + 1}. {heading}",
             chapter=f"{i + 1}. {heading}",
             body=_sentence(point),
-            narration=leads[i] + _sentence(point),
+            narration=leads[i] + _dense_point(
+                point, 13, f"{topic.title} {heading}"),
             bullets=(f"{i + 1} / 3",)))
     if lesson.bad_code:
         bad_lang = _bad_language(lesson.bad_code)
@@ -3007,7 +3226,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             bullets=("bad_code",),
             narration="Bad: " + _bullet(
                           lesson.pitfalls[0] if lesson.pitfalls else
-                          lesson.hook, 9) + "."))
+                          lesson.hook, 8) + "."))
     if lesson.code:
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
         scenes.append(Scene(
@@ -3016,7 +3235,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             language=lesson.language, filename=_code_filename(
                 lesson, topic, lesson.language),
             bullets=("fix_code",),
-            narration="Fix: " + _complete_point_sentence(walk, 12)))
+            narration="Fix: " + _complete_point_sentence(walk, 11)))
     else:
         fact_text = lesson.fact
         if any(_similar(fact_text, pt) >= 0.35
@@ -3030,7 +3249,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         scenes.append(Scene(
             kind="fact", heading="Worth knowing",
             body=_bullet(fact_text, 10),
-            narration=_complete_point_sentence(fact_text, 14)))
+            narration=_complete_point_sentence(fact_text, 12)))
     spoken = tuple(sentence for scene in scenes
                    for sentence in _sentences(scene.narration))
     trap_source, trap_sentence = _trap_for_short(lesson, belief, spoken)
@@ -3040,7 +3259,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     scenes.append(Scene(
         kind="pitfall", heading="The trap",
         body=_bullet(trap_source, 11),
-        narration="Trap. " + trap_sentence))
+        narration="Trap. " + _complete_point_sentence(
+            trap_sentence, 12)))
     short_name = " ".join(
         lesson.name.split(":")[0].split(",")[0].split()[:3])
     short_name = re.sub(r"\s+(?:for|with|and|of|the)$", "", short_name)
@@ -3055,55 +3275,88 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             lesson.canonical is not None and sum(
                 "choose" in pt.lower() and "when" in pt.lower()
                 for pt in lesson.points[:3]) >= 2):
-        recap_text = (
-            f"Choose {short_name} when correctness matters most; "
-            f"simpler path otherwise.")
+        # Name both title options when the title offers a choice
+        # ("JWTs vs Session Cookies"), else the lesson vs simpler.
+        head = re.split(r"[:—-]", topic.title, maxsplit=1)[0]
+        options = []
+        if re.search(r"\bor\b|\bvs\.?\b", head, re.IGNORECASE):
+            for part in re.split(r",|\bor\b|\bvs\.?\b", head,
+                                 flags=re.IGNORECASE):
+                words = [w for w in re.findall(
+                    r"[A-Za-z][A-Za-z0-9+#.-]*", part)
+                    if w.lower() not in {"the", "a", "an", "what",
+                                         "which", "how", "why"}]
+                if words:
+                    options.append(words[-1])
+        if len(options) >= 2:
+            recap_text = (
+                f"Choose {options[0]} when correctness matters "
+                f"most; choose {options[1].lower()} otherwise.")
+        else:
+            recap_text = (
+                f"Choose {' '.join(short_name.split()[:2])} when "
+                "correctness matters most; simpler path otherwise.")
     else:
         recap_text = _sentences(lesson.payoff)[0]
     scenes.append(Scene(
         kind="recap", heading="Recap", bullets=chips,
-        narration=_complete_point_sentence(recap_text, 16)))
+        narration=_brief_bridge(recap_text, 12, require_coding=False) if angle != "comparison" else _complete_point_sentence(recap_text, 12)))
     scenes.append(Scene(
         kind="cta", heading="Subscribe to ScaleWithTech",
         body=WEBSITE,
         bullets=chips,
-        narration="Comment 1, 2 or 3. Subscribe on YouTube. "
-                  f"{WEBSITE}. Instagram: scalewithtech.daily."))
+        narration=_short_cta(chips)))
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Trim to <=118 without touching the myth hook's first sentences.
+    # Trim to <=112: clause-complete point trims first, then
+    # trap/recap/code/hook/CTA labels. Teaching stays dense.
     cap = 16
-    while script.word_count > 118 and cap > 11:
+    while script.word_count > 112 and cap > 10:
         cap -= 1
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], cap)
+            # Trim must stay grounded in its heading/title (a
+            # consequence-only clause strands the mechanism).
             if (is_complete_point(candidate)
+                    and content_words(candidate) & content_words(
+                        f"{script.title} {scene.heading}")
                     and len(candidate.split()) < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 118:
+    if script.word_count > 112:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
         trimmed = _complete_point_sentence(trap_source, 11)
         # Never trim the trap back into the hook's belief sentence.
         if _similar(trimmed, belief) < 0.75:
             pitfall.narration = "Trap. " + trimmed
-    if script.word_count > 118:
+    if script.word_count > 112:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         if angle != "comparison":
             recap.narration = _complete_point_sentence(recap_text, 12)
-    if script.word_count > 118 and lesson.code:
+        else:
+            recap.narration = _sentence(recap_text)
+    if script.word_count > 112:
+        # Shorten CTA labels/thanks before removing scenes; CTA
+        # bullets still carry the full chip meanings.
+        cta = next(sc for sc in scenes if sc.kind == "cta")
+        cta.narration = (
+            "Thank you. "
+            + _comment_choice(_chip_labels(chips), limit=2)
+            + f" Subscribe on YouTube. {WEBSITE}. "
+              "Instagram: scalewithtech.daily.")
+    if script.word_count > 112 and lesson.code:
         fix = [sc for sc in scenes if sc.kind == "code"][-1]
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
         fix.narration = "Fix: " + _complete_point_sentence(walk, 11)
-    if script.word_count > 118:
+    if script.word_count > 112:
         hook = scenes[0]
-        hook.narration = (f"MYTH. {belief} Wrong. "
+        hook.narration = (f"{WARM_INTRO}MYTH. {belief} Wrong. "
                           + _claim(7) + third_preview)
-    if script.word_count > 118:
+    if script.word_count > 112:
         hook = scenes[0]
-        hook.narration = (f"MYTH. {_complete_point_sentence(belief, 9)} "
+        hook.narration = (f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 9)} "
                           "Wrong. " + _claim(6) + third_preview)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = "Trap. " + _complete_point_sentence(
@@ -3112,38 +3365,45 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         if angle != "comparison":
             recap_scene.narration = _complete_point_sentence(
                 recap_text, 10)
-    if script.word_count > 118:
-        bad_scenes = [sc for sc in scenes
-                      if sc.kind == "code" and sc.body == "bad_code"]
-        if bad_scenes:
-            scenes.remove(bad_scenes[0])
-    if script.word_count > 118:
+    if script.word_count > 112:
+        # Shorten the bad-code narration before ever removing the
+        # bad->fix contrast scene (premium structure).
         for sc in scenes:
-            if sc.kind == "code":
+            if sc.kind == "code" and sc.body == "bad_code":
+                sc.narration = "Bad: " + _bullet(
+                    lesson.pitfalls[0] if lesson.pitfalls else
+                    lesson.hook, 5) + "."
+    if script.word_count > 112:
+        for sc in scenes:
+            if sc.kind == "code" and sc.body != "bad_code":
                 walk = lesson.walkthrough[0] if lesson.walkthrough else ""
                 sc.narration = "Fix: " + _complete_point_sentence(walk, 9)
-    if script.word_count > 118:
+    if script.word_count > 112:
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 12)
             if (is_complete_point(candidate)
+                    and content_words(candidate) & content_words(
+                        f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 118:
+    if script.word_count > 112:
         scenes[0].narration = (
-            f"MYTH. {_complete_point_sentence(belief, 8)} Wrong. "
+            f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 8)} Wrong. "
             + _claim(5) + third_preview)
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 11)
             if (is_complete_point(candidate)
+                    and content_words(candidate) & content_words(
+                        f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 118:
+    if script.word_count > 112:
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = "Trap. " + _complete_point_sentence(
             trap_sentence, 8)
@@ -3151,11 +3411,11 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             if sc.kind == "code" and sc.body != "bad_code":
                 walk = lesson.walkthrough[0] if lesson.walkthrough else ""
                 sc.narration = "Fix: " + _complete_point_sentence(walk, 8)
-    if script.word_count > 118:
+    if script.word_count > 112:
         fact_scenes = [sc for sc in scenes if sc.kind == "fact"]
         if fact_scenes:
             scenes.remove(fact_scenes[0])
-    if script.word_count > 118:
+    if script.word_count > 112:
         for sc in scenes:
             if sc.kind == "code" and sc.body != "bad_code":
                 sc.narration = ("Fix: " + _bullet(lesson.checklist[0], 6)
@@ -3164,21 +3424,21 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         if len(trap_scene.narration.split()) > 10:
             trap_scene.narration = (
                 "Trap. " + _complete_point_sentence(trap_sentence, 7))
-    if script.word_count > 118:
+    if script.word_count > 112:
         scenes[0].narration = (
-            f"MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
+            f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
             + _claim(4) + third_preview)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = ("Trap. " +
             _complete_point_sentence(trap_sentence, 6))
-    if script.word_count > 118:
+    if script.word_count > 112:
         # Last-resort trims that keep complete sentences: shorter
         # third preview, recap, points and trap (sample17 hook
         # preview lengthened the hook; word band still wins).
         short_third = _bullet(chip_source[2], 4) if len(
             chip_source) > 2 else "the trap"
         scenes[0].narration = (
-            f"MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
+            f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
             + _claim(4)
             + f"Third: {short_third[:1].lower()}{short_third[1:]}.")
         recap_scene = next(sc for sc in scenes if sc.kind == "recap")
@@ -3189,29 +3449,31 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 10)
             if (is_complete_point(candidate)
+                    and content_words(candidate) & content_words(
+                        f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 118:
+    if script.word_count > 112:
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = ("Trap. " +
             _complete_point_sentence(trap_sentence, 6))
         fact_scenes = [sc for sc in scenes if sc.kind == "fact"]
         if fact_scenes:
             scenes.remove(fact_scenes[0])
-    if script.word_count > 118:
+    if script.word_count > 112:
         for sc in scenes:
             if sc.kind == "code" and sc.body != "bad_code":
                 walk = lesson.walkthrough[0] if lesson.walkthrough else ""
                 sc.narration = "Fix: " + _complete_point_sentence(
                     walk, 6)
         scenes[0].narration = (
-            f"MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
+            f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
             + _claim(3)
             + f"Third: {_bullet(chip_source[2], 3).lower()}.")
-    if script.word_count > 118:
+    if script.word_count > 112:
         scenes[0].narration = (
-            f"MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
+            f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
             f"Third: {_bullet(chip_source[2], 3).lower()}.")
         recap_scene = next(sc for sc in scenes if sc.kind == "recap")
         if angle != "comparison":
@@ -3225,124 +3487,124 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 9)
             if (is_complete_point(candidate)
+                    and content_words(candidate) & content_words(
+                        f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    # Pad to >=112 with real content (fact, then second pitfall),
-    # skipping any candidate already spoken (e.g. when the trap had
-    # to fall back to the fact) so padding cannot repeat a sentence.
-    if script.word_count < 112:
+    # Trap caps can strip the consequence tail that separated the
+    # trap from point 1, recreating a repeated sentence (evergreen
+    # guardrails/server-actions). Restore a distinct trap sentence.
+    _trap_scene = next((sc for sc in scenes if sc.kind == "pitfall"),
+                       None)
+    if _trap_scene is not None:
+        _point_said = [sent for sc in scenes if sc.kind == "point"
+                       for sent in _sentences(sc.narration)]
+        if any(_similar(_trap_scene.narration, said) >= 0.35
+               for said in _point_said if len(said.split()) >= 5):
+            _trap_scene.narration = (
+                "Trap. That assumption breaks in production, "
+                "silently, until real users report it.")
+    # Pad only below the 100-word / 42s floor, with authored
+    # fact/pitfall/example material — never Remember recap repeats
+    # (sample22: denser, not filler; recap stays one sentence).
+    def _needs_pad() -> bool:
+        return (script.word_count < 100
+                or script.estimated_seconds() < 42)
+
+    if _needs_pad():
         fact_sentence = _complete_point_sentence(
-            lesson.fact, max(8, 116 - script.word_count))
+            lesson.fact, max(8, 108 - script.word_count))
         if (not _already_spoken(scenes, fact_sentence)
-                and script.word_count + len(fact_sentence.split()) <= 118):
+                and script.word_count + len(fact_sentence.split()) <= 112):
             scenes.insert(len(scenes) - 2, Scene(
                 kind="fact", heading="Worth knowing",
                 body=_bullet(lesson.fact, 10),
                 narration=fact_sentence))
-    if script.word_count < 112:
+    if _needs_pad():
         pitfall_scene = next(sc for sc in scenes if sc.kind == "pitfall")
-        for extra in [*lesson.pitfalls[1:], lesson.example]:
+        for extra in [*lesson.pitfalls[1:], lesson.example,
+                      *lesson.points[3:]]:
             extra_sentence = _complete_point_sentence(
-                extra, max(8, 116 - script.word_count))
+                extra, max(8, 108 - script.word_count))
             if (not _already_spoken(scenes, extra_sentence)
                     and script.word_count
-                    + len(extra_sentence.split()) <= 118):
+                    + len(extra_sentence.split()) <= 112):
                 pitfall_scene.narration += " " + extra_sentence
                 break
-    if script.word_count < 112:
-        recap = next(sc for sc in scenes if sc.kind == "recap")
-        for extra in [lesson.example, lesson.fact, *lesson.checklist]:
+    if _needs_pad():
+        fact_scene = next((sc for sc in scenes
+                           if sc.kind == "fact"), None)
+        for extra in [lesson.example, *lesson.checklist,
+                      _sentences(lesson.payoff)[0]]:
             extra_sentence = _complete_point_sentence(
-                extra, max(8, 116 - script.word_count))
-            if (not _already_spoken(scenes, extra_sentence)
-                    and script.word_count
-                    + len(extra_sentence.split()) <= 118):
-                recap.narration += " " + extra_sentence
-                break
-    if script.word_count < 114 or script.estimated_seconds() < 50.5:
-        recap = next(sc for sc in scenes if sc.kind == "recap")
-        pad_extras = tuple(
-            f"Remember: {_bullet(item, 5).lower()}."
-            for item in lesson.checklist) + tuple(
-            _complete_point_sentence(pt, 12)
-            for pt in lesson.points[3:]) + tuple(
-            _complete_point_sentence(pf, 12)
-            for pf in lesson.pitfalls) + (
-            _complete_point_sentence(lesson.fact, 12),
-            _sentences(lesson.payoff)[0],
-            f"Verify the {lesson.name} behaviour users actually see.") + tuple(
-            f"Remember: {_bullet(item, 3).lower()}."
-            for item in lesson.checklist)
-        _rot = (cycle + ANGLE_IDS.index(angle)) % len(pad_extras)
-        pad_extras = pad_extras[_rot:] + pad_extras[:_rot]
-        for extra in pad_extras:
-            if ((script.word_count < 114
-                    or script.estimated_seconds() < 50.5)
-                    and extra not in script.narration
-                    and (not _already_spoken(scenes, extra)
-                         or (extra.startswith("Remember:")
-                             and all(_similar(extra, sent) < 0.5
-                                     for sent in _sentences(
-                                         recap.narration))))
-                    and script.word_count + len(extra.split()) <= 118):
-                recap.narration += " " + extra
+                extra, max(8, 108 - script.word_count))
+            if (_already_spoken(scenes, extra_sentence)
+                    or script.word_count
+                    + len(extra_sentence.split()) > 112):
+                continue
+            if fact_scene is None:
+                scenes.insert(len(scenes) - 2, Scene(
+                    kind="fact", heading="Worth knowing",
+                    body=_bullet(extra, 10),
+                    narration=extra_sentence))
+            else:
+                fact_scene.narration += " " + extra_sentence
+            break
     if ("why" in script.title.lower()
-            and not any(marker in script.narration.lower() for marker in
-                        ("because", "therefore", "that is why"))
-            ):
+            and not re.search(
+                r"\b(?:because|therefore|so|makes|causes)\b|"
+                r"that is why", script.narration.lower())):
+        # Cause folded into the one recap sentence.
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        if script.word_count + 3 > 118:
+        if script.word_count + 3 > 112:
             removable = [sc for sc in scenes
                          if sc.kind in {"fact"}
                          or (sc.kind == "code" and sc.body == "bad_code")]
             if removable:
                 scenes.remove(removable[0])
-            else:
-                trap = next(sc for sc in scenes if sc.kind == "pitfall")
-                trap.narration = ("Trap. " +
-                _complete_point_sentence(trap_sentence, 6))
-        recap.narration += " That is why."
-    if script.word_count < 114 or script.estimated_seconds() < 50.5:
+        recap.narration = ("That is why " + _lower_first(
+            recap.narration))
+    if script.word_count > 112:
+        # Final guard: shorten recap, then CTA labels, never by
+        # repeating points or dropping the thank-you/labels.
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        pad_extras = tuple(
-            f"Remember: {_bullet(item, 5).lower()}."
-            for item in lesson.checklist) + tuple(
-            _complete_point_sentence(pt, 12)
-            for pt in lesson.points[3:]) + tuple(
-            _complete_point_sentence(pf, 12)
-            for pf in lesson.pitfalls) + (
-            _complete_point_sentence(lesson.fact, 12),
-            _sentences(lesson.payoff)[0],
-            f"Verify the {lesson.name} behaviour users actually see.") + tuple(
-            f"Remember: {_bullet(item, 3).lower()}."
-            for item in lesson.checklist)
-        _rot = (cycle + ANGLE_IDS.index(angle)) % len(pad_extras)
-        pad_extras = pad_extras[_rot:] + pad_extras[:_rot]
-        for extra in pad_extras:
-            if ((script.word_count < 114
-                    or script.estimated_seconds() < 50.5)
-                    and extra not in script.narration
-                    and (not _already_spoken(scenes, extra)
-                         or (extra.startswith("Remember:")
-                             and all(_similar(extra, sent) < 0.5
-                                     for sent in _sentences(
-                                         recap.narration))))
-                    and script.word_count + len(extra.split()) <= 118):
-                recap.narration += " " + extra
-    if script.word_count > 118:
-        # Padding/why-cause additions must never break the word
-        # band: drop Remember pads first, then shorten recap.
-        recap = next(sc for sc in scenes if sc.kind == "recap")
-        kept = [sent for sent in _sentences(recap.narration)
-                if not sent.lower().startswith("remember:")]
-        if kept:
-            recap.narration = " ".join(kept)
-    if script.word_count > 118:
-        recap = next(sc for sc in scenes if sc.kind == "recap")
-        parts = _sentences(recap.narration)
-        if len(parts) > 1:
-            recap.narration = " ".join(parts[:-1])
+        if angle != "comparison":
+            recap.narration = _complete_point_sentence(recap_text, 9)
+    if script.word_count > 112:
+        cta = next(sc for sc in scenes if sc.kind == "cta")
+        cta.narration = (
+            "Thank you. "
+            + _comment_choice(_chip_labels(chips), limit=2)
+            + f" Subscribe on YouTube. {WEBSITE}. "
+              "Instagram: scalewithtech.daily.")
+    if script.word_count > 112:
+        # Last-resort denser trims before removing any scene:
+        # fix walkthrough, trap and recap to their clause cores.
+        for sc in scenes:
+            if sc.kind == "code" and sc.body != "bad_code":
+                walk = lesson.walkthrough[0] if lesson.walkthrough else ""
+                candidate = "Fix: " + _complete_point_sentence(walk, 9)
+                if len(candidate.split()) < len(sc.narration.split()):
+                    sc.narration = candidate
+        trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
+        candidate = "Trap. " + _complete_point_sentence(
+            trap_sentence, 8)
+        if len(candidate.split()) < len(trap_scene.narration.split()):
+            trap_scene.narration = candidate
+    if script.word_count > 112:
+        bad_scenes = [sc for sc in scenes
+                      if sc.kind == "code" and sc.body == "bad_code"]
+        if bad_scenes and script.word_count - bad_scenes[0].words >= 100:
+            scenes.remove(bad_scenes[0])
+    if script.word_count > 112:
+        # Hook preview words go before teaching words.
+        short_third = _bullet(chip_source[2], 3) if len(
+            chip_source) > 2 else "the trap"
+        scenes[0].narration = (
+            f"{WARM_INTRO}MYTH. "
+            f"{_complete_point_sentence(belief, 7)} Wrong. "
+            f"Third: {short_third[:1].lower()}{short_third[1:]}.")
     return script
 
 
@@ -3392,7 +3654,7 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word,
               body=angle_title(topic, angle), chapter="Introduction",
-              narration=f"{word} " + hook_text
+              narration=f"{WARM_INTRO_LONG}{word} " + hook_text
               + f" Third: {_bullet(chip_source[2], 6).lower()} "
                 "is where production usually breaks.",
               bullets=chips),
@@ -3423,8 +3685,8 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             m.format(name=lesson.name) for m in moves)
         scenes.append(Scene(
             kind="point",
-            heading=f"{i + 1}. {_point_heading(point, lesson.checklist[i] if i < len(lesson.checklist) else '')}",
-            chapter=f"{i + 1}. {_point_heading(point, lesson.checklist[i] if i < len(lesson.checklist) else '')}",
+            heading=f"{i + 1}. {_point_heading(point)}",
+            chapter=f"{i + 1}. {_point_heading(point)}",
             body=_sentence(point),
             narration=narration,
             bullets=(f"{i + 1} / {min(len(lesson.points), 4)}",)))
@@ -3520,14 +3782,16 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                         f"That note is worth more than rewatching any "
                         f"lesson three times."),
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
-              bullets=tuple(lesson.checklist[:3]),
+              bullets=chips,
               narration=lesson.payoff
-              + f" If this made the mechanism click, subscribe to "
+              + " Thank you for learning with me. "
+                f"If this made the mechanism click, subscribe to "
                 f"ScaleWithTech for {series_for(topic.category)} — the "
                 f"next lesson builds directly on this one, and it "
                 f"starts with the edge case most teams get wrong. "
-                f"Comment 1, 2 or 3: which beat should get its own "
-                f"deep dive next? More lessons at {WEBSITE}. "
+                + _comment_choice(_chip_labels(chips), 4)[:-1]
+                + ": which beat should get its own deep dive next? "
+                f"More lessons at {WEBSITE}. "
                 f"Daily Shorts on Instagram: scalewithtech.daily."),
     ]
     tier = duration_tier_for(topic, angle, cycle)
@@ -3769,7 +4033,8 @@ def build_demo_long(topic: Topic, angle: str = "core",
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word, body=demo.title,
               chapter="Introduction", bullets=chips,
-              narration=f"{word} {demo.hook} Stay for the moment we "
+              narration=f"{WARM_INTRO_LONG}{word} {demo.hook} "
+                        "Stay for the moment we "
                         f"run it together, read the output line by "
                         f"line, and test the version that breaks "
                         f"production."),
@@ -3973,7 +4238,7 @@ def build_demo_long(topic: Topic, angle: str = "core",
                         "That small note, in your own words, is worth "
                         "more than rewatching at double speed."),
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
-              bullets=tuple(demo.checklist[:3]),
+              bullets=chips,
               narration=demo.payoff
                         + " No pressure either way; thank you for "
                           "spending this time learning with us. "
@@ -3982,10 +4247,12 @@ def build_demo_long(topic: Topic, angle: str = "core",
                           "warmly invited to subscribe to ScaleWithTech "
                           "for the next lesson — it builds directly on "
                           "this one, at the same unhurried pace. "
-                          "Comment 1, 2 or 3: which step should get "
-                          f"its own deep dive next? More at {WEBSITE}. "
-                          "Daily Shorts on Instagram: "
-                          "scalewithtech.daily."),
+                          + _comment_choice(
+                              _chip_labels(chips), 4)[:-1]
+                          + ": which step should get its own deep "
+                            f"dive next? More at {WEBSITE}. "
+                            "Daily Shorts on Instagram: "
+                            "scalewithtech.daily."),
     ]
     script = Script(format="long", topic_slug=topic.slug,
                     title=demo.title, scenes=scenes, source="curated",
@@ -4111,18 +4378,27 @@ def qa_script(script: Script, topic: Topic) -> dict:
     if script.format == "long" and tier == "deep":
         word_band, second_band = (1600, 3200), (600, 1260)
     elif script.format == "long":
-        word_band, second_band = (1050, 2000), (480, 900)  # am_echo 1.0
+        word_band, second_band = (1050, 2000), (480, 900)  # am_echo 0.96
     else:
         word_band = (spec.min_words, spec.max_words)
-        second_band = (spec.target_seconds[0],
-                       spec.target_seconds[1] * 1.15)
+        second_band = spec.target_seconds  # tight 42-55s
     add("word_count", word_band[0] <= words <= word_band[1],
         f"{words} words (target {word_band[0]}-{word_band[1]}, "
         f"tier={tier})")
     seconds = script.estimated_seconds()
-    add("estimated_duration",
-        second_band[0] <= seconds <= second_band[1],
-        f"~{seconds:.0f}s estimated (tier={tier})")
+    if script.format == "short":
+        # Target 42-55s; 55-60 warns; >=60 hard-fails. No 50 floor.
+        duration_ok = second_band[0] <= seconds < 60
+        add("estimated_duration", duration_ok,
+            f"~{seconds:.0f}s estimated (target "
+            f"{second_band[0]}-{second_band[1]}s, warn 55-60, "
+            "fail >=60)")
+        if duration_ok and seconds > second_band[1]:
+            checks[-1]["level"] = "warn"
+    else:
+        add("estimated_duration",
+            second_band[0] <= seconds <= second_band[1],
+            f"~{seconds:.0f}s estimated (tier={tier})")
 
     on_screen = " ".join(
         [script.title]
@@ -4191,6 +4467,11 @@ def qa_script(script: Script, topic: Topic) -> dict:
     add("hook_quality", hook_ok, hook_detail)
     add("has_hook", bool(script.scenes)
         and script.scenes[0].kind == "hook", "first scene is hook")
+    warm_ok = bool(script.scenes and "my precious viewers" in
+                   script.scenes[0].narration.lower())
+    add("warm_intro", warm_ok,
+        "opens 'my precious viewers'" if warm_ok
+        else "missing warm 'my precious viewers' intro")
     add("scene_count",
         len(script.scenes) >= (6 if script.format == "short" else 10),
         f"{len(script.scenes)} scenes")
@@ -4267,16 +4548,19 @@ def qa_script(script: Script, topic: Topic) -> dict:
     if script.format == "short":
         last = script.scenes[-1] if script.scenes else None
         cta_ok = bool(last and last.kind == "cta" and re.search(
-            r"comment 1, 2 or 3|comment below", last.narration.lower()))
-        add("cta_choice", cta_ok, "easy-choice comment CTA last"
-            if cta_ok else "missing comment-choice CTA")
+            r"comment 1 for .+?, 2 for .+?, (?:or )?3 for ",
+            last.narration.lower()))
+        add("cta_choice", cta_ok,
+            "labelled Comment 1/2/3 meanings last"
+            if cta_ok else "comment 1/2/3 meanings not labelled")
         # No loop slogan: sample18's "Myth checked." existed only
         # to echo the hook word. The CTA ends cleanly on Instagram.
         clean_ok = bool(last and not cta_reasons(
             last.narration, "short"))
         add("clean_cta_ending", clean_ok,
-            "CTA ends Subscribe, website, Instagram"
-            if clean_ok else "CTA tail after Instagram")
+            "CTA thank-you, labelled choice, Subscribe, website, "
+            "Instagram" if clean_ok else
+            "CTA missing thank-you/labels or tail after Instagram")
     else:
         rehook = [sc for sc in script.scenes
                   if sc.chapter == "Re-hook"
@@ -4293,11 +4577,15 @@ def qa_script(script: Script, topic: Topic) -> dict:
     # Teaching quality (UDxoj0Q9toQ 3/10 review): complete points,
     # title promise delivered, relevant code only, Subscribe+website
     # outro, dense Short teaching. These fail publishing, not warn.
+    # Grounding terms mirror quality.qa_script_content (title +
+    # scene headings, plus topic identity): including topic.points
+    # or scene bodies made grounding tautological — every point
+    # "shared vocabulary" with itself — so script QA passed
+    # sample22 while video QA failed it. The two gates must agree.
     topic_terms = content_words(
         f"{script.title} {topic.title} {topic.category} "
-        f"{' '.join(topic.points)} {topic.slug.replace('-', ' ')} "
-        + " ".join(sc.heading + " " + sc.body + " "
-                   + " ".join(sc.bullets) for sc in script.scenes))
+        f"{topic.slug.replace('-', ' ')} {' '.join(topic.tags)} "
+        + " ".join(sc.heading for sc in script.scenes))
     point_scenes = [sc for sc in script.scenes if sc.kind == "point"]
     fragment_reasons = []
     for sc in point_scenes[:4]:

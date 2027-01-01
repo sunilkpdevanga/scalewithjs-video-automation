@@ -103,12 +103,15 @@ class Script:
         # House voice am_echo, measured on real scripts (run 16:
         # 118 words at 0.82 rendered 78.53s; merged breath groups
         # at speed 1.0 synthesised 55.4s locally; run 17: 116
-        # words at 1.06 rendered 48.67s). Short 0.98 = ~146
-        # speech-wpm estimates 112-118 words at ~51-54s.
-        # Long 1.0 = ~148 speech-wpm calm + pauses, standard
-        # lessons ~11-12 min, deep tier inside 20 min.
+        # words at 1.06 rendered 48.67s). Sample22 recalibration:
+        # Short speed 0.98 -> 0.94 scales 146 speech-wpm to
+        # 146*0.94/0.98 = ~140; the 100-112 word band then
+        # estimates ~46-52s, inside the tight 42-55s target
+        # (55-60 warns, >=60 hard-fails, no 50s floor).
+        # Long speed 1.0 -> 0.96 scales 148 to ~142 speech-wpm
+        # calm + pauses, standard lessons ~11-12 min.
         if words_per_minute is None:
-            words_per_minute = 146.0 if self.format == "short" else 148.0
+            words_per_minute = 140.0 if self.format == "short" else 142.0
         # Expressive prosody: scene-type speed factors scale speech
         # time and planned pauses are real silence in the scene.
         from .prosody import plan_narration

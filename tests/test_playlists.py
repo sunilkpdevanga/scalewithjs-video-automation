@@ -151,7 +151,7 @@ class TestPlaylistMapping(unittest.TestCase):
         desc = youtube.playlist_description("React | ScaleWithTech")
         self.assertIn("React", desc)
         self.assertIn("@ScaleWithTech", desc)
-        self.assertIn("scalewithtech.page.dev", desc)
+        self.assertIn("scalewithtech.pages.dev", desc)
 
 
 class TestAddToPlaylists(unittest.TestCase):
@@ -166,7 +166,7 @@ class TestAddToPlaylists(unittest.TestCase):
         self.assertIn("youtube.com/playlist?list=", entry["url"])
         title, body = fake.created[0]
         self.assertEqual(body["status"]["privacyStatus"], "public")
-        self.assertIn("scalewithtech.page.dev",
+        self.assertIn("scalewithtech.pages.dev",
                       body["snippet"]["description"])
         self.assertEqual(fake.inserted, [(entry["playlist_id"], "vid1")])
         # 1 list + 50 create + 1 dedupe check + 50 insert
