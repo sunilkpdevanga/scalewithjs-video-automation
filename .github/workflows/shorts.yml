@@ -58,7 +58,7 @@ jobs:
   short:
     name: Generate daily Short
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       YOUTUBE_OAUTH_JSON: ${{ secrets.YOUTUBE_OAUTH_JSON }}
       # Instagram Reels dual-publish (optional: absent secrets = graceful
