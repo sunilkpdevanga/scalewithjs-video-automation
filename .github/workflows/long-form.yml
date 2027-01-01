@@ -169,7 +169,7 @@ jobs:
                         f"({r.get('voice')}, engine {r.get('voice_engine')})"]
               qa = r.get("video_qa") or {}
               lines.append(f"- **QA:** {'passed' if qa.get('passed') else 'FAILED'} "
-                           f"({qa.get('duration_seconds')}s, {qa.get('size_mb')} MB)")
+                           f"({qa.get('duration_seconds')}s, {qa.get('size_mb')} MB, 3840x2160)")
               published = r.get("published")
               if r.get("publish_error"):
                   lines.append(f"- **YouTube:** publishing deferred/refused — {r['publish_error']}")
