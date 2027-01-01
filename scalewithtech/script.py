@@ -2390,8 +2390,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
 
     First 2s state the false belief ("MYTH. <belief> Wrong.") on screen
-    and in narration. Target 112-118 words at Kokoro am_echo speed 0.82
-    (~156 speech-wpm + expressive pauses) to land 50-57s. On-screen bodies are short complete phrases, not text
+    and in narration. Target 112-118 words at Kokoro am_echo speed 1.06
+    (~150 speech-wpm measured + expressive pauses) to land 50-57s. On-screen bodies are short complete phrases, not text
     walls duplicating the caption pill.
     """
     lesson = _lesson_for(topic)
@@ -2622,7 +2622,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                     + len(extra_sentence.split()) <= 118):
                 recap.narration += " " + extra_sentence
                 break
-    if script.word_count < 116 or script.estimated_seconds() < 50.5:
+    if script.word_count < 116 or script.estimated_seconds() < 51.0:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         pad_extras = ("Measure results before changing anything.",
                       "Predict output before running code.",
@@ -2636,10 +2636,14 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                       "Ship small, observe, scale gradually.",
                       "Measure before changing anything.",
                       "Predict output before running.",
-                      "Check production data first.")
+                      "Check production data first.",
+                      "Measure first, always.",
+                      "Verify in production.",
+                      "Test the boundaries.")
         pad_extras = pad_extras[(cycle + ANGLE_IDS.index(angle)) % len(pad_extras):] + pad_extras[:(cycle + ANGLE_IDS.index(angle)) % len(pad_extras)]
         for extra in pad_extras:
-            if (script.word_count < 116
+            if ((script.word_count < 116
+                    or script.estimated_seconds() < 51.0)
                     and extra not in script.narration
                     and script.word_count + len(extra.split()) <= 118):
                 recap.narration += " " + extra
@@ -2658,7 +2662,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 trap = next(sc for sc in scenes if sc.kind == "pitfall")
                 trap.narration = "Trap. That mistake breaks production."
         recap.narration += " That is why."
-    if script.word_count < 116 or script.estimated_seconds() < 50.5:
+    if script.word_count < 116 or script.estimated_seconds() < 51.0:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         pad_extras = ("Measure results before changing anything.",
                       "Predict output before running code.",
@@ -2672,10 +2676,14 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                       "Ship small, observe, scale gradually.",
                       "Measure before changing anything.",
                       "Predict output before running.",
-                      "Check production data first.")
+                      "Check production data first.",
+                      "Measure first, always.",
+                      "Verify in production.",
+                      "Test the boundaries.")
         pad_extras = pad_extras[(cycle + ANGLE_IDS.index(angle)) % len(pad_extras):] + pad_extras[:(cycle + ANGLE_IDS.index(angle)) % len(pad_extras)]
         for extra in pad_extras:
-            if (script.word_count < 116
+            if ((script.word_count < 116
+                    or script.estimated_seconds() < 51.0)
                     and extra not in script.narration
                     and script.word_count + len(extra.split()) <= 118):
                 recap.narration += " " + extra
@@ -2921,7 +2929,7 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         insert_at = next((i for i, sc in enumerate(scenes)
                           if sc.kind == "recap"), len(scenes) - 2)
         scenes[insert_at:insert_at] = deep_scenes
-        _adjust_long(scenes, lesson, seed, floor=1950, ceil=2500)
+        _adjust_long(scenes, lesson, seed, floor=1950, ceil=2350)
     else:
         _adjust_long(scenes, lesson, seed)
     if angle == "comparison":
@@ -3438,7 +3446,7 @@ def qa_script(script: Script, topic: Topic) -> dict:
     if script.format == "long" and tier == "deep":
         word_band, second_band = (1600, 3200), (600, 1260)
     elif script.format == "long":
-        word_band, second_band = (1050, 2000), (480, 900)  # calm am_echo
+        word_band, second_band = (1050, 2000), (480, 900)  # am_echo 1.0
     else:
         word_band = (spec.min_words, spec.max_words)
         second_band = (spec.target_seconds[0],

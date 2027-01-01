@@ -87,12 +87,14 @@ class Script:
         # Expressive prosody: pauses are explicit silence, so the
         # speech-only rate is faster than the old whole-scene pace
         # (which hid punctuation pauses inside the measured rate).
-        # House voice am_echo (preview C): 167 wpm at speed 0.88, so
-        # Short 0.82 = ~156 speech-wpm; segment speeds + ~4s planned
-        # pauses estimate 112-118 words inside 50-57s. Long 0.78 =
-        # ~148 speech-wpm calm + pauses, standard lessons 9-12 min.
+        # House voice am_echo, measured on real scripts (run 16:
+        # 118 words at 0.82 rendered 78.53s; merged breath groups
+        # at speed 1.0 synthesised 55.4s locally). Short 1.06 =
+        # ~150 speech-wpm estimates 112-118 words inside 50-57s.
+        # Long 1.0 = ~142 speech-wpm calm + pauses, standard
+        # lessons ~11-12 min, deep tier inside 20 min.
         if words_per_minute is None:
-            words_per_minute = 156.0 if self.format == "short" else 148.0
+            words_per_minute = 150.0 if self.format == "short" else 142.0
         # Expressive prosody: scene-type speed factors scale speech
         # time and planned pauses are real silence in the scene.
         from .prosody import plan_narration

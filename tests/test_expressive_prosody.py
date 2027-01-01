@@ -26,9 +26,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class TestSegmentationAndPauses(unittest.TestCase):
     def test_all_boundary_pauses_sized_by_type(self):
         plan = prosody.plan_narration(
-            "Wait for it, listen very carefully now; this matters a lot: "
-            "really true? Yes indeed! Hold on a moment... "
-            "then go ahead — right now.", "short", "point")
+            "Wait for it and listen very carefully to this now, "
+            "listen very carefully to every single word now; "
+            "this matters a lot to every caller in production: "
+            "is this really true for your system today? "
+            "Yes indeed it is absolutely true today! "
+            "Hold on a moment and think about this... "
+            "then go ahead with the fix — right now today.", "short", "point")
         by_boundary = {s.boundary: s.pause_after for s in plan}
         self.assertLess(by_boundary["comma"], by_boundary["semicolon"])
         self.assertLess(by_boundary["semicolon"], by_boundary["colon"])
@@ -36,16 +40,21 @@ class TestSegmentationAndPauses(unittest.TestCase):
         self.assertGreater(by_boundary["exclamation"], 0.25)
         # Long-form breathes longer than Shorts at the same boundary.
         long_plan = prosody.plan_narration(
-            "Wait for it, listen very carefully now; this matters: really?",
+            "Wait for it and listen very carefully to this now, "
+            "listen very carefully to every single word now; "
+            "this matters a lot to every caller in production: "
+            "is this really true for your system today?",
             "long", "point")
-        self.assertGreater(long_plan[0].pause_after, plan[0].pause_after)
+        long_by = {s.boundary: s.pause_after for s in long_plan}
+        self.assertGreater(long_by["colon"], by_boundary["colon"])
 
     def test_period_pause_and_beat_marker(self):
         plan = prosody.plan_narration(
             "Stop. This breaks production. [pause] Here is the fix.",
             "short", "hook")
-        self.assertEqual(plan[0].boundary, "period")
-        self.assertGreaterEqual(plan[0].pause_after, 0.25)
+        # Tiny clauses merge into one breath group ending at the beat.
+        self.assertEqual(plan[0].boundary, "beat")
+        self.assertGreaterEqual(plan[0].pause_after, 0.45)
         self.assertIn("beat", [s.boundary for s in plan])
         beat = next(s for s in plan if s.boundary == "beat")
         self.assertGreaterEqual(beat.pause_after, 0.45)
@@ -109,8 +118,10 @@ class TestExpression(unittest.TestCase):
                             for s in serious))
 
     def test_micro_variation_not_monotone_but_deterministic(self):
-        text = ("First check the input. Then validate the shape. "
-                "Next store the result. Finally return it safely.")
+        text = ("First check the input values very carefully today. "
+                "Then validate the shape of every incoming request. "
+                "Next store the result in the database safely now. "
+                "Finally return it safely to the waiting caller.")
         a = prosody.plan_narration(text, "long", "point")
         b = prosody.plan_narration(text, "long", "point")
         self.assertEqual(a, b)
@@ -136,8 +147,10 @@ class TestKokoroExpressiveSynthesis(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "scene.wav"
             timings = tts_kokoro.synthesize(
-                "WRONG. Generic constraints stop bad types, "
-                "they check every caller!", dst, fmt="short",
+                "WRONG. Generic constraints stop bad types at the door, "
+                "they check every caller before the function runs! "
+                "That is why production stays safe every single day.",
+                dst, fmt="short",
                 engine=fake, style="STYLE", scene_kind="hook",
                 prepare=tts.prepare_narration)
             with wave.open(str(dst), "rb") as handle:

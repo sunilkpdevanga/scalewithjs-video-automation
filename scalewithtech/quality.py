@@ -105,7 +105,7 @@ _STAKES_WORDS = (
 # >60s is a hard fail.
 SHORT_TARGET = (50.0, 57.0)
 SHORT_HARD_MAX = 60.0
-LONG_TARGET = (480.0, 900.0)        # standard ~9-15 min (am_echo calm 0.78)
+LONG_TARGET = (480.0, 900.0)        # standard ~11-12 min (am_echo 1.0), tolerance to 15
 LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 12-20 min
 
 

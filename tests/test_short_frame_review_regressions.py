@@ -31,7 +31,7 @@ TOPIC = Topic(
 
 class TestDurationCalibration(unittest.TestCase):
     def test_kokoro_speed_and_word_band_land_50_to_57(self):
-        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.82)
+        self.assertEqual(tts_kokoro.SPEEDS["short"], 1.06)
         for topic in all_topics():
             script = build_short(topic)
             self.assertTrue(112 <= script.word_count <= 118,

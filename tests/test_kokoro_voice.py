@@ -48,7 +48,7 @@ class TestKokoroBlendAndSpeeds(unittest.TestCase):
         self.assertEqual(tts_kokoro.VOICE, "am_echo")
         self.assertEqual(tts_kokoro.BLEND, (("am_echo", 1.0),))
         self.assertEqual(tts_kokoro.HOUSE_VOICE_NAME, "kokoro:am_echo")
-        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.82, "long": 0.78})
+        self.assertEqual(tts_kokoro.SPEEDS, {"short": 1.06, "long": 1.0})
 
     def test_blend_style_is_weighted_sum(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,14 +63,14 @@ class TestKokoroBlendAndSpeeds(unittest.TestCase):
     def test_synthesize_uses_speed_and_writes_wav(self):
         fake = FakeKokoro()
         with tempfile.TemporaryDirectory() as tmp:
-            for fmt, speed in (("short", 0.82), ("long", 0.78)):
+            for fmt, speed in (("short", 1.06), ("long", 1.0)):
                 dst = Path(tmp) / f"{fmt}.wav"
                 tts_kokoro.synthesize("Hello world.", dst, fmt=fmt,
                                       engine=fake, style="STYLE")
                 with wave.open(str(dst), "rb") as handle:
                     self.assertEqual(handle.getframerate(), 24000)
                     self.assertGreater(handle.getnframes(), 0)
-            self.assertEqual([c["speed"] for c in fake.calls], [0.82, 0.78])
+            self.assertEqual([c["speed"] for c in fake.calls], [1.06, 1.0])
             self.assertTrue(all(c["voice"] == "STYLE" for c in fake.calls))
             self.assertTrue(all(c["lang"] == "en-us" for c in fake.calls))
 
@@ -100,9 +100,9 @@ class TestKokoroPipeline(unittest.TestCase):
             self.assertTrue(all(d > 0.3 for d in durations))
             self.assertTrue(all(p.exists() for p in paths))
         # Pronunciation cleanup reaches Kokoro; point scenes are
-        # energetic (base 0.82 x prosody factor > 1, expressive).
+        # energetic (base 1.06 x prosody factor > 1, expressive).
         self.assertTrue(all("Node J S" in c["text"] for c in fake.calls))
-        self.assertTrue(all(c["speed"] > 0.82 for c in fake.calls))
+        self.assertTrue(all(c["speed"] > 1.06 for c in fake.calls))
 
     def test_any_kokoro_failure_falls_back_to_edge_batch(self):
         fake = FakeKokoro(fail=True)

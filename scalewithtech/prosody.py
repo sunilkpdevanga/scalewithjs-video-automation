@@ -48,7 +48,7 @@ PAUSES: dict[str, dict[str, float]] = {
 }
 
 # Scene-type delivery multipliers on the format base speed
-# (Kokoro am_echo short 0.82 / long 0.78 — same voice both). Hook deliberate,
+# (Kokoro am_echo short 1.06 / long 1.0 — same voice both). Hook deliberate,
 # points energetic, trap serious, payoff warm; long-form gentler.
 SCENE_SPEED: dict[str, dict[str, float]] = {
     "short": {"hook": 0.94, "point": 1.04, "code": 0.97,
@@ -56,10 +56,10 @@ SCENE_SPEED: dict[str, dict[str, float]] = {
               "chapter": 0.97, "recap": 0.99, "cta": 0.95,
               "exercise": 0.98, "roadmap": 1.00, "demo_code": 0.95,
               "demo_output": 1.01},
-    "long": {"hook": 0.96, "point": 1.02, "code": 0.98,
+    "long": {"hook": 1.0, "point": 1.02, "code": 0.98,
              "diagram": 1.00, "fact": 1.01, "pitfall": 0.94,
-             "chapter": 0.97, "recap": 0.99, "cta": 0.96,
-             "exercise": 0.98, "roadmap": 1.00, "demo_code": 0.96,
+             "chapter": 0.97, "recap": 0.99, "cta": 1.0,
+             "exercise": 0.98, "roadmap": 1.00, "demo_code": 1.0,
              "demo_output": 1.00},
 }
 SCENE_GAIN: dict[str, float] = {
@@ -207,6 +207,62 @@ def _emphasis_chunks(text: str) -> list[tuple[str, bool, bool]]:
     return [(c, e, b) for c, e, b in chunks if c.strip() or b]
 
 
+# Measured 2027-01-01 (Short run 16, CDN, am_echo 0.82): 118 words
+# estimated 52.9s but rendered 78.53s. Local synthesis of the same
+# script: 25 breath-group segments = 79.7s raw speech vs 61.0s for
+# whole scenes at the same speed -- each separate Kokoro call adds
+# ~0.47s of prosodic padding even after silence trimming. Tiny
+# segments ("MYTH.", "One.", "Wrong.") are therefore merged into
+# neighbouring clauses until the group carries enough words; the
+# punctuation stays in the text, so Kokoro still pauses inside the
+# group, and emphasis/beat segments keep their own delivery.
+MIN_SEGMENT_WORDS = {"short": 7, "long": 10}
+MAX_SEGMENT_WORDS = {"short": 16, "long": 22}
+
+
+def _merge_breath_groups(pieces, fmt):
+    min_words = MIN_SEGMENT_WORDS.get(fmt, 10)
+    max_words = MAX_SEGMENT_WORDS.get(fmt, 22)
+    merged: list[tuple[str, str, bool]] = []
+    buf_text, buf_boundary = "", "none"
+    def flush():
+        nonlocal buf_text, buf_boundary
+        if buf_text.strip():
+            merged.append((buf_text.strip(), buf_boundary, False))
+        buf_text, buf_boundary = "", "none"
+    for text, boundary, emphasis in pieces:
+        if emphasis:
+            flush()
+            merged.append((text, boundary, emphasis))
+            continue
+        if boundary in ("beat", "ellipsis"):
+            # The beat ends this group; keep its long pause.
+            buf_text = f"{buf_text} {text}".strip()
+            buf_boundary = boundary
+            flush()
+            continue
+        candidate = f"{buf_text} {text}".strip()
+        if buf_text and len(candidate.split()) > max_words:
+            flush()
+            candidate = text
+        buf_text, buf_boundary = candidate, boundary
+        if len(buf_text.split()) >= min_words:
+            flush()
+    flush()
+    # A short tail group merges into the previous plain group.
+    if len(merged) >= 2:
+        text, boundary, emphasis = merged[-1]
+        ptext, pboundary, pemph = merged[-2]
+        if (not emphasis and not pemph
+                and boundary not in ("beat", "ellipsis")
+                and pboundary not in ("beat", "ellipsis")
+                and len(text.split()) < min_words
+                and len(ptext.split()) + len(text.split()) <= max_words):
+            merged[-2] = (f"{ptext} {text}".strip(), boundary, False)
+            merged.pop()
+    return merged
+
+
 def plan_narration(text: str, fmt: str = "long",
                    scene_kind: str = "point") -> list[Segment]:
     """Expressive segment plan for one scene's narration."""
@@ -230,6 +286,7 @@ def plan_narration(text: str, fmt: str = "long",
     pieces: list[tuple[str, str, bool]] = []
     for clause, boundary, emphasis in raw:
         pieces.extend(_breath_split(clause, boundary, emphasis, max_words))
+    pieces = _merge_breath_groups(pieces, fmt)
     if not pieces:
         pieces = [((text or "").strip() or "Scale With Tech.", "period",
                    False)]
@@ -250,7 +307,7 @@ def plan_narration(text: str, fmt: str = "long",
         elif boundary == "ellipsis":
             factor *= 0.92          # suspense beat
         if lowered & _NEGATIONS:
-            factor *= 0.96          # warnings are delivered seriously
+            factor *= 0.96         # warnings are delivered seriously
             gain *= 1.02
         if any(w.isupper() and len(w.strip(".,!?")) > 2 for w in words):
             factor *= 0.95          # hook shout-words: deliberate
@@ -258,9 +315,9 @@ def plan_narration(text: str, fmt: str = "long",
         if any(any(ch.isdigit() for ch in w) for w in words):
             factor *= 0.97          # numbers need a touch more room
         if scene_kind == "hook" and i == 0:
-            factor *= 0.96          # opening line lands, not rushes
+            factor *= 0.96         # opening line lands, not rushes
         if scene_kind in ("cta", "recap") and i == len(pieces) - 1:
-            factor *= 0.96          # warm sign-off slows slightly
+            factor *= 0.96         # warm sign-off slows slightly
         # Stacked modifiers must never turn deliberate into dragging
         # (or energetic into rushed): clamp the final delivery.
         factor = min(max(factor, 0.86), 1.08)

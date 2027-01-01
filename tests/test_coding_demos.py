@@ -91,7 +91,7 @@ class DemoScriptTests(unittest.TestCase):
                 self.assertLessEqual(minutes, 20.0, demo.slug)
             else:
                 self.assertGreaterEqual(minutes, 8.8, demo.slug)
-                self.assertLessEqual(minutes, 14.5, demo.slug)  # calm am_echo 0.78
+                self.assertLessEqual(minutes, 14.5, demo.slug)  # am_echo 1.0
             kinds = [s.kind for s in script.scenes]
             self.assertGreaterEqual(kinds.count("demo_code"), 3)
             self.assertGreaterEqual(kinds.count("demo_output"), 3)

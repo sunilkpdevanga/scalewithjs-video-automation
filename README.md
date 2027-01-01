@@ -171,7 +171,7 @@ Topics live in `scalewithtech/topics_data.py`. See
    schema-validated and falls back to curated scripts on any failure. The
    shipped workflows deliberately do not do this, keeping runs free.
 2. **Voice**: house voice is user-chosen preview C, pure Kokoro am_echo
-   exactly same both formats (Short speed 0.82, long 0.78), free and
+   exactly same both formats (Short speed 1.06, long 1.0), free and
    offline, with edge-tts Eric as automatic fallback. Manual edge
    auditions remain via the workflow `voice` choice.
 3. **Richer visuals**: add diagram scene types in `visuals.py`; the render

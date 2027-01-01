@@ -15,9 +15,10 @@ NOT the same voice as the liked Muse preview ("C" deep warm). Honest
 limit: that exact Muse preview voice has no GitHub Actions API. The
 user then auditioned BrainBite-style Kokoro previews A-D and chose
 preview C — pure am_echo, exactly the same voice for BOTH formats:
-Shorts speed 0.82 (~156 speech-wpm, BrainBite punchy numbered-list
-narration, facebook.com/share/r/1ReK26ajKY; preview C auditioned at
-0.88 = 167 wpm), long-form 0.80 calm and pleasant, same voice. Manual edge-tts auditions (eric/andrew/brian/guy/
+Shorts speed 1.06 (~150 speech-wpm measured on real scripts;
+BrainBite punchy numbered-list narration,
+facebook.com/share/r/1ReK26ajKY; preview C auditioned at 0.88),
+long-form 1.0 calm and pleasant, same voice. Manual edge-tts auditions (eric/andrew/brian/guy/
 christopher) remain available via the workflow_dispatch "voice"
 choice, ``--voice`` CLI flag, or ``SWT_VOICE`` env var; choosing one
 bypasses Kokoro. Any Kokoro failure falls back to the whole edge-tts
@@ -123,13 +124,13 @@ VOICE_AUDITION_PROFILES: dict[str, dict[str, VoiceProfile]] = {
 }
 
 # House/default profiles: Kokoro am_echo. rate carries Kokoro speed
-# as a percent (short 0.82 -> "-18%", long 0.78 -> "-22%") so duration
+# as a percent (short 1.06 -> "+6%", long 1.0 -> "+0%") so duration
 # estimates and result.json stay meaningful; pitch/volume are the
 # edge-tts fallback tuning if Kokoro fails.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile(_KOKORO_VOICE, rate="-18%", pitch="-4Hz",
+    "short": VoiceProfile(_KOKORO_VOICE, rate="+6%", pitch="-4Hz",
                           volume="+3%", choice="kokoro"),
-    "long": VoiceProfile(_KOKORO_VOICE, rate="-22%", pitch="-4Hz",
+    "long": VoiceProfile(_KOKORO_VOICE, rate="+0%", pitch="-4Hz",
                          volume="+2%", choice="kokoro"),
 }
 HOUSE_VOICE = VOICE_PROFILES["short"].voice

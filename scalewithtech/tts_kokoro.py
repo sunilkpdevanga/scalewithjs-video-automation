@@ -4,9 +4,15 @@ User chose preview C (final-C-echo-088.mp3) on 2027-01-01 for BOTH
 Short and Long, exactly the same voice: pure Kokoro ``am_echo``
 (no blend), auditioned at speed 0.88 = 167 wpm, F0 ~111Hz.
 Apache-2.0 code+weights, ONNX int8 model, CPU synthesis on GitHub
-runners. Shorts speak at speed 0.82 (~156 speech-wpm; expressive
-pauses land 112-118 words in 50-57s), long-form calmly at 0.78
-(~148 speech-wpm), same voice. Delivery is expressive, never one flat
+runners. Calibration measured 2027-01-01 after Short run 16 (CDN,
+118 words at speed 0.82 rendered 78.53s, QA fail): the 47-word
+audition pace (167 wpm at 0.88) does NOT transfer to real scripts --
+longer technical words plus ~0.47s padding per separate segment
+call. Breath groups are now merged to >=7 words (prosody.py) and
+the same CDN script synthesised locally at speed 1.0 = 55.4s total.
+Shorts therefore speak at speed 1.06 (~150 speech-wpm, 112-118
+words in 50-57s), long-form calmly at 1.0 (~142 speech-wpm),
+same voice. Delivery is expressive, never one flat
 scene-long call: prosody.plan_narration segments each scene into
 breath groups voiced at scene-type speeds (hook deliberate, points
 energetic, trap serious, payoff warm) with planned pauses between
@@ -29,7 +35,7 @@ log = logging.getLogger(__name__)
 VOICE = "am_echo"  # preview C, user-chosen 2027-01-01, both formats
 BLEND = ((VOICE, 1.0),)  # pure voice, kept for result metadata compat
 HOUSE_VOICE_NAME = "kokoro:am_echo"
-SPEEDS = {"short": 0.82, "long": 0.78}
+SPEEDS = {"short": 1.06, "long": 1.0}
 LANG = "en-us"
 MODEL_FILE = "kokoro-v1.0.int8.onnx"
 VOICES_FILE = "voices-v1.0.bin"

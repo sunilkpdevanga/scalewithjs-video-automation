@@ -401,9 +401,9 @@ BrainBite-style Kokoro auditions A-D, "exactly same" for both):
 **Kokoro-82M pure am_echo, no blend** for BOTH Short and Long
 (`tts_kokoro.py`, Apache-2.0, ONNX int8, offline CPU,
 scene-parallel; preview C auditioned at speed 0.88 = 167 wpm,
-F0 ~111Hz). Speeds: Short **0.82** (~156 speech-wpm, expressive
-pauses land 112-118 words in 50-57s), long **0.78** calm
-(~148 speech-wpm), same exact voice. Workflows cache model+voices (~116MB,
+F0 ~111Hz). Speeds: Short **1.06** (~150 speech-wpm measured on real scripts, expressive
+pauses land 112-118 words in 50-57s), long **1.0** calm
+(~142 speech-wpm), same exact voice. Workflows cache model+voices (~116MB,
 actions/cache) and download the pinned release with sha256 checks
 (continue-on-error). ANY Kokoro failure (download/model/synth) falls
 back to the whole edge-tts Eric batch — never a mixed-voice video;
@@ -438,7 +438,7 @@ kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses; large bold captions with the current word highlighted.
-Short scripts target 112-118 words at Kokoro am_echo 0.82 to
+Short scripts target 112-118 words at Kokoro am_echo 1.06 to
 land 50-57s (user-approved minimum 50s), hard QA fail >60s. Hook states the false
 belief/myth in the first 2s; burned captions are suppressed when they
 duplicate the on-screen card text.
@@ -536,7 +536,7 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   `TRANSITION_SECONDS_BY_FORMAT`, `REVEAL_SPAN_BY_FORMAT`,
   `CAPTION_MAX_WORDS_BY_FORMAT`.
 - **Tiered long duration** by concept complexity, never padded:
-  standard lessons ~9-15 min at calm am_echo 0.78; deep tier 12-20 min
+  standard lessons ~11-12 min at am_echo 1.0; deep tier 12-20 min
   for lengthy concepts (extra worked-example / trade-offs / failure-
   mode scenes, 1,950-2,500 words) and meatier coding demos
   (`script.DEEP_DEMO_SLUGS`); standard demos target 10-14 min.
