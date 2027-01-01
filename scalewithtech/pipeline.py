@@ -442,8 +442,16 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     # code topic (facts/career episodes legitimately have no code scene).
     technical = fmt == "long" and topic.category not in ("Tech Facts",
                                                          "Career")
-    content_qa = quality.qa_script_content(script, fmt=fmt,
-                                           technical=technical)
+    _canonical = script_mod.canonical_for_text(
+        " ".join([topic.title, topic.slug.replace("-", " "),
+                  *topic.points, *topic.tags]),
+        title_text=topic.title,
+        require_title=topic.origin in {"curated", "evergreen"})
+    lesson_has_code = bool(topic.code.strip()) or bool(
+        _canonical is not None and _canonical.code.strip())
+    content_qa = quality.qa_script_content(
+        script, fmt=fmt, technical=technical,
+        lesson_has_code=lesson_has_code)
     script_qa = {**script_qa,
                  "checks": script_qa["checks"] + content_qa["checks"],
                  "passed": script_qa["passed"] and content_qa["passed"],

@@ -277,8 +277,9 @@ class TestEngagementStructure(unittest.TestCase):
         # Huge hook word first, open loop in the hook scene.
         self.assertEqual(kinds[0], "hook")
         self.assertLessEqual(len(script.scenes[0].heading.split()), 3)
-        self.assertIn("third decides",
-                      script.scenes[0].narration.lower())
+        self.assertIn("third:", script.scenes[0].narration.lower())
+        self.assertNotIn("third decides",
+                         script.scenes[0].narration.lower())
         # Numbered beats 1/2/3 with progress fractions.
         numbered = [s for s in script.scenes
                     if s.heading[:2].rstrip(".").isdigit()]
@@ -303,7 +304,7 @@ class TestEngagementStructure(unittest.TestCase):
         self.assertEqual(kinds[0], "hook")
         self.assertLessEqual(len(script.scenes[0].heading.split()), 3)
         # Curiosity gap / chapter tease in the cold open.
-        self.assertIn("fix lives", script.scenes[0].narration.lower())
+        self.assertIn("third:", script.scenes[0].narration.lower())
         # Mid-video re-hook near the middle.
         rehook = [i for i, s in enumerate(script.scenes)
                   if s.chapter == "Re-hook"]

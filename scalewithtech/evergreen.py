@@ -159,9 +159,9 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
     # definition -> consequence -> failure to avoid -> decision rule.
     avoid = f"Avoid {pitfall[:1].lower() + pitfall[1:]}"
     decision = (
-        f"Choose {concept.name} when its guarantee matters under real "
-        f"traffic; choose the simpler path when measured cost buys "
-        f"nothing")
+        f"Choose {concept.name} when correctness under real traffic "
+        f"matters more than simplicity; choose the simpler path "
+        f"when measured cost buys nothing")
     boundary = (
         f"Test {concept.name} with empty, duplicate, and late inputs, "
         f"then predict the output before you run it")
@@ -174,8 +174,7 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
         slug=slug[:90],
         category=concept.category,
         title=f"{concept.name} ({level.title()})",
-        hook=f"Wrong {concept.name} choices hide until real users "
-             f"arrive in production.",
+        hook=definition + ".",
         points=tuple(points),
         code="",
         language="javascript",

@@ -62,8 +62,11 @@ ELIGIBLE_KINDS = frozenset(
 
 # How much the world is darkened under the text layer, per scene kind.
 # Hook/CTA are the showcase beats (vivid); teaching scenes dim more.
-DIM_BY_KIND = {"hook": 0.20, "cta": 0.34, "diagram": 0.40,
-               "chapter": 0.48, "point": 0.52, "fact": 0.48}
+# Sample17 review: bright 3D UI bars crossed the hook/point text.
+# Text always wins: hook/point worlds are dimmed hard, showcase
+# motion comes from camera/particles, not bright panels under type.
+DIM_BY_KIND = {"hook": 0.55, "cta": 0.50, "diagram": 0.55,
+               "chapter": 0.60, "point": 0.65, "fact": 0.60}
 
 _CATEGORY_WORLD = {
     "JavaScript": "code_city", "TypeScript": "code_city",

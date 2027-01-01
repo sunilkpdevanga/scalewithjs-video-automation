@@ -164,6 +164,8 @@ _DANGLING_ENDINGS = frozenset({
     "without", "within", "about", "against", "through", "your",
     "their", "our", "each", "every", "any", "all", "no", "not",
     "one", "two", "three", "single", "first", "second", "third",
+    "can", "could", "will", "would", "should", "may", "might",
+    "must", "has", "have", "had", "do", "does", "did", "being",
 })
 
 
@@ -384,14 +386,14 @@ def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
                   (74, 222, 160), (240, 240, 235)]
     digest = hashlib.sha256((variant.seed + "|glass").encode()).digest()
     cards = []
-    specs = [(-0.06, 0.10, 0.34, -7), (0.72, 0.06, 0.30, 6),
-             (-0.10, 0.58, 0.38, 5), (0.74, 0.66, 0.34, -6)]
+    specs = [(-0.20, 0.08, 0.32, -7), (0.86, 0.04, 0.28, 6),
+             (-0.24, 0.60, 0.34, 5), (0.88, 0.68, 0.30, -6)]
     for ci, (fx, fy, fw, angle) in enumerate(specs):
         w, h = int(width * fw), int(width * fw * 0.52)
         card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(card, "RGBA")
         _rounded(draw, [2, 2, w - 3, h - 3], int(26 * scale),
-                 fill=(18, 18, 24, 118),
+                 fill=(18, 18, 24, 72),
                  outline=_rgba(variant.palette.accent, 90),
                  width=max(int(2 * scale), 1))
         rows = 4
@@ -405,11 +407,11 @@ def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
                 color = bar_colors[(ci + r + seg) % len(bar_colors)]
                 _rounded(draw, [x, y, x + bw, y + int(13 * scale)],
                                        radius=int(6 * scale),
-                                       fill=_rgba(color, 125))
+                                       fill=_rgba(color, 58))
                 x += bw + int(16 * scale)
         draw.text((w - int(64 * scale), h - int(52 * scale)), "{ }",
                   font=font("mono_bold", int(34 * scale)),
-                  fill=(220, 220, 210, 130))
+                  fill=(220, 220, 210, 70))
         # Pre-rendered rotation variants: cards slowly rock ±2.5deg
         # while drifting (per-frame rotate would be too slow).
         sprites = [card.rotate(angle + d, expand=True,
@@ -1633,7 +1635,9 @@ def _readability_scrim(spec: FormatSpec, dim: float) -> Image.Image:
         for x in range(small_w):
             left = 1.0 - x / small_w
             bottom = y / small_h
-            a = dim * (0.55 + 0.65 * left ** 1.5 + 0.55 * bottom ** 2)
+            centre = 1.0 - abs(x / small_w - 0.42)
+            a = dim * (0.72 + 0.55 * left ** 1.5
+                       + 0.45 * bottom ** 2 + 0.35 * centre)
             px[x, y] = int(min(a, 0.88) * 255)
     scrim = Image.new("RGBA", (spec.width, spec.height), (2, 2, 6, 0))
     scrim.putalpha(alpha.resize((spec.width, spec.height),
@@ -1976,7 +1980,7 @@ class SceneAnimator:
         scene, scale = self.scene, self.scale
         self._ring(x1 - int(120 * scale), y0 + int(190 * scale), int(210 * scale))
         bar_len = (240, 360, 170)[self.variant.card_style]
-        self._accent_bar(x0, y0 + int(6 * scale), int(bar_len * scale), start=0.05)
+        self._accent_bar(x0, y0 + int(6 * scale), int(bar_len * scale), start=-0.4)
         words = scene.heading.split()
         accent_idx = _accent_word_indexes(words)
         huge_i = max(accent_idx, key=lambda i: len(words[i])) if accent_idx \
@@ -1991,35 +1995,61 @@ class SceneAnimator:
         huge_fit = fit_single_line(huge, huge_w, int(210 * scale),
                                    int(64 * scale))
         huge_h = int(huge_fit["size"] * 1.32)
-        title_top = y0 + int((y1 - y0) * 0.10)
+        # First frame is the thumbnail: lesson title + huge hook
+        # word + belief are already on screen at t=0 (entrances
+        # start negative and settle), never a blank background.
+        title_top = y0 + int((y1 - y0) * 0.04)
         y = title_top
+        lesson_title = re.sub(r"\s*\((?:Beginner|Intermediate|"
+                              r"Advanced)\)\s*$", "",
+                              self.topic.title or "").strip()
+        if lesson_title and lesson_title.upper() != scene.heading.upper():
+            fit = self._add_words(
+                lesson_title, (x0, y, x1, y + int(150 * scale)),
+                int((52 if self.spec.is_short else 48) * scale),
+                int(32 * scale), -0.45, 0.35,
+                color=self.colors["muted"])
+            y += fit["height"] + int(22 * scale)
+            self.hook_layout_title = lesson_title
         if before:
             fit = self._add_words(before, (x0, y, x1, y + int(240 * scale)),
                                   int((76 if self.spec.is_short else 70) * scale),
-                                  int(40 * scale), 0.08, 0.55)
+                                  int(40 * scale), -0.4, 0.4)
             y += fit["height"] + int(18 * scale)
         sprite = glow_text_sprite(huge, huge_fit["font"], self.colors["cyan"],
                                   scale)
         self.elements.append({
             "sprite": sprite, "x": x0 - sprite.info["pad"],
-            "y": y - sprite.info["pad"] // 2, "start": 0.12, "dur": 0.55,
+            "y": y - sprite.info["pad"] // 2, "start": -0.38, "dur": 0.55,
             "mode": "pop", "dist": int(30 * scale)})
         y += huge_h + int(26 * scale)
         if after:
             fit = self._add_words(after, (x0, y, x1, y + int(300 * scale)),
                                   int((72 if self.spec.is_short else 66) * scale),
-                                  int(38 * scale), 0.55, 1.1)
+                                  int(38 * scale), -0.85, 0.9)
             y += fit["height"] + int(40 * scale)
         if not after and scene.body and scene.body.upper() != self.topic.category.upper():
+            # Dark backdrop panel so 3D UI bars can never cross the
+            # belief text (sample17 visual-bars overlap).
+            panel_y = y - int(18 * scale)
+            def _hook_panel(img, t, _y=panel_y, _x0=x0, _x1=x1):
+                draw = ImageDraw.Draw(img, "RGBA")
+                _rounded(draw, [_x0 - int(14 * scale), _y,
+                                _x1 + int(6 * scale),
+                                _y + int(380 * scale)],
+                         int(28 * scale), fill=(8, 8, 12, 205))
+            self.under.append(_hook_panel)
             fit = self._add_words(scene.body, (x0, y, x1, y + int(340 * scale)),
                                   int((68 if self.spec.is_short else 62) * scale),
-                                  int(36 * scale), 0.55, 1.3)
+                                  int(36 * scale), -0.85, 0.9)
             y += fit["height"] + int(40 * scale)
         # No roadmap/category chips on the hook: complete labels cannot
         # fit readable in three columns, and tiny chips were clutter.
         # Recap scene carries the takeaways as large stacked cards.
         self.hook_layout = {"title_bottom": y, "roadmap_y": y1,
-                            "category_chip": None}
+                            "category_chip": None,
+                            "lesson_title": getattr(
+                                self, "hook_layout_title", "")}
         eq_y = y1 - int(150 * scale)
         self.hook_layout["equalizer_y"] = eq_y if eq_y > y + int(24 * scale) else None
         if self.hook_layout["equalizer_y"] is not None:
@@ -2096,7 +2126,7 @@ class SceneAnimator:
         panel = Image.new("RGBA", (int(x1 - x0), int(panel_h)), (0, 0, 0, 0))
         pdraw = ImageDraw.Draw(panel, "RGBA")
         _rounded(pdraw, [1, 1, panel.width - 2, panel.height - 2],
-                 int(30 * scale), fill=(14, 14, 18, 165),
+                 int(30 * scale), fill=(14, 14, 18, 228),
                  outline=_rgba(accent, 120), width=max(int(2 * scale), 1))
         _rounded(pdraw, 
             [1, int(24 * scale), int(10 * scale), panel.height - int(24 * scale)],
@@ -2786,7 +2816,7 @@ class SceneAnimator:
             draw_background(img, self.variant,
                             t if global_t is None else global_t)
         # Chrome fades/slides in at the scene start, then stays put.
-        chrome_p = ease_out_cubic(clamp01(t / 0.45))
+        chrome_p = ease_out_cubic(clamp01((t + 0.45) / 0.45))
         slide = int((1 - chrome_p) * 18 * self.scale)
         for sprite, px, py in self._chrome_pieces:
             offset = -slide if py == 0 else slide

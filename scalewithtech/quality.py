@@ -28,7 +28,10 @@ from pathlib import Path
 from .captions import Caption, caption_coverage
 from .config import FormatSpec
 from .teaching_qa import (code_relevance_reasons, content_words,
-                          cta_reasons, point_fragment_reasons,
+                          cta_reasons, generic_filler_hits,
+                          hook_grammar_reasons,
+                          label_fragment_reasons,
+                          point_fragment_reasons,
                           teaching_density_reasons,
                           title_promise_reasons)
 
@@ -170,7 +173,8 @@ def _text_of(script, scenes: list, script_text: str | None) -> str:
 
 def qa_script_content(script=None, *, script_text: str | None = None,
                       scenes: list | None = None, fmt: str = "short",
-                      technical: bool = False) -> dict:
+                      technical: bool = False,
+                      lesson_has_code: bool = False) -> dict:
     """Content gates over a script (object, dict, scenes, or raw text).
 
     Returns {"passed", "checks", "warnings"} in the same check shape as
@@ -182,8 +186,9 @@ def qa_script_content(script=None, *, script_text: str | None = None,
 
     # (a) Generic filler / banned phrases.
     banned, filler = find_filler(text)
-    filler_ok = not banned and len(filler) < 2
-    found = banned + filler
+    generic = generic_filler_hits(text)
+    filler_ok = not banned and not generic and len(filler) < 2
+    found = banned + filler + generic
     checks.append(_check(
         "no_generic_filler", filler_ok,
         ("found: " + ", ".join(found)) if found else "clean",
@@ -218,6 +223,11 @@ def qa_script_content(script=None, *, script_text: str | None = None,
             item = str(item).strip()
             if item.endswith("...") or item.endswith("…"):
                 truncated.append(item[:60])
+        for item in list(_scene_field(scene, "bullets", ()) or ()):
+            item = str(item).strip()
+            if re.match(r"^\d+\s*[·.)]", item) and \
+                    label_fragment_reasons(item):
+                truncated.append(item[:60])
     if not scene_list:
         for line in (text or "").splitlines():
             if line.strip().endswith(("...", "…")):
@@ -245,6 +255,17 @@ def qa_script_content(script=None, *, script_text: str | None = None,
             "relevant code/visual present" if (has_code or has_visual)
             else "technical long-form has no code or visual scene"))
 
+    if lesson_has_code:
+        has_code_scene = any(
+            str(_scene_field(s, "kind", "")) in ("code", "demo_code")
+            and len([ln for ln in str(_scene_field(s, "code", "") or "")
+                     .splitlines() if ln.strip()]) >= 2
+            for s in scene_list)
+        checks.append(_check(
+            "code_example_required", has_code_scene,
+            "relevant code example shown" if has_code_scene else
+            "lesson has code but no code scene was generated"))
+
     # (e) Hook: first scene exists, is short, and carries stakes / a
     # number / a question.
     if scene_list:
@@ -262,6 +283,13 @@ def qa_script_content(script=None, *, script_text: str | None = None,
     hook_ok = bool(hook_text) and hook_words <= word_limit and has_stakes
     if scene_list and hook_kind and hook_kind != "hook":
         hook_ok = False
+    if scene_list:
+        grammar = hook_grammar_reasons(
+            hook_text + " " + str(_scene_field(scene_list[0],
+                                               "body", "") or ""))
+        checks.append(_check(
+            "hook_grammar_clear", not grammar,
+            "; ".join(grammar) or "hook reads clearly"))
     checks.append(_check(
         "strong_hook", hook_ok,
         f"first scene kind={hook_kind or 'none'}, {hook_words} words "

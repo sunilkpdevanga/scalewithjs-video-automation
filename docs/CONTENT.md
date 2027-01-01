@@ -149,4 +149,12 @@ decision criteria), relevant code or no code, dense Short teaching
 inside 50-57s, and a Subscribe-on-YouTube + scalewithtech.page.dev
 outro with Instagram follow secondary. See docs/ENGINE.md
 "Teaching-quality invariants" and
-tests/test_review_3of10_regressions.py.
+tests/test_review_3of10_regressions.py. Sample17 (6.5/10) adds:
+clear looks-vs-reality hook grammar, no generic template filler
+("Third matters", "smallest concrete case", "guarantee matters"),
+complete recap labels (never "...components can"), a required code
+example whenever the lesson has relevant code (Next.js fetch
+revalidate/tags), text-safe visuals (dimmed 3D/glass bars, backdrop
+panels), and a first frame that already shows lesson title + hook
+word + belief as the thumbnail. See
+tests/test_sample17_review_regressions.py.

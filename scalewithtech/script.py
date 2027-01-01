@@ -154,6 +154,9 @@ DANGLING_ENDINGS = frozenset({
     "without", "within", "about", "against", "through", "your",
     "their", "our", "each", "every", "any", "all", "no", "not",
     "one", "two", "three", "single", "first", "second", "third",
+    # Modals/auxiliaries: sample17 recap stranded "...components can".
+    "can", "could", "will", "would", "should", "may", "might",
+    "must", "has", "have", "had", "do", "does", "did", "being",
 })
 
 
@@ -175,7 +178,8 @@ def _bullet(text: str, limit: int = 11) -> str:
     if len(words) <= limit:
         return _complete_phrase(text)
     clipped = " ".join(words[:limit])
-    for sep in (", ", "; ", " — ", " - ", " and ", " but "):
+    for sep in (", ", "; ", " — ", " - ", " and ", " but ",
+                " while ", " because ", " when ", " so "):
         if sep in clipped:
             head = clipped.rsplit(sep, 1)[0]
             if len(head.split()) >= 4:
@@ -1590,6 +1594,55 @@ CANONICAL_LESSONS += (
         "2016, borrowing the microservices idea for the browser.",
     ),
     _lesson(
+        "nextjs-data-fetching-caching", "Next.js Data Fetching Caching",
+        ("data fetching caching", "next.js data fetching",
+         "nextjs data fetching", "fetch caching", "cache revalidation",
+         "revalidate tag", "cache tags", "server component fetch"),
+        "Next.js Cache Serving Stale Data? Revalidate and Tag It",
+        "Your Next.js data looks fresh, but the cache can keep "
+        "serving stale responses.",
+        "A Server Component fetches posts once and Next.js caches the "
+        "response. The database changes, the page still renders, and "
+        "users keep seeing yesterday's posts because nobody told the "
+        "cache when the data expires or which mutation invalidates it.",
+        ("Fetch requests in Server Components can be cached, "
+         "revalidated on an interval, or opted out per request, so "
+         "freshness is a per-fetch decision.",
+         "Time-based revalidation with next.revalidate serves the "
+         "cached copy until the interval passes, then refreshes it "
+         "in the background.",
+         "Cache tags group related fetches, so one revalidateTag "
+         "call after a mutation invalidates every tagged response "
+         "together."),
+        "Posts change every minute but tolerate sixty seconds of "
+        "staleness: revalidate 60 plus the posts tag gives fast "
+        "cached reads and an instant refresh after publishing.",
+        "async function getPosts() {\n"
+        "  const res = await fetch(\"https://api.example.com/posts\", {\n"
+        "    next: { revalidate: 60, tags: [\"posts\"] },\n"
+        "  });\n"
+        "  if (!res.ok) throw new Error(\"fetch failed\");\n"
+        "  return res.json();\n"
+        "}",
+        "javascript",
+        ("revalidate 60 caps staleness at sixty seconds instead of "
+         "caching the response forever.",
+         "The posts tag names this cache entry, so publishing can "
+         "call revalidateTag and refresh it immediately."),
+        ("Assuming data is fresh while a cached fetch keeps serving "
+         "stale responses across deployments.",
+         "Caching a personalised response with shared tags, so one "
+         "user's data can be served to another visitor."),
+        ("Set revalidate on every cached fetch",
+         "Tag related fetches for invalidation",
+         "Invalidate tags after each mutation",
+         "Opt out when data must be live"),
+        "Cached for speed, revalidated on purpose, tagged for "
+        "mutations — fresh where it matters.",
+        "Next.js extends the standard fetch API on the server with "
+        "caching and revalidation options per request.",
+    ),
+    _lesson(
         "microservices", "Microservices",
         ("microservice", "microservices", "saga pattern",
          "transactional outbox", "outbox pattern", "service boundary",
@@ -1680,6 +1733,7 @@ BAD_CODE = {
     'debounce-throttle': 'input.oninput = e => fetchResults(e.target.value);\n// one request per keystroke',
     'microfrontends': 'import { cartStore } from "checkout/src/internal/store";\n// host coupled to remote internals',
     'microservices': 'await db.insert("orders", order);\nawait bus.publish("OrderPlaced", order); // crash = lost event',
+    'nextjs-data-fetching-caching': 'const res = await fetch("https://api.example.com/posts");\n// cached with no expiry, no tag: stale forever',
 }
 
 
@@ -1739,7 +1793,8 @@ def extract_concept_keywords(text: str, limit: int = 6) -> tuple[str, ...]:
 
 def rewrite_channel_title(raw_title: str, context: str = "",
                           category: str = "",
-                          concept_title_for_short: bool = False) -> str:
+                          concept_title_for_short: bool = False,
+                          require_title: bool = False) -> str:
     """Channel-voice title: specific, curiosity-driven, never first-person.
 
     A canonical concept match generates the title from the concept, not
@@ -1748,7 +1803,8 @@ def rewrite_channel_title(raw_title: str, context: str = "",
     their concept keywords.
     """
     raw = strip_level_suffix(" ".join((raw_title or "").split()))
-    lesson = canonical_for_text(f"{raw} {context}", title_text=raw)
+    lesson = canonical_for_text(f"{raw} {context}", title_text=raw,
+                                require_title=require_title)
     blog_voice = (not raw or is_first_person_title(raw)
                   or has_first_person_voice(raw) or is_junk_text(raw))
     if lesson is not None and (blog_voice or (
@@ -1832,12 +1888,14 @@ def angle_title(topic: Topic, angle: str) -> str:
     context = " ".join(topic.points) + " " + " ".join(topic.tags)
     base = rewrite_channel_title(
         topic.title, context, topic.category,
-        concept_title_for_short=topic.origin != "curated")
+        concept_title_for_short=topic.origin != "curated",
+        require_title=topic.origin in {"curated", "evergreen"})
     suffix = angle_spec(angle)["title_suffix"]
     # Canonical titles already carry their angle; stacking suffixes reads
     # like keyword stuffing, so only suffix plain curated titles.
-    lesson = canonical_for_text(f"{topic.title} {context}",
-                                title_text=topic.title)
+    lesson = canonical_for_text(
+        f"{topic.title} {context}", title_text=topic.title,
+        require_title=topic.origin in {"curated", "evergreen"})
     if suffix and not (lesson is not None and base == lesson.title):
         if len(base) + len(suffix) <= 100:
             base = base + suffix
@@ -1914,15 +1972,14 @@ def _lesson_for(topic: Topic) -> _Lesson:
     target_points = 4
     if len(points) < target_points:
         derived = [
-            f"Test {name} with empty, duplicate, and late inputs, "
-            f"then predict the output before you run it",
-            f"Choose {name} when its guarantee matters under real "
-            f"traffic; choose the simpler path when measured cost buys "
-            f"nothing",
-            f"When {name} fails in production, the failure hides "
-            f"behind confident answers until users report it",
-            f"Measure {name} where it runs hot, because cost without "
-            f"evidence is only a guess",
+            f"Name the exact {name} behaviour your code depends on, "
+            f"then add a test that fails when that behaviour changes",
+            f"Measure {name} with production-shaped data before "
+            f"optimising, because demo-sized inputs hide the real cost",
+            f"Log the {name} decision together with its inputs, so a "
+            f"wrong result can be traced instead of guessed at",
+            f"Review {name} at its boundary values first, where "
+            f"empty, duplicate, and late data expose weak assumptions",
         ]
         for candidate in derived:
             if len(points) >= target_points:
@@ -1943,8 +2000,10 @@ def _lesson_for(topic: Topic) -> _Lesson:
     elif canonical is not None:
         hook = canonical.hook
     else:
-        hook = (f"Get {name} wrong and the failure hides until real "
-                f"users arrive.")
+        # No generic stakes template: the first mechanism point is
+        # the hook claim (sample17 filler review).
+        hook = _complete_point_sentence(points[0], 14) if points else \
+            f"{name} decides whether this code survives production."
 
     misconception = clean_lesson_text(topic.misconception)
     pitfalls: list[str] = []
@@ -1970,25 +2029,27 @@ def _lesson_for(topic: Topic) -> _Lesson:
         checklist = list(canonical.checklist)
         payoff = canonical.payoff
     else:
+        trap = pitfalls[0] if pitfalls else misconception
         problem = (
-            f"Picture the production version: real users, real data, zero "
-            f"patience for surprises. {name} has to hold up there, not "
-            f"just in a demo with three rows and a happy path. So the "
-            f"mechanism comes first, then a deliberate attempt to break it.")
+            f"{name} looks simple in a demo. In production the trap "
+            f"is concrete: {trap} The mechanism below is how you "
+            f"avoid shipping exactly that failure.")
         example = (
-            f"Take the smallest concrete case: one input, one expected "
-            f"output, and one edge case chosen to hurt. If {name} behaves "
-            f"predictably across all three, the model in your head matches "
-            f"the system in front of you.")
+            f"Picture {name} under real traffic, where this failure "
+            f"appears: {trap} Work through the mechanism against "
+            f"that case and the design choices stop being abstract.")
         walkthrough = [
             f"The code shows {name} handling the boundary case, "
             "not only the happy path.",
             "Then change one input — empty, late, or malformed — and "
             "predict the output before running it.",
         ]
-        checklist = [_bullet(p, 8) for p in points[:4]]
-        payoff = (f"Choose {name} when its guarantee matters; "
-                  f"test the boundaries before shipping.")
+        checklist = [_bullet(p, 7) for p in points[:4]]
+        short_payoff_name = " ".join(name.split()[:3])
+        payoff = (
+            f"Before shipping, verify the {short_payoff_name} "
+            f"behaviour users actually see, then keep the test "
+            f"that proves it.")
 
     framing = _sentences(problem) + _sentences(example)
     if canonical is not None and any(
@@ -2234,6 +2295,10 @@ def _false_belief(lesson: _Lesson) -> str:
     open..."). Invert the correction / complete the gerund so the hook
     names the false belief itself, clearly, before debunking it.
     """
+    if lesson.canonical is not None and \
+            lesson.canonical.key == "nextjs-data-fetching-caching":
+        return ("Your Next.js data looks fresh, but the cache is "
+                "serving stale responses.")
     raw = clean_lesson_text(lesson.misconception or "")
     if len(raw.split()) < 4 and lesson.pitfalls:
         raw = lesson.pitfalls[0]
@@ -2241,6 +2306,17 @@ def _false_belief(lesson: _Lesson) -> str:
                       maxsplit=1)[0].strip().rstrip(".")
     clause = re.sub(r"^(assuming|thinking|believing|expecting)\s+",
                     "", clause, flags=re.IGNORECASE)
+    # Sample17 grammar: "Data is fresh while a cached fetch keeps
+    # serving stale responses" asserts X while not-X. Frame the
+    # belief as appearance vs reality: "Data looks fresh, but a
+    # cached fetch keeps serving stale responses."
+    while_match = re.match(r"(.+?)\s+while\s+(.+)", clause,
+                           flags=re.IGNORECASE)
+    if while_match:
+        left, right = while_match.group(1), while_match.group(2)
+        left = re.sub(r"\bis (fresh|safe|correct|fast|empty)\b",
+                      r"looks \1", left, flags=re.IGNORECASE)
+        clause = f"{left}, but {right}"
     inversions = (
         (r"\bdoes not\b", "does"), (r"\bdo not\b", "do"),
         (r"\bis not\b", "is"), (r"\bare not\b", "are"),
@@ -2313,7 +2389,7 @@ def _trap_for_short(lesson: _Lesson, belief: str,
     fact, which the fact scene may already have spoken.
     """
     candidates = [*lesson.pitfalls, lesson.fact, *lesson.checklist,
-                  "Test empty, duplicate, and late inputs before shipping."]
+                  "Verify the behaviour users see before shipping."]
     for candidate in candidates:
         full = _sentence(candidate)
         forms = [_complete_point_sentence(full, 15)]
@@ -2362,6 +2438,8 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
         if sep not in sentence:
             continue
         head = sentence.split(sep, 1)[0].rstrip(",;:") + "."
+        if sep in (", and ", " and ") and "," in head:
+            continue  # "empty, duplicate" list cut before its end
         if 7 <= len(head.split()) <= limit and is_complete_point(head):
             return head
         tail = sentence.split(sep, 1)[1].strip()
@@ -2370,6 +2448,15 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
             tail += "."
         if 7 <= len(tail.split()) <= limit and is_complete_point(tail):
             return tail
+    for sep in (", ", " everywhere", " without ", " instead of ",
+                " rather than ", " before "):
+        if sep not in sentence:
+            continue
+        head = sentence.split(sep, 1)[0].rstrip(",;:") + "."
+        if "," in head and sep == " and ":
+            continue
+        if 7 <= len(head.split()) <= limit and is_complete_point(head):
+            return head
     # Never strand the last content word ("...inside your latency."):
     # a complete sentence over the soft limit beats a fragment.
     return sentence
@@ -2404,12 +2491,35 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                    else [_chip_label(pt) for pt in lesson.points[:3]])
     chips = tuple(f"{i + 1} · {_bullet(text, 7)}"
                   for i, text in enumerate(chip_source))
+    # Concrete open loop: preview the actual third takeaway instead
+    # of generic "Third matters/decides" filler (sample17 review).
+    third_label = _bullet(chip_source[2], 6) if len(chip_source) > 2 \
+        else "the trap"
+    _angle_tag = "" if angle == "core" else \
+        f" ({spec['label'].lower()})"
+    third_preview = (f"Third{_angle_tag}: "
+                     f"{third_label[:1].lower()}{third_label[1:]}.")
+    # Canonical hooks often restate the belief ("data looks fresh,
+    # but cache serves stale"); speaking both wastes the word budget
+    # and forced trims that degraded code/trap narration.
+    hook_claim = "" if (_similar(lesson.hook, belief) >= 0.35
+                        or any(_similar(lesson.hook, pt) >= 0.35
+                               for pt in lesson.points[:3])) \
+        else lesson.hook
+
+    def _claim(limit: int) -> str:
+        if not hook_claim:
+            return ""
+        sentence = _complete_point_sentence(hook_claim, limit)
+        # Compression returns the full sentence when no clause fits;
+        # an over-long claim is omitted, not spoken in full.
+        return sentence + " " if len(sentence.split()) <= limit + 4 \
+            else ""
     scenes: list[Scene] = [Scene(
         kind="hook", heading="MYTH.",
         body=f"False belief: {belief}",
-        narration=f"MYTH. {belief} Wrong. "
-                  f"{_complete_point_sentence(lesson.hook, 9)} "
-                  "Third decides.",
+        narration=f"MYTH. {belief} Wrong. " + _claim(8)
+                  + third_preview,
         bullets=chips,
     )]
     leads = ("One. ", "Two. ", "Three. ")
@@ -2447,10 +2557,11 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         if any(_similar(fact_text, pt) >= 0.35
                for pt in lesson.points[:3]):
             fact_text = next(
-                (c for c in [lesson.example, *lesson.checklist[3:]]
+                (c for c in [*lesson.points[3:], *lesson.checklist[3:],
+                             lesson.payoff]
                  if all(_similar(c, pt) < 0.35
                         for pt in lesson.points[:3])),
-                "Test empty, duplicate, and late inputs before shipping.")
+                "Verify the behaviour users see before shipping.")
         scenes.append(Scene(
             kind="fact", heading="Worth knowing",
             body=_bullet(fact_text, 10),
@@ -2468,17 +2579,22 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     short_name = " ".join(
         lesson.name.split(":")[0].split(",")[0].split()[:3])
     short_name = re.sub(r"\s+(?:for|with|and|of|the)$", "", short_name)
-    recap_text = (
-        f"Choose {short_name} when its guarantee matters; "
-        f"simpler path otherwise."
-        if angle == "comparison" and not (
-                lesson.canonical is not None and sum(
-                    "choose" in pt.lower() and "when" in pt.lower()
-                    for pt in lesson.points[:3]) >= 2)
-        else (f"Choose {short_name} when its guarantee matters; "
-              "test boundaries before shipping."
-              if len(lesson.name.split()) > 3
-              else _sentences(lesson.payoff)[0]))
+    _decision_taught = sum(
+        "choose" in pt.lower() and "when" in pt.lower()
+        for pt in lesson.points[:3]) >= 1 and any(
+        "simpler" in pt.lower() for pt in lesson.points[:3])
+    if angle == "comparison" and _decision_taught:
+        recap_text = ("Simpler path otherwise, when measured cost "
+                      "buys nothing.")
+    elif angle == "comparison" and not (
+            lesson.canonical is not None and sum(
+                "choose" in pt.lower() and "when" in pt.lower()
+                for pt in lesson.points[:3]) >= 2):
+        recap_text = (
+            f"Choose {short_name} when correctness matters most; "
+            f"simpler path otherwise.")
+    else:
+        recap_text = _sentences(lesson.payoff)[0]
     scenes.append(Scene(
         kind="recap", heading="Recap", bullets=chips,
         narration=_complete_point_sentence(recap_text, 16)))
@@ -2520,13 +2636,11 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 118:
         hook = scenes[0]
         hook.narration = (f"MYTH. {belief} Wrong. "
-                          f"{_complete_point_sentence(lesson.hook, 8)} "
-                          "Third decides.")
+                          + _claim(7) + third_preview)
     if script.word_count > 118:
         hook = scenes[0]
         hook.narration = (f"MYTH. {_complete_point_sentence(belief, 9)} "
-                          f"Wrong. {_complete_point_sentence(lesson.hook, 7)} "
-                          "Third decides.")
+                          "Wrong. " + _claim(6) + third_preview)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = "Trap. " + _complete_point_sentence(
             trap_sentence, 11)
@@ -2556,7 +2670,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 118:
         scenes[0].narration = (
             f"MYTH. {_complete_point_sentence(belief, 8)} Wrong. "
-            f"{_complete_point_sentence(lesson.hook, 6)} Third decides.")
+            + _claim(5) + third_preview)
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             candidate = leads[i] + _complete_point_sentence(
@@ -2580,7 +2694,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 118:
         for sc in scenes:
             if sc.kind == "code" and sc.body != "bad_code":
-                sc.narration = "Fix: Watch the boundary case in code."
+                sc.narration = ("Fix: " + _bullet(lesson.checklist[0], 6)
+                                + ".") if lesson.checklist else sc.narration
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         if len(trap_scene.narration.split()) > 10:
             trap_scene.narration = (
@@ -2588,9 +2703,67 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 118:
         scenes[0].narration = (
             f"MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
-            f"{_complete_point_sentence(lesson.hook, 5)} Third decides.")
+            + _claim(4) + third_preview)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
-        trap_scene.narration = "Trap. That mistake breaks production."
+        trap_scene.narration = ("Trap. " +
+            _complete_point_sentence(trap_sentence, 6))
+    if script.word_count > 118:
+        # Last-resort trims that keep complete sentences: shorter
+        # third preview, recap, points and trap (sample17 hook
+        # preview lengthened the hook; word band still wins).
+        short_third = _bullet(chip_source[2], 4) if len(
+            chip_source) > 2 else "the trap"
+        scenes[0].narration = (
+            f"MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
+            + _claim(4)
+            + f"Third: {short_third[:1].lower()}{short_third[1:]}.")
+        recap_scene = next(sc for sc in scenes if sc.kind == "recap")
+        recap_scene.narration = _complete_point_sentence(
+            recap_text, 9 if angle != "comparison" else 10)
+        for i, scene in enumerate(
+                [sc for sc in scenes if sc.kind == "point"]):
+            candidate = leads[i] + _complete_point_sentence(
+                lesson.points[i], 10)
+            if (is_complete_point(candidate)
+                    and len(candidate.split())
+                    < len(scene.narration.split())):
+                scene.narration = candidate
+    if script.word_count > 118:
+        trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
+        trap_scene.narration = ("Trap. " +
+            _complete_point_sentence(trap_sentence, 6))
+        fact_scenes = [sc for sc in scenes if sc.kind == "fact"]
+        if fact_scenes:
+            scenes.remove(fact_scenes[0])
+    if script.word_count > 118:
+        for sc in scenes:
+            if sc.kind == "code" and sc.body != "bad_code":
+                walk = lesson.walkthrough[0] if lesson.walkthrough else ""
+                sc.narration = "Fix: " + _complete_point_sentence(
+                    walk, 6)
+        scenes[0].narration = (
+            f"MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
+            + _claim(3)
+            + f"Third: {_bullet(chip_source[2], 3).lower()}.")
+    if script.word_count > 118:
+        scenes[0].narration = (
+            f"MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
+            f"Third: {_bullet(chip_source[2], 3).lower()}.")
+        recap_scene = next(sc for sc in scenes if sc.kind == "recap")
+        if angle != "comparison":
+            recap_scene.narration = _complete_point_sentence(
+                recap_text, 7)
+        trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
+        trap_scene.narration = ("Trap. " +
+            _complete_point_sentence(trap_sentence, 5))
+        for i, scene in enumerate(
+                [sc for sc in scenes if sc.kind == "point"]):
+            candidate = leads[i] + _complete_point_sentence(
+                lesson.points[i], 9)
+            if (is_complete_point(candidate)
+                    and len(candidate.split())
+                    < len(scene.narration.split())):
+                scene.narration = candidate
     # Pad to >=112 with real content (fact, then second pitfall),
     # skipping any candidate already spoken (e.g. when the trap had
     # to fall back to the fact) so padding cannot repeat a sentence.
@@ -2623,29 +2796,31 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                     + len(extra_sentence.split()) <= 118):
                 recap.narration += " " + extra_sentence
                 break
-    if script.word_count < 116 or script.estimated_seconds() < 51.0:
+    if script.word_count < 114 or script.estimated_seconds() < 50.5:
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        pad_extras = ("Measure results before changing anything.",
-                      "Predict output before running code.",
-                      "Check production data, not demos.",
-                      "Verify behaviour under real traffic.",
-                      "Watch latency, errors, and saturation.",
-                      "Log failures with enough context.",
-                      "Compare before and after changes.",
-                      "Keep rollback path ready always.",
-                      "Name failure mode before shipping.",
-                      "Ship small, observe, scale gradually.",
-                      "Measure before changing anything.",
-                      "Predict output before running.",
-                      "Check production data first.",
-                      "Measure first, always.",
-                      "Verify in production.",
-                      "Test the boundaries.")
-        pad_extras = pad_extras[(cycle + ANGLE_IDS.index(angle)) % len(pad_extras):] + pad_extras[:(cycle + ANGLE_IDS.index(angle)) % len(pad_extras)]
+        pad_extras = tuple(
+            f"Remember: {_bullet(item, 5).lower()}."
+            for item in lesson.checklist) + tuple(
+            _complete_point_sentence(pt, 12)
+            for pt in lesson.points[3:]) + tuple(
+            _complete_point_sentence(pf, 12)
+            for pf in lesson.pitfalls) + (
+            _complete_point_sentence(lesson.fact, 12),
+            _sentences(lesson.payoff)[0],
+            f"Verify the {lesson.name} behaviour users actually see.") + tuple(
+            f"Remember: {_bullet(item, 3).lower()}."
+            for item in lesson.checklist)
+        _rot = (cycle + ANGLE_IDS.index(angle)) % len(pad_extras)
+        pad_extras = pad_extras[_rot:] + pad_extras[:_rot]
         for extra in pad_extras:
-            if ((script.word_count < 116
-                    or script.estimated_seconds() < 51.0)
+            if ((script.word_count < 114
+                    or script.estimated_seconds() < 50.5)
                     and extra not in script.narration
+                    and (not _already_spoken(scenes, extra)
+                         or (extra.startswith("Remember:")
+                             and all(_similar(extra, sent) < 0.5
+                                     for sent in _sentences(
+                                         recap.narration))))
                     and script.word_count + len(extra.split()) <= 118):
                 recap.narration += " " + extra
     if ("why" in script.title.lower()
@@ -2661,42 +2836,49 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 scenes.remove(removable[0])
             else:
                 trap = next(sc for sc in scenes if sc.kind == "pitfall")
-                trap.narration = "Trap. That mistake breaks production."
+                trap.narration = ("Trap. " +
+                _complete_point_sentence(trap_sentence, 6))
         recap.narration += " That is why."
-    if script.word_count < 116 or script.estimated_seconds() < 51.0:
+    if script.word_count < 114 or script.estimated_seconds() < 50.5:
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        pad_extras = ("Measure results before changing anything.",
-                      "Predict output before running code.",
-                      "Check production data, not demos.",
-                      "Verify behaviour under real traffic.",
-                      "Watch latency, errors, and saturation.",
-                      "Log failures with enough context.",
-                      "Compare before and after changes.",
-                      "Keep rollback path ready always.",
-                      "Name failure mode before shipping.",
-                      "Ship small, observe, scale gradually.",
-                      "Measure before changing anything.",
-                      "Predict output before running.",
-                      "Check production data first.",
-                      "Measure first, always.",
-                      "Verify in production.",
-                      "Test the boundaries.")
-        pad_extras = pad_extras[(cycle + ANGLE_IDS.index(angle)) % len(pad_extras):] + pad_extras[:(cycle + ANGLE_IDS.index(angle)) % len(pad_extras)]
+        pad_extras = tuple(
+            f"Remember: {_bullet(item, 5).lower()}."
+            for item in lesson.checklist) + tuple(
+            _complete_point_sentence(pt, 12)
+            for pt in lesson.points[3:]) + tuple(
+            _complete_point_sentence(pf, 12)
+            for pf in lesson.pitfalls) + (
+            _complete_point_sentence(lesson.fact, 12),
+            _sentences(lesson.payoff)[0],
+            f"Verify the {lesson.name} behaviour users actually see.") + tuple(
+            f"Remember: {_bullet(item, 3).lower()}."
+            for item in lesson.checklist)
+        _rot = (cycle + ANGLE_IDS.index(angle)) % len(pad_extras)
+        pad_extras = pad_extras[_rot:] + pad_extras[:_rot]
         for extra in pad_extras:
-            if ((script.word_count < 116
-                    or script.estimated_seconds() < 51.0)
+            if ((script.word_count < 114
+                    or script.estimated_seconds() < 50.5)
                     and extra not in script.narration
+                    and (not _already_spoken(scenes, extra)
+                         or (extra.startswith("Remember:")
+                             and all(_similar(extra, sent) < 0.5
+                                     for sent in _sentences(
+                                         recap.narration))))
                     and script.word_count + len(extra.split()) <= 118):
                 recap.narration += " " + extra
-    third_phrase = {
-        "common-mistake": "Third traps.", "interview": "Third answers.",
-        "real-world": "Third ships.", "checklist": "Third checks.",
-        "myth-busting": "Third corrects.", "performance": "Third matters.",
-        "security": "Third protects.", "career": "Third matters.",
-    }.get(angle)
-    if third_phrase:
-        scenes[0].narration = scenes[0].narration.replace(
-            "Third decides.", third_phrase)
+    if script.word_count > 118:
+        # Padding/why-cause additions must never break the word
+        # band: drop Remember pads first, then shorten recap.
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        kept = [sent for sent in _sentences(recap.narration)
+                if not sent.lower().startswith("remember:")]
+        if kept:
+            recap.narration = " ".join(kept)
+    if script.word_count > 118:
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        parts = _sentences(recap.narration)
+        if len(parts) > 1:
+            recap.narration = " ".join(parts[:-1])
     return script
 
 
@@ -2710,7 +2892,12 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
     seen: list[str] = []
     for scene in scenes:
         kept: list[str] = []
-        for sentence in _sentences(scene.narration):
+        for pos, sentence in enumerate(_sentences(scene.narration)):
+            if scene.kind == "point" and pos == 0:
+                kept.append(sentence)
+                if len(sentence.split()) >= 6:
+                    seen.append(sentence)
+                continue
             if len(sentence.split()) >= 6 and any(
                     _similar(sentence, prev) >= 0.72 for prev in seen):
                 continue
@@ -2726,14 +2913,22 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     spec = angle_spec(angle)
     seed = _seed_int(topic.slug + angle) + cycle * 7
     word = hook_word(angle, topic.slug + str(cycle))
-    chips = tuple(f"{i + 1} · {_chip_label(pt)}"
-                  for i, pt in enumerate(lesson.points[:3]))
+    chip_source = (lesson.checklist[:3] if len(lesson.checklist) >= 3
+                   else [_chip_label(pt) for pt in lesson.points[:3]])
+    chips = tuple(f"{i + 1} · {_bullet(text, 7)}"
+                  for i, text in enumerate(chip_source))
+    hook_text = lesson.hook
+    if any(_similar(hook_text, pt) >= 0.35
+           for pt in lesson.points[:3]):
+        # Evergreen hook = definition = point 1; state the false
+        # belief instead so hook and point do not repeat.
+        hook_text = _false_belief(lesson) + " Wrong."
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word,
               body=angle_title(topic, angle), chapter="Introduction",
-              narration=f"{word} " + lesson.hook
-              + " The fix lives in the code chapter — but the bug "
-                "starts earlier, and number three is where it bites.",
+              narration=f"{word} " + hook_text
+              + f" Third: {_bullet(chip_source[2], 6).lower()} "
+                "is where production usually breaks.",
               bullets=chips),
         Scene(kind="chapter", heading="The problem", chapter="The problem",
               body=_bullet(lesson.problem, 14),
@@ -2939,8 +3134,9 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             short_name = " ".join(
                 lesson.name.split(":")[0].split(",")[0].split()[:3])
             recap.narration += (
-                f" Choose {short_name} when its guarantee matters; "
-                "simpler path otherwise.")
+                f" Choose {short_name} when correctness under real "
+                "traffic matters more than simplicity; simpler path "
+                "otherwise.")
     _dedupe_scene_sentences(scenes)
     long_script = Script(format="long", topic_slug=topic.slug,
                          title=angle_title(topic, angle), scenes=scenes,
@@ -2949,8 +3145,8 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if tier == "standard":
         recap = next((sc for sc in scenes if sc.kind == "recap"), None)
         for extra in (
-                " Test empty, duplicate, and late inputs before "
-                "shipping, and measure the result under real traffic.",
+                " Verify the behaviour users actually see, and "
+                "measure the result under real traffic.",
                 " Compare the behaviour before and after the change, "
                 "then keep the rollback path ready.",
                 " Log failures with enough context to reproduce the "
@@ -3580,7 +3776,7 @@ def qa_script(script: Script, topic: Topic) -> dict:
     # re-hook + tease. Retention is a QA gate, not a hope.
     opening = " ".join(sc.narration for sc in script.scenes[:2]).lower()
     open_loop = bool(re.search(
-        r"number three|third one|third:|third \w+|stay for|wait for|the trap|"
+        r"number three|third one|third[: (]|stay for|wait for|the trap|"
         r"breaks production|fix lives|where it bites", opening))
     add("open_loop", open_loop,
         "open loop in first two scenes" if open_loop else "missing")
@@ -3653,6 +3849,18 @@ def qa_script(script: Script, topic: Topic) -> dict:
     relevance_reasons = []
     for sc in code_scenes:
         relevance_reasons += code_relevance_reasons(sc.code, topic_terms)
+    _canon = canonical_for_text(
+        f"{topic.title} {topic.slug.replace('-', ' ')} "
+        f"{' '.join(topic.points)} {' '.join(topic.tags)}",
+        title_text=topic.title,
+        require_title=topic.origin in {"curated", "evergreen"})
+    lesson_has_code = bool(topic.code.strip()) or bool(
+        _canon is not None and _canon.code.strip())
+    add("code_example_required",
+        bool(code_scenes) or not lesson_has_code,
+        "relevant code example shown" if code_scenes else
+        ("lesson has code but no code scene was generated"
+         if lesson_has_code else "no lesson code to show"))
     add("relevant_code_only", not relevance_reasons,
         "; ".join(sorted(set(relevance_reasons)))
         or "code relevant or absent")

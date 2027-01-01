@@ -467,6 +467,29 @@ specifically teaches load = expected peak, stress = beyond capacity,
 soak = sustained hours. Regression tests:
 tests/test_review_3of10_regressions.py.
 
+Sample17 invariants (Data Fetching Caching 6.5/10 review — do not
+revert): hook grammar is appearance-vs-reality ("Your Next.js data
+looks fresh, but the cache is serving stale responses"), never
+"is fresh while ... stale" (QA `hook_grammar_clear`); generic
+template filler is banned by pattern ("Third matters/decides",
+"smallest concrete case: one input", "when its guarantee matters",
+"failure hides until real users arrive") — the hook previews the
+actual third takeaway and every scene teaches concept-specific
+content (QA `teaching_density` + `no_generic_filler`, both formats);
+recap/hook/CTA labels never end on a modal/auxiliary/function word
+("...components can" truncation, QA `no_truncated_bullets` +
+teaching_density label check, render-time `complete_label` strips
+them as defence in depth); when the lesson has relevant code
+(topic or canonical, e.g. Next.js `fetch(..., {next:{revalidate:60,
+tags:["posts"]}})`) a code scene is REQUIRED in both formats (QA
+`code_example_required`), not merely allowed; visual bars never
+cross text — 3D world dim hook 0.55 / point 0.65, glass-card bars
+dimmed and pushed to frame edges, hook belief on a dark backdrop
+panel, point panel near-opaque; the first frame is the thumbnail —
+lesson title + huge hook word + belief visible at t=0 (negative
+entrance starts, chrome visible), never a blank background.
+Regression tests: tests/test_sample17_review_regressions.py.
+
 Topic pool (invariant): every auto run curates **200 quality
 candidates** — wide trending fetch (HN 4×100 incl. a
 microfrontends/microservices architecture query, dev.to 16 tags×100
@@ -604,8 +627,9 @@ animated flow so no frame is static (freeze QA §9 still enforced).
   recap/pitfall/exercise/roadmap keep the 2D living background:
   dense text/code readability wins there.
 - Readability scrim over the world (dark gradient, strongest left +
-  bottom), dim by kind: hook 0.20, cta 0.34, diagram 0.40,
-  chapter/fact 0.48, point 0.52. Safe zones, caption pill, chrome and
+  bottom), dim by kind: hook 0.55, cta 0.50, diagram 0.55,
+  chapter/fact 0.60, point 0.65 (sample17: bright bars must
+  never cross text). Safe zones, caption pill, chrome and
   kinetic type are unchanged and drawn on top at native resolution.
 - Unique per video: seed = variant seed + scene index/kind (city,
   windows, camera direction/phase, palette accents rotate); same

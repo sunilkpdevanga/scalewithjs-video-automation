@@ -830,8 +830,7 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
     elif concept is not None:
         category = concept.category
         title = _channel_title(candidate, concept.name)
-        hook = (f"Get {concept.name} wrong and the failure hides until "
-                f"real users arrive.")
+        hook = concept.definition.rstrip(".") + "."
         points = (concept.definition,)
         misconception = concept.pitfall
         fact = concept.fact

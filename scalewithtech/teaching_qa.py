@@ -22,7 +22,15 @@ WEBSITE = "scalewithtech.page.dev"
 
 DANGLING_ENDINGS = frozenset({
     "the", "a", "an", "and", "or", "but", "to", "of", "with",
-    "for", "which", "is", "are", "as"})
+    "for", "which", "is", "are", "as", "can", "could", "will",
+    "would", "should", "may", "might", "must", "was", "were",
+    "be", "been", "being", "has", "have", "had", "do", "does",
+    "did", "while", "when", "than", "then", "that", "into",
+    "from", "by", "on", "in", "at", "per", "via", "over",
+    "under", "after", "before", "during", "without", "within",
+    "about", "against", "through", "your", "their", "our",
+    "each", "every", "any", "all", "no", "not", "it", "its",
+    "this", "these", "those"})
 
 # Generic template points that teach nothing about the concept. The
 # evergreen catalogue used to emit category/level/focus templates as
@@ -124,6 +132,16 @@ def _strip_lead(text: str) -> str:
     return text
 
 
+# Phrasal-verb endings ("narrow on", "opt out") are complete
+# sentences; only true stranded function words/modal endings fail.
+_POINT_DANGLING = DANGLING_ENDINGS - {
+    "on", "in", "at", "over", "under", "after", "before",
+    "during", "through", "against", "about", "within", "without",
+    "any", "each", "every", "all", "it", "this", "that", "those",
+    "these", "from", "with", "for", "by", "to", "of",
+    "did", "do", "does", "has", "have", "had", "not", "no"}
+
+
 def point_fragment_reasons(text: str,
                            topic_terms: set[str] | None = None) -> list[str]:
     """Why a numbered point is not a complete teaching sentence."""
@@ -137,7 +155,8 @@ def point_fragment_reasons(text: str,
         reasons.append(f"only {len(words)} words")
     if not sentence.endswith((".", "!", "?")):
         reasons.append("no sentence ending")
-    if words and words[-1].strip(".,;:!?()[]").lower() in DANGLING_ENDINGS:
+    if words and words[-1].strip(".,;:!?()[]").lower() \
+            in _POINT_DANGLING:
         reasons.append(f"dangling ending '{words[-1]}'")
     word_set = {w.strip(".,;:!?()[]").lower() for w in words}
     if not (word_set & _VERBS) and not any(
@@ -261,23 +280,110 @@ _META_FILLER = (
     "worth knowing. worth knowing",
 )
 
+# Generic template filler named in the 2027-01-01 sample17 review
+# (6.5/10): sentences that fit any concept teach none. Regexes so
+# concept-name interpolation cannot evade the gate.
+GENERIC_FILLER_PATTERNS = (
+    r"\bthird (?:matters|decides|traps|answers|ships|checks|"
+    r"corrects|protects)\b",
+    r"\bsmallest concrete case\b",
+    r"\bone input, one expected output\b",
+    r"\bwhen its guarantee matters\b",
+    r"\bthe failure hides until real users arrive\b",
+    r"\bwrong .{0,60} choices hide until real users\b",
+    r"\btest empty, duplicate, and late inputs before shipping\b",
+    r"\bthat mistake breaks production\b",
+    r"\bwatch the boundary case in code\b",
+)
+
+
+def generic_filler_hits(text: str) -> list[str]:
+    lowered = (text or "").lower()
+    return [p for p in GENERIC_FILLER_PATTERNS
+            if re.search(p, lowered)]
+
+
+def label_fragment_reasons(text: str) -> list[str]:
+    """Why an on-screen label/chip/recap bullet reads truncated.
+
+    Sample17 recap: "Fetch requests in server components can" — a
+    double word-cap stranded the modal. Any label ending on a modal,
+    auxiliary, preposition, article or conjunction is a mid-phrase
+    cut, ellipsis or not."""
+    label = re.sub(r"^\d+\s*[·.)]\s*", "", " ".join(
+        (text or "").split())).strip()
+    reasons: list[str] = []
+    if not label:
+        return ["empty label"]
+    if label.endswith(("...", "…")):
+        reasons.append("ellipsis truncation")
+    words = label.rstrip(".!?").split()
+    if words and words[-1].strip(".,;:!?()[]").lower() \
+            in DANGLING_ENDINGS:
+        reasons.append(f"label ends on '{words[-1]}'")
+    if len(words) < 2:
+        reasons.append("label under two words")
+    return reasons
+
+
+_CONTRAST_PAIRS = (("fresh", "stale"), ("fast", "slow"),
+                   ("safe", "vulnerable"), ("correct", "wrong"),
+                   ("empty", "full"), ("cached", "fresh"))
+
+
+def hook_grammar_reasons(text: str) -> list[str]:
+    """Confusing hook grammar, sample17: "Data is fresh while a
+    cached fetch keeps serving stale responses." A false belief that
+    asserts X *while* not-X reads as a contradiction, not a myth;
+    it must be framed as appearance vs reality ("looks fresh, but
+    the cache is serving stale responses")."""
+    lowered = (text or "").lower()
+    reasons: list[str] = []
+    for good, bad in _CONTRAST_PAIRS:
+        if re.search(rf"\bis {good} while\b[^.]*\b{bad}\b", lowered):
+            reasons.append(
+                f"hook asserts 'is {good} while ... {bad}' — "
+                "frame as looks-vs-reality with 'but'")
+    if re.search(r"\bfalse belief:\s*(?:data|it|this) is \w+ while\b",
+                 lowered):
+        reasons.append("false-belief clause joined by 'while'")
+    return reasons
+
+
+def _field(scene, name: str, default=""):
+    if isinstance(scene, dict):
+        return scene.get(name, default)
+    return getattr(scene, name, default)
+
 
 def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
-    """Shorts must teach densely inside the >=50s floor: concrete
-    numbered points plus a specific trap/recap, no meta filler."""
-    if fmt != "short":
-        return []
+    """Both formats teach concretely: no generic template filler,
+    clear hook grammar, complete recap/hook labels. Shorts also
+    need three numbered points inside the >=50s floor."""
     reasons: list[str] = []
-    narration = " ".join(str(getattr(s, "narration", "") or
-                               (s.get("narration", "") if isinstance(s, dict)
-                                else "")) for s in scenes).lower()
+    narration = " ".join(str(_field(s, "narration", "") or "")
+                         for s in scenes)
+    lowered = narration.lower()
     for phrase in _META_FILLER:
-        if phrase in narration:
+        if phrase in lowered:
             reasons.append(f"meta filler: '{phrase}'")
-    points = [s for s in scenes
-              if (getattr(s, "kind", "") or
-                  (s.get("kind", "") if isinstance(s, dict) else ""))
-              == "point"]
-    if len(points) < 3:
-        reasons.append(f"only {len(points)} teaching points")
+    for pattern in generic_filler_hits(narration):
+        reasons.append(f"generic filler: /{pattern}/")
+    if scenes:
+        hook = scenes[0]
+        hook_text = " ".join(str(_field(hook, f, "") or "")
+                             for f in ("narration", "body", "heading"))
+        reasons += hook_grammar_reasons(hook_text)
+    for scene in scenes:
+        if str(_field(scene, "kind", "")) in ("recap", "hook", "cta"):
+            for bullet in (_field(scene, "bullets", ()) or ()):
+                if re.match(r"^\d+\s*[·.)]", str(bullet)):
+                    for reason in label_fragment_reasons(str(bullet)):
+                        reasons.append(
+                            f"truncated recap label '{bullet}': {reason}")
+    if fmt == "short":
+        points = [s for s in scenes
+                  if str(_field(s, "kind", "")) == "point"]
+        if len(points) < 3:
+            reasons.append(f"only {len(points)} teaching points")
     return reasons
