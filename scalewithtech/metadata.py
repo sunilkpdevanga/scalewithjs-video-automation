@@ -15,7 +15,8 @@ import hashlib
 import re
 from datetime import date
 
-from .config import BRAND_HANDLE, BRAND_NAME, INSTAGRAM_HANDLE, series_for
+from .config import (BRAND_HANDLE, BRAND_NAME, BRAND_WEBSITE,
+                     BRAND_WEBSITE_URL, INSTAGRAM_HANDLE, series_for)
 from .models import Script, Topic
 from .script import canonical_for_text, rewrite_channel_title
 from .topics import clean_lesson_text, is_first_person_title
@@ -199,10 +200,12 @@ def build_description(script: Script, topic: Topic,
     lines += [
         "",
         f"Series: {series_name(script, topic)} — watch the playlist for the full path.",
-        f"{BRAND_NAME} ({BRAND_HANDLE}) publishes daily Shorts and deeper long-form "
-        "lessons on JavaScript, frontend and backend libraries, system design, AI "
-        f"engineering and interesting tech facts. Daily Reels: {INSTAGRAM_HANDLE} "
-        "on Instagram. Tech, explained clearly.",
+        f"Subscribe to {BRAND_NAME} on YouTube ({BRAND_HANDLE}) for daily "
+        "Shorts and deeper long-form lessons on JavaScript, frontend and "
+        "backend libraries, system design, AI engineering and interesting "
+        f"tech facts. More lessons: {BRAND_WEBSITE_URL}",
+        f"Daily Reels on Instagram: {INSTAGRAM_HANDLE}. "
+        "Tech, explained clearly.",
         "",
         "Disclosure: this video was produced with AI assistance (script, voice and "
         "motion graphics) and reviewed against the sources above.",
@@ -250,6 +253,7 @@ def pinned_comment(script: Script, topic: Topic) -> str:
         f"Reply below — every comment gets read. "
         f"This is part of \"{series_name(script, topic)}\"; "
         "the playlist link is in the description. "
+        f"Subscribe for the next lesson, and find more at {BRAND_WEBSITE}. "
         "Save this one for your next project."
     )
 
@@ -304,8 +308,8 @@ def instagram_caption(script: Script, topic: Topic,
     YouTube, follow/YouTube lines, <=15 hashtags, and a subtle marker
     line carrying the episode marker — instagram.py searches recent
     captions for that marker as its duplicate guard, so it must survive
-    verbatim. Wording is platform-neutral (no "subscribe" on Instagram,
-    no "link in bio" dependence).
+    verbatim. YouTube Subscribe + scalewithtech.page.dev are primary;
+    Instagram follow is secondary (UDxoj0Q9toQ 3/10 review).
     """
     hook = clean_lesson_text(topic.hook)
     if len(hook.split()) < 5 or is_first_person_title(hook) \
@@ -326,9 +330,9 @@ def instagram_caption(script: Script, topic: Topic,
         "Save this for your next project and share it with a developer "
         "who needs it.",
         "",
+        f"Subscribe on YouTube: {BRAND_HANDLE} "
+        f"({series_name(script, topic)} series). More: {BRAND_WEBSITE}",
         f"Follow {INSTAGRAM_HANDLE} for one clear tech idea every day.",
-        f"Full lessons on YouTube: {BRAND_HANDLE} "
-        f"({series_name(script, topic)} series).",
         "",
         " ".join(instagram_hashtags(topic)),
     ]

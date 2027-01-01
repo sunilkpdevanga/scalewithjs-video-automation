@@ -1,12 +1,12 @@
-"""Kokoro-82M house voice: deep-warm blend, free and offline.
+"""Kokoro-82M house voice: pure ``am_echo``, free and offline.
 
-User-approved 2027-01-01 after auditioning library voices against the
-liked Muse "C" deep-warm preview (that exact voice has no GitHub API):
-blend 60% ``am_onyx`` (deep) + 40% ``am_michael`` (warm narrator).
+User chose preview C (final-C-echo-088.mp3) on 2027-01-01 for BOTH
+Short and Long, exactly the same voice: pure Kokoro ``am_echo``
+(no blend), auditioned at speed 0.88 = 167 wpm, F0 ~111Hz.
 Apache-2.0 code+weights, ONNX int8 model, CPU synthesis on GitHub
-runners. Shorts speak at speed 0.92 (run #10 measured 108 words in
-44.27s at 1.08 — too short; 0.92 plus 112-118 words lands 50-57s),
-long-form calmly (0.95). Delivery is expressive, never one flat
+runners. Shorts speak at speed 0.82 (~156 speech-wpm; expressive
+pauses land 112-118 words in 50-57s), long-form calmly at 0.78
+(~148 speech-wpm), same voice. Delivery is expressive, never one flat
 scene-long call: prosody.plan_narration segments each scene into
 breath groups voiced at scene-type speeds (hook deliberate, points
 energetic, trap serious, payoff warm) with planned pauses between
@@ -26,9 +26,10 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-BLEND = (("am_onyx", 0.60), ("am_michael", 0.40))
-HOUSE_VOICE_NAME = "kokoro:am_onyx60+am_michael40"
-SPEEDS = {"short": 0.92, "long": 0.95}
+VOICE = "am_echo"  # preview C, user-chosen 2027-01-01, both formats
+BLEND = ((VOICE, 1.0),)  # pure voice, kept for result metadata compat
+HOUSE_VOICE_NAME = "kokoro:am_echo"
+SPEEDS = {"short": 0.82, "long": 0.78}
 LANG = "en-us"
 MODEL_FILE = "kokoro-v1.0.int8.onnx"
 VOICES_FILE = "voices-v1.0.bin"
@@ -45,7 +46,7 @@ SHA256 = {
 
 _lock = threading.Lock()
 _engine = None
-_blend_style = None
+_house_style = None
 
 
 def cache_dir() -> Path:
@@ -86,7 +87,7 @@ def ensure_model() -> tuple[Path, Path]:
 
 
 def blend_style(voices_path: Path):
-    """60/40 style-vector blend of the two house voices."""
+    """House style vector: pure am_echo (preview C), unblended."""
     import numpy as np
 
     with np.load(voices_path) as data:
@@ -98,17 +99,17 @@ def blend_style(voices_path: Path):
 
 
 def _load():
-    """Process-wide Kokoro engine + blend style (loaded once)."""
-    global _engine, _blend_style
+    """Process-wide Kokoro engine + house style (loaded once)."""
+    global _engine, _house_style
     with _lock:
         if _engine is None:
             from kokoro_onnx import Kokoro  # lazy: optional at runtime
 
             model, voices = ensure_model()
-            _blend_style = blend_style(voices)
+            _house_style = blend_style(voices)
             _engine = Kokoro(str(model), str(voices))
             log.info("Kokoro house voice loaded (%s)", HOUSE_VOICE_NAME)
-        return _engine, _blend_style
+        return _engine, _house_style
 
 
 def _trim_silence(audio, sample_rate: int):
@@ -207,7 +208,7 @@ def synthesize_segments(segments, dst_wav: Path, fmt: str = "long",
 def synthesize(text: str, dst_wav: Path, fmt: str = "long",
                engine=None, style=None, scene_kind: str | None = None,
                prepare=None) -> list[dict]:
-    """One scene of blend narration as a 24kHz mono WAV.
+    """One scene of house-voice narration as a 24kHz mono WAV.
 
     With ``scene_kind`` the scene is voiced expressively
     segment-by-segment (prosody.plan_narration); without it, a single

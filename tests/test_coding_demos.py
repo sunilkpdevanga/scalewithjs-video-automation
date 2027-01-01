@@ -91,7 +91,7 @@ class DemoScriptTests(unittest.TestCase):
                 self.assertLessEqual(minutes, 20.0, demo.slug)
             else:
                 self.assertGreaterEqual(minutes, 8.8, demo.slug)
-                self.assertLessEqual(minutes, 12.5, demo.slug)
+                self.assertLessEqual(minutes, 14.5, demo.slug)  # calm am_echo 0.78
             kinds = [s.kind for s in script.scenes]
             self.assertGreaterEqual(kinds.count("demo_code"), 3)
             self.assertGreaterEqual(kinds.count("demo_output"), 3)
@@ -198,7 +198,8 @@ class TieredDurationTests(unittest.TestCase):
     def test_duration_check_tiers(self):
         spec = FORMATS["long"]
         self.assertTrue(duration_check(600, spec, "standard")["ok"])
-        self.assertFalse(duration_check(900, spec, "standard")["ok"])
+        self.assertTrue(duration_check(900, spec, "standard")["ok"])
+        self.assertFalse(duration_check(901, spec, "standard")["ok"])
         self.assertTrue(duration_check(900, spec, "deep")["ok"])
         self.assertTrue(duration_check(1200, spec, "deep")["ok"])
         self.assertFalse(duration_check(1260, spec, "deep")["ok"])

@@ -363,7 +363,7 @@ class World3D:
         y = 0.0
         for i in range(5):
             self.static_faces += _cylinder(
-                0, y + 0.42, 0, 1.85 - i * 0.07, 0.84,
+                0, y + 0.42, 0, 1.85 - i * 0.07, 0.82,
                 (34, 62, 86) if i % 2 else (46, 82, 108), seg=20)
             ring = np.array([((1.9 - i * 0.07) * math.cos(a), y + 0.86,
                               (1.9 - i * 0.07) * math.sin(a))

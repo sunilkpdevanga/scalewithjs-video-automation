@@ -33,7 +33,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from .config import (BRAND_HANDLE, BRAND_NAME, CAPTION_BOTTOM_FRACTIONS,
+from .config import (BRAND_HANDLE, BRAND_NAME, BRAND_WEBSITE, CAPTION_BOTTOM_FRACTIONS,
                      CAPTION_MARGIN_FRACTION, COLORS, CONTENT_BOTTOM_FRACTION,
                      CONTENT_MARGIN_FRACTION, CONTENT_RIGHT_FRACTION,
                      CONTENT_TOP_FRACTION, DEFAULT_VARIANT,
@@ -1964,8 +1964,9 @@ class SceneAnimator:
             cards_bottom = y1 - int(96 * scale)
             self._bullet_cards(scene.bullets, (x0, top, x1, cards_bottom),
                                check=True)
-            self._handle_chip(y1 - int(78 * scale),
-                              start=self.duration * 0.78)
+            self._handle_chip(
+                y1 - int(78 * scale), start=self.duration * 0.78,
+                label=f"Subscribe · {BRAND_WEBSITE}")
         elif kind == "cta":
             self._build_cta(x0, y0, x1, y1)
         else:  # point, pitfall, fact, chapter, exercise, anything else
@@ -2625,13 +2626,14 @@ class SceneAnimator:
         self.under.append(draw_output)
 
 
-    def _handle_chip(self, y, start=1.0):
+    def _handle_chip(self, y, start=1.0, label=None):
         scale = self.scale
         x0, _, x1, _ = self.content
-        # Shorts publish to both platforms, whose handles differ
-        # (@ScaleWithTech vs @scalewithtech.daily): use the generic
-        # series name on the burned-in chip, handles live in captions.
-        label = "ScaleWithTech Daily" if self.spec.is_short else BRAND_HANDLE
+        # Outro hierarchy (2027-01-01 review): Subscribe on YouTube +
+        # website primary; Instagram follow secondary on the chip.
+        if label is None:
+            label = (f"IG {INSTAGRAM_HANDLE}" if self.spec.is_short
+                     else BRAND_HANDLE)
         sprite = _chip_sprite(label, x1 - x0, int(80 * scale), scale,
                               self.variant, accent_edge=True)
         # Centre inside the content box, not the frame: on Shorts the
@@ -2665,27 +2667,40 @@ class SceneAnimator:
                               "x": cx - icon_sprite.width / 2, "y": icon_y,
                               "start": 0.1, "dur": 0.6, "mode": "pop",
                               "dist": int(30 * scale)})
-        brand_top = icon_y + int(215 * scale)
+        brand_top = icon_y + int(175 * scale)
         fit = self._add_words(BRAND_NAME, (x0, brand_top, x1,
-                                           brand_top + int(160 * scale)),
-                              int(96 * scale), int(50 * scale), 0.35, 0.6,
+                                           brand_top + int(120 * scale)),
+                              int(88 * scale), int(48 * scale), 0.35, 0.6,
                               align="center", accent=False)
-        bar_y = brand_top + fit["height"] + int(36 * scale)
+        bar_y = brand_top + fit["height"] + int(22 * scale)
         self._accent_bar(cx - int(170 * scale), bar_y, int(340 * scale),
                          start=0.8)
-        tag_top = bar_y + int(50 * scale)
+        tag_top = bar_y + int(38 * scale)
         self._add_words("daily tech insights and interesting facts",
-                        (x0, tag_top, x1, tag_top + int(150 * scale)),
-                        int(44 * scale), int(30 * scale), 1.0, 0.7,
+                        (x0, tag_top, x1, tag_top + int(95 * scale)),
+                        int(40 * scale), int(28 * scale), 1.0, 0.7,
                         align="center", color=self.colors["muted"],
                         accent=False)
         # No outro recap chips: recap scene already showed complete
         # takeaways as large stacked cards; tiny outro chips repeated
         # them unreadably. Outro = brand, full tagline, comment CTA.
-        chip_y = tag_top + int(175 * scale)
+        subscribe_top = tag_top + int(105 * scale)
+        self._add_words("Subscribe on YouTube",
+                        (x0, subscribe_top, x1,
+                         subscribe_top + int(80 * scale)),
+                        int(62 * scale), int(40 * scale), 1.25, 0.6,
+                        align="center", accent=True)
+        website_top = subscribe_top + int(88 * scale)
+        self._add_words(BRAND_WEBSITE,
+                        (x0, website_top, x1,
+                         website_top + int(62 * scale)),
+                        int(44 * scale), int(30 * scale), 1.5, 0.6,
+                        align="center", color=self.colors["muted"],
+                        accent=False)
+        chip_y = website_top + int(72 * scale)
         chip_h = 0
         # Comment 1, 2 or 3 — chat bubble + numbered circles.
-        comment_y = chip_y + chip_h + int(56 * scale)
+        comment_y = chip_y + chip_h + int(28 * scale)
         comment_start = max(self.duration * 0.58, 2.6)
         bubble = Image.new("RGBA", (int(120 * scale), int(104 * scale)),
                            (0, 0, 0, 0))

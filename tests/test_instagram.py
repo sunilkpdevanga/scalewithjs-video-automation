@@ -139,7 +139,8 @@ class TestInstagramCaption(unittest.TestCase):
         self.assertIn("Comment 1, 2 or 3", self.caption)
         self.assertIn("@scalewithtech.daily", self.caption)
         self.assertIn("@ScaleWithTech", self.caption)  # YouTube mention
-        self.assertNotIn("subscribe", self.caption.lower())
+        self.assertIn("subscribe on youtube", self.caption.lower())
+        self.assertIn("scalewithtech.page.dev", self.caption)
 
     def test_marker_embedded_for_duplicate_guard(self):
         self.assertIn(self.data["marker"], self.caption)
@@ -155,13 +156,14 @@ class TestInstagramCaption(unittest.TestCase):
                             for t in tags))
         self.assertLessEqual(len(self.caption), 2200)
 
-    def test_short_cta_wording_platform_neutral(self):
+    def test_short_cta_subscribe_primary_instagram_secondary(self):
         script = build_short(TOPIC)
         cta = script.scenes[-1]
         self.assertEqual(cta.kind, "cta")
         self.assertIn("Comment 1, 2 or 3", cta.narration)
-        self.assertIn("Follow ScaleWithTech Daily", cta.narration)
-        self.assertNotIn("subscribe", cta.narration.lower())
+        self.assertIn("Subscribe on YouTube", cta.narration)
+        self.assertIn("scalewithtech.page.dev", cta.narration)
+        self.assertIn("Instagram: scalewithtech.daily", cta.narration)
 
 
 class FakeGraph:

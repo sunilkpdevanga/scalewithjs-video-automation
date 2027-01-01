@@ -19,7 +19,7 @@ Free GitHub-hosted CPU runners with no paid API cannot produce cinematic
 neural-generated video. What this system produces instead is a premium
 **motion-graphics teaching format**: kinetic typography, syntax-highlighted
 code cards with line reveal, diagram and checklist cards, burned captions,
-Kokoro blend neural voice (edge-tts fallback), loudness-normalised audio with an original ambient
+Kokoro am_echo neural voice (edge-tts fallback), loudness-normalised audio with an original ambient
 music bed, branded thumbnails, chapters, and SEO metadata. By default it
 spends **zero paid credits**: workflows pass no LLM keys, and the optional
 paid LLM path additionally requires `ENABLE_PAID_LLM=true`. Content never
@@ -34,7 +34,7 @@ flowchart LR
     A[Trending topics<br/>free public sources] --> B[Script<br/>curated / evergreen]
     A2[Evergreen backup<br/>64,800 combinations/format] --> B
     B --> C[Script QA<br/>words, code syntax]
-    C --> D[Voice<br/>Kokoro blend / edge-tts fallback]
+    C --> D[Voice<br/>Kokoro am_echo / edge-tts fallback]
     D --> E[Captions<br/>timed from audio]
     E --> F[Render<br/>Shorts: animated frames<br/>Long: zoom/pan + ASS captions]
     F --> G[Video QA gates<br/>ffprobe, black frames, loudness]
@@ -150,7 +150,7 @@ python -m unittest discover -s tests -v
 Useful flags: `--date YYYY-MM-DD`, `--topic SLUG`,
 `--source auto|trending|backup` (default auto = 200-pool weighted draw),
 `--no-trending`, `--allow-repeat` (deliberate re-publish only), `--silent`
-(test audio), `--no-music`, `--no-llm`, `--voice kokoro|eric|andrew|brian|guy|christopher` (Kokoro blend
+(test audio), `--no-music`, `--no-llm`, `--voice kokoro|eric|andrew|brian|guy|christopher` (Kokoro am_echo
 house voice default; edge-tts auditions, or set `SWT_VOICE`; full `*Neural`
 names also accepted),
 `--max-scenes N` (dev renders). Output lands in `output/short` or `output/long`:
@@ -170,8 +170,8 @@ Topics live in `scalewithtech/topics_data.py`. See
    `OPENAI_API_KEY` or `GEMINI_API_KEY` in your own environment. Output is
    schema-validated and falls back to curated scripts on any failure. The
    shipped workflows deliberately do not do this, keeping runs free.
-2. **Voice**: house voice is the user-approved Kokoro blend (60%
-   am_onyx + 40% am_michael; Short speed 0.92, long 0.95), free and
+2. **Voice**: house voice is user-chosen preview C, pure Kokoro am_echo
+   exactly same both formats (Short speed 0.82, long 0.78), free and
    offline, with edge-tts Eric as automatic fallback. Manual edge
    auditions remain via the workflow `voice` choice.
 3. **Richer visuals**: add diagram scene types in `visuals.py`; the render

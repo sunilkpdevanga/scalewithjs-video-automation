@@ -11,6 +11,8 @@ BRAND_HANDLE = "@ScaleWithTech"
 YOUTUBE_HANDLE = "@ScaleWithTech"
 INSTAGRAM_HANDLE = "@scalewithtech.daily"
 BRAND_TAGLINE = "Tech, explained clearly."
+BRAND_WEBSITE = "scalewithtech.page.dev"
+BRAND_WEBSITE_URL = "https://scalewithtech.page.dev"
 
 # Series/playlist thinking (18 pillars): every topic belongs to a
 # bingeable series so a viewer who likes one video has an obvious next click.
@@ -65,7 +67,7 @@ ANGLE_IDS = ("core", "common-mistake", "interview", "real-world",
              "security", "career")
 
 DEFAULT_CHANNEL_ID = "UCwfSYCXcMwT0FKEsp-TW_bw"
-DEFAULT_VOICE = "kokoro:am_onyx60+am_michael40"  # house Kokoro blend (tts.DEFAULT_VOICE_CHOICE="kokoro"); edge auditions: eric/andrew/brian/guy/christopher
+DEFAULT_VOICE = "kokoro:am_echo"  # house Kokoro voice, preview C user-chosen both formats (tts.DEFAULT_VOICE_CHOICE="kokoro"); edge auditions: eric/andrew/brian/guy/christopher
 
 
 @dataclass(frozen=True)

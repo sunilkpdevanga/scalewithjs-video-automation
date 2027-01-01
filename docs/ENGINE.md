@@ -396,13 +396,14 @@ Seamless 4-bar loops (delay tails wrap), energy arc across loops,
 soft-clipped peak-normalised bed, sidechain ducking + presence-band EQ
 under narration, loudnorm -14 LUFS in the final mix. Bed volume is
 deliberately low (user choice): Short 0.10, long 0.08 before ducking —
-narration clearly dominant, music as background only. House voice (invariant, user-approved 2027-01-01 after auditioning
-free voice libraries against the liked Muse "C" deep-warm preview;
-that exact voice has no GitHub API, and generated Eric was rejected
-as not the same): **Kokoro-82M blend 60% am_onyx (deep) + 40%
-am_michael (warm)** for BOTH formats (`tts_kokoro.py`, Apache-2.0,
-ONNX int8, offline CPU, scene-parallel). Speeds: Short **0.92**, long **0.95** calm
-(run #10 measured 108 words / 44.27s at 1.08 — too short). Workflows cache model+voices (~116MB,
+narration clearly dominant, music as background only. House voice (invariant, user chose preview C on 2027-01-01 from
+BrainBite-style Kokoro auditions A-D, "exactly same" for both):
+**Kokoro-82M pure am_echo, no blend** for BOTH Short and Long
+(`tts_kokoro.py`, Apache-2.0, ONNX int8, offline CPU,
+scene-parallel; preview C auditioned at speed 0.88 = 167 wpm,
+F0 ~111Hz). Speeds: Short **0.82** (~156 speech-wpm, expressive
+pauses land 112-118 words in 50-57s), long **0.78** calm
+(~148 speech-wpm), same exact voice. Workflows cache model+voices (~116MB,
 actions/cache) and download the pinned release with sha256 checks
 (continue-on-error). ANY Kokoro failure (download/model/synth) falls
 back to the whole edge-tts Eric batch — never a mixed-voice video;
@@ -422,7 +423,7 @@ words slow down), scene-type speeds (hook deliberate, points
 energetic, trap/pitfall serious, payoff/CTA warm, code careful;
 long-form spread gentler) and deterministic micro-variation so
 neighbouring clauses never share an identical delivery. Kokoro
-voices segment-by-segment (blend unchanged), trims engine padding
+voices segment-by-segment (am_echo unchanged), trims engine padding
 silence so planned pauses are exact, and returns segment timings;
 captions are allocated inside speech spans only, ending before a
 pause and resuming after it. The edge-tts fallback applies the same
@@ -437,11 +438,33 @@ kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses; large bold captions with the current word highlighted.
-Short scripts target 112-118 words at Kokoro 0.92 to land 50-57s
-(calibrated from run #10; user-approved minimum 50s), hard QA fail >60s. Hook states the false
+Short scripts target 112-118 words at Kokoro am_echo 0.82 to
+land 50-57s (user-approved minimum 50s), hard QA fail >60s. Hook states the false
 belief/myth in the first 2s; burned captions are suppressed when they
 duplicate the on-screen card text.
 Long-form remains calm and pleasant — do not make it brisk.
+
+Teaching-quality invariants (UDxoj0Q9toQ 3/10 review — do not revert):
+numbered points are complete meaningful sentences (QA
+`complete_numbered_points` rejects fragments, generic category/level/
+focus templates, and pronoun fragments; compression happens only at
+complete clause boundaries, never by stranding the last content word).
+Title promises are delivered (QA `title_promise_delivered`):
+comparison/choice titles teach at least two choose/when decision
+criteria and name the options; how-to titles teach steps; why titles
+teach a cause. Code is relevant or absent (QA `relevant_code_only` +
+`relevant_code_or_visual`): no generic category/placeholder code —
+without topic/canonical code, a diagram/fact scene teaches instead.
+Canonical lessons match on title (curated/evergreen) so a body phrase
+cannot hijack an unrelated lesson. Outro is YouTube Subscribe primary
++ scalewithtech.page.dev, Instagram @scalewithtech.daily secondary,
+with Comment 1, 2 or 3 on Shorts (QA `outro_subscribe_website`).
+Shorts stay dense inside the user-approved 50s floor: 112-118 words,
+50-57s estimated, three complete points plus bad/fix or fact, trap,
+recap decision, CTA (QA `teaching_density`). Performance-test-types
+specifically teaches load = expected peak, stress = beyond capacity,
+soak = sustained hours. Regression tests:
+tests/test_review_3of10_regressions.py.
 
 Topic pool (invariant): every auto run curates **200 quality
 candidates** — wide trending fetch (HN 4×100 incl. a
@@ -513,10 +536,10 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   `TRANSITION_SECONDS_BY_FORMAT`, `REVEAL_SPAN_BY_FORMAT`,
   `CAPTION_MAX_WORDS_BY_FORMAT`.
 - **Tiered long duration** by concept complexity, never padded:
-  standard lessons ~9-12 min (1,420-1,520 words); deep tier 12-20 min
+  standard lessons ~9-15 min at calm am_echo 0.78; deep tier 12-20 min
   for lengthy concepts (extra worked-example / trade-offs / failure-
   mode scenes, 1,950-2,500 words) and meatier coding demos
-  (`script.DEEP_DEMO_SLUGS`); standard demos target 10-12 min.
+  (`script.DEEP_DEMO_SLUGS`); standard demos target 10-14 min.
   `script.duration_tier_for` decides deterministically; QA bounds are
   tier-aware (`quality.LONG_TARGET` 480-720s standard,
   `LONG_DEEP_TARGET` 600-1200s deep — rushed/too-short still fails,

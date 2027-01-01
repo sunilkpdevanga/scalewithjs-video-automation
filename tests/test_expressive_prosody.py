@@ -152,8 +152,7 @@ class TestKokoroExpressiveSynthesis(unittest.TestCase):
             self.assertAlmostEqual(nxt["start"] - prev["end"],
                                    prev["pause_after"], delta=0.02)
         self.assertAlmostEqual(duration, timings[-1]["end"], delta=0.05)
-        self.assertEqual(tts_kokoro.BLEND,
-                         (("am_onyx", 0.60), ("am_michael", 0.40)))
+        self.assertEqual(tts_kokoro.BLEND, (("am_echo", 1.0),))
 
     def test_scenes_with_timings_point_energetic(self):
         fake = FakeKokoro()

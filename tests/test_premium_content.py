@@ -205,7 +205,7 @@ class TestQaRejectsJunk(unittest.TestCase):
         failed = self.failed_checks(script, topic)
         for expected in ("no_banned_phrases", "no_junk_text",
                          "no_first_person_title", "no_roadmap_scene",
-                         "code_presence", "no_truncated_bullets",
+                         "relevant_code_or_visual", "no_truncated_bullets",
                          "no_repeated_sentences"):
             self.assertIn(expected, failed)
 
@@ -229,8 +229,9 @@ class TestQaRejectsJunk(unittest.TestCase):
     def test_missing_code_fails_technical_long(self):
         topic = all_topics()[0]
         script = build_long(topic)
-        script.scenes = [s for s in script.scenes if s.kind != "code"]
-        self.assertIn("code_presence",
+        script.scenes = [s for s in script.scenes
+                         if s.kind not in ("code", "diagram", "point")]
+        self.assertIn("relevant_code_or_visual",
                       self.failed_checks(script, topic))
 
     def test_weak_hook_fails(self):
@@ -276,7 +277,7 @@ class TestEngagementStructure(unittest.TestCase):
         # Huge hook word first, open loop in the hook scene.
         self.assertEqual(kinds[0], "hook")
         self.assertLessEqual(len(script.scenes[0].heading.split()), 3)
-        self.assertIn("number three",
+        self.assertIn("third decides",
                       script.scenes[0].narration.lower())
         # Numbered beats 1/2/3 with progress fractions.
         numbered = [s for s in script.scenes
@@ -291,7 +292,7 @@ class TestEngagementStructure(unittest.TestCase):
         last = script.scenes[-1]
         self.assertEqual(last.kind, "cta")
         self.assertIn("comment 1, 2 or 3", last.narration.lower())
-        self.assertIn("scalewithtech daily", last.narration.lower())
+        self.assertIn("scalewithtech.daily", last.narration.lower())
         hook_token = script.scenes[0].heading.strip(".?!").lower()
         self.assertIn(hook_token, last.narration.lower())
         self.assertTrue(qa_script(script, self.topic)["passed"])

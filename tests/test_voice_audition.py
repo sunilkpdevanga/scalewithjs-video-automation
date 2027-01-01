@@ -46,11 +46,11 @@ class TestAuditionProfiles(unittest.TestCase):
             self.assertEqual(short.volume, "+3%")
             self.assertEqual(long.volume, "+2%")
 
-    def test_default_is_kokoro_blend(self):
+    def test_default_is_kokoro_echo(self):
         self.assertEqual(tts.DEFAULT_VOICE_CHOICE, "kokoro")
         for fmt in ("short", "long"):
             self.assertEqual(tts.voice_profile(fmt).voice,
-                             "kokoro:am_onyx60+am_michael40")
+                             "kokoro:am_echo")
             self.assertEqual(tts.voice_profile(fmt, "").choice, "kokoro")
             self.assertEqual(
                 tts.voice_profile(fmt, "en-US-EricNeural").choice, "eric")

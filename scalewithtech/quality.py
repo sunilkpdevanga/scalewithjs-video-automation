@@ -27,6 +27,10 @@ from pathlib import Path
 
 from .captions import Caption, caption_coverage
 from .config import FormatSpec
+from .teaching_qa import (code_relevance_reasons, content_words,
+                          cta_reasons, point_fragment_reasons,
+                          teaching_density_reasons,
+                          title_promise_reasons)
 
 # ---------------------------------------------------------------------------
 # Content gates (pure text/scene checks; no ffmpeg, unit-testable)
@@ -101,7 +105,7 @@ _STAKES_WORDS = (
 # >60s is a hard fail.
 SHORT_TARGET = (50.0, 57.0)
 SHORT_HARD_MAX = 60.0
-LONG_TARGET = (480.0, 720.0)        # standard tier ~9-12 min
+LONG_TARGET = (480.0, 900.0)        # standard ~9-15 min (am_echo calm 0.78)
 LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 12-20 min
 
 
@@ -223,19 +227,23 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         ("truncated: " + "; ".join(truncated[:3])) if truncated
         else "no truncated on-screen text"))
 
-    # (d) Technical long-form must actually show code.
+    # (d) Relevant code OR relevant visual. Generic placeholder code
+    # is a defect, not a requirement (UDxoj0Q9toQ review): a lesson
+    # without relevant code teaches with diagram/point scenes.
     if fmt == "long" and technical:
         has_code = any(
             str(_scene_field(s, "kind", "")) in ("code", "demo_code")
             and len([ln for ln in str(_scene_field(s, "code", "") or "")
                      .splitlines() if ln.strip()]) >= 2
             for s in scene_list)
-        if not has_code and "```" in text:
-            has_code = True
+        has_visual = any(
+            str(_scene_field(s, "kind", ""))
+            in ("diagram", "point", "demo_output")
+            for s in scene_list)
         checks.append(_check(
-            "code_present", has_code,
-            "code scene present" if has_code
-            else "technical long-form has no code scene"))
+            "relevant_code_or_visual", has_code or has_visual,
+            "relevant code/visual present" if (has_code or has_visual)
+            else "technical long-form has no code or visual scene"))
 
     # (e) Hook: first scene exists, is short, and carries stakes / a
     # number / a question.
@@ -258,6 +266,62 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         "strong_hook", hook_ok,
         f"first scene kind={hook_kind or 'none'}, {hook_words} words "
         f"(limit {word_limit}), stakes/number/question={has_stakes}"))
+
+    # (j) Teaching quality: complete numbered points, title promise,
+    # relevant code only, Subscribe+website outro, dense Shorts.
+    if scene_list:
+        title = str(getattr(script, "title", "") or
+                    (script.get("title", "") if isinstance(script, dict)
+                     else ""))
+        angle = str(getattr(script, "angle", "") or
+                    (script.get("angle", "") if isinstance(script, dict)
+                     else ""))
+        topic_terms = content_words(
+            title + " " + " ".join(
+                str(_scene_field(s, "heading", "")) for s in scene_list))
+        point_scenes = [s for s in scene_list
+                        if str(_scene_field(s, "kind", "")) == "point"]
+        if point_scenes:
+            fragment_reasons = []
+            for scene in point_scenes[:4]:
+                body = re.sub(
+                    r"^(?:one|two|three|four|five)[.:]\s+", "",
+                    str(_scene_field(scene, "narration", "") or ""),
+                    flags=re.IGNORECASE)
+                opening = split_sentences(body)[0] if body else ""
+                reasons = point_fragment_reasons(opening, topic_terms)
+                if reasons:
+                    fragment_reasons.append(
+                        f"{_scene_field(scene, 'heading', '')}: "
+                        f"{', '.join(reasons)}")
+            checks.append(_check(
+                "complete_numbered_points", not fragment_reasons,
+                "; ".join(fragment_reasons[:3])
+                or "complete teaching points"))
+        if title:
+            promise = title_promise_reasons(title, text, angle)
+            checks.append(_check(
+                "title_promise_delivered", not promise,
+                "; ".join(promise) or "title promise taught"))
+        relevance = []
+        for scene in scene_list:
+            code = str(_scene_field(scene, "code", "") or "")
+            if code:
+                relevance += code_relevance_reasons(code, topic_terms)
+        checks.append(_check(
+            "relevant_code_only", not relevance,
+            "; ".join(sorted(set(relevance)))
+            or "code relevant or absent"))
+        outro = str(_scene_field(scene_list[-1], "narration", "") or "")
+        outro_reasons = cta_reasons(outro, fmt)
+        checks.append(_check(
+            "outro_subscribe_website", not outro_reasons,
+            "; ".join(outro_reasons)
+            or "Subscribe + website outro"))
+        density = teaching_density_reasons(scene_list, fmt)
+        checks.append(_check(
+            "teaching_density", not density,
+            "; ".join(density) or "dense concrete teaching"))
 
     return {"passed": all(c["ok"] for c in checks), "checks": checks,
             "warnings": [c["name"] for c in checks

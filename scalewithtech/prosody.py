@@ -48,7 +48,7 @@ PAUSES: dict[str, dict[str, float]] = {
 }
 
 # Scene-type delivery multipliers on the format base speed
-# (Kokoro short 0.92 / long 0.95 — blend unchanged). Hook deliberate,
+# (Kokoro am_echo short 0.82 / long 0.78 — same voice both). Hook deliberate,
 # points energetic, trap serious, payoff warm; long-form gentler.
 SCENE_SPEED: dict[str, dict[str, float]] = {
     "short": {"hook": 0.94, "point": 1.04, "code": 0.97,

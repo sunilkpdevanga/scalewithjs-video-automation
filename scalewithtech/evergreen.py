@@ -151,22 +151,32 @@ class EvergreenPick:
 def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
     slug = f"ev-{concept.slug}-{angle}-{level}-{focus}"
     definition = concept.definition.rstrip(".")
+    pitfall = concept.pitfall.rstrip(".")
+    fact = concept.fact.rstrip(".")
+    # Complete, concept-grounded teaching points only. The old
+    # category/level/focus templates became meaningless fragments once
+    # a Short capped them to 14 words (UDxoj0Q9toQ review, 3/10):
+    # definition -> consequence -> failure to avoid -> decision rule.
+    avoid = f"Avoid {pitfall[:1].lower() + pitfall[1:]}"
+    decision = (
+        f"Choose {concept.name} when its guarantee matters under real "
+        f"traffic; choose the simpler path when measured cost buys "
+        f"nothing")
+    boundary = (
+        f"Test {concept.name} with empty, duplicate, and late inputs, "
+        f"then predict the output before you run it")
+    points = [definition, fact, avoid, decision, boundary]
+    if angle == "comparison":
+        # A comparison title promises a choice: the decision rule is
+        # point 2, inside the Short's three numbered beats.
+        points = [definition, decision, avoid, fact, boundary]
     return Topic(
         slug=slug[:90],
         category=concept.category,
         title=f"{concept.name} ({level.title()})",
-        hook=f"{concept.name}, from the {focus.replace('-', ' ')} angle, "
-             f"for {level} developers.",
-        points=(
-            definition,
-            _CATEGORY_APPLICATION.get(
-                concept.category,
-                "Understanding {name} explains behaviour that otherwise "
-                "looks like magic").format(name=concept.name),
-            _LEVEL_POINT[level].format(name=concept.name),
-            _FOCUS_POINT[focus].format(name=concept.name) + ". "
-            + _ANGLE_POINT[angle],
-        ),
+        hook=f"Wrong {concept.name} choices hide until real users "
+             f"arrive in production.",
+        points=tuple(points),
         code="",
         language="javascript",
         misconception=concept.pitfall.rstrip("."),

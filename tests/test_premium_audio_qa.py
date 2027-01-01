@@ -42,7 +42,9 @@ def good_long_scenes():
                         "every callback you register inside the loop."),
         Scene(kind="cta", heading="Recap",
               narration="Try rebuilding the counter from memory today, "
-                        "then break it on purpose and observe the result."),
+                        "then break it on purpose and observe the result. "
+                        "Subscribe on YouTube. scalewithtech.page.dev. "
+                        "Instagram: scalewithtech.daily."),
     ]
 
 
@@ -54,18 +56,18 @@ class TestVoiceProfiles(unittest.TestCase):
         import os
         os.environ.pop("SWT_VOICE", None)
 
-    def test_house_voice_is_deep_warm_choice_c(self):
-        # User-approved Kokoro blend (60% am_onyx + 40% am_michael)
-        # both formats; BrainBite Shorts brisk, long calm.
+    def test_house_voice_is_preview_c_echo(self):
+        # User-chosen preview C: pure Kokoro am_echo, exactly same
+        # voice both formats; Short brisk, long calm.
         short = tts.voice_profile("short")
         long = tts.voice_profile("long")
-        self.assertEqual(DEFAULT_VOICE, "kokoro:am_onyx60+am_michael40")
+        self.assertEqual(DEFAULT_VOICE, "kokoro:am_echo")
         self.assertEqual(short.voice, DEFAULT_VOICE)
         self.assertEqual(long.voice, DEFAULT_VOICE)
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("-8%", "-4Hz", "+3%"))  # Kokoro speed 0.92
+                         ("-18%", "-4Hz", "+3%"))  # Kokoro speed 0.82
         self.assertEqual((long.rate, long.pitch, long.volume),
-                         ("-5%", "-4Hz", "+2%"))  # Kokoro speed 0.95
+                         ("-22%", "-4Hz", "+2%"))  # Kokoro speed 0.78
         self.assertEqual(short.choice, "kokoro")
         self.assertEqual(long.choice, "kokoro")
 
@@ -255,14 +257,16 @@ class TestContentQaGates(unittest.TestCase):
         self.assertFalse(check_named(report, "no_truncated_bullets")["ok"])
 
     def test_missing_code_in_technical_long_fails(self):
-        scenes = [s for s in good_long_scenes() if s.kind != "code"]
+        scenes = [s for s in good_long_scenes()
+                  if s.kind not in ("code", "diagram", "point")]
         report = quality.qa_script_content(scenes=scenes, fmt="long",
                                            technical=True)
-        self.assertFalse(check_named(report, "code_present")["ok"])
+        self.assertFalse(
+            check_named(report, "relevant_code_or_visual")["ok"])
         # Non-technical long-form is not required to show code.
         report = quality.qa_script_content(scenes=scenes, fmt="long",
                                            technical=False)
-        self.assertNotIn("code_present",
+        self.assertNotIn("relevant_code_or_visual",
                          [c["name"] for c in report["checks"]])
 
     def test_weak_or_missing_hook_fails(self):
@@ -304,7 +308,8 @@ class TestDurationAndVoiceGates(unittest.TestCase):
     def test_long_duration_targets(self):
         self.assertTrue(quality.duration_check(600, LONG)["ok"])
         self.assertFalse(quality.duration_check(479, LONG)["ok"])
-        self.assertFalse(quality.duration_check(721, LONG)["ok"])
+        self.assertTrue(quality.duration_check(900, LONG)["ok"])
+        self.assertFalse(quality.duration_check(901, LONG)["ok"])
 
     def test_voice_engine_publish_gate(self):
         self.assertTrue(quality.voice_engine_check(

@@ -560,6 +560,8 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         "rate": profile.rate, "pitch": profile.pitch,
         "kokoro_speed": (tts.tts_kokoro.SPEEDS.get(fmt)
                          if profile.choice == "kokoro" else None),
+        "kokoro_voice": (tts.tts_kokoro.VOICE
+                         if profile.choice == "kokoro" else None),
         "kokoro_blend": (dict(tts.tts_kokoro.BLEND)
                          if profile.choice == "kokoro" else None),
         "volume": profile.volume, "music": bool(music),

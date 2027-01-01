@@ -1,4 +1,4 @@
-"""Kokoro house voice: blend, speeds, fake engine, edge fallback.
+"""Kokoro house voice: pure am_echo, speeds, fake engine, fallback.
 
 No network/model: a fake Kokoro engine is injected; the real model is
 only exercised in GitHub runs (actions/cache + pinned download).
@@ -43,33 +43,34 @@ def scenes(n=3):
 
 
 class TestKokoroBlendAndSpeeds(unittest.TestCase):
-    def test_blend_weights_and_speeds(self):
-        self.assertEqual(tts_kokoro.BLEND,
-                         (("am_onyx", 0.60), ("am_michael", 0.40)))
-        self.assertAlmostEqual(sum(w for _, w in tts_kokoro.BLEND), 1.0)
-        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.92, "long": 0.95})
+    def test_pure_echo_voice_and_speeds(self):
+        # Preview C user-chosen both formats: pure am_echo, no blend.
+        self.assertEqual(tts_kokoro.VOICE, "am_echo")
+        self.assertEqual(tts_kokoro.BLEND, (("am_echo", 1.0),))
+        self.assertEqual(tts_kokoro.HOUSE_VOICE_NAME, "kokoro:am_echo")
+        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.82, "long": 0.78})
 
     def test_blend_style_is_weighted_sum(self):
         with tempfile.TemporaryDirectory() as tmp:
             voices = Path(tmp) / "voices.bin"
             with open(voices, "wb") as handle:
                 np.savez(handle,
-                     am_onyx=np.full((2, 1, 3), 1.0, dtype="float32"),
-                         am_michael=np.full((2, 1, 3), 0.0, dtype="float32"))
+                     am_echo=np.full((2, 1, 3), 0.7, dtype="float32"),
+                     am_onyx=np.full((2, 1, 3), 1.0, dtype="float32"))
             style = tts_kokoro.blend_style(voices)
-            self.assertTrue(np.allclose(style, 0.60))
+            self.assertTrue(np.allclose(style, 0.7))  # pure echo
 
     def test_synthesize_uses_speed_and_writes_wav(self):
         fake = FakeKokoro()
         with tempfile.TemporaryDirectory() as tmp:
-            for fmt, speed in (("short", 0.92), ("long", 0.95)):
+            for fmt, speed in (("short", 0.82), ("long", 0.78)):
                 dst = Path(tmp) / f"{fmt}.wav"
                 tts_kokoro.synthesize("Hello world.", dst, fmt=fmt,
                                       engine=fake, style="STYLE")
                 with wave.open(str(dst), "rb") as handle:
                     self.assertEqual(handle.getframerate(), 24000)
                     self.assertGreater(handle.getnframes(), 0)
-            self.assertEqual([c["speed"] for c in fake.calls], [0.92, 0.95])
+            self.assertEqual([c["speed"] for c in fake.calls], [0.82, 0.78])
             self.assertTrue(all(c["voice"] == "STYLE" for c in fake.calls))
             self.assertTrue(all(c["lang"] == "en-us" for c in fake.calls))
 
@@ -99,9 +100,9 @@ class TestKokoroPipeline(unittest.TestCase):
             self.assertTrue(all(d > 0.3 for d in durations))
             self.assertTrue(all(p.exists() for p in paths))
         # Pronunciation cleanup reaches Kokoro; point scenes are
-        # energetic (base 0.92 x prosody factor > 1, expressive).
+        # energetic (base 0.82 x prosody factor > 1, expressive).
         self.assertTrue(all("Node J S" in c["text"] for c in fake.calls))
-        self.assertTrue(all(c["speed"] > 0.92 for c in fake.calls))
+        self.assertTrue(all(c["speed"] > 0.82 for c in fake.calls))
 
     def test_any_kokoro_failure_falls_back_to_edge_batch(self):
         fake = FakeKokoro(fail=True)

@@ -1,7 +1,7 @@
 """Text-to-speech, music bed, sound effects and final audio mix.
 
-Primary voice: Kokoro-82M blend (tts_kokoro.py; 60% am_onyx deep +
-40% am_michael warm, user-approved 2027-01-01, Apache-2.0, offline).
+Primary voice: Kokoro-82M pure am_echo (tts_kokoro.py; preview C,
+user-chosen 2027-01-01 for BOTH formats, Apache-2.0, offline).
 Fallback: edge-tts (free Microsoft neural voices, no API key), then
 espeak-ng (offline, robotic but dependable).
 Last resort / test mode: generated silence of the estimated duration, so a
@@ -13,12 +13,11 @@ rejected — Christopher did not match the liked preview voice):
 en-US-EricNeural was tried, but the user reported generated Eric is
 NOT the same voice as the liked Muse preview ("C" deep warm). Honest
 limit: that exact Muse preview voice has no GitHub Actions API. The
-user then auditioned free voice libraries and approved the Kokoro
-blend (60% am_onyx + 40% am_michael) as the house voice for BOTH
-formats: Shorts speed 0.92 (BrainBite punchy numbered-list
-narration, facebook.com/share/r/1ReK26ajKY; slowed from 1.08 after
-run #10 landed 44.27s), long-form 0.95 calm and
-pleasant. Manual edge-tts auditions (eric/andrew/brian/guy/
+user then auditioned BrainBite-style Kokoro previews A-D and chose
+preview C — pure am_echo, exactly the same voice for BOTH formats:
+Shorts speed 0.82 (~156 speech-wpm, BrainBite punchy numbered-list
+narration, facebook.com/share/r/1ReK26ajKY; preview C auditioned at
+0.88 = 167 wpm), long-form 0.80 calm and pleasant, same voice. Manual edge-tts auditions (eric/andrew/brian/guy/
 christopher) remain available via the workflow_dispatch "voice"
 choice, ``--voice`` CLI flag, or ``SWT_VOICE`` env var; choosing one
 bypasses Kokoro. Any Kokoro failure falls back to the whole edge-tts
@@ -123,14 +122,14 @@ VOICE_AUDITION_PROFILES: dict[str, dict[str, VoiceProfile]] = {
     "christopher": _audition("christopher", "+14%", "+3%", "-5Hz"),
 }
 
-# House/default profiles: Kokoro blend. rate carries the Kokoro speed
-# as a percent (short 0.92 -> "-8%", long 0.95 -> "-5%") so duration
+# House/default profiles: Kokoro am_echo. rate carries Kokoro speed
+# as a percent (short 0.82 -> "-18%", long 0.78 -> "-22%") so duration
 # estimates and result.json stay meaningful; pitch/volume are the
 # edge-tts fallback tuning if Kokoro fails.
 VOICE_PROFILES: dict[str, VoiceProfile] = {
-    "short": VoiceProfile(_KOKORO_VOICE, rate="-8%", pitch="-4Hz",
+    "short": VoiceProfile(_KOKORO_VOICE, rate="-18%", pitch="-4Hz",
                           volume="+3%", choice="kokoro"),
-    "long": VoiceProfile(_KOKORO_VOICE, rate="-5%", pitch="-4Hz",
+    "long": VoiceProfile(_KOKORO_VOICE, rate="-22%", pitch="-4Hz",
                          volume="+2%", choice="kokoro"),
 }
 HOUSE_VOICE = VOICE_PROFILES["short"].voice
@@ -160,7 +159,7 @@ def voice_profile(fmt: str, voice: str | None = None) -> VoiceProfile:
 
     Precedence: explicit ``voice`` ("kokoro", audition key, full
     edge-tts name, or any custom ``*Neural`` voice) > ``SWT_VOICE``
-    env var > Kokoro blend default. ``voice=None``/empty/the config default full name means
+    env var > Kokoro am_echo default. ``voice=None``/empty/the config default full name means
     "not explicitly chosen", so the env override can still apply;
     pass the key ``"eric"`` to force Eric over the env var. Unknown
     bare words raise ValueError (fail fast, never silently fall back
@@ -452,7 +451,7 @@ def synthesize_scene(text: str, dst_wav: Path, voice: str, rate: str,
 def _synthesize_scenes_kokoro(scenes: list[Scene], workdir: Path,
                               fmt: str) -> tuple[list[Path], list[float],
                                                   str, list[list[dict]]]:
-    """Kokoro blend for every scene, scene-parallel (CPU-bound ONNX).
+    """Kokoro am_echo for every scene, scene-parallel (CPU-bound ONNX).
 
     Expressive delivery: each scene is segmented by
     prosody.plan_narration and voiced breath-group by breath-group at
@@ -498,7 +497,7 @@ def synthesize_scenes_with_timings(
         ) -> tuple[list[Path], list[float], str, list[list[dict]]]:
     """Synthesize all scenes expressively, with segment timings.
 
-    Kokoro blend by default (CPU, scene-parallel, exact timings);
+    Kokoro am_echo by default (CPU, scene-parallel, exact timings);
     edge-tts audition/fallback voices get the same prosody plan as
     punctuation + rate/pitch, with timings estimated inside each
     measured scene duration. Order/durations preserved by index; a

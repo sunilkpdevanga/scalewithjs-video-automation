@@ -31,7 +31,7 @@ TOPIC = Topic(
 
 class TestDurationCalibration(unittest.TestCase):
     def test_kokoro_speed_and_word_band_land_50_to_57(self):
-        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.92)
+        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.82)
         for topic in all_topics():
             script = build_short(topic)
             self.assertTrue(112 <= script.word_count <= 118,
@@ -68,7 +68,7 @@ class TestMythHookAndFilenames(unittest.TestCase):
         self.assertTrue(all(len(b.split()) >= 4 for b in recap.bullets))
         for scene in script.scenes:
             if scene.kind in ("point", "pitfall", "fact"):
-                self.assertLessEqual(len(scene.body.split()), 11,
+                self.assertLessEqual(len(scene.body.split()), 12,
                                      (scene.kind, scene.body))
 
 
@@ -111,8 +111,8 @@ class TestVisuals(unittest.TestCase):
     def test_outro_tagline_complete(self):
         script = build_short(TOPIC)
         cta = script.scenes[-1]
-        self.assertEqual(cta.body,
-                         "daily tech insights and interesting facts")
+        self.assertEqual(cta.body, "scalewithtech.page.dev")
+        self.assertIn("Subscribe", cta.heading)
         animator = visuals.make_animator(cta, SHORT, TOPIC, 8, 9, 6.0,
                                          VARIANT)
         frame = animator.frame(5.0, progress=1.0)

@@ -1,0 +1,283 @@
+"""Teaching-quality gates shared by script generation and video QA.
+
+Born from the 2027-01-01 review of Short UDxoj0Q9toQ (3/10): numbered
+points 2 and 3 were meaningless fragments ("In Testing work, the test
+of Performance Test."), the title promised "what to choose and when"
+without teaching a decision, and a generic category code snippet was
+shown. These pure checks make that class of failure unshippable:
+
+- every numbered point is a complete, meaningful teaching sentence;
+- a title promise (choice/comparison/how/why/checklist/...) is
+  delivered in the narration, with decision criteria for comparisons;
+- code is relevant to the lesson or absent — never generic filler;
+- the outro carries Subscribe (YouTube) + website, Instagram secondary;
+- Shorts teach densely: concrete points, no meta filler sentences.
+"""
+
+from __future__ import annotations
+
+import re
+
+WEBSITE = "scalewithtech.page.dev"
+
+DANGLING_ENDINGS = frozenset({
+    "the", "a", "an", "and", "or", "but", "to", "of", "with",
+    "for", "which", "is", "are", "as"})
+
+# Generic template points that teach nothing about the concept. The
+# evergreen catalogue used to emit category/level/focus templates as
+# points 2-3; word-capping then stranded them as fragments.
+GENERIC_POINT_PATTERNS = (
+    r"ideas like this change",
+    r"understanding the mechanism early",
+    r"\bin \w+(?: & \w+)? work, the test of\b",
+    r"\bthe trade-off with .+ is deliberate\b",
+    r"\bthe next step is edge cases\b",
+    r"\bstart with the smallest example that shows\b",
+    r"\bthe fundamentals to lock in are\b",
+    r"\bseparates suites that catch\b",
+    r"\bfrom the (?:fundamentals|debugging|performance|testing|"
+    r"production|interview prep) angle\b",
+    r"\bfor (?:beginner|intermediate|advanced) developers\b",
+    r"\bname the input, the transformation, and the output\b",
+    r"\bmakes the next decision easier: the interface states\b",
+    r"\bthat is the whole mechanism\b",
+    r"\bas a mechanism you can reason about\b",
+)
+
+# Placeholder code that could belong to any lesson — the exact failure
+# in UDxoj0Q9toQ (a generic parse("") test under performance tests).
+GENERIC_CODE_PATTERNS = (
+    r"\bfunction demonstrate\b",
+    r"\btransform\(input\)",
+    r"\bloadData\(req\.params",
+    r"\bservice\.execute\(request\)",
+    r"\bexpect\(\(\) => parse\(\"\"\)\)",
+    r"\bconst result = transform\b",
+    r"\bdeps\.cache\.get\(request\.key\)",
+    r"\bmodel\.generate\(\{ question, docs \}\)",
+    r"\brenderPage\(data\)",
+    r"\bresource\.ownerId === user\.id\b",
+    r"\bFROM records\b",
+    r"\bPerformanceObserver\b.*\bentry\.duration\b",
+)
+
+_VERBS = frozenset("""
+is are was were be been being has have had do does did can could will
+would should may might must measure measures measured test tests reveal
+reveals show shows prove proves catch catches find finds hide hides
+break breaks fail fails cost costs save saves keep keeps make makes
+take takes give gives need needs use uses used choose chooses run runs
+hold holds store stores return returns capture captures remember
+remembers spread spreads handle handles avoid avoids prevent prevents
+cause causes create creates build builds write writes read reads send
+sends receive receives check checks verify verifies compare compares
+decide decides depend depends matter matters work works behave behaves
+stay stays remain remains become becomes grow grows shrink shrinks
+change changes move moves add adds remove removes replace replaces
+protect protects expose exposes leak leaks exhaust exhausts sustain
+sustains push pushes pull pulls block blocks wait waits retry retries
+share shares isolate isolates group groups sort sorts anchor anchors
+fetch fetches insert inserts update updates delete deletes validate
+validates reject rejects accept accepts allow allows deny denies
+render renders paint paints load loads stress soak soaks expect expects generate keep reproduce teach publish scope verify hash assign
+""".split())
+
+_DETAIL_MARKERS = frozenset("""
+when if because so before after under without with within beyond
+expected sustained extreme peak hours minutes seconds production
+empty duplicate late maximum minimum instead rather than against
+through during until once every each only first second third in on
+from into over per via always never not no is are to for by inside default
+""".split())
+
+_STOP = frozenset(
+    "the a an and or of to in for with on is are be as at by from that "
+    "this it its you your we our they their when what which who how why "
+    "one two three number point points lesson video".split())
+
+
+def _stem(word: str) -> str:
+    if word.endswith("ies") and len(word) > 5:
+        word = word[:-3] + "y"
+    for suffix in ("ing", "edly", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) > len(suffix) + 3:
+            word = word[:-len(suffix)]
+            break
+    if word.endswith("ing") and len(word) > 6:
+        word = word[:-3]
+    if word.endswith("ur"):
+        word += "e"
+    return word
+
+
+def content_words(text: str) -> set[str]:
+    return {_stem(w.strip(".-")) for w in re.findall(r"[a-z][a-z0-9+#.-]*",
+                                         (text or "").lower())
+            if w not in _STOP and len(w) > 2}
+
+
+def _strip_lead(text: str) -> str:
+    text = " ".join((text or "").split())
+    text = re.sub(r"^(?:one|two|three|four|five|\d+)[.:]\s+", "",
+                  text, flags=re.IGNORECASE)
+    return text
+
+
+def point_fragment_reasons(text: str,
+                           topic_terms: set[str] | None = None) -> list[str]:
+    """Why a numbered point is not a complete teaching sentence."""
+    sentence = _strip_lead(text)
+    words = sentence.rstrip(".!?").split()
+    lowered = sentence.lower()
+    reasons: list[str] = []
+    if re.match(r"^(?:them|they)\b", lowered):
+        reasons.append("pronoun fragment without antecedent")
+    if len(words) < 7:
+        reasons.append(f"only {len(words)} words")
+    if not sentence.endswith((".", "!", "?")):
+        reasons.append("no sentence ending")
+    if words and words[-1].strip(".,;:!?()[]").lower() in DANGLING_ENDINGS:
+        reasons.append(f"dangling ending '{words[-1]}'")
+    word_set = {w.strip(".,;:!?()[]").lower() for w in words}
+    if not (word_set & _VERBS) and not any(
+            w.endswith(("ed", "es", "s")) and len(w) > 3
+            for w in word_set):
+        reasons.append("no finite verb")
+    for pattern in GENERIC_POINT_PATTERNS:
+        if re.search(pattern, lowered):
+            reasons.append("generic template point")
+            break
+    if (len(words) < 8 and not (word_set & _DETAIL_MARKERS)
+            and not re.search(r"\d", sentence)):
+        reasons.append("no condition, consequence, or concrete detail")
+    if topic_terms:
+        overlap = content_words(sentence) & topic_terms
+        # A point about the lesson shares vocabulary with it; a purely
+        # generic point shares at most the concept name itself.
+        if len(overlap) < 1:
+            reasons.append("not grounded in the lesson topic")
+    return reasons
+
+
+def is_complete_point(text: str,
+                      topic_terms: set[str] | None = None) -> bool:
+    return not point_fragment_reasons(text, topic_terms)
+
+
+def _options_in_title(title: str) -> list[str]:
+    """Named alternatives in a comparison title, e.g. Load/Stress/Soak."""
+    head = re.split(r"[:—-]", title or "", maxsplit=1)[0]
+    options: list[str] = []
+    if re.search(r"\bor\b|\bvs\.?\b", head, re.IGNORECASE):
+        for part in re.split(r",|\bor\b|\bvs\.?\b", head, flags=re.IGNORECASE):
+            words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", part)
+                     if w.lower() not in _STOP]
+            if words:
+                options.append(words[-1].lower())
+    return options
+
+
+def title_promise_reasons(title: str, narration: str,
+                          angle: str = "") -> list[str]:
+    """A title must deliver what it promises, in the narration."""
+    title_l = (title or "").lower()
+    text = (narration or "").lower()
+    reasons: list[str] = []
+    choice = bool(re.search(
+        r"what to choose|which (?:one|test|option)|choose .* when|"
+        r"comparison|difference between",
+        title_l)) or angle == "comparison"
+    if "myth vs" in title_l and angle != "comparison":
+        choice = False  # myth-vs-reality is a correction, not a choice
+    if choice:
+        options = _options_in_title(title)
+        named = [o for o in options if o in text]
+        criteria = len(re.findall(
+            r"\bchoose\b[^;]{0,80}\bwhen\b|\buse\b[^;]{0,60}\bwhen\b|"
+            r"\bwhen\b[^;]{0,80}\bchoose\b|\btrade-off\b|\bthreshold\b|"
+            r"\bexpected\b|\bbeyond\b|\bsustained\b|"
+            r"\bchoose\b[^;]{0,60}\botherwise\b|"
+            r"\bsimpler path\b[^;]{0,40}\botherwise\b", text))
+        if len(options) >= 2 and len(named) < min(2, len(options)):
+            reasons.append(
+                f"title options {options} not taught (named: {named})")
+        if criteria < 2:
+            reasons.append(
+                "comparison title without decision criteria "
+                f"(found {criteria}, need >=2 choose/when rules)")
+    if re.search(r"\bhow to\b", title_l):
+        if not re.search(r"\bfirst\b|\bstep\b|\bthen\b|\bchecklist\b|"
+                         r"\bcomment 1, 2 or 3\b", text):
+            reasons.append("'how to' title without steps")
+    if re.search(r"\bwhy\b", title_l):
+        if not re.search(r"\bbecause\b|\bso\b|\btherefore\b|that is why|"
+                         r"\bbefore\b|\bafter\b|\bfirst\b|\bmakes\b|"
+                         r"\bcauses\b", text):
+            reasons.append("'why' title without a cause")
+    if "checklist" in title_l or angle == "checklist":
+        if text.count("check") < 1 and "comment 1, 2 or 3" not in text:
+            reasons.append("checklist title without checks")
+    if "myth" in title_l or angle == "myth-busting":
+        if "wrong" not in text and "actually" not in text:
+            reasons.append("myth title without a correction")
+    return reasons
+
+
+def code_relevance_reasons(code: str,
+                           topic_terms: set[str] | None = None) -> list[str]:
+    """Generic placeholder code is worse than no code scene."""
+    if not (code or "").strip():
+        return []
+    reasons: list[str] = []
+    for pattern in GENERIC_CODE_PATTERNS:
+        if re.search(pattern, code, re.DOTALL):
+            reasons.append("generic placeholder code")
+            break
+    # Vocabulary overlap is not required: relevant code often teaches
+    # through identifiers (Result<T>, profiles.load) that never name
+    # the concept. Generic placeholder patterns above are the gate.
+    return reasons
+
+
+def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
+    """Outro: Subscribe (YouTube) primary, website, Instagram secondary."""
+    text = (narration or "").lower()
+    reasons: list[str] = []
+    if "subscribe" not in text:
+        reasons.append("outro says Follow, not Subscribe")
+    if WEBSITE not in text:
+        reasons.append(f"outro missing website {WEBSITE}")
+    if fmt == "short" and "comment 1, 2 or 3" not in text:
+        reasons.append("outro missing comment 1-2-3 choice")
+    return reasons
+
+
+_META_FILLER = (
+    "that is the whole mechanism", "now the fix. read the code",
+    "here is the bad version. it looks fine",
+    "number three breaks production",
+    "as a mechanism you can reason about",
+    "worth knowing. worth knowing",
+)
+
+
+def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
+    """Shorts must teach densely inside the >=50s floor: concrete
+    numbered points plus a specific trap/recap, no meta filler."""
+    if fmt != "short":
+        return []
+    reasons: list[str] = []
+    narration = " ".join(str(getattr(s, "narration", "") or
+                               (s.get("narration", "") if isinstance(s, dict)
+                                else "")) for s in scenes).lower()
+    for phrase in _META_FILLER:
+        if phrase in narration:
+            reasons.append(f"meta filler: '{phrase}'")
+    points = [s for s in scenes
+              if (getattr(s, "kind", "") or
+                  (s.get("kind", "") if isinstance(s, dict) else ""))
+              == "point"]
+    if len(points) < 3:
+        reasons.append(f"only {len(points)} teaching points")
+    return reasons
