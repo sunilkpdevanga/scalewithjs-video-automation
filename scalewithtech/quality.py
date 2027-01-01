@@ -26,7 +26,11 @@ from collections import Counter
 from pathlib import Path
 
 from .captions import Caption, caption_coverage
-from .config import FormatSpec
+from .config import (INSTAGRAM_MAX_FILE_MB,
+                     INSTAGRAM_MAX_VIDEO_BITRATE_MBPS,
+                     INSTAGRAM_MAX_WIDTH, INSTAGRAM_REEL_SIZE,
+                     THUMBNAIL_HARD_MAX_BYTES, THUMBNAIL_SIZES,
+                     THUMBNAIL_TARGET_MAX_BYTES, FormatSpec)
 from .teaching_qa import (code_relevance_reasons, content_words,
                           cta_reasons, generic_filler_hits,
                           hook_grammar_reasons,
@@ -458,6 +462,106 @@ def parse_volume(stderr: str) -> tuple[float | None, float | None]:
             float(peak.group(1)) if peak else None)
 
 
+def _stream_fps(video: dict) -> float | None:
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        raw = str(video.get(key) or "")
+        if "/" in raw:
+            num, _, den = raw.partition("/")
+            try:
+                if float(den):
+                    return round(float(num) / float(den), 3)
+            except ValueError:
+                continue
+    return None
+
+
+def qa_thumbnail(path: Path, spec: FormatSpec) -> dict:
+    """Thumbnail/cover gate: exact 4K canvas, mobile-safe JPEG size.
+
+    Canvas must equal config.THUMBNAIL_SIZES (2160x3840 Short cover,
+    3840x2160 long thumbnail). Over the 2MB mobile target warns
+    (desktop/API accept 50MB); over 50MB fails. visuals owns the
+    drawing; this gate is the contract it must satisfy.
+    """
+    checks: list[dict] = []
+    expected = THUMBNAIL_SIZES[spec.name]
+    if not path.exists():
+        checks.append(_check("thumbnail_exists", False, str(path)))
+        return {"passed": False, "checks": checks, "warnings": []}
+    size_bytes = path.stat().st_size
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            actual = image.size
+    except Exception as exc:  # unreadable image is a hard fail
+        checks.append(_check("thumbnail_readable", False, str(exc)))
+        return {"passed": False, "checks": checks, "warnings": []}
+    checks.append(_check(
+        "thumbnail_resolution", actual == expected,
+        f"{actual[0]}x{actual[1]} (expected {expected[0]}x{expected[1]})"))
+    checks.append(_check(
+        "thumbnail_file_size", size_bytes <= THUMBNAIL_HARD_MAX_BYTES,
+        f"{size_bytes / 1e6:.2f} MB (target <= "
+        f"{THUMBNAIL_TARGET_MAX_BYTES / 1e6:.0f} MB mobile-safe, "
+        f"hard max {THUMBNAIL_HARD_MAX_BYTES // 1_000_000} MB)",
+        warn=size_bytes > THUMBNAIL_TARGET_MAX_BYTES))
+    return {"passed": all(c["ok"] for c in checks), "checks": checks,
+            "warnings": [c["name"] for c in checks
+                         if c.get("level") == "warn"],
+            "width": actual[0], "height": actual[1],
+            "size_mb": round(size_bytes / (1024 * 1024), 2)}
+
+
+def qa_instagram_derivative(path: Path) -> dict:
+    """Reel derivative gate against Meta's Graph API spec.
+
+    The 2160x3840 master itself is out of spec for Instagram
+    (1920px max width, 25Mbps, 300MB, 128kbps audio); this checks
+    the 1080x1920 derivative render.render_instagram_derivative
+    produces from it. All limits are hard fails here — unlike the
+    master, an out-of-spec Reel simply gets rejected by Meta.
+    """
+    checks: list[dict] = []
+    if not path.exists():
+        checks.append(_check("instagram_file_exists", False, str(path)))
+        return {"passed": False, "checks": checks, "warnings": []}
+    size_mb = path.stat().st_size / (1024 * 1024)
+    info = probe(path)
+    streams = info.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), {})
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    duration = float(info.get("format", {}).get("duration", 0) or 0)
+    width, height = int(video.get("width", 0)), int(video.get("height", 0))
+    video_mbps = int(video.get("bit_rate", 0) or 0) / 1e6
+    audio_kbps = int(audio.get("bit_rate", 0) or 0) / 1000
+    checks.append(_check(
+        "instagram_resolution",
+        (width, height) == INSTAGRAM_REEL_SIZE
+        and width <= INSTAGRAM_MAX_WIDTH,
+        f"{width}x{height} (expected {INSTAGRAM_REEL_SIZE[0]}x"
+        f"{INSTAGRAM_REEL_SIZE[1]}, max width {INSTAGRAM_MAX_WIDTH})"))
+    checks.append(_check(
+        "instagram_file_size", size_mb <= INSTAGRAM_MAX_FILE_MB,
+        f"{size_mb:.1f} MB (max {INSTAGRAM_MAX_FILE_MB:.0f} MB)"))
+    checks.append(_check(
+        "instagram_video_bitrate",
+        0 < video_mbps <= INSTAGRAM_MAX_VIDEO_BITRATE_MBPS,
+        f"{video_mbps:.1f} Mbps (max "
+        f"{INSTAGRAM_MAX_VIDEO_BITRATE_MBPS:.0f} Mbps)"))
+    checks.append(_check(
+        "instagram_audio", bool(audio) and audio_kbps <= 160,
+        f"{audio.get('codec_name', 'missing')} {audio_kbps:.0f} kbps "
+        f"(spec 128 kbps AAC)"))
+    checks.append(_check(
+        "instagram_duration", 3 <= duration <= 900,
+        f"{duration:.1f}s (spec 3s-15min)"))
+    return {"passed": all(c["ok"] for c in checks), "checks": checks,
+            "warnings": [c["name"] for c in checks
+                         if c.get("level") == "warn"],
+            "duration_seconds": round(duration, 2), "width": width,
+            "height": height, "size_mb": round(size_mb, 2)}
+
+
 def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
              preview: bool = False, silent: bool = False, *,
              script=None, script_text: str | None = None,
@@ -483,13 +587,24 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     width, height = int(video.get("width", 0)), int(video.get("height", 0))
 
     if preview:
-        add("resolution", width >= spec.width // 2 and height >= spec.height // 2,
-            f"{width}x{height} (preview)")
+        # Exact half size: a preview must never be mistaken for (or
+        # pass QA as) the 4K master, and vice versa.
+        add("resolution",
+            (width, height) == (spec.width // 2, spec.height // 2),
+            f"{width}x{height} (preview, expected "
+            f"{spec.width // 2}x{spec.height // 2})")
         add("duration", duration >= 3, f"{duration:.1f}s (preview)")
     else:
+        # 4K-only invariant: publish masters are exactly
+        # 2160x3840 (Short) / 3840x2160 (long). Anything else —
+        # including the old 1440p-class sizes — fails QA outright.
         add("resolution", (width, height) == (spec.width, spec.height),
-            f"{width}x{height} (expected {spec.width}x{spec.height})")
+            f"{width}x{height} (expected 4K master "
+            f"{spec.width}x{spec.height})")
         checks.append(duration_check(duration, spec, duration_tier))
+        fps = _stream_fps(video)
+        add("frame_rate", fps is not None and abs(fps - spec.fps) < 0.6,
+            f"{fps} fps (expected {spec.fps})")
     add("video_codec", video.get("codec_name") == "h264", str(video.get("codec_name")))
     add("audio_stream", bool(audio), str(audio.get("codec_name", "missing")))
 
@@ -537,8 +652,19 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     coverage = caption_coverage(captions, duration)
     add("caption_coverage", coverage >= 0.55, f"{coverage:.0%} of runtime captioned")
     # Highest quality/size by user direction: size is reported,
-    # never a failure (1440p masters are deliberately large).
-    add("file_size", True, f"{size_mb:.1f} MB (no cap)", warn=size_mb > 900)
+    # never a failure (4K masters are deliberately large). Warnings
+    # flag the practical ceilings instead: a Short master over
+    # Instagram's 300MB API cap is expected (the Reel derivative is
+    # the IG file, see qa_instagram_derivative), and a long master
+    # over ~1.5GB endangers the GitHub artifact quota (500MB
+    # included on Free plans, shared account-wide).
+    size_warn = size_mb > (INSTAGRAM_MAX_FILE_MB if spec.is_short
+                           else 1500.0)
+    add("file_size", True, f"{size_mb:.1f} MB (no cap)", warn=size_warn)
+    bitrate_mbps = (size_mb * 8 / duration) if duration > 0 else 0.0
+    add("video_bitrate", True,
+        f"~{bitrate_mbps:.1f} Mbps average (crf16 4K master)",
+        warn=0 < bitrate_mbps < 5.0)
 
     # (g) Voice engine gate.
     engine_check = voice_engine_check(voice_engine, publishing, silent)

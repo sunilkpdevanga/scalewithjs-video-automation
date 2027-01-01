@@ -1,28 +1,50 @@
 """Video rendering — fully animated, Pillow frames piped to ffmpeg.
 
-Shorts (1440x2560@30) and long-form (2560x1440@24) both render real
-animated frames (visuals.SceneAnimator): kinetic type, staggered cards,
-animated diagrams/code, counters, living background, karaoke caption
-pills, glowing progress, and push/wipe transitions between scenes.
-No static slides, no slow-zoom filler.
+4K only (user direction 2027-01-01): Shorts render natively at
+2160x3840@30 and long-form at 3840x2160@24, always — no lower
+publish resolution exists. Both render real animated frames
+(visuals.SceneAnimator): kinetic type, staggered cards, animated
+diagrams/code, counters, living background, karaoke caption pills,
+glowing progress, and push/wipe transitions between scenes.
+No static slides, no slow-zoom filler. YouTube serves the 2160p
+VP9 tier for both masters.
 
-Highest quality (user direction 2027-01-01): native 1440p-class
-masters (Short 1440x2560, long 2560x1440) so YouTube serves the
-1440p VP9 tier; file size is deliberately not capped. Encode is
-libx264 veryfast crf17 (measured locally: faster/medium crf16 cost
-~2x the encode time for no visible gain on this dark neon content;
-superfast crf16 bloated bitrate ~2x).
+Encode: libx264 veryfast crf16, AAC 384k/48kHz, no maxrate and no
+file-size cap on the master. Measured locally at 4K on real scene
+frames (1s raw segments, 1-thread x264): crf16 vs crf17 cost ~5%
+more encode CPU for ~10% more bitrate (Short 16.8 vs 15.3Mbps,
+long 7.8 vs 7.1Mbps on point+code content — dark flat neon
+compresses far below YouTube's 35-45Mbps 2160p recommendation,
+which is a camera-footage number, not a target to pad to);
+faster crf16 cost ~25-35% more CPU for ~4% smaller files, medium
+more still, so veryfast+crf16 is the quality/time sweet spot.
+The background-loop screen blend is the expensive extra: +2.2
+(Short) / +2.7 (long) CPU-seconds per video-second and +39%/+88%
+bitrate on the measured segment; it stays because the living
+background is part of the premium bar, but it is counted in the
+estimates in docs/ENGINE.md.
 
-Speed on free 4-vCPU GitHub runners: both formats shard scenes into
-~4-6s chunks rendered+encoded in parallel by a process pool of
-min(40, cpu*4) workers (16 on the standard runner), each ffmpeg
-pinned to 1 thread; concat + audio mux is stream copy (single
-encode). Honest limit: 16-40 workers on 4 vCPU do not linearly
-speed up — they hide Pillow/ffmpeg/IO stalls and balance chunk
-sizes; total CPU is the bound. SWT_RENDER_WORKERS overrides,
+Instagram: the Graph API caps Reels at 1920px width / 25Mbps /
+300MB / 128kbps audio and downscales to 1080x1920 anyway, so the
+Reel is render_instagram_derivative() encoded from the finished
+4K master — never a reason to render the master smaller.
+
+Speed on free 4-vCPU GitHub runners: both formats shard scenes
+into 2.5s (Short) / 5s (long) chunks rendered+encoded in parallel
+by a process pool of min(16, cpu+2) workers (6 on the standard
+runner; measured: 8 workers OOM-killed in a 6GB cell, so a chunk
+worker + its 4K blend ffmpeg peaks at roughly 0.75GB+ — 6 workers
+stay well inside the runner's 16GB while hiding Pillow/ffmpeg/IO
+stalls), each ffmpeg pinned to 1 x264 thread;
+concat + audio mux is stream copy (single encode). Honest limit:
+workers beyond the vCPU count do not linearly speed up — total
+CPU is the bound. SWT_RENDER_WORKERS overrides (cap 40),
 SWT_RENDER_POOL=thread forces threads.
-- Preview renders at half resolution / reduced fps with identical
-  layout proportions (animators are built at preview size directly).
+- Preview renders at half resolution (1080x1920 / 1920x1080) /
+  reduced fps with identical layout proportions (animators are
+  built at preview size directly). Previews are never published;
+  QA asserts the exact half size so a preview cannot pass as a
+  4K master.
 """
 
 from __future__ import annotations
@@ -39,7 +61,8 @@ from pathlib import Path
 
 from . import visuals
 from .captions import Caption, slice_captions
-from .config import (FormatSpec, Variant, scene_gap_seconds,
+from .config import (INSTAGRAM_AUDIO_KBPS, INSTAGRAM_REEL_SIZE,
+                     FormatSpec, Variant, scene_gap_seconds,
                      transition_direction, transition_seconds)
 from .models import Scene, Topic
 from .tts import SCENE_GAP_SECONDS, probe_duration
@@ -204,19 +227,37 @@ def _scene_frame(animator, t: float, global_t: float, captions, progress,
     return frame
 
 
-# Highest-quality encode (see module docstring): native 1440p-class,
-# veryfast crf17, no maxrate/size cap.
+# Highest-quality encode (see module docstring): native 4K,
+# veryfast crf16, no maxrate/size cap on the master. Level 5.1 is
+# the H.264 level for 3840x2160@30 / 2160x3840@30 (the Short sits
+# exactly at its macroblock-rate limit; long-form @24 is inside).
 ENCODER_PRESET = "veryfast"
-ENCODER_CRF = "17"
-CHUNK_SECONDS = {"short": 4.0, "long": 6.0}
+ENCODER_CRF = "16"
+ENCODER_LEVEL = "5.1"
+AUDIO_BITRATE = "384k"  # YouTube stereo recommendation; IG gets 128k
+CHUNK_SECONDS = {"short": 2.5, "long": 5.0}
+
+# Instagram derivative encode (from the 4K master): crf18 with a
+# 20Mbps ceiling keeps peaks safely under Meta's 25Mbps cap while
+# the 1080x1920 downscale stays visually lossless for this content.
+INSTAGRAM_ENCODER_CRF = "18"
+INSTAGRAM_MAXRATE = "20M"
+INSTAGRAM_BUFSIZE = "40M"
 
 
 def render_workers() -> int:
-    """Parallel chunk workers: min(40, cpu*4), env-overridable.
+    """Parallel chunk workers: min(16, cpu+2), env-overridable.
 
-    The user asked for 20-40 workers; on the 4-vCPU GitHub runner
-    that is 16 by default (40 would mostly oversubscribe). Workers
-    hide stalls and balance chunks; CPU remains the bound.
+    At 4K each worker holds full-frame RGB/RGBA sprites plus a
+    1-thread ffmpeg doing a full-frame blend; measured locally,
+    8 workers OOM-killed inside a 6GB memory cell while 2 ran
+    clean, putting a chunk worker + ffmpeg at roughly 0.75GB+
+    peak. cpu+2 = 6 workers on the 4-vCPU/16GB GitHub runner
+    hides pipe/IO stalls and balances the 2.5s/5s chunks with
+    memory headroom; the old cpu*4 default oversubscribes CPU
+    and RAM for no gain (already true at 1440p: 16 workers were
+    slower than 4 on a 12.5s Short). CPU remains the bound.
+    SWT_RENDER_WORKERS can still force up to 40.
     """
     raw = os.environ.get("SWT_RENDER_WORKERS", "").strip()
     if raw:
@@ -224,7 +265,7 @@ def render_workers() -> int:
             return max(1, min(40, int(raw)))
         except ValueError:
             pass
-    return min(40, (os.cpu_count() or 4) * 4)
+    return min(16, (os.cpu_count() or 4) + 2)
 
 
 def _chunk_jobs(scenes, durations, captions, topic, spec, variant,
@@ -304,7 +345,7 @@ def _render_chunk(job: dict) -> Path:
     cmd += ["-c:v", "libx264", "-preset", ENCODER_PRESET,
             "-crf", ENCODER_CRF, "-threads", "1",
             "-pix_fmt", "yuv420p", "-profile:v", "high",
-            "-level", "5.1", "-r", str(fps), str(job["segment"])]
+            "-level", ENCODER_LEVEL, "-r", str(fps), str(job["segment"])]
 
     def frames():
         for frame_no in range(frame_count):
@@ -343,11 +384,14 @@ def _run_chunk_jobs(jobs: list[dict], label: str) -> None:
                 if done % 10 == 0 or done == len(jobs):
                     log.info("%s chunks %d/%d rendered", label, done,
                              len(jobs))
-    except (BrokenProcessPool, OSError, RuntimeError) as exc:
+    except (BrokenProcessPool, OSError) as exc:
         if pool_cls is ThreadPoolExecutor:
             raise
         # Process pool unavailable (restricted sandbox): threads still
         # parallelise ffmpeg encodes; Pillow partly releases the GIL.
+        # A chunk RuntimeError (ffmpeg exit, e.g. OOM-killed at 4K)
+        # must NOT retry here: re-rendering every chunk with threads
+        # doubles memory pressure and masks the real failure.
         log.warning("process pool failed (%s); retrying with threads",
                     exc)
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -368,7 +412,7 @@ def _concat_mux(jobs: list[dict], audio: Path, out: Path,
              "-i", str(listing), "-i", str(audio),
              "-map", "0:v", "-map", "1:a",
              "-c:v", "copy", "-filter:a", "apad",
-             "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+             "-c:a", "aac", "-b:a", AUDIO_BITRATE, "-ar", "48000",
              "-t", f"{total:.3f}",
              "-movflags", "+faststart", str(out)], timeout=3600)
     return out
@@ -419,6 +463,35 @@ def render_video(scenes, durations, captions, topic, spec, audio, out, workdir,
                        workdir, preview=preview, variant=variant)
 
 
+def render_instagram_derivative(master: Path, out: Path) -> Path:
+    """1080x1920 Reel derivative encoded from the 4K Short master.
+
+    Instagram's Graph API rejects/does not accept the master as-is
+    (1920px max width, 25Mbps max video bitrate, 300MB max file,
+    128kbps AAC) and downscales to 1080x1920 for playback, so this
+    derivative is the file instagram.publish_reel should receive.
+    Lanczos downscale from 2160x3840 is a clean 2:1 reduction;
+    crf18 + 20Mbps ceiling + 128k audio keep it inside spec with
+    headroom. Pipeline integration point: after qa_video passes on
+    the master, render this to output/short/instagram-reel.mp4 and
+    pass THAT path to the Instagram step (YouTube keeps the master).
+    """
+    width, height = INSTAGRAM_REEL_SIZE
+    _ffmpeg(["ffmpeg", "-y", "-v", "error", "-i", str(master),
+             "-vf", f"scale={width}:{height}:flags=lanczos",
+             "-c:v", "libx264", "-preset", ENCODER_PRESET,
+             "-crf", INSTAGRAM_ENCODER_CRF,
+             "-maxrate", INSTAGRAM_MAXRATE,
+             "-bufsize", INSTAGRAM_BUFSIZE,
+             "-threads", str(min(4, os.cpu_count() or 4)),
+             "-pix_fmt", "yuv420p", "-profile:v", "high",
+             "-level", "4.2",
+             "-c:a", "aac", "-b:a", f"{INSTAGRAM_AUDIO_KBPS}k",
+             "-ar", "48000",
+             "-movflags", "+faststart", str(out)], timeout=1800)
+    return out
+
+
 def chapter_markers(scenes: list[Scene], durations: list[float],
                     fmt: str = "long") -> list[tuple[float, str]]:
     starts = _scene_starts(durations, scene_gap_seconds(fmt))
@@ -437,5 +510,5 @@ def chapter_markers(scenes: list[Scene], durations: list[float],
 
 
 __all__ = ["render_video", "render_short", "render_long", "chapter_markers",
-           "make_scene_renderer",
+           "make_scene_renderer", "render_instagram_derivative",
            "probe_duration"]

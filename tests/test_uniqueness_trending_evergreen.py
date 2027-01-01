@@ -473,9 +473,15 @@ class TestManualRerunRotation(unittest.TestCase):
             self.assertEqual([c.topic.slug for c in a],
                              [c.topic.slug for c in b])
             # Weighted draw: head need not be trending, but the
-            # trending candidate is in the 200-pool every slot.
+            # trending candidate is in the 200-pool every coding
+            # slot. Slot 2 on launch day is a curiosity slot in the
+            # deterministic 70/30 mix: generic pool, no trending.
             self.assertEqual(len(a), 200)
-            self.assertIn("trending", {c.source_kind for c in a})
+            if slot == 2:
+                self.assertEqual({c.source_kind for c in a},
+                                 {"curiosity"})
+            else:
+                self.assertIn("trending", {c.source_kind for c in a})
         slot_heads = {pipeline._candidates(
             "short", DAY, slot, None, "backup")[0].topic.slug
             for slot in range(3)}

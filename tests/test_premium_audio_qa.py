@@ -335,7 +335,8 @@ class TestVideoQaIntegration(unittest.TestCase):
             path.write_bytes(b"\0" * 200_000)
             info = {"streams": [
                         {"codec_type": "video", "codec_name": "h264",
-                         "width": 1440, "height": 2560},
+                         "width": 2160, "height": 3840,
+                         "avg_frame_rate": "30/1"},
                         {"codec_type": "audio", "codec_name": "aac"}],
                     "format": {"duration": duration}}
             with mock.patch.object(quality, "probe", return_value=info), \

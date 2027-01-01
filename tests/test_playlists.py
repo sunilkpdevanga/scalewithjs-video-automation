@@ -88,13 +88,15 @@ class FakeYouTube:
 
 
 class TestPlaylistMapping(unittest.TestCase):
-    def test_all_18_pillars_covered(self):
+    def test_all_pillars_covered(self):
         pillars = {
             "JavaScript", "TypeScript", "React", "Next.js", "Node.js",
             "Backend", "Databases", "APIs", "Security", "Testing",
             "Browser & Performance", "DevOps & Cloud", "System Design",
             "AI Engineering", "Career", "Tech Facts",
-            "Microfrontends", "Microservices"}
+            "Microfrontends", "Microservices",
+            # Curiosity long-form category (topics.CURIOSITY_CATEGORY).
+            "Tech Curiosity"}
         self.assertEqual(set(youtube.PLAYLIST_BY_CATEGORY), pillars)
 
     def test_grouping(self):
@@ -114,6 +116,18 @@ class TestPlaylistMapping(unittest.TestCase):
         self.assertEqual(
             youtube.playlist_titles_for("long", "AI Engineering"),
             ["AI Engineering | ScaleWithTech"])
+
+    def test_curiosity_long_gets_tech_curiosity_playlist(self):
+        self.assertEqual(
+            youtube.playlist_titles_for("long", "Tech Curiosity"),
+            ["Tech Curiosity | ScaleWithTech"])
+        desc = youtube.playlist_description(
+            "Tech Curiosity | ScaleWithTech")
+        self.assertIn("Tech Curiosity, Explained", desc)
+        # Curiosity Shorts still file under Shorts only.
+        self.assertEqual(
+            youtube.playlist_titles_for("short", "Tech Curiosity"),
+            ["Shorts | ScaleWithTech"])
 
     def test_coding_demo_gets_both_playlists(self):
         self.assertEqual(

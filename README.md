@@ -92,7 +92,7 @@ flowchart LR
   keywords (microfrontends → browser/code-city world, microservices →
   network/server world). Deterministic software renderer (`scene3d.py`, numpy +
   Pillow, no new deps, zero paid); text/captions stay native
-  1440p-class over a readability scrim; code/demo/recap scenes keep
+  native 4K (Short 2160x3840, long 3840x2160) over a readability scrim; code/demo/recap scenes keep
   the 2D background; any 3D failure falls back to 2D. `SWT_NO_3D=1`
   disables. See `docs/ENGINE.md` §10.
 - **Scripts**: Shorts are 100–165 words with a two-second hook, three key
@@ -112,7 +112,8 @@ flowchart LR
 | `.github/workflows/long-form.yml` | Mon/Wed/Fri/Sun 14:00 UTC (19:30 IST), publishes public | Render only unless *publish* is ticked |
 
 Both run the unit tests first, then generate, upload a 7-day artifact
-(video, thumbnail, captions, script, metadata, QA report), and write a job
+(4K video, thumbnail/cover, captions, script, metadata, QA report; Shorts
+also the 1080x1920 Instagram Reel derivative of the 4K master), and write a job
 summary. There are no push/pull-request triggers, so commits can never
 accidentally publish. Set the repository variable `PAUSE_PUBLISHING=true`
 to make scheduled runs render artifacts without publishing.

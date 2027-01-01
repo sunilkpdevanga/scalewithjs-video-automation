@@ -1,7 +1,8 @@
 """Instagram Reels publishing via the official Meta Graph API.
 
-The same 1440x2560 master that goes to YouTube Shorts is published as a
-Reel on @scalewithtech.daily. Design rules:
+The 1080x1920 derivative of the 2160x3840 YouTube Shorts master
+(render.render_instagram_derivative, rendered by pipeline after QA)
+is published as a Reel on @scalewithtech.daily. Design rules:
 
 - Gated on env secrets IG_USER_ID + IG_ACCESS_TOKEN. Absent either, this
   module is a graceful no-op ("skipped" with a clear reason) so renders

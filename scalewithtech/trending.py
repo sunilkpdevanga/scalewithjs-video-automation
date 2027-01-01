@@ -67,7 +67,8 @@ from xml.etree import ElementTree
 from .metadata import normalise_text
 from .models import Topic
 from .script import canonical_for_text, extract_concept_keywords
-from .topics import clean_lesson_text, is_junk_text, match_concept_entry
+from .topics import (CODING_CATEGORIES, clean_lesson_text, is_junk_text,
+                     match_concept_entry)
 from .youtube import title_similarity
 
 log = logging.getLogger(__name__)
@@ -815,6 +816,10 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
                f"{' '.join(candidate.tags)}")
     canonical = canonical_for_text(context, title_text=candidate.title)
     concept = None if canonical else _strong_concept(context)
+    if concept is not None and concept.category not in CODING_CATEGORIES:
+        # Trending feeds the 70% coding side only; a Career/Tech
+        # Facts concept match must not turn a coding slot generic.
+        concept = None
     cleaned_summary = clean_lesson_text(candidate.summary)
     summary_ok = len(cleaned_summary.split()) >= 8
 
@@ -824,9 +829,10 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
         points = tuple(canonical.mechanism)
         misconception = canonical.pitfalls[0]
         fact = canonical.fact
-        if category == "Tech Facts":
+        if category not in CODING_CATEGORIES:
             category = infer_category(candidate) \
-                if infer_category(candidate) != "Tech Facts" else "Backend"
+                if infer_category(candidate) in CODING_CATEGORIES \
+                else "Backend"
     elif concept is not None:
         category = concept.category
         title = _channel_title(candidate, concept.name)
@@ -835,6 +841,8 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
         misconception = concept.pitfall
         fact = concept.fact
     elif summary_ok:
+        if category not in CODING_CATEGORIES:
+            category = "Backend"
         title = _channel_title(candidate,
                                _title_subject(candidate, category))
         hook = (f"{title.split(':')[0]} — the mechanism matters more "
@@ -877,6 +885,7 @@ def topic_from_candidate(candidate: Candidate) -> Topic | None:
         sources=(candidate.url,),
         tags=tags,
         origin="trending",
+        content_kind="coding",
         source_name=candidate.source,
         source_url=candidate.url,
     )

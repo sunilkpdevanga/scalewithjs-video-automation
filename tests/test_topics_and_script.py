@@ -2,7 +2,8 @@ import unittest
 from datetime import date, timedelta
 
 from scalewithtech import script as script_mod
-from scalewithtech.topics import all_topics, get_topic, topic_for_date
+from scalewithtech.topics import (all_topics, coding_topics, get_topic,
+                                 topic_for_date)
 
 EXPECTED_CATEGORIES = {
     "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Backend",
@@ -30,7 +31,9 @@ class TestTopics(unittest.TestCase):
                 self.assertTrue(url.startswith("https://"), url)
 
     def test_rotation_no_repeat_within_cycle(self):
-        topics = all_topics()
+        # Automatic rotation is coding-only (70/30 content mix);
+        # Career/Tech Facts seeds are manual-only.
+        topics = coding_topics()
         start = date(2026, 3, 1)
         seen = [topic_for_date("short", start + timedelta(days=i)).slug
                 for i in range(len(topics))]

@@ -6,19 +6,24 @@ Layers, in selection order (see pipeline.py):
    evergreen top-up only when trending falls short. Duplicate
    exclusion is against published/uploaded channel videos only —
    generated-but-unpublished samples/artifacts never count.
-2. This evergreen engine: 360 concept entries across the 18 pillars
-   with real definitions/pitfalls/facts (concepts_data.py),
-   combinatorially expanded by editorial angle x level x focus into a
-   virtual catalogue of tens of thousands of distinct episodes.
-3. The 99 hand-curated seed topics (topics_data.py), interleaved into the
-   backup rotation so the premium seeds keep appearing with rotating angles.
+2. This evergreen engine: concept entries across the pillars with
+   real definitions/pitfalls/facts (concepts_data.py), combinatorially
+   expanded by editorial angle x level x focus into a virtual
+   catalogue of tens of thousands of distinct episodes. Automatic
+   selection draws only the 320 coding concepts (16 coding pillars);
+   Career/Tech Facts concepts are manual-only so coding slots in the
+   70/30 content mix stay genuinely coding (see topics.py).
+3. The hand-curated coding seed topics (topics_data.py, 89 of 99 in
+   coding pillars), interleaved into the backup rotation so the
+   premium seeds keep appearing with rotating angles.
 
-Maths: 360 concepts x 10 angles x 3 levels x 6 focuses = 64,800
-distinct combinations per format — at 3 Shorts/day, over 59 years
+Maths: 320 coding concepts x 10 angles x 3 levels x 6 focuses =
+57,600 distinct combinations per format — decades of coding slots
 before a combination repeats, and the trending layer means most
-days use a fresh topic anyway. Selection is a deterministic hash
-permutation over the virtual space (Feistel + cycle-walking), so episodes
-never repeat within the space and re-runs are reproducible.
+coding days use a fresh topic anyway. Selection is a deterministic
+hash permutation over the virtual space (Feistel + cycle-walking),
+so episodes never repeat within the space and re-runs are
+reproducible. Curiosity slots draw from curiosity_data.py instead.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from datetime import date
 from .config import ANGLE_IDS
 from .concepts_data import CONCEPTS
 from .models import Topic
-from .topics import EPOCH, rotation_pick
+from .topics import CODING_CATEGORIES, EPOCH, rotation_pick
 
 LEVELS = ("beginner", "intermediate", "advanced")
 FOCUSES = ("fundamentals", "debugging", "performance", "testing",
@@ -104,16 +109,25 @@ class Concept:
 
 @lru_cache(maxsize=1)
 def all_concepts() -> tuple[Concept, ...]:
+    """All 360 concepts incl. manual-only Career/Tech Facts."""
     concepts: list[Concept] = []
     for category, (source, entries) in CONCEPTS.items():
         for name, definition, pitfall, fact in entries:
             concepts.append(Concept(category, name, definition, pitfall, fact, source))
-    return concepts
+    return tuple(concepts)
+
+
+@lru_cache(maxsize=1)
+def coding_concepts() -> tuple[Concept, ...]:
+    """Concepts eligible for automatic coding slots (320)."""
+    return tuple(c for c in all_concepts()
+                 if c.category in CODING_CATEGORIES)
 
 
 def virtual_catalogue_size() -> int:
-    """Distinct evergreen combinations available per format."""
-    return len(all_concepts()) * len(ANGLE_IDS) * len(LEVELS) * len(FOCUSES)
+    """Distinct selectable evergreen combinations per format."""
+    return (len(coding_concepts()) * len(ANGLE_IDS)
+            * len(LEVELS) * len(FOCUSES))
 
 
 def _feistel(index: int, bits: int, seed: int) -> int:
@@ -183,13 +197,14 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
         sources=(concept.source,),
         tags=(concept.category.lower(), level, focus.replace("-", " ")),
         origin="evergreen",
+        content_kind="coding",
     )
 
 
 def evergreen_pick(fmt: str, on: date, slot: int = 0,
                    attempt: int = 0) -> EvergreenPick:
     """Deterministic evergreen episode for a date/slot (+ uniqueness attempt)."""
-    concepts = all_concepts()
+    concepts = coding_concepts()
     size = virtual_catalogue_size()
     steps_per_day = 3 if fmt == "short" else 1
     steps = (on - EPOCH).days * steps_per_day + slot + attempt

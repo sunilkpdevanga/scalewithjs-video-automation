@@ -15,9 +15,20 @@ caption pill is pinned below it and the footer below the pill. Text is
 measured and auto-fit (wrapped, then shrunk) so it never overflows and
 is never truncated with "...".
 
+Flagship cinematic layer (docs/ENGINE.md section 11): depth-stacked
+glass code cards (far/mid/near parallax + foreground chips cropped by
+the frame edge), a deterministic beat every 2.8s (Shorts) / 3.6s
+(long) firing a light sweep + expanding ring so a new visual event
+lands every 2-4s even in settled holds, slam kinetic type with motion
+ghosts, glass-material cards (gradient + specular + rim light + baked
+shadow), typed code with a beat scanline, and push/wipe transitions
+with a zoom punch and glowing seam. All resolution-agnostic: every
+size derives from spec_scale / frame fractions, so a future 4K spec
+inherits the same motion with no code change.
+
 Performance: each animated element is pre-rendered once as a sprite;
 per-frame work is compositing sprites plus a few dynamic accents, so
-both Shorts (1440x2560@30) and long-form (2560x1440@24, rendered as
+both Shorts (2160x3840@30) and long-form (3840x2160@24, rendered as
 parallel per-scene segments in render.py) stay fast on free CPU runners.
 A deterministic per-video variant (config.Variant) rotates palette,
 glow placement, pattern, card accent and progress style by seed.
@@ -39,7 +50,7 @@ from .config import (BRAND_HANDLE, BRAND_NAME, BRAND_WEBSITE, CAPTION_BOTTOM_FRA
                      CONTENT_TOP_FRACTION, DEFAULT_VARIANT,
                      FOOTER_CENTER_FRACTION, HEADER_CENTER_FRACTION,
                      IG_BOTTOM_FRACTION, IG_RIGHT_RAIL_FRACTION,
-                     REVEAL_SPAN_BY_FORMAT,
+                     REVEAL_SPAN_BY_FORMAT, THUMBNAIL_SIZES,
                      INSTAGRAM_HANDLE, REVEAL_SPAN_FRACTION, FormatSpec,
                      Variant, cover_key_box, transition_direction)
 from . import scene3d
@@ -99,6 +110,39 @@ def ease_out_back(p: float, overshoot: float = 1.35) -> float:
     return 1 + (overshoot + 1) * (p - 1) ** 3 + overshoot * (p - 1) ** 2
 
 
+# ---------------------------------------------------------------------------
+# Cinematic beat: a new visual event every 2-4 seconds, both formats.
+# Deterministic in scene-local t (chunk-parallel renders stay stable):
+# beats fire at 0.15s (syncs with the hook slam / first reveal) and
+# then every interval. Long-form beats slower (calm pacing invariant).
+
+BEAT_INTERVAL = {"short": 2.8, "long": 3.6}
+BEAT_OFFSET = 0.15
+
+
+def beat_interval(is_short: bool) -> float:
+    return BEAT_INTERVAL["short" if is_short else "long"]
+
+
+def beat_events(duration: float, is_short: bool) -> list[float]:
+    """Beat times inside a scene of `duration` seconds."""
+    interval = beat_interval(is_short)
+    events, t = [], BEAT_OFFSET
+    while t < max(duration, 0.0):
+        events.append(round(t, 3))
+        t += interval
+    return events
+
+
+def beat_phase(t: float, is_short: bool) -> tuple[int, float]:
+    """(beat index, seconds since that beat) for scene-local t."""
+    if t < BEAT_OFFSET:
+        return -1, t - BEAT_OFFSET
+    rel = t - BEAT_OFFSET
+    index = int(rel // beat_interval(is_short))
+    return index, rel - index * beat_interval(is_short)
+
+
 def _lerp(a: tuple, b: tuple, t: float) -> tuple:
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
@@ -108,7 +152,14 @@ def _rgba(color: tuple, alpha: int) -> tuple:
 
 
 def spec_scale(spec: FormatSpec) -> float:
-    """Design scale: Shorts are designed at 1080 wide, long at 1080 tall."""
+    """Design scale: Shorts are designed at 1080 wide, long at 1080 tall.
+
+    Exactly 2.0 for both 4K masters (2160/1080, 2160/1080) and 1.0
+    for half-size previews (1080x1920 / 1920x1080), so every pixel
+    constant multiplied by this factor keeps its relative size at
+    both resolutions. Never derive a long-form scale from width:
+    3840/1080 = 3.56 would blow text up ~1.78x relative to design.
+    """
     return spec.width / 1080.0 if spec.is_short else spec.height / 1080.0
 
 
@@ -375,8 +426,10 @@ _GLASS_CACHE: dict = {}
 
 def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
     """Floating 3D-tilted glass code cards (abstract syntax bars), as in
-    the channel's reference Short. Pre-rendered rotated sprites; they
-    drift/bob behind the content in every frame."""
+    the channel's reference Short: depth-stacked far/mid/near layers,
+    rim-lit top edge, baked drop shadow, window dots. Pre-rendered
+    rotated sprites; they drift/bob/rock behind the content, near
+    layers moving more than far ones (parallax depth)."""
     key = (variant.seed, width, height)
     cached = _GLASS_CACHE.get(key)
     if cached is not None:
@@ -386,40 +439,67 @@ def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
                   (74, 222, 160), (240, 240, 235)]
     digest = hashlib.sha256((variant.seed + "|glass").encode()).digest()
     cards = []
-    specs = [(-0.20, 0.08, 0.32, -7), (0.86, 0.04, 0.28, 6),
-             (-0.24, 0.60, 0.34, 5), (0.88, 0.68, 0.30, -6)]
-    for ci, (fx, fy, fw, angle) in enumerate(specs):
+    # (fx, fy, fw, angle, depth) depth 0=far .. 1=near: near cards are
+    # larger, brighter, drift further; far cards dimmer and slower.
+    specs = [(-0.16, 0.05, 0.30, -7, 0.35), (0.84, 0.02, 0.26, 6, 0.3),
+             (0.70, 0.30, 0.20, -5, 0.15), (-0.20, 0.58, 0.34, 5, 0.65),
+             (0.86, 0.66, 0.30, -6, 0.8), (-0.10, 0.86, 0.38, -4, 1.0)]
+    for ci, (fx, fy, fw, angle, depth) in enumerate(specs):
         w, h = int(width * fw), int(width * fw * 0.52)
-        card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        pad = int(26 * scale) + 6
+        card = Image.new("RGBA", (w + pad, h + pad), (0, 0, 0, 0))
         draw = ImageDraw.Draw(card, "RGBA")
-        _rounded(draw, [2, 2, w - 3, h - 3], int(26 * scale),
-                 fill=(18, 18, 24, 72),
-                 outline=_rgba(variant.palette.accent, 90),
+        body_alpha = int(52 + 62 * depth)
+        # Baked drop shadow (offset silhouette) sells the float.
+        _rounded(draw, [pad // 2 + int(10 * scale), pad // 2 + int(16 * scale),
+                        pad // 2 + w - 3, pad // 2 + h - 3],
+                 int(26 * scale), fill=(0, 0, 0, int(70 + 60 * depth)))
+        _rounded(draw, [pad // 2 + 2, pad // 2 + 2,
+                        pad // 2 + w - 3, pad // 2 + h - 3],
+                 int(26 * scale), fill=(18, 18, 24, body_alpha),
+                 outline=_rgba(variant.palette.accent,
+                               int(70 + 90 * depth)),
                  width=max(int(2 * scale), 1))
+        # Rim light along the top edge (reference: yellow card rims).
+        draw.line([(pad // 2 + int(26 * scale), pad // 2 + 3),
+                   (pad // 2 + w - int(26 * scale), pad // 2 + 3)],
+                  fill=_rgba(variant.palette.accent,
+                             int(120 + 110 * depth)),
+                  width=max(int(3 * scale), 1))
+        # Window dots.
+        for di, dc in enumerate(bar_colors[:3]):
+            cx = pad // 2 + int((26 + di * 26) * scale)
+            cy = pad // 2 + int(24 * scale)
+            r = max(int(6 * scale), 2)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=_rgba(dc, int(90 + 90 * depth)))
         rows = 4
         for r in range(rows):
-            y = int(h * (0.18 + r * 0.2))
-            x = int(w * 0.09) + (int(w * 0.08) if r % 2 else 0)
+            y = pad // 2 + int(h * (0.24 + r * 0.18))
+            x = pad // 2 + int(w * 0.09) + (int(w * 0.08) if r % 2 else 0)
             for seg in range(3):
                 bw = int(w * (0.10 + digest[(ci * 7 + r * 3 + seg) % 32] / 255 * 0.20))
-                if x + bw > w * 0.92:
+                if x + bw > pad // 2 + w * 0.92:
                     break
                 color = bar_colors[(ci + r + seg) % len(bar_colors)]
                 _rounded(draw, [x, y, x + bw, y + int(13 * scale)],
                                        radius=int(6 * scale),
-                                       fill=_rgba(color, 58))
+                                       fill=_rgba(color,
+                                                  int(46 + 62 * depth)))
                 x += bw + int(16 * scale)
-        draw.text((w - int(64 * scale), h - int(52 * scale)), "{ }",
+        draw.text((pad // 2 + w - int(64 * scale),
+                   pad // 2 + h - int(52 * scale)), "{ }",
                   font=font("mono_bold", int(34 * scale)),
-                  fill=(220, 220, 210, 70))
+                  fill=(220, 220, 210, int(60 + 60 * depth)))
         # Pre-rendered rotation variants: cards slowly rock ±2.5deg
         # while drifting (per-frame rotate would be too slow).
         sprites = [card.rotate(angle + d, expand=True,
                                resample=Image.BILINEAR)
                    for d in (-2.5, -1.25, 0.0, 1.25, 2.5)]
         cards.append({"sprite": sprites[2], "sprites": sprites,
-                      "x": width * fx, "y": height * fy,
-                      "phase": ci * 1.7, "amp": (26 + ci * 7) * scale})
+                      "x": width * fx, "y": height * fy, "depth": depth,
+                      "phase": ci * 1.7,
+                      "amp": (14 + 30 * depth) * scale})
     if len(_GLASS_CACHE) > 6:
         _GLASS_CACHE.clear()
     _GLASS_CACHE[key] = cards
@@ -428,64 +508,94 @@ def _glass_cards(variant: Variant, width: int, height: int) -> list[dict]:
 
 def draw_background(img: Image.Image, variant: Variant, t: float) -> None:
     """Paint the living background onto img (already a copy of the base):
-    orbs drift on slow sine paths, the pattern drifts, particles float
-    upward and twinkle. Something moves in every single frame."""
+    orbs drift, pattern drifts, depth-stacked glass cards parallax
+    against a slow camera pan, narrow light streaks sweep, a floor
+    glow breathes, particles rise at depth-scaled speeds. Something
+    moves in every single frame (freeze QA)."""
     width, height = img.size
     colors = _c(variant)
+    scale = min(width, height) / 1080.0
+    # Slow camera pan: layers offset by depth against this, so the
+    # frame feels dollied rather than flat (content stays registered).
+    pan_x = math.sin(t * 0.16) * width * 0.018
+    pan_y = math.cos(t * 0.13) * height * 0.010
     diameter = int(min(width, height) * 0.9)
     for (fx, fy), color, phase in (
             (variant.orb1, variant.palette.glow1, 0.0),
             (variant.orb2, variant.palette.glow2, 2.1)):
-        # Glow colours are dark tints; lift them toward the accents.
         lifted = _lerp(color, colors["cyan"] if phase == 0 else colors["violet"], 0.45)
         orb = _orb_sprite(lifted, diameter)
-        cx = width * fx + math.sin(t * 0.23 + phase) * width * 0.09
-        cy = height * fy + math.cos(t * 0.19 + phase) * height * 0.06
+        cx = width * fx + math.sin(t * 0.23 + phase) * width * 0.09 - pan_x * 0.3
+        cy = height * fy + math.cos(t * 0.19 + phase) * height * 0.06 - pan_y * 0.3
         img.paste(orb, (int(cx - orb.width / 2), int(cy - orb.height / 2)), orb)
     draw = ImageDraw.Draw(img, "RGBA")
+    # Floor glow: horizon light pool breathing at the frame bottom
+    # (reference Short's yellow floor reflection).
+    glow_w, glow_h = width * 1.15, height * 0.20
+    breathe = 0.75 + 0.25 * math.sin(t * 0.9)
+    for i, frac in enumerate((1.0, 0.72, 0.45)):
+        draw.ellipse([width / 2 - glow_w * frac / 2 + pan_x,
+                      height - glow_h * frac + pan_y,
+                      width / 2 + glow_w * frac / 2 + pan_x,
+                      height + glow_h * frac * 0.55],
+                     fill=_rgba(colors["cyan"],
+                                int((5 + i * 5) * breathe)))
     grid = max(width // variant.grid_divisor, 36)
-    drift = int(t * 17) % grid
+    drift = int(t * 17 - pan_x * 0.4) % grid
     if variant.pattern == "dots":
         dot = max(width // 300, 2)
         for x in range(-grid + drift, width, grid):
             for y in range(-grid + drift // 2, height, grid):
                 draw.ellipse([x - dot, y - dot, x + dot, y + dot],
-                             fill=(255, 255, 255, 30))
+                             fill=(255, 255, 255, 26))
     elif variant.pattern == "diagonal":
         for x in range(-height - grid + drift, width, grid):
             draw.line([(x, height), (x + height, 0)],
-                      fill=(255, 255, 255, 20), width=1)
+                      fill=(255, 255, 255, 16), width=1)
     else:  # grid
         for x in range(-grid + drift, width, grid):
-            draw.line([(x, 0), (x, height)], fill=(255, 255, 255, 22), width=1)
+            draw.line([(x, 0), (x, height)], fill=(255, 255, 255, 18), width=1)
         for y in range(-grid + drift // 2, height, grid):
-            draw.line([(0, y), (width, y)], fill=(255, 255, 255, 22), width=1)
+            draw.line([(0, y), (width, y)], fill=(255, 255, 255, 18), width=1)
     for card in _glass_cards(variant, width, height):
-        dx = math.sin(t * 0.45 + card["phase"]) * card["amp"]
-        dy = math.cos(t * 0.38 + card["phase"]) * card["amp"] * 0.85
+        depth = card.get("depth", 0.5)
+        dx = math.sin(t * (0.32 + 0.25 * depth) + card["phase"]) * card["amp"] \
+            - pan_x * (0.4 + depth)
+        dy = math.cos(t * (0.28 + 0.22 * depth) + card["phase"]) * card["amp"] * 0.85 \
+            - pan_y * (0.4 + depth)
         rock = int(round(2 + 2 * math.sin(t * 0.30 + card["phase"])))
         sprite = card["sprites"][max(0, min(4, rock))]
         img.paste(sprite, (int(card["x"] + dx), int(card["y"] + dy)),
                   sprite)
-    # Diagonal light streaks sweeping across — unmistakable motion in
-    # every frame, even during text holds.
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Narrow bright light streaks (not broad washes): a hot core with
+    # a soft shoulder, sweeping diagonally across the depth stack.
     for i in range(3):
         span = width + height
-        sx = (t * (120 + i * 45) + i * span / 3) % span - height
-        band = int(min(width, height) * (0.10 + i * 0.03))
-        draw.polygon([(sx, height), (sx + band, height),
-                      (sx + band + height * 0.45, 0),
-                      (sx + height * 0.45, 0)],
-                     fill=_rgba(colors["cyan"] if i % 2 == 0
-                                else colors["violet"], 13 + i * 4))
-    count = 72 if height > width else 92
+        sx = (t * (150 + i * 55) * max(scale, 0.4) + i * span / 3) % span - height
+        band = int(min(width, height) * (0.020 + i * 0.008))
+        for grow, alpha in ((3.0, 4), (1.7, 8), (1.0, 18)):
+            b = band * grow
+            draw.polygon([(sx - b / 2, height), (sx + b / 2, height),
+                          (sx + b / 2 + height * 0.45, 0),
+                          (sx - b / 2 + height * 0.45, 0)],
+                         fill=_rgba(colors["cyan"] if i % 2 == 0
+                                    else colors["violet"], alpha))
+    count = 84 if height > width else 104
     for p in _particles(variant, count):
-        y = ((p["y"] - t * p["speed"]) % 1.0) * height
-        x = p["x"] * width + math.sin(t * 0.6 + p["phase"]) * 28
+        depth = 0.35 + (p["size"] - 2) * 0.32  # bigger = nearer = faster
+        y = ((p["y"] - t * p["speed"] * (0.6 + depth)) % 1.0) * height
+        x = p["x"] * width + math.sin(t * 0.6 + p["phase"]) * 28 * depth \
+            - pan_x * depth
         twinkle = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 1.7 + p["phase"] * 3))
-        r = p["size"]
+        r = p["size"] * (0.7 + depth * 0.6) * max(scale, 0.45)
         draw.ellipse([x - r, y - r, x + r, y + r],
-                     fill=_rgba(_lerp(colors["cyan"], (255, 255, 255), 0.45), int(125 * twinkle)))
+                     fill=_rgba(_lerp(colors["cyan"], (255, 255, 255), 0.45),
+                                int((70 + 80 * depth) * twinkle)))
+        if depth > 0.9:  # near particles leave a short motion streak
+            draw.line([(x, y + r), (x - 3 * scale, y + r + 16 * scale)],
+                      fill=_rgba(colors["cyan"], int(46 * twinkle)),
+                      width=max(int(2 * scale), 1))
 
 
 def background(width: int, height: int, variant: Variant | None = None) -> Image.Image:
@@ -522,6 +632,68 @@ def _rounded(draw, box, radius=None, **kwargs):
         draw.rectangle([x0, y0, x1, y1], **kwargs)
         return
     draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, **kwargs)
+
+
+def glass_panel_sprite(width: int, height: int, scale: float,
+                       variant: Variant, accent: tuple | None = None,
+                       radius: int | None = None,
+                       fill_alpha: int = 238) -> Image.Image:
+    """Glass-material card base at exact (width, height): vertical
+    gradient, diagonal specular sheen, accent rim light on the top
+    edge, inner hairline, baked drop shadow bottom-right. Callers draw
+    text/markers on top at their existing coordinates (the panel face
+    is inset only by the shadow, bottom/right). Pre-rendered once per
+    card, so per-frame cost is a single paste."""
+    colors = _c(variant)
+    accent = accent or colors["cyan"]
+    w, h = max(int(width), 4), max(int(height), 4)
+    radius = int(28 * scale) if radius is None else radius
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    sx, sy = int(9 * scale) + 2, int(13 * scale) + 2
+    _rounded(draw, [sx, sy, w - 1, h - 1], radius, fill=(0, 0, 0, 130))
+    face = (1, 1, w - 1 - sx, h - 1 - sy)
+    # Gradient face via a 1px column stretched, masked to the radius.
+    grad = Image.new("RGBA", (1, max(face[3] - face[1], 2)))
+    top_c, bot_c = (30, 30, 38), (10, 10, 15)
+    gdraw = ImageDraw.Draw(grad)
+    for yy in range(grad.height):
+        c = _lerp(top_c, bot_c, yy / max(grad.height - 1, 1))
+        gdraw.point((0, yy), fill=_rgba(c, fill_alpha))
+    grad = grad.resize((max(face[2] - face[0], 2), grad.height))
+    mask = Image.new("L", grad.size, 0)
+    _rounded(ImageDraw.Draw(mask), [0, 0, grad.width - 1, grad.height - 1],
+             radius, fill=255)
+    img.paste(grad, (face[0], face[1]), mask)
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Diagonal specular sheen across the upper-left of the face.
+    sheen = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(sheen, "RGBA")
+    sdraw.polygon([(face[0], face[3]), (face[0] + (face[2] - face[0]) * 0.42, face[1]),
+                   (face[0] + (face[2] - face[0]) * 0.68, face[1]),
+                   (face[0] + (face[2] - face[0]) * 0.20, face[3])],
+                  fill=(255, 255, 255, 13))
+    # Clip sheen to the face with an offset face mask.
+    face_mask = Image.new("L", (w, h), 0)
+    _rounded(ImageDraw.Draw(face_mask), list(face), radius, fill=255)
+    img.paste(sheen, (0, 0),
+              Image.composite(sheen.getchannel("A"),
+                              Image.new("L", (w, h), 0), face_mask))
+    draw = ImageDraw.Draw(img, "RGBA")
+    _rounded(draw, list(face), radius,
+             outline=_rgba(colors["panel_edge"], 255),
+             width=max(int(2 * scale), 1))
+    inset = max(int(3 * scale), 1)
+    _rounded(draw, [face[0] + inset, face[1] + inset,
+                    face[2] - inset, face[3] - inset],
+             max(radius - inset, 2), outline=(255, 255, 255, 20),
+             width=1)
+    # Rim light: hot top edge fading toward the corners.
+    rim_y = face[1] + max(int(2 * scale), 1)
+    draw.line([(face[0] + radius, rim_y), (face[2] - radius, rim_y)],
+              fill=_rgba(accent, 235), width=max(int(3 * scale), 1))
+    img.info["glass_face"] = face
+    return img
 
 
 def header_sprite(spec: FormatSpec, topic: Topic, variant: Variant) -> Image.Image:
@@ -633,8 +805,9 @@ def _paste_alpha(img: Image.Image, sprite: Image.Image, x: int, y: int,
 
 
 def draw_element(img: Image.Image, el: dict, t: float) -> None:
-    """One animated element: slide + fade (+ scale-pop for word/box modes)
-    with ease-out cubic / ease-out back."""
+    """One animated element: slide + fade (+ scale-pop / slam for word
+    modes) with ease-out cubic / ease-out back, a motion ghost trailing
+    fast entrances, and a depth-scaled parallax float after landing."""
     raw = clamp01((t - el["start"]) / max(el["dur"], 0.01))
     if raw <= 0:
         return
@@ -642,8 +815,10 @@ def draw_element(img: Image.Image, el: dict, t: float) -> None:
     sprite = el["sprite"]
     if raw >= 1.0:
         # Continuous parallax float after landing — no static holds.
-        # Large cards move less (markers/sweeps stay registered).
-        amp = 2.0 if sprite.width > 600 else 4.5
+        # Large cards move less (markers/sweeps stay registered);
+        # el["depth"] (0 far .. 1 near) scales the float.
+        depth = el.get("depth", 0.5)
+        amp = (2.0 if sprite.width > 600 else 4.5) * (0.5 + depth)
         phase = (el["x"] + el["y"]) * 0.011 + el["start"]
         fx = math.cos(t * 1.15 + phase) * amp * 0.6
         fy = math.sin(t * 1.45 + phase) * amp
@@ -658,16 +833,30 @@ def draw_element(img: Image.Image, el: dict, t: float) -> None:
         dx = -(1 - p) * dist
     elif mode == "right":
         dx = (1 - p) * dist
-    if mode in ("word", "pop"):
-        pop = ease_out_back(raw, 1.2 if mode == "word" else 1.5)
-        factor = 0.82 + 0.18 * pop
+    if mode in ("word", "pop", "slam"):
+        if mode == "slam":
+            # Oversize -> settle with a hard ease: the hook word hits
+            # the frame like the reference STOP, then breathes.
+            pop = ease_out_back(raw, 0.9)
+            factor = 1.38 - 0.38 * pop
+        else:
+            pop = ease_out_back(raw, 1.2 if mode == "word" else 1.5)
+            factor = 0.82 + 0.18 * pop
         w = max(int(sprite.width * factor), 2)
         h = max(int(sprite.height * factor), 2)
         scaled = sprite.resize((w, h), Image.BILINEAR)
         x = el["x"] + (sprite.width - w) / 2
         y = el["y"] + (sprite.height - h) / 2 + (1 - p) * dist * 0.55
-        _paste_alpha(img, scaled, int(x), int(y), p)
+        if raw < 0.75:  # motion ghost trailing the entrance
+            _paste_alpha(img, scaled, int(x), int(y + dist * 0.22),
+                         p * 0.28)
+        _paste_alpha(img, scaled, int(x), int(y), p if mode != "slam"
+                     else clamp01(raw * 3))
     else:
+        if raw < 0.8:  # ghost offset opposite the travel direction
+            _paste_alpha(img, sprite,
+                         int(el["x"] + dx * 1.35), int(el["y"] + dy * 1.35),
+                         p * 0.22)
         _paste_alpha(img, sprite, int(el["x"] + dx), int(el["y"] + dy), p)
 
 
@@ -746,8 +935,18 @@ def kinetic_elements(text: str, box: tuple, start_size: int, min_size: int,
             is_accent = word_no in accent_idx
             sprite = Image.new("RGBA", (int(w) + pad * 2, line_h + pad),
                                (0, 0, 0, 0))
-            sdraw = ImageDraw.Draw(sprite, "RGBA")
             fill = colors["cyan"] if is_accent else (color or colors["ink"])
+            if is_accent:
+                # Baked neon halo so accent words glow like the
+                # reference key phrases (pre-rendered, zero frame cost).
+                glow = Image.new("RGBA", sprite.size, (0, 0, 0, 0))
+                ImageDraw.Draw(glow).text((pad, pad // 2), word, font=fnt,
+                                          fill=_rgba(fill, 165))
+                glow = glow.filter(ImageFilter.GaussianBlur(
+                    radius=max(int(9 * scale), 3)))
+                sprite.paste(glow, (0, 0), glow)
+                sprite.paste(glow, (0, 0), glow)
+            sdraw = ImageDraw.Draw(sprite, "RGBA")
             sdraw.text((pad + 2, pad // 2 + 3), word, font=fnt,
                        fill=(0, 0, 0, 150))
             sdraw.text((pad, pad // 2), word, font=fnt, fill=_rgba(fill, 255))
@@ -781,6 +980,19 @@ def draw_accent_sweeps(img: Image.Image, elements: list[dict], t: float,
         y1 = y0 + max(int(9 * scale), 4)
         _rounded(draw, [x0, y0, x1, y1], int(5 * scale),
                  fill=_rgba(colors["violet"], int(185 + 70 * (0.5 + 0.5 * math.sin(t * 3.2)))))
+        if p >= 1.0:
+            # Glow head re-traces the underline each beat cycle, so
+            # settled headings keep a travelling accent event.
+            head_f = (t % 2.8) / 2.8
+            hx = x0 + (el["word_w"] + pad_x * 2) * head_f
+            r = max(int(11 * scale), 4)
+            draw.ellipse([hx - r, (y0 + y1) / 2 - r,
+                          hx + r, (y0 + y1) / 2 + r],
+                         fill=_rgba(colors["cyan"], 70))
+            r2 = max(int(5 * scale), 2)
+            draw.ellipse([hx - r2, (y0 + y1) / 2 - r2,
+                          hx + r2, (y0 + y1) / 2 + r2],
+                         fill=(255, 255, 255, 220))
 
 
 # ---------------------------------------------------------------------------
@@ -827,12 +1039,10 @@ def layout_bullets(bullets, box: tuple, scale: float, check: bool = False,
 def bullet_card_sprite(card: dict, scale: float, variant: Variant) -> Image.Image:
     colors = _c(variant)
     w, h = int(card["w"]), int(card["h"])
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, "RGBA")
-    _rounded(draw, [1, 1, w - 2, h - 2], int(26 * scale),
-             fill=(16, 16, 20, 232), outline=_rgba(colors["panel_edge"], 255),
-             width=max(int(2 * scale), 1))
     accent = colors["cyan"] if card["index"] % 2 == 0 else colors["violet"]
+    img = glass_panel_sprite(w, h, scale, variant, accent=accent,
+                             radius=int(26 * scale))
+    draw = ImageDraw.Draw(img, "RGBA")
     _rounded(draw, [1, int(18 * scale), int(9 * scale), h - int(18 * scale)],
                            radius=int(4 * scale), fill=_rgba(accent, 255))
     # Marker ring (check / number / dot drawn dynamically, animated).
@@ -963,12 +1173,12 @@ def layout_diagram(items, box: tuple, scale: float,
 def diagram_box_sprite(box: dict, scale: float, variant: Variant) -> Image.Image:
     colors = _c(variant)
     w, h = int(box["w"]), int(box["h"])
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img, "RGBA")
     accent = colors["cyan"] if box["index"] % 2 == 0 else colors["violet"]
-    _rounded(draw, [2, 2, w - 3, h - 3], int(28 * scale),
-             fill=(16, 16, 20, 235), outline=_rgba(accent, 255),
-             width=max(int(3 * scale), 2))
+    img = glass_panel_sprite(w, h, scale, variant, accent=accent,
+                             radius=int(28 * scale))
+    draw = ImageDraw.Draw(img, "RGBA")
+    _rounded(draw, [2, 2, w - 12, h - 16], int(28 * scale),
+             outline=_rgba(accent, 200), width=max(int(3 * scale), 2))
     _rounded(draw, [int(24 * scale), 2, w - int(24 * scale),
                             int(12 * scale)], radius=int(5 * scale),
                            fill=_rgba(accent, 255))
@@ -1154,12 +1364,9 @@ def prepare_code(code: str, box: tuple, scale: float,
     panel_h = min(h, chrome_h + len(wrapped) * line_h + int(40 * scale))
     y0 = y0 + (h - panel_h) // 2
     h = panel_h
-    panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    panel = glass_panel_sprite(w, h, scale, variant,
+                               radius=int(28 * scale), fill_alpha=246)
     draw = ImageDraw.Draw(panel, "RGBA")
-    _rounded(draw, [1, 1, w - 2, h - 2], int(28 * scale),
-             fill=_rgba(colors["code_bg"], 242),
-             outline=_rgba(colors["panel_edge"], 255),
-             width=max(int(2 * scale), 1))
     for i, color in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
         cx = int((44 + i * 44) * scale)
         cy = int(42 * scale)
@@ -1192,9 +1399,23 @@ def prepare_code(code: str, box: tuple, scale: float,
                       "y": ly, "h": line_h, "text": text,
                       "text_end_x": x0 + int(12 * scale) + sprite.info["text_end_x"]})
         ly += line_h
+    # Floor reflection: flipped, faded panel foot (reference cards sit
+    # on a reflective dark floor). Pre-rendered; pasted when space.
+    refl_h = max(int(h * 0.16), 8)
+    reflection = panel.crop((0, h - refl_h, w, h)).transpose(
+        Image.FLIP_TOP_BOTTOM)
+    fade = Image.new("L", (1, refl_h))
+    for yy in range(refl_h):
+        fade.putpixel((0, yy), int(72 * (1 - yy / refl_h) ** 1.6))
+    reflection.putalpha(Image.composite(
+        fade.resize((w, refl_h)), Image.new("L", (w, refl_h), 0),
+        reflection.getchannel("A").point(lambda a: 255 if a > 24 else 0)))
+    reflection = reflection.filter(ImageFilter.GaussianBlur(
+        radius=max(int(3 * scale), 1)))
     return {"panel": panel, "panel_x": x0, "panel_y": y0, "panel_h": h,
             "lines": lines, "inner_w": inner_w, "right_pad": right_pad,
-            "font_size": size, "line_h": line_h, "box": box}
+            "font_size": size, "line_h": line_h, "box": box,
+            "reflection": reflection}
 
 
 # ---------------------------------------------------------------------------
@@ -1469,20 +1690,33 @@ def draw_caption(draw: ImageDraw.ImageDraw, spec: FormatSpec, text: str,
 # ---------------------------------------------------------------------------
 # Progress bar with glowing head
 
+def progress_strip_height(spec: FormatSpec) -> int:
+    """Progress strip height in master pixels (8 design units).
+
+    Bare 8px rendered at half its intended relative size on the 4K
+    master; through spec_scale it is 16px at 4K, 8px at preview.
+    """
+    return max(int(8 * spec_scale(spec)), 2)
+
+
 def progress_strip(spec: FormatSpec, variant: Variant | None = None) -> Image.Image:
-    """Full-width 8px progress fill, pre-rendered once per video."""
+    """Full-width progress fill, pre-rendered once per video."""
     v = _resolve(variant)
     colors = _c(v)
-    strip = Image.new("RGB", (spec.width, 8), colors["cyan"])
+    height = progress_strip_height(spec)
+    gap = max(int(6 * spec_scale(spec)), 1)
+    strip = Image.new("RGB", (spec.width, height), colors["cyan"])
     draw = ImageDraw.Draw(strip)
     if v.progress_style == "segmented":
         segment = max(spec.width // 24, 24)
         x, i = 0, 0
         while x < spec.width:
             color = colors["cyan"] if i % 2 == 0 else colors["violet"]
-            draw.rectangle([x, 0, min(x + segment - 6, spec.width), 8], fill=color)
-            if x + segment - 6 < spec.width:
-                draw.rectangle([x + segment - 6, 0, min(x + segment, spec.width), 8],
+            draw.rectangle([x, 0, min(x + segment - gap, spec.width), height],
+                           fill=color)
+            if x + segment - gap < spec.width:
+                draw.rectangle([x + segment - gap, 0,
+                                min(x + segment, spec.width), height],
                                fill=(30, 42, 80))
             x += segment
             i += 1
@@ -1491,7 +1725,7 @@ def progress_strip(spec: FormatSpec, variant: Variant | None = None) -> Image.Im
         for i in range(steps):
             x0 = spec.width * i // steps
             x1 = spec.width * (i + 1) // steps + 1
-            draw.rectangle([x0, 0, x1, 8],
+            draw.rectangle([x0, 0, x1, height],
                            fill=_lerp(colors["cyan"], colors["violet"], i / steps))
     return strip
 
@@ -1501,22 +1735,48 @@ def draw_progress(draw: ImageDraw.ImageDraw, spec: FormatSpec, fraction: float,
                   strip: Image.Image | None = None) -> None:
     fraction = clamp01(fraction)
     img = draw._image  # noqa: SLF001 - same-package helper
-    draw.rectangle([0, 0, spec.width, 8], fill=(30, 42, 80))
+    scale = spec_scale(spec)
+    height = progress_strip_height(spec)
+    cy = height // 2
+    draw.rectangle([0, 0, spec.width, height], fill=(30, 42, 80))
     filled = int(spec.width * fraction)
     if filled > 0:
         strip = strip or progress_strip(spec, variant)
-        img.paste(strip.crop((0, 0, filled, 8)), (0, 0))
-        # Glowing head riding the fill edge.
+        img.paste(strip.crop((0, 0, filled, height)), (0, 0))
+        # Glowing head riding the fill edge (radii in design units).
         glow = ImageDraw.Draw(img, "RGBA")
         accent = _c(variant)["cyan"]
-        for r, a in ((20, 42), (12, 90)):
-            glow.ellipse([filled - r, 4 - r, filled + r, 4 + r],
+        for r_design, a in ((20, 42), (12, 90)):
+            r = int(r_design * scale)
+            glow.ellipse([filled - r, cy - r, filled + r, cy + r],
                          fill=_rgba(accent, a))
-        glow.ellipse([filled - 6, -2, filled + 6, 10], fill=(255, 255, 255, 235))
+        r = max(int(6 * scale), 2)
+        glow.ellipse([filled - r, cy - r, filled + r, cy + r],
+                     fill=(255, 255, 255, 235))
 
 
 # ---------------------------------------------------------------------------
 # Scene transitions: push / wipe with an accent seam
+
+def _zoom_strip(img: Image.Image, p: float, box: tuple) -> Image.Image:
+    """Visible strip of the incoming frame with a punch-in parallax.
+
+    A true zoom resize measured 92-199ms/frame at 1440x2560 — too
+    much for a 0.45s transition on free CPU. Instead the revealed
+    strip is sampled from a window offset toward frame centre that
+    settles to zero: the incoming scene visibly pushes in against
+    the outgoing one for the cost of one crop."""
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return img.crop(box)
+    w, h = img.size
+    settle = 1.0 - ease_out_cubic(p)
+    dx = int((w / 2 - (x0 + x1) / 2) * 0.045 * settle)
+    dy = int((h / 2 - (y0 + y1) / 2) * 0.045 * settle)
+    dx = max(-x0, min(dx, w - x1))
+    dy = max(-y0, min(dy, h - y1))
+    return img.crop((x0 + dx, y0 + dy, x1 + dx, y1 + dy))
+
 
 def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
                      direction: str = "push-left",
@@ -1524,11 +1784,12 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
                      spec: FormatSpec | None = None) -> Image.Image:
     """Blend two scene frames with a push/wipe (never a plain fade).
 
-    Header/footer chrome is NOT pushed: whole-frame pushes showed two
-    brand headers side by side mid-transition. The current frame's
-    chrome bands are composited back over the blend, so exactly one
-    header exists in every frame.
-    """
+    Cinematic treatment: the incoming scene punches in with centre parallax,
+    the seam carries a layered light glow with motion streaks, and
+    header/footer chrome is NOT pushed (whole-frame pushes showed two
+    brand headers side by side mid-transition; the current frame's
+    chrome bands are composited back, so exactly one header exists).
+    Endpoints are exact: p=0 is prev, p=1 is curr."""
     if p <= 0:
         return prev.copy()
     if p >= 1:
@@ -1536,39 +1797,58 @@ def transition_frame(prev: Image.Image, curr: Image.Image, p: float,
     eased = ease_in_out_cubic(p)
     width, height = curr.size
     accent = _c(variant)["cyan"]
+    seam_glow = math.sin(p * math.pi)
     if direction == "push-up":
         offset = int(eased * height)
         out = Image.new("RGB", (width, height))
         out.paste(prev.crop((0, offset, width, height)), (0, 0))
-        out.paste(curr.crop((0, 0, width, offset)), (0, height - offset))
+        out.paste(_zoom_strip(curr, p, (0, 0, width, offset)),
+                  (0, height - offset))
         draw = ImageDraw.Draw(out, "RGBA")
-        draw.rectangle([0, height - offset - 3, width, height - offset + 3],
-                       fill=_rgba(accent, 200))
+        seam = height - offset
+        for grow, alpha in ((16, 36), (8, 80), (3, 210)):
+            draw.rectangle([0, seam - grow, width, seam + grow],
+                           fill=_rgba(accent, int(alpha * seam_glow)))
         return _restore_chrome(out, curr, spec)
     if direction == "wipe":
         edge = int(eased * width)
         out = prev.copy()
         if edge > 0:
-            out.paste(curr.crop((0, 0, edge, height)), (0, 0))
+            out.paste(_zoom_strip(curr, p, (0, 0, edge, height)), (0, 0))
         draw = ImageDraw.Draw(out, "RGBA")
-        draw.rectangle([edge - 3, 0, edge + 3, height], fill=_rgba(accent, 220))
-        for r in (26, 14):
-            draw.ellipse([edge - r, height // 2 - r, edge + r, height // 2 + r],
-                         fill=_rgba(accent, 60))
+        for grow, alpha in ((18, 34), (9, 78), (3, 225)):
+            draw.rectangle([edge - grow, 0, edge + grow, height],
+                           fill=_rgba(accent, int(alpha * seam_glow)))
+        for r in (30, 16):
+            draw.ellipse([edge - r, height // 2 - r, edge + r,
+                          height // 2 + r],
+                         fill=_rgba(accent, int(64 * seam_glow)))
         return _restore_chrome(out, curr, spec)
     # push-left (default) / push-right
     offset = int(eased * width)
     out = Image.new("RGB", (width, height))
     if direction == "push-right":
         out.paste(prev.crop((0, 0, width - offset, height)), (offset, 0))
-        out.paste(curr.crop((width - offset, 0, width, height)), (0, 0))
+        out.paste(_zoom_strip(curr, p, (width - offset, 0, width, height)),
+                  (0, 0))
         seam = offset
     else:
         out.paste(prev.crop((offset, 0, width, height)), (0, 0))
-        out.paste(curr.crop((0, 0, offset, height)), (width - offset, 0))
+        out.paste(_zoom_strip(curr, p, (0, 0, offset, height)),
+                  (width - offset, 0))
         seam = width - offset
     draw = ImageDraw.Draw(out, "RGBA")
-    draw.rectangle([seam - 3, 0, seam + 3, height], fill=_rgba(accent, 200))
+    for grow, alpha in ((16, 36), (8, 80), (3, 210)):
+        draw.rectangle([seam - grow, 0, seam + grow, height],
+                       fill=_rgba(accent, int(alpha * seam_glow)))
+    # Motion streaks trailing the seam.
+    trail = -1 if direction == "push-right" else 1
+    for i in range(5):
+        y = height * (0.16 + i * 0.17)
+        length = width * 0.10 * seam_glow * (1 - i * 0.12)
+        draw.line([(seam, y), (seam + trail * length, y)],
+                  fill=_rgba(accent, int(90 * seam_glow)),
+                  width=max(height // 360, 2))
     return _restore_chrome(out, curr, spec)
 
 
@@ -1601,14 +1881,13 @@ def _chip_sprite(text: str, max_w: int, height: int, scale: float,
                    int(36 * scale), int(27 * scale), line_spacing=1.12,
                    max_lines=3)
     w = min(int(max_w), int(fit["width"] + int(52 * scale)))
-    img = Image.new("RGBA", (w, height), (0, 0, 0, 0))
+    img = glass_panel_sprite(
+        w, height, scale, variant,
+        accent=colors["cyan"] if accent_edge else colors["panel_edge"],
+        radius=int(28 * scale), fill_alpha=232)
     img.info["font_size"] = fit["size"]
     img.info["lines"] = fit["lines"]
     draw = ImageDraw.Draw(img, "RGBA")
-    _rounded(draw, [1, 1, w - 2, height - 2], int(28 * scale),
-             fill=(16, 16, 20, 228),
-             outline=_rgba(colors["cyan"] if accent_edge else colors["panel_edge"], 255),
-             width=max(int(2 * scale), 1))
     ty = (height - fit["height"]) / 2
     for line in fit["lines"]:
         draw.text((w / 2, ty), line, font=fit["font"],
@@ -1671,6 +1950,126 @@ def caption_duplicates_card(caption_text: str, scene) -> bool:
     if not visible:
         return False
     return len(cap & visible) / len(cap) >= 0.72
+
+
+# ---------------------------------------------------------------------------
+# Cinematic foreground + beat overlay (drawn over content, under captions)
+
+_FOREGROUND_CACHE: dict = {}
+
+
+def _foreground_chips(spec: FormatSpec, variant: Variant) -> list[dict]:
+    """Near-plane glass syntax chips cropped by the frame edges.
+
+    The reference Short's depth comes from cards floating *in front*
+    of the lesson, partially out of frame. These live only in the
+    extreme edge bands (outside the union-safe content box on Shorts,
+    below/beside content on long) at low alpha, drifting against the
+    background pan — depth without ever covering teaching text."""
+    key = (spec.width, spec.height, variant.seed)
+    cached = _FOREGROUND_CACHE.get(key)
+    if cached is not None:
+        return cached
+    scale = spec_scale(spec)
+    bar_colors = [(255, 214, 0), (86, 200, 255), (190, 140, 255),
+                  (74, 222, 160)]
+    digest = hashlib.sha256((variant.seed + "|fg").encode()).digest()
+    chips = []
+    # (fx, fy, fw, angle) — mostly off-frame, a sliver of glass shows.
+    specs = [(-0.30, 0.80, 0.42, -6), (0.90, 0.72, 0.40, 5)] \
+        if spec.is_short else [(-0.20, 0.60, 0.26, -5), (0.94, 0.52, 0.24, 6)]
+    for ci, (fx, fy, fw, angle) in enumerate(specs):
+        w, h = int(spec.width * fw), int(spec.width * fw * 0.5)
+        chip = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(chip, "RGBA")
+        _rounded(draw, [2, 2, w - 3, h - 3], int(30 * scale),
+                 fill=(16, 16, 22, 96),
+                 outline=_rgba(variant.palette.accent, 120),
+                 width=max(int(2 * scale), 1))
+        draw.line([(int(30 * scale), 3), (w - int(30 * scale), 3)],
+                  fill=_rgba(variant.palette.accent, 170),
+                  width=max(int(3 * scale), 1))
+        for r in range(3):
+            y = int(h * (0.22 + r * 0.24))
+            x = int(w * 0.10) + (int(w * 0.09) if r % 2 else 0)
+            for seg in range(3):
+                bw = int(w * (0.10 + digest[(ci * 9 + r * 3 + seg) % 32]
+                              / 255 * 0.18))
+                if x + bw > w * 0.92:
+                    break
+                _rounded(draw, [x, y, x + bw, y + int(14 * scale)],
+                         radius=int(7 * scale),
+                         fill=_rgba(bar_colors[(ci + r + seg) % 4], 105))
+                x += bw + int(18 * scale)
+        sprite = chip.rotate(angle, expand=True, resample=Image.BILINEAR)
+        # Soften: near-plane glass is out of focus vs the lesson.
+        sprite = sprite.filter(ImageFilter.GaussianBlur(
+            radius=max(int(2.2 * scale), 1)))
+        chips.append({"sprite": sprite, "x": spec.width * fx,
+                      "y": spec.height * fy, "phase": ci * 2.3})
+    if len(_FOREGROUND_CACHE) > 6:
+        _FOREGROUND_CACHE.clear()
+    _FOREGROUND_CACHE[key] = chips
+    return chips
+
+
+def draw_foreground(img: Image.Image, spec: FormatSpec,
+                    variant: Variant, t: float) -> None:
+    scale = spec_scale(spec)
+    pan_x = math.sin(t * 0.16) * spec.width * 0.018
+    for chip in _foreground_chips(spec, variant):
+        dx = math.sin(t * 0.42 + chip["phase"]) * 20 * scale + pan_x * 1.6
+        dy = math.cos(t * 0.36 + chip["phase"]) * 16 * scale
+        img.paste(chip["sprite"], (int(chip["x"] + dx),
+                                   int(chip["y"] + dy)), chip["sprite"])
+
+
+def draw_cinematic_beat(img: Image.Image, spec: FormatSpec,
+                        variant: Variant, t: float) -> None:
+    """Beat event: diagonal light sweep + expanding ring + rim flash.
+
+    Fires on beat_events() (every 2.8s Short / 3.6s long) so settled
+    holds get a fresh visual event inside the 2-4s window instead of
+    only ambient drift. Alpha is capped low: text always wins."""
+    index, since = beat_phase(t, spec.is_short)
+    if index < 0 or since > 0.85:
+        return
+    width, height = img.size
+    scale = spec_scale(spec)
+    colors = _c(variant)
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Light sweep crossing the frame over ~0.7s.
+    sweep_p = clamp01(since / 0.7)
+    ease = ease_in_out_cubic(sweep_p)
+    span = width + height * 0.45
+    sx = -height * 0.45 + ease * span
+    band = min(width, height) * 0.16
+    fade = math.sin(sweep_p * math.pi)
+    for grow, alpha in ((2.6, 6), (1.5, 12), (0.7, 22)):
+        b = band * grow
+        draw.polygon([(sx - b / 2, height), (sx + b / 2, height),
+                      (sx + b / 2 + height * 0.45, 0),
+                      (sx - b / 2 + height * 0.45, 0)],
+                     fill=_rgba(colors["cyan"], int(alpha * fade)))
+    # Expanding ring from the content focal point.
+    ring_p = clamp01(since / 0.85)
+    cx, cy = width * (0.42 if spec.is_short else 0.5), height * 0.42
+    r = (0.08 + 0.55 * ease_out_cubic(ring_p)) * min(width, height)
+    alpha = int(42 * (1 - ring_p) ** 1.5)
+    if alpha > 4:
+        # Dashed rotating arcs, not a solid target ring over text.
+        rot = t * 40
+        for k in range(4):
+            draw.arc([cx - r, cy - r * 0.82, cx + r, cy + r * 0.82],
+                     start=rot + k * 90, end=rot + k * 90 + 52,
+                     fill=_rgba(colors["cyan"], alpha),
+                     width=max(int(3 * scale), 1))
+        r2 = r * 0.72
+        for k in range(4):
+            draw.arc([cx - r2, cy - r2 * 0.82, cx + r2, cy + r2 * 0.82],
+                     start=-rot + k * 90, end=-rot + k * 90 + 40,
+                     fill=_rgba(colors["violet"], alpha // 2),
+                     width=max(int(2 * scale), 1))
 
 
 class SceneAnimator:
@@ -2021,7 +2420,7 @@ class SceneAnimator:
         self.elements.append({
             "sprite": sprite, "x": x0 - sprite.info["pad"],
             "y": y - sprite.info["pad"] // 2, "start": -0.38, "dur": 0.55,
-            "mode": "pop", "dist": int(30 * scale)})
+            "mode": "slam", "dist": int(30 * scale), "depth": 0.9})
         y += huge_h + int(26 * scale)
         if after:
             fit = self._add_words(after, (x0, y, x1, y + int(300 * scale)),
@@ -2080,7 +2479,7 @@ class SceneAnimator:
             self.elements.append({
                 "sprite": num_sprite, "x": x0 - num_sprite.info["pad"],
                 "y": y0 - int(26 * scale), "start": 0.08, "dur": 0.55,
-                "mode": "pop", "dist": int(30 * scale)})
+                "mode": "slam", "dist": int(30 * scale), "depth": 0.9})
             label_x = x0 + int(150 * scale)
         if point_no is not None and len(label) > 26:
             label = f"Key idea {point_no}"
@@ -2123,11 +2522,10 @@ class SceneAnimator:
                       max(probe["height"] + int(150 * scale),
                           int((y1 - y0) * 0.42))), int(60 * scale))
         panel_y = body_top + max((body_bottom - body_top - panel_h) / 2, 0)
-        panel = Image.new("RGBA", (int(x1 - x0), int(panel_h)), (0, 0, 0, 0))
+        panel = glass_panel_sprite(int(x1 - x0), int(panel_h), scale,
+                                   self.variant, accent=accent,
+                                   radius=int(30 * scale), fill_alpha=232)
         pdraw = ImageDraw.Draw(panel, "RGBA")
-        _rounded(pdraw, [1, 1, panel.width - 2, panel.height - 2],
-                 int(30 * scale), fill=(14, 14, 18, 228),
-                 outline=_rgba(accent, 120), width=max(int(2 * scale), 1))
         _rounded(pdraw, 
             [1, int(24 * scale), int(10 * scale), panel.height - int(24 * scale)],
             radius=int(5 * scale), fill=_rgba(accent, 235))
@@ -2221,10 +2619,18 @@ class SceneAnimator:
             draw = ImageDraw.Draw(img, "RGBA")
             slide = int((1 - reveal) * 50 * scale)
             bx0, by0, bx1, by1 = _box[0], _box[1] + slide, _box[2], _box[3] + slide
-            _rounded(draw, [bx0, by0, bx1, by1], int(28 * scale),
-                     fill=(16, 16, 20, int(235 * reveal)),
+            _rounded(draw, [bx0 + int(9 * scale), by0 + int(13 * scale),
+                            bx1, by1], int(28 * scale),
+                     fill=(0, 0, 0, int(120 * reveal)))
+            _rounded(draw, [bx0, by0, bx1 - int(9 * scale),
+                            by1 - int(13 * scale)], int(28 * scale),
+                     fill=(18, 18, 24, int(238 * reveal)),
                      outline=_rgba(self.colors["cyan"], int(220 * reveal)),
                      width=max(int(3 * scale), 2))
+            draw.line([(bx0 + int(30 * scale), by0 + 2),
+                       (bx1 - int(40 * scale), by0 + 2)],
+                      fill=_rgba(self.colors["cyan"], int(235 * reveal)),
+                      width=max(int(3 * scale), 1))
             draw.text((bx0 + int(36 * scale), by0 + int(30 * scale)),
                       "Your daily streak", font=font("bold", int(36 * scale)),
                       fill=(248, 248, 244, int(255 * reveal)))
@@ -2457,8 +2863,28 @@ class SceneAnimator:
             self._equalizer(box[0], box[3] - int(124 * scale))
 
         def draw_code(img, t, _prep=prepared):
+            refl = _prep.get("reflection")
+            if refl is not None:
+                ry = int(_prep["panel_y"] + _prep["panel_h"] + 6 * scale)
+                if ry + refl.height <= _prep["box"][3] + int(30 * scale):
+                    img.paste(refl, (int(_prep["panel_x"]), ry), refl)
             img.paste(_prep["panel"], (int(_prep["panel_x"]),
                                        int(_prep["panel_y"])), _prep["panel"])
+            # Beat scanline: a light band rakes the editor on each
+            # beat, so a settled snippet still gets a fresh event.
+            _bi, _since = beat_phase(t, self.spec.is_short)
+            if _bi >= 0 and _since < 0.7:
+                _draw = ImageDraw.Draw(img, "RGBA")
+                _p = ease_in_out_cubic(clamp01(_since / 0.7))
+                _x = _prep["box"][0] + (_prep["box"][2] - _prep["box"][0]) * _p
+                _band = int(90 * scale)
+                _fade = math.sin(clamp01(_since / 0.7) * math.pi)
+                _draw.polygon(
+                    [(_x - _band, _prep["panel_y"] + _prep["panel_h"]),
+                     (_x + _band, _prep["panel_y"] + _prep["panel_h"]),
+                     (_x + _band + int(60 * scale), _prep["panel_y"]),
+                     (_x - _band + int(60 * scale), _prep["panel_y"])],
+                    fill=_rgba(self.colors["cyan"], int(20 * _fade)))
             draw = ImageDraw.Draw(img, "RGBA")
             lines_ = _prep["lines"]
             revealed = [ln for ln in lines_ if t >= ln["start"]]
@@ -2477,7 +2903,10 @@ class SceneAnimator:
                          - int(28 * scale)) * sweep
             _rounded(draw, [hx0, active["y"] + 3, hx1,
                             active["y"] + active["h"] - 3],
-                     int(12 * scale), fill=_rgba(self.colors["cyan"], 34))
+                     int(12 * scale), fill=_rgba(self.colors["cyan"], 44),
+                     outline=_rgba(self.colors["cyan"],
+                                   int(90 + 60 * (0.5 + 0.5 * math.sin(t * 4.0)))),
+                     width=max(int(2 * scale), 1))
             _rounded(draw, 
                 [hx0, active["y"] + 3, hx0 + int(7 * scale),
                  active["y"] + active["h"] - 3], radius=int(3 * scale),
@@ -2487,12 +2916,14 @@ class SceneAnimator:
                     continue
                 entrance = clamp01((t - line["start"]) / 0.4)
                 sprite = line["sprite"] if line is active else line["dim"]
-                if _prep.get("demo") and line.get("is_new"):
+                if (_prep.get("demo") and line.get("is_new")) or \
+                        (not _prep.get("demo") and line["start"] > -0.4):
                     # Character typing: reveal the line left-to-right
                     # over the gap until the next line starts.
                     nxt = (lines_[idx + 1]["start"]
                            if idx + 1 < len(lines_)
                            else line["start"] + 1.2)
+                    nxt = min(nxt, line["start"] + 1.15)
                     type_p = clamp01((t - line["start"])
                                      / max(nxt - line["start"], 0.3))
                     if type_p < 1:
@@ -2544,13 +2975,12 @@ class SceneAnimator:
             out_box = (x0, split + int(24 * scale), x1, y1)
         ox0, oy0, ox1, oy1 = out_box
         w, h = int(ox1 - ox0), int(oy1 - oy0)
-        panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        panel = glass_panel_sprite(
+            w, h, scale, self.variant,
+            accent=self.colors["green"] if not browser
+            else self.colors["cyan"],
+            radius=int(28 * scale), fill_alpha=246)
         draw = ImageDraw.Draw(panel, "RGBA")
-        _rounded(draw, [1, 1, w - 2, h - 2], int(28 * scale),
-                 fill=(8, 12, 10, 245) if not browser else (16, 18, 24, 245),
-                 outline=_rgba(self.colors["green"] if not browser
-                               else self.colors["cyan"], 220),
-                 width=max(int(2 * scale), 1))
         chrome_h = int(76 * scale)
         for i, color in enumerate([(255, 95, 86), (255, 189, 46),
                                    (39, 201, 63)]):
@@ -2830,6 +3260,8 @@ class SceneAnimator:
                                self.scale)
         for fn in self.over:
             fn(img, t)
+        draw_foreground(img, spec, self.variant, t)
+        draw_cinematic_beat(img, spec, self.variant, t)
         if caption_text and not (
                 spec.is_short
                 and caption_duplicates_card(caption_text, self.scene)):
@@ -2882,18 +3314,19 @@ def cover_title(title: str, max_words: int = 5) -> str:
 
 
 def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
-    """1440x2560 Short/Reel cover whose logo + key text survive the
+    """2160x3840 Short/Reel cover whose logo + key text survive the
     Instagram profile-grid centre crop.
 
-    The grid centre-crops to 1:1 (y 420..1500), feed previews to 4:5
-    (y 285..1635); Reel playback overlays the right rail + bottom UI.
+    Canvas is config.THUMBNAIL_SIZES["short"] (the 4K master size).
+    The grid centre-crops to 1:1 (y 840..3000), feed previews to 4:5
+    (y 570..3270); Reel playback overlays the right rail + bottom UI.
     So the whole lockup (logo, accent bar, huge title, category chip,
     roadmap chips) is stacked inside config.cover_key_box
     (scaled key box) — inside both crops and the union-safe
     right edge. Only decorative background bleeds outside it.
     """
-    width, height = 1440, 2560
-    scale = width / 1080.0
+    width, height = THUMBNAIL_SIZES["short"]
+    scale = width / 1080.0  # 2.0 at 4K; == spec_scale(SHORT)
     img = background(width, height, v)
     colors = _c(v)
     kx0, ky0, kx1, ky1 = cover_key_box(width, height)
@@ -2922,7 +3355,7 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     logo_r = int(34 * scale)
     cx, cy = kx0 + logo_r, y + logo_h // 2
     draw.ellipse([cx - logo_r, cy - logo_r, cx + logo_r, cy + logo_r],
-                 outline=colors["cyan"], width=6)
+                 outline=colors["cyan"], width=max(int(5 * scale), 2))
     draw.polygon([(cx - logo_r * 0.35, cy - logo_r * 0.45),
                   (cx - logo_r * 0.35, cy + logo_r * 0.45),
                   (cx + logo_r * 0.55, cy)], fill=colors["cyan"])
@@ -2948,7 +3381,7 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
         space = _text_w(" ", fit["font"])
         for word in line.split():
             fill = colors["cyan"] if word_no in accent_words else colors["ink"]
-            draw.text((x + 4, y + 4), word, font=fit["font"],
+            draw.text((x + int(3 * scale), y + int(3 * scale)), word, font=fit["font"],
                       fill=(0, 0, 0, 170))
             draw.text((x, y), word, font=fit["font"], fill=_rgba(fill, 255))
             x += _text_w(word, fit["font"]) + space
@@ -2975,17 +3408,20 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
                      variant: Variant | None = None) -> Image.Image:
     """Bold few-words cover, auto-fit inside its box — never clipped.
 
-    Shorts use the dual-platform cover (key content inside the Instagram
-    centre-crop key box); long-form keeps the 1280x720 YouTube layout.
+    Canvas always equals config.THUMBNAIL_SIZES[spec.name]: Shorts
+    2160x3840 dual-platform cover (key content inside the Instagram
+    centre-crop key box), long-form 3840x2160 YouTube thumbnail.
+    Long-form scale is height-based via spec_scale (2160/1080 = 2.0);
+    width/1080 would be 3.56 and blow every constant up ~1.78x.
     """
     if variant is not None:
         set_active_variant(variant)
     v = _resolve(variant)
     if spec.is_short:
         return _render_short_cover(topic, title, v)
-    width, height = 1280, 720
-    scale = width / 1080.0
+    width, height = THUMBNAIL_SIZES["long"]
     thumb_spec = FormatSpec(spec.name, width, height, spec.fps, 0, 0, (0, 0))
+    scale = spec_scale(thumb_spec)
     img = background(width, height, v)
     draw = ImageDraw.Draw(img, "RGBA")
     margin = int(width * 0.07)
@@ -3010,7 +3446,7 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
         space = _text_w(" ", fit["font"])
         for word in line.split():
             fill = colors["cyan"] if word_no in accent_words else colors["ink"]
-            draw.text((x + 4, y + 4), word, font=fit["font"], fill=(0, 0, 0, 170))
+            draw.text((x + int(3 * scale), y + int(3 * scale)), word, font=fit["font"], fill=(0, 0, 0, 170))
             draw.text((x, y), word, font=fit["font"], fill=_rgba(fill, 255))
             x += _text_w(word, fit["font"]) + space
             word_no += 1
@@ -3020,5 +3456,5 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
     chip_y = min(y + int(44 * scale), height - int(height * 0.16))
     img.paste(chip, (margin, chip_y), chip)
     footer = footer_sprite(thumb_spec, v)
-    img.paste(footer, (0, footer.info.get("top", height - 60)), footer)
+    img.paste(footer, (0, footer.info.get("top", height - int(60 * scale))), footer)
     return img

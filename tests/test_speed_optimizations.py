@@ -47,7 +47,7 @@ class TestCachedOverlays(unittest.TestCase):
 
     def test_progress_strip(self):
         strip = visuals.progress_strip(SHORT)
-        self.assertEqual(strip.size, (SHORT.width, 8))
+        self.assertEqual(strip.size, (SHORT.width, 16))  # 8 design units x 2.0 at 4K
 
 
 class TestSinglePassQa(unittest.TestCase):
@@ -57,7 +57,8 @@ class TestSinglePassQa(unittest.TestCase):
             path.write_bytes(b"\0" * 200_000)
             info = {"streams": [
                         {"codec_type": "video", "codec_name": "h264",
-                         "width": 1440, "height": 2560},
+                         "width": 2160, "height": 3840,
+                         "avg_frame_rate": "30/1"},
                         {"codec_type": "audio", "codec_name": "aac"}],
                     "format": {"duration": "54"}}
             stderr = "mean_volume: -16.0 dB\nmax_volume: -1.0 dB\n"
@@ -156,40 +157,45 @@ class TestWorkflowSpeed(unittest.TestCase):
 class TestRenderSettings(unittest.TestCase):
     def test_single_encode_and_encoder_settings(self):
         source = (ROOT / "scalewithtech" / "render.py").read_text(encoding="utf-8")
-        # Highest quality: native 1440p-class, veryfast crf17, no
-        # size cap; chunk-sharded process pool, stream-copy mux.
+        # Highest quality: native 4K, veryfast crf16, no size cap;
+        # chunk-sharded process pool, stream-copy mux.
         self.assertIn('ENCODER_PRESET = "veryfast"', source)
-        self.assertIn('ENCODER_CRF = "17"', source)
+        self.assertIn('ENCODER_CRF = "16"', source)
         self.assertIn('"-c:v", "copy"', source)
         self.assertIn("ProcessPoolExecutor", source)
-        self.assertIn("min(40, (os.cpu_count() or 4) * 4)", source)
+        self.assertIn("min(16, (os.cpu_count() or 4) + 2)", source)
         self.assertIn('"-threads", "1"', source)
         self.assertIn("quality=95", source)
         self.assertNotIn("video-noaudio", source)
-        self.assertNotIn("-maxrate", source)
+        # No maxrate on the 4K master chunk encode; the Instagram
+        # derivative is the only capped encode (Meta 25Mbps spec).
+        chunk = source.split("def _render_chunk")[1].split(
+            "# Backwards-compatible")[0]
+        self.assertNotIn("-maxrate", chunk)
+        self.assertIn("INSTAGRAM_MAXRATE", source)
 
 
 if __name__ == "__main__":
     unittest.main()
 
 
-class TestParallel1440(unittest.TestCase):
+class TestParallel4K(unittest.TestCase):
     def test_workers_formula_and_cap(self):
         import os
         from unittest import mock
         from scalewithtech import render
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(render.render_workers(),
-                             min(40, (os.cpu_count() or 4) * 4))
+                             min(16, (os.cpu_count() or 4) + 2))
         with mock.patch.dict(os.environ, {"SWT_RENDER_WORKERS": "40"}):
             self.assertEqual(render.render_workers(), 40)
         with mock.patch.dict(os.environ, {"SWT_RENDER_WORKERS": "99"}):
             self.assertEqual(render.render_workers(), 40)
 
-    def test_native_1440_specs_and_no_size_cap(self):
+    def test_native_4k_specs_and_no_size_cap(self):
         from scalewithtech.config import LONG, SHORT
-        self.assertEqual((SHORT.width, SHORT.height), (1440, 2560))
-        self.assertEqual((LONG.width, LONG.height), (2560, 1440))
+        self.assertEqual((SHORT.width, SHORT.height), (2160, 3840))
+        self.assertEqual((LONG.width, LONG.height), (3840, 2160))
         quality_src = (ROOT / "scalewithtech" / "quality.py").read_text(
             encoding="utf-8")
         self.assertIn('add("file_size", True', quality_src)

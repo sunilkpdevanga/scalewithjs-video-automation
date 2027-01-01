@@ -468,7 +468,7 @@ def upload_video(video_path: Path, thumbnail_path: Path, captions_path: Path,
 WEBSITE_URL = "https://scalewithtech.page.dev"
 CHANNEL_URL = "https://www.youtube.com/@ScaleWithTech"
 
-# All 18 content pillars, sensibly grouped so a viewer bingeing one
+# All 18 coding/facts pillars plus Tech Curiosity, sensibly grouped so a viewer bingeing one
 # subject finds one obvious list (Node.js/Backend/APIs share a home;
 # Browser & Performance reads better as Web Performance;
 # Microfrontends and Microservices each get their own architecture
@@ -492,6 +492,10 @@ PLAYLIST_BY_CATEGORY = {
     "AI Engineering": "AI Engineering | ScaleWithTech",
     "Career": "Developer Career | ScaleWithTech",
     "Tech Facts": "Tech Facts | ScaleWithTech",
+    # Curiosity long-form (category "Tech Curiosity", topics.py):
+    # its own bingeable list, matching the "Tech Curiosity,
+    # Explained" series. Curiosity Shorts still go to Shorts only.
+    "Tech Curiosity": "Tech Curiosity | ScaleWithTech",
 }
 CODING_DEMOS_PLAYLIST = "Coding Demos | ScaleWithTech"
 SHORTS_PLAYLIST = "Shorts | ScaleWithTech"
@@ -508,6 +512,11 @@ _PLAYLIST_BLURBS = {
         "Microfrontends, Composed: independently deployed frontend "
         "pieces — module federation, app shells, shared dependencies "
         "and composition — taught as one coherent product."),
+    "Tech Curiosity | ScaleWithTech": (
+        "Tech Curiosity, Explained: everyday tech questions everyone "
+        "asks — phone cameras, Wi-Fi, batteries, QR codes — answered "
+        "with the real mechanism, a simple tradeoff, and a bridge "
+        "into the coding lessons."),
     "Microservices | ScaleWithTech": (
         "Microservices in Production: service boundaries, contracts, "
         "resilience, observability and distributed data, without the "

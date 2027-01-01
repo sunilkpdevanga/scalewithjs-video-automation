@@ -18,9 +18,17 @@ class Topic:
     fact: str
     sources: tuple[str, ...]
     tags: tuple[str, ...]
-    origin: str = "curated"  # curated | evergreen | trending | coding-demo
+    origin: str = "curated"  # curated | evergreen | trending | coding-demo | curiosity
     source_name: str = ""    # trending source, e.g. "Hacker News"
     source_url: str = ""     # trending source article URL
+    # Content mix (70% coding / 30% generic curiosity for Shorts):
+    # every topic is exactly one kind, decided at catalogue level so
+    # selection can enforce the ratio deterministically per slot.
+    content_kind: str = "coding"  # coding | curiosity
+    tradeoff: str = ""       # curiosity: "choose X when ...; choose Y when ..."
+    bridge: str = ""         # curiosity: one sentence bridging to coding
+    diagram: tuple[str, ...] = ()  # curiosity: diagram/UI-mock labels
+    domain: str = ""         # curiosity domain, e.g. "Phone Cameras"
 
     @classmethod
     def from_dict(cls, raw: dict) -> "Topic":
@@ -39,6 +47,11 @@ class Topic:
             origin=raw.get("origin", "curated"),
             source_name=raw.get("source_name", ""),
             source_url=raw.get("source_url", ""),
+            content_kind=raw.get("content_kind", "coding"),
+            tradeoff=raw.get("tradeoff", ""),
+            bridge=raw.get("bridge", ""),
+            diagram=tuple(raw.get("diagram", ())),
+            domain=raw.get("domain", ""),
         )
 
 

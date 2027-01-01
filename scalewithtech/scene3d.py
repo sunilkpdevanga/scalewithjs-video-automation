@@ -35,8 +35,12 @@ Scene library (mapped from topic category + keywords):
   tower     generic hero tower (fallback world)
 
 Every world: seeded city ring + ground grid, ambient particles,
-continuous orbiting push-in camera, lighting arc driven by video
-progress (dawn teal -> sunset amber -> night neon with emissive
+continuous orbiting push-in camera (orbit + dolly breathing + focal
+punch + gentle roll + look drift), floating glass code panels with
+syntax bars orbiting the hero (the reference Short's depth cards, in
+3D), a ground beat ring expanding every 2.8s/3.6s in sync with
+visuals.draw_cinematic_beat, lighting arc driven by video progress
+(dawn teal -> sunset amber -> night neon, stars + emissive
 windows/fireworks), animated flow (packets/nodes/conveyor) so no
 frame is ever static. Any failure -> caller falls back to the 2D
 living background; a render never fails over 3D. Disable with
@@ -275,6 +279,19 @@ class World3D:
         self._build_city(rng)
         builder = getattr(self, f"_build_{kind}", self._build_tower)
         builder(rng)
+        # Floating glass code panels around the hero (seeded phase).
+        self._panels = [
+            (-4.3, 3.5, -1.6, 2.0, 1.15, 0.5),
+            (4.4, 2.7, -1.1, 1.8, 1.05, -0.45),
+            (-3.7, 1.25, 2.0, 1.6, 0.95, 0.85),
+            (3.9, 4.5, 1.3, 1.7, 1.0, -0.8),
+            (0.4, 5.6, -3.4, 2.3, 1.25, 0.12),
+        ]
+        self._panel_phase = rng.uniform(0, 6.28, size=len(self._panels))
+        self._stars = rng.uniform(-14, 14, size=(90, 3))
+        self._stars[:, 1] = rng.uniform(4.5, 11.0, size=90)
+        self._stars[:, 2] = rng.uniform(-13, -6, size=90)
+        self._star_phase = rng.uniform(0, 6.28, size=90)
         self._particles = rng.uniform(-9, 9, size=(70, 3))
         self._particles[:, 1] = rng.uniform(0.2, 7.5, size=70)
         self._particle_phase = rng.uniform(0, 6.28, size=70)
@@ -581,7 +598,57 @@ class World3D:
                 f = (t * 0.55 + (k * 0.618) % 1.0) % 1.0
                 x = -2.6 + (k % 3) * 2.6 + math.sin(k * 7.3) * 0.4
                 glows.append(((x, 3.7 - f * 1.9, 0.3), CYAN, 6, 205))
+        # Floating glass code panels (all worlds): dark slab, accent
+        # rim, syntax bars; bob + slow yaw so they parallax against
+        # the hero as the camera orbits.
+        bar_colors = (self.accent, CYAN, VIOLET, GREEN, (240, 240, 235))
+        for pi, (px, py, pz, pw, ph, yaw0) in enumerate(self._panels):
+            phase = float(self._panel_phase[pi])
+            bob = math.sin(t * 0.55 + phase) * 0.16
+            yaw = yaw0 + math.sin(t * 0.30 + phase) * 0.16
+            cy = py + bob
+            faces += _box(px, cy, pz, pw, ph, 0.07, (22, 24, 32),
+                          emissive=0.10, rot_y=yaw)
+            cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+
+            def _local(lx, ly, lz=0.06, _px=px, _cy=cy, _pz=pz,
+                       _c=cos_y, _s=sin_y):
+                return (_px + lx * _c + lz * _s, _cy + ly,
+                        _pz - lx * _s + lz * _c)
+
+            # Rim light top edge.
+            lines.append((np.array([_local(-pw / 2, ph / 2),
+                                    _local(pw / 2, ph / 2)]),
+                          self.accent, 2, 190))
+            for row in range(3):
+                ly = ph * (0.26 - row * 0.26)
+                x = -pw * 0.38 + (pw * 0.10 if row % 2 else 0.0)
+                for seg in range(3):
+                    bw = pw * (0.13 + 0.07 * ((pi + row + seg) % 3))
+                    if x + bw > pw * 0.42:
+                        break
+                    lines.append((np.array([_local(x, ly),
+                                            _local(x + bw, ly)]),
+                                  bar_colors[(pi + row + seg) % 5],
+                                  3, 175))
+                    x += bw + pw * 0.07
+            glows.append(((px, cy, pz + 0.3), self.accent, 9, 52))
         return faces, lines, glows
+
+    def beat_ring(self, t: float, is_short: bool):
+        """Expanding ground ring on the cinematic beat (sync with
+        visuals.BEAT_INTERVAL / BEAT_OFFSET). Returns a line spec."""
+        interval = 2.8 if is_short else 3.6
+        if t < 0.15:
+            return None
+        since = (t - 0.15) % interval
+        if since > 0.9:
+            return None
+        p = since / 0.9
+        r = 1.2 + 8.6 * (1 - (1 - p) ** 3)
+        pts = np.array([(r * math.cos(a), 0.05, r * math.sin(a))
+                        for a in np.linspace(0, 2 * math.pi, 57)])
+        return pts, self.accent, 2, int(150 * (1 - p) ** 1.4)
 
     # -- camera ---------------------------------------------------------------
     def camera(self, t: float, duration: float, aspect: float = 1.0):
@@ -593,12 +660,26 @@ class World3D:
         p = min(max(t / max(duration, 0.5), 0.0), 1.0)
         ease = 1 - (1 - p) ** 2
         angle = (self.cam_a0 + self.cam_dir * (0.52 * ease + t * 0.024))
-        radius = (10.6 - 2.3 * ease) * (1.22 if aspect < 1 else 0.94)
+        # Dolly breathing on top of the push-in: radius pulses gently
+        # so even a settled scene keeps a moving camera.
+        radius = (10.6 - 2.3 * ease + math.sin(t * 0.38) * 0.28) \
+            * (1.22 if aspect < 1 else 0.94)
         height = 4.0 - 0.9 * ease + math.sin(t * 0.45) * 0.22
         eye = np.array([radius * math.sin(angle), height,
                         radius * math.cos(angle)])
-        look = np.array([0.0, min(self._hero_top * 0.40, 2.4), 0.0])
+        look = np.array([math.sin(t * 0.21) * 0.35,
+                         min(self._hero_top * 0.40, 2.4)
+                         + math.cos(t * 0.17) * 0.18, 0.0])
         return eye, look
+
+    def roll_at(self, t: float) -> float:
+        """Gentle camera roll (radians), handheld-cinematic."""
+        return math.sin(t * 0.26 + self.cam_a0) * 0.022
+
+    def focal_scale_at(self, t: float, duration: float) -> float:
+        """Focal punch: lens lengthens ~9% across the scene."""
+        p = min(max(t / max(duration, 0.5), 0.0), 1.0)
+        return 1.0 + 0.09 * (1 - (1 - p) ** 2)
 
     # -- render ---------------------------------------------------------------
     def _sky(self, w: int, h: int, light: dict) -> Image.Image:
@@ -632,8 +713,14 @@ class World3D:
         right = np.cross(forward, (0, 1, 0))
         right /= np.linalg.norm(right)
         up = np.cross(right, forward)
+        roll = self.roll_at(t)
+        if roll:
+            cos_r, sin_r = math.cos(roll), math.sin(roll)
+            right, up = (right * cos_r + up * sin_r,
+                         up * cos_r - right * sin_r)
         fov = 0.86 if height > width else 0.74  # vertical, radians
-        focal = hh / (2 * math.tan(fov / 2))
+        focal = hh / (2 * math.tan(fov / 2)) \
+            * self.focal_scale_at(t, duration)
         sun_dir = np.array([-0.55, 0.85, 0.45])
         sun_dir /= np.linalg.norm(sun_dir)
 
@@ -646,6 +733,9 @@ class World3D:
             return np.stack([sx, sy], axis=1), cam[:, 2]
 
         dyn_faces, dyn_lines, glows = self._dynamic(t)
+        ring = self.beat_ring(t, height > width)
+        if ring is not None:
+            dyn_lines = dyn_lines + [ring]
         s_verts, s_colors, s_emis, s_double = self._static_tris
         if dyn_faces:
             d_verts, d_colors, d_emis, d_double = _triangulate(dyn_faces)
@@ -726,6 +816,18 @@ class World3D:
             r = max(1.0, 15.0 / d)
             draw.ellipse([x - r, y - r, x + r, y + r],
                          fill=(255, 240, 200, int(120 * tw)))
+        # Stars fade in as the lighting arc reaches night.
+        if progress > 0.55:
+            pts, depth = project(self._stars)
+            star_a = min((progress - 0.55) / 0.3, 1.0)
+            for (x, y), d, phase in zip(pts, depth, self._star_phase):
+                if d < 0.4 or not (0 <= x < hw and 0 <= y < hh):
+                    continue
+                tw = 0.4 + 0.6 * (0.5 + 0.5 * math.sin(t * 1.6 + phase * 2))
+                r = 1.1 + 0.7 * tw
+                draw.ellipse([x - r, y - r, x + r, y + r],
+                             fill=(235, 240, 255,
+                                  int(150 * star_a * tw)))
         # Night finale fireworks (progress > 0.82, reference ending).
         if progress > 0.82:
             for burst in range(3):

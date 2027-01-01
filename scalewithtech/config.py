@@ -35,6 +35,7 @@ SERIES_BY_CATEGORY = {
     "AI Engineering": "AI Engineering, Honestly",
     "Career": "Developer Career Moves",
     "Tech Facts": "Tech Facts Worth Knowing",
+    "Tech Curiosity": "Tech Curiosity, Explained",
 }
 
 
@@ -85,11 +86,61 @@ class FormatSpec:
         return self.name == "short"
 
 
-# Native 1440p-class masters (user: highest quality/size, "2040p"):
-# YouTube serves 1440p VP9 tier; Instagram downscales the Reel.
-SHORT = FormatSpec("short", 1440, 2560, 30, 112, 118, (50, 57))
-LONG = FormatSpec("long", 2560, 1440, 24, 1050, 3200, (480, 1200))
+# Native 4K masters, always (user direction 2027-01-01: highest
+# quality/size, no downgrade). YouTube serves the 2160p VP9 tier for
+# both formats. There is no lower-resolution publish path: the only
+# smaller renders are (a) half-size previews, which pipeline refuses
+# to publish, and (b) the Instagram derivative below, which is made
+# FROM the finished 4K Short master and never replaces it.
+SHORT = FormatSpec("short", 2160, 3840, 30, 112, 118, (50, 57))
+LONG = FormatSpec("long", 3840, 2160, 24, 1050, 3200, (480, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
+
+# Thumbnail / cover sizes match the 4K masters (YouTube now recommends
+# 3840x2160 thumbnails and 2160x3840 Shorts covers; desktop/API limit
+# 50MB, mobile 2MB, so the JPEG target stays mobile-safe at <=2MB —
+# whoever saves the JPEG steps quality down until it fits, never
+# shrinks the canvas). The Short cover doubles as the Instagram Reel
+# cover (JPEG, <=8MB per Meta's spec; the 2MB target satisfies both).
+# visuals.render_thumbnail consumes these constants (2160x3840
+# cover / 3840x2160 thumbnail); pipeline steps JPEG quality down
+# to the 2MB target, never shrinks the canvas.
+THUMBNAIL_SIZES = {"short": (2160, 3840), "long": (3840, 2160)}
+COVER_SIZE = THUMBNAIL_SIZES["short"]
+THUMBNAIL_JPEG_QUALITY = 90
+THUMBNAIL_TARGET_MAX_BYTES = 2_000_000
+THUMBNAIL_HARD_MAX_BYTES = 50_000_000
+
+# Instagram Reels via the Graph API cannot take the 4K master as-is:
+# Meta's documented spec caps width at 1920px, video bitrate at
+# 25Mbps, file size at 300MB and audio at 128kbps AAC/48kHz, and
+# Instagram re-encodes/downscales to 1080x1920 for playback anyway.
+# So the Reel is a derivative encoded from the 4K master
+# (render.render_instagram_derivative): 1080x1920, capped under the
+# bitrate ceiling, 128k audio. The YouTube Short is always the
+# 2160x3840 master itself. Safe zones below are fraction-based, so
+# they hold identically on the master and on the derivative.
+INSTAGRAM_REEL_SIZE = (1080, 1920)
+INSTAGRAM_MAX_WIDTH = 1920
+INSTAGRAM_MAX_VIDEO_BITRATE_MBPS = 25.0
+INSTAGRAM_MAX_FILE_MB = 300.0
+INSTAGRAM_AUDIO_KBPS = 128
+
+# Visuals scale assumption (contract for visuals.py/scene3d.py):
+# layout is designed in 1080-based design units and multiplied by a
+# scale factor (Short: width/1080, long: height/1080). At 4K that
+# factor is exactly 2.0 for both formats (was 1.333 at 1440p-class).
+# Every pixel constant in visuals (font sizes, paddings, stroke
+# widths, strip heights, sprite sizes, blur radii, 3D raster size)
+# must go through that factor; a bare pixel value silently renders
+# at half its intended relative size on the 4K master. Fraction-based
+# geometry (safe zones, cover key box) needs no change.
+DESIGN_BASE = 1080
+
+
+def design_scale(spec: FormatSpec) -> float:
+    """Design-unit -> master-pixel factor (2.0 at 4K, both formats)."""
+    return (spec.width if spec.is_short else spec.height) / DESIGN_BASE
 
 
 def expected_channel_id() -> str:
@@ -199,28 +250,31 @@ DEFAULT_VARIANT = variant_for_seed("scalewithtech|default")
 # text auto-fits (shrinks/wraps) inside its box instead of overflowing or
 # being truncated.
 #
-# DUAL-PLATFORM (Shorts): one 1440x2560 master is published to BOTH YouTube
-# Shorts and Instagram Reels (@scalewithtech.daily), so key content (hook,
-# code, bullets, captions, CTA) must clear the UNION of both platforms' UI:
+# DUAL-PLATFORM (Shorts): the 2160x3840 master goes to YouTube Shorts
+# and its 1080x1920 derivative to Instagram Reels
+# (@scalewithtech.daily). The derivative is a pure downscale, so key
+# content (hook, code, bullets, captions, CTA) must clear the UNION
+# of both platforms' UI in fraction terms (pixel values below are
+# for the 2160x3840 master; halve them for the Reel derivative):
 #
 #   Instagram Reels UI (approx., fraction of frame):
 #     right rail (like/comment/share/save/profile) right 18%, lower half
-#       -> x >= 0.82 * W (=886), y >= 0.50 * H (=960)
+#       -> x >= 0.82 * W (=1771), y >= 0.50 * H (=1920)
 #     bottom caption/profile/audio area           bottom 22%
-#       -> y >= 0.78 * H (=1498)
+#       -> y >= 0.78 * H (=2995)
 #     top bar (Reels title/camera)                top ~10%
 #   YouTube Shorts UI (approx.):
 #     right rail (like/dislike/comments/share)    right ~15%, from ~45% down
-#       -> x >= 0.85 * W (=918), y >= 0.45 * H (=864)
+#       -> x >= 0.85 * W (=1836), y >= 0.45 * H (=1728)
 #     bottom title/channel/subscribe area         bottom ~18%
-#       -> y >= 0.82 * H (=1574)
+#       -> y >= 0.82 * H (=3149)
 #     top search/camera icons                     top ~8%
 #
 # Union-safe key-content area for Shorts (with a small buffer inside the
-# tighter Instagram bounds): x in [0.07W, 0.80W] = [76, 864],
-# content y in [0.156H, 0.655H] = [300, 1258], caption pill below the
-# content box with its bottom edge at 0.765H = 1469 (above the Instagram
-# bottom zone at 1498). Decorative background (glass cards, orbs, rings,
+# tighter Instagram bounds): x in [0.07W, 0.80W] = [151, 1728],
+# content y in [0.156H, 0.655H] = [599, 2515], caption pill below the
+# content box with its bottom edge at 0.765H = 2938 (above the Instagram
+# bottom zone at 2995). Decorative background (glass cards, orbs, rings,
 # progress strip) may bleed outside; no text/code/caption may. The old
 # Shorts geometry (content right 0.93W, caption bottom 0.90H) sat under
 # both platforms' rails/bottom UI and is gone. Long-form is YouTube-only
@@ -274,8 +328,9 @@ FOOTER_CENTER_FRACTION = {"short": 0.956, "long": 0.95}
 HEADER_CENTER_FRACTION = {"short": 0.054, "long": 0.059}
 
 # Cover/thumbnail key-content box (Shorts): the Instagram profile grid
-# centre-crops a 9:16 cover to 1:1 and feed previews to 4:5
-# (fractions scale with the 1440x2560 master). Logo + key text + chips live inside this box, which is
+# centre-crops a 9:16 cover to 1:1 (y 840..3000 on the 2160x3840
+# cover) and feed previews to 4:5 (y 570..3270). Logo + key text +
+# chips live inside this box, which is
 # inside BOTH crops and inside the union-safe right edge, so the cover
 # reads correctly in the grid, in feed, and during Reel playback.
 COVER_KEY_BOX_FRACTIONS = (SHORT_SAFE_LEFT_FRACTION, 0.235,

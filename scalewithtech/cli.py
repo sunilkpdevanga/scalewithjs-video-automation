@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .pipeline import run
-from .topics import all_topics
+from .topics import all_curiosity_topics, all_topics
 
 
 def _parse_date(value: str) -> date:
@@ -84,8 +84,14 @@ def main(argv: list[str] | None = None) -> int:
         demos = all_demos()
         for demo in demos:
             print(f"{demo.slug:42s} {'Coding Demo':24s} {demo.title}")
+        # Generic curiosity catalogue (30% of Shorts, ~12.5% of
+        # long-form): every slug here is a valid --topic override.
+        curiosity = all_curiosity_topics()
+        for topic in curiosity:
+            print(f"{topic.slug:42s} {topic.category:24s} {topic.title}")
         print(f"\n{len(topics)} topics + {len(demos)} coding demos "
-              f"(long-form, every third day)")
+              f"(long-form, every third day) + {len(curiosity)} "
+              f"tech-curiosity topics (30% of Shorts, ~12.5% of long-form)")
         return 0
 
     slot = args.slot

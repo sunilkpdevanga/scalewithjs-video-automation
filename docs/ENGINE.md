@@ -360,29 +360,106 @@ blend-filter contract, freeze thresholds) and
 
 ## Resolution, encode quality, parallelism (invariants)
 
-User direction (2027-01-01): highest quality and size, no reduction
-("2040p" — interpreted as 1440p-class). Masters render natively at
-**1440x2560 Shorts / 2560x1440 long-form** (visuals are scale-aware,
-design units at 1080) so YouTube serves the 1440p VP9 tier instead of
-1080p AVC; Instagram downscales the Reel master. Encode: libx264
-**veryfast crf17**, AAC 256k, no maxrate and **no QA file-size cap**
-(size reported, warn-only >900MB). Measured locally on sample5
-content: faster/medium crf16 cost ~2x encode time vs veryfast crf17
-for no visible gain on dark neon frames; superfast crf16 bloated
-bitrate ~2x. Frame cost at 1440p ~23-27ms vs ~13-15ms at 1080p.
+User direction (2027-01-01): **4K only, always** — highest quality
+and size, no downgrade. Masters render natively at **2160x3840@30
+Shorts / 3840x2160@24 long-form** (`config.SHORT`/`LONG`) so
+YouTube serves the 2160p VP9 tier. There is no lower publish
+resolution: half-size renders are previews only (QA asserts the
+exact half size, pipeline refuses to publish them), and the
+Instagram Reel is a derivative of the finished master (below).
+QA (`quality.qa_video`) hard-fails any non-4K master — including
+the old 1440p-class sizes — and asserts frame rate; file size and
+average bitrate are reported/warned, never capped.
 
-Parallelism: both formats shard scenes into ~4s (Short) / ~6s (long)
-chunks, rendered+encoded by a process pool of
-`min(40, cpu*4)` workers (16 on the 4-vCPU GitHub runner;
-`SWT_RENDER_WORKERS` overrides, `SWT_RENDER_POOL=thread` forces
-threads), each ffmpeg pinned to 1 thread, stream-copy concat/mux.
-Honest limit: 20-40 workers on 4 vCPU do not linearly speed up —
-they hide Pillow/ffmpeg/IO stalls and balance chunk sizes; total CPU
-is the bound (measured locally, 12.5s full-res Short: 16 process
-workers 56s, 4 workers 50s, 16 threads 50s — oversubscription
-slightly hurts on few-chunk renders; long-form's ~110 chunks use
-the pool better). Do not drop resolution/CRF or add size caps without
-user approval.
+Encode: libx264 **veryfast crf16**, profile high level 5.1 (the
+H.264 level for 2160p30; the Short sits exactly at its
+macroblock-rate limit), AAC **384k**/48kHz, no maxrate and **no
+QA file-size cap** on the master. Measured locally at 4K on real
+scene frames (1s raw point+code segments, 1-thread x264):
+crf16 vs crf17 = ~5% more encode CPU for ~10% more bitrate
+(Short 16.8 vs 15.3 Mbps, long 7.8 vs 7.1 Mbps); faster crf16
+cost ~25-35% more CPU for ~4% smaller files, medium more still.
+Dark flat neon content compresses far below YouTube's 35-45 Mbps
+2160p recommendation — that is a camera-footage number, not a
+target to pad bitrate to; crf16 is already near-lossless for
+text/edges, which is what YouTube's re-encode needs.
+
+**Instagram downscale:** Meta's Graph API spec caps Reels at
+1920px width, 25 Mbps video bitrate, 300MB file and 128kbps AAC,
+and Instagram downscales to 1080x1920 for playback regardless —
+so the 2160-wide master cannot be the Reel file.
+`render.render_instagram_derivative` encodes **1080x1920, crf18,
+20Mbps ceiling, 128k AAC, faststart** from the finished 4K
+master (clean 2:1 Lanczos downscale; safe zones are fraction
+based, so they hold identically). `quality.qa_instagram_derivative`
+hard-gates those limits. Pipeline renders `instagram-reel.mp4`
+after master QA (`pipeline.instagram_derivative_step`, recorded in
+`result.json` as `instagram_derivative`) and passes the derivative
+(not the master, never as a fallback) to the Instagram step;
+YouTube always gets the master.
+
+**Thumbnails/covers** match the masters: Short cover **2160x3840**,
+long thumbnail **3840x2160** (`config.THUMBNAIL_SIZES`; YouTube
+recommends these, desktop/API limit 50MB, mobile 2MB, so JPEGs
+target <=2MB by stepping quality down, never by shrinking the
+canvas). `quality.qa_thumbnail` gates exact canvas + size.
+`visuals.render_thumbnail` consumes these constants;
+`pipeline.save_thumbnail_jpeg` steps JPEG quality down to <=2MB
+and `thumbnail_qa`/`thumbnail_info` land in `result.json`.
+
+**Visuals scale contract:** layout is designed in 1080-based
+units multiplied by a scale factor (`config.design_scale`):
+exactly **2.0** for both formats at 4K (was 1.333 at 1440p).
+Every pixel constant in visuals/scene3d (fonts, padding, stroke
+widths, strip heights, sprite/blur sizes, 3D raster) must go
+through that factor; a bare pixel value renders at half its
+intended relative size. Fraction geometry (safe zones, cover
+key box) is unchanged; at 2160x3840 the union-safe Short content
+box is x [151, 1728], y [599, 2515], caption bottom 2938, and
+the cover key box survives the 1:1 grid crop (y 840..3000) and
+4:5 feed crop (y 570..3270).
+
+Parallelism: both formats shard scenes into **2.5s (Short) / 5s
+(long)** chunks, rendered+encoded by a process pool of
+`min(16, cpu+2)` workers (6 on the 4-vCPU GitHub runner;
+`SWT_RENDER_WORKERS` overrides up to 40, `SWT_RENDER_POOL=thread`
+forces threads), each ffmpeg pinned to 1 x264 thread, stream-copy
+concat/mux. Memory is a real bound at 4K: measured locally,
+8 workers OOM-killed inside a 6GB cell (a chunk worker + its
+full-frame-blend ffmpeg peaks at roughly 0.75GB+), while
+2 workers ran clean — 6 workers on the runner's 16GB keeps
+headroom, and cpu*4 would oversubscribe CPU and RAM for no gain
+(already true at 1440p). A chunk ffmpeg failure (e.g. OOM kill)
+now fails the render instead of retrying every chunk with
+threads, which only doubled memory pressure. Honest limit:
+workers hide stalls and balance chunks; total CPU is the bound.
+
+**Measured cost + GitHub 4-vCPU estimates** (local box, total
+CPU-seconds extrapolated /4 vCPU — the local cell is capped at
+1.5 shared CPUs/6GB, so wall times are not directly comparable;
+scene mix hook/point/code/diagram, background-loop blend on):
+frame render ~46ms (code) to ~177-202ms (3D-eligible scenes)
+per 4K frame; a real 12.75s Short render through the chunk
+pipeline cost **11.3 CPU-s per video-second at 9.0 Mbps**, a
+13.95s long render **9.2 CPU-s per video-second at 7.0 Mbps**
+(encode+blend alone ~8.5/7.5 CPU-s on 1s segments, of which the
+blend is ~2.2/2.7 CPU-s and +39%/+88% bitrate — the 1280x720
+loop upscaled to 4K, soft light streams by design). The IG
+derivative of the 12.8s Short took 21.9s wall locally and
+passed qa_instagram_derivative at 2.7 Mbps. Estimated render
+stage on the runner, allowing 20-40% parallel inefficiency and
+scene-mix variance: **Short 55s ≈ 3-5 min, master ~60-130MB**
+(plus ~1 min IG derivative, ~20MB); **long 10min ≈ 25-40 min,
+master ~0.5-1.0GB**; 20-min deep long ≈ 50-80 min render,
+~1.0-2.0GB. TTS, QA decode and upload time are on top. Workflow timeouts are
+sized for this (Short 60, long 240 min). File-size risk is not
+YouTube (256GB limit) but **GitHub artifact storage**: 3 Shorts
++ up to 4 longs a week at 7-day retention is several GB stored,
+against 500MB included on GitHub Free (account-wide, shared
+with Packages; public-repo artifacts may be unmetered) — if
+quota is hit, artifact upload fails first while publishing
+itself is unaffected. Do not drop resolution/CRF or add size
+caps without user approval.
 
 ## Music engine (invariant — preserve in future work)
 
@@ -645,3 +722,62 @@ animated flow so no frame is static (freeze QA §9 still enforced).
   determinism, every world moves + non-blank, animator integration,
   failure fallback). Previews: `3d-preview/` beside the repo
   (silent Short + long clips + contact sheets).
+
+## 11. Flagship cinematic animation layer (invariant — both formats)
+
+Benchmark: the channel's reference Short (`reference-short/contact-sheet.jpg`:
+black/yellow, huge kinetic STOP, tilted glass code cards with yellow
+rim light, floating syntax chips at several depths, numbered glass
+editor cards, streak-calendar UI mock, recap chips, glowing outro).
+This layer closes the gap in the shared engine — every future Short
+and long-form inherits it; never re-implement per video.
+
+- **Depth stack**: background glass code cards are depth-layered
+  (far/mid/near: size, alpha, drift amplitude and rock speed scale
+  with depth) and parallax against a slow camera pan in
+  `visuals.draw_background`; a near-plane foreground layer
+  (`draw_foreground`) floats soft-focus glass syntax chips cropped
+  by the frame edges, outside the union-safe content box, drifting
+  against the pan. Floor-glow pool + narrow light streaks with hot
+  cores replace broad diagonal washes.
+- **Beat every 2-4s**: `visuals.beat_events` fires at 0.15s then
+  every 2.8s (Shorts) / 3.6s (long, calm pacing). Each beat is a
+  diagonal light sweep + dashed expanding ring (`draw_cinematic_beat`,
+  alpha-capped so text wins), a scanline rake across code editors,
+  and a ground ring in the 3D world (`scene3d.World3D.beat_ring`,
+  same cadence). Settled holds therefore get a fresh visual event
+  inside the window, on top of ambient motion (freeze QA §9).
+- **Kinetic type**: hook word and point number use the `slam`
+  entrance (oversize -> settle), all entrances trail a motion ghost,
+  accent words carry a baked neon halo, and accent underlines are
+  re-traced by a travelling glow head. Settled elements float with
+  depth-scaled parallax (`draw_element` `depth`).
+- **Glass material**: `visuals.glass_panel_sprite` (gradient face,
+  diagonal specular sheen, accent rim light, inner hairline, baked
+  drop shadow) backs bullet cards, diagram boxes, code panels,
+  point panels, chips, streak calendar and demo terminal/browser
+  mocks. Exact-size contract: sprite size equals the layout box
+  (code panel width / safe-zone tests unchanged); text coordinates
+  are unchanged, the shadow insets only bottom/right.
+- **Code animation**: every code scene types lines in left-to-right
+  (not only Build It Live demos), active-line pill pulses, caret
+  blinks inside the reserved right pad, panel casts a faded floor
+  reflection when space allows, beat scanline rakes the editor.
+- **Transitions**: push/wipe keep exact endpoints and single-chrome
+  restore; incoming scene punches in with centre parallax (a true
+  zoom resize measured 92-199ms/frame at 1440x2560 — banned on free
+  CPU), seam carries layered light glow + motion streaks.
+- **3D worlds** (§10): floating glass code panels with syntax bars
+  orbit the hero in every world; camera adds dolly breathing, look
+  drift, gentle roll and a ~9% focal punch across the scene; stars
+  fade in as the lighting arc reaches night.
+- **Resolution-agnostic**: all sizes derive from `spec_scale` /
+  frame fractions / aspect, nothing assumes 1440p-class; a 4K spec
+  (2160x3840 / 3840x2160) renders the same scenes (test-asserted).
+  Per-frame additions are pre-rendered sprites + polygons only —
+  no full-frame blur/resize (banned, §10).
+- **Coverage**: `tests/test_cinematic_animation.py` (beat cadence,
+  glass contract, slam/ghost, foreground motion, typed code,
+  transition endpoints, 3D panels/ring/camera, UHD specs,
+  quarter-second settled-hold motion). Sample frames/clip:
+  `animation-preview/` beside the repo.

@@ -100,6 +100,8 @@ def _lesson_bullets(script: Script, topic: Topic) -> list[str]:
 
 SHORTS_SERIES = "ScaleWithTech Daily"
 
+CURIOSITY_SERIES = "Tech Curiosity, Explained"
+
 
 DEMO_SERIES = "Build It Live"
 
@@ -110,6 +112,8 @@ def series_name(script: Script, topic: Topic) -> str:
         return SHORTS_SERIES
     if getattr(script, "lesson_format", "") == "coding-demo":
         return DEMO_SERIES
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        return CURIOSITY_SERIES
     return series_for(topic.category)
 
 
@@ -156,6 +160,13 @@ def thumbnail_text(script: Script, topic: Topic) -> str:
         title_text=topic.title)
     if lesson is not None and lesson.key in _THUMBNAIL_TEXT:
         return _THUMBNAIL_TEXT[lesson.key]
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        stop = {"why", "how", "what", "who", "does", "can", "is",
+                "your", "you", "the", "a", "an", "to", "of", "in",
+                "on", "for", "with", "actually", "really"}
+        words = [w.strip(".,:;!?") for w in topic.title.split()
+                 if w.strip(".,:;!?").lower() not in stop][:4]
+        return " ".join(words).upper() or "TECH CURIOSITY"
     hook = script.scenes[0].heading.strip(".?!") if script.scenes else ""
     name = topic.title.split(":")[0]
     words = f"{hook} {name}".split()[:5]
@@ -197,20 +208,31 @@ def build_description(script: Script, topic: Topic,
     if topic.sources:
         lines += ["", "Sources and further reading:"]
         lines += [f"- {url}" for url in topic.sources]
+    curiosity = getattr(topic, "content_kind", "coding") == "curiosity"
+    if curiosity and topic.bridge:
+        lines += ["", f"Bridge to coding: {topic.bridge}"]
     lines += [
         "",
         f"Series: {series_name(script, topic)} — watch the playlist for the full path.",
-        f"Subscribe to {BRAND_NAME} on YouTube ({BRAND_HANDLE}) for daily "
-        "Shorts and deeper long-form lessons on JavaScript, frontend and "
-        "backend libraries, system design, AI engineering and interesting "
-        f"tech facts. More lessons: {BRAND_WEBSITE_URL}",
+        (f"Subscribe to {BRAND_NAME} on YouTube ({BRAND_HANDLE}) for "
+         "everyday tech curiosity plus deeper coding lessons on "
+         "JavaScript, frontend and backend libraries, system design "
+         f"and AI engineering. More lessons: {BRAND_WEBSITE_URL}"
+         if curiosity else
+         f"Subscribe to {BRAND_NAME} on YouTube ({BRAND_HANDLE}) for daily "
+         "Shorts and deeper long-form lessons on JavaScript, frontend and "
+         "backend libraries, system design, AI engineering and interesting "
+         f"tech facts. More lessons: {BRAND_WEBSITE_URL}"),
         f"Daily Reels on Instagram: {INSTAGRAM_HANDLE}. "
         "Tech, explained clearly.",
         "",
         "Disclosure: this video was produced with AI assistance (script, voice and "
         "motion graphics) and reviewed against the sources above.",
     ]
-    hashtags = ["#ScaleWithTech", "#JavaScript", "#WebDevelopment", "#Programming"]
+    hashtags = (["#ScaleWithTech", "#TechExplained", "#EverydayTech",
+                 "#LearnToCode"] if curiosity else
+                ["#ScaleWithTech", "#JavaScript", "#WebDevelopment",
+                 "#Programming"])
     if script.format == "short":
         hashtags.insert(0, "#Shorts")
     category_tag = "#" + "".join(topic.category.replace("&", " ").split())
@@ -222,12 +244,17 @@ def build_description(script: Script, topic: Topic,
 
 def build_tags(script: Script, topic: Topic, on: date, slot: int = 0) -> list[str]:
     tags: list[str] = []
+    curiosity = getattr(topic, "content_kind", "coding") == "curiosity"
     candidates = [marker_tag(script.format, topic.slug, on, slot, script.angle),
                   fingerprint_tag(script), topic_tag(topic.slug),
                   "scalewithtech", topic.category.lower(),
                   *[t.lower() for t in topic.tags],
-                  "javascript", "web development", "programming tutorial",
-                  "software engineering", "coding"]
+                  *(["tech explained", "everyday tech",
+                     "how technology works", "learn to code"]
+                    if curiosity else
+                    ["javascript", "web development",
+                     "programming tutorial", "software engineering",
+                     "coding"])]
     if getattr(script, "lesson_format", "") == "coding-demo":
         candidates[3:3] = ["coding demo", "code along", "build it live",
                            "live coding tutorial"]
@@ -265,7 +292,7 @@ def community_post(script: Script, topic: Topic) -> str:
         f"New {'Short' if script.format == 'short' else 'lesson'}: "
         f"{build_title(script, topic)}\n"
         f"{hook}\n"
-        f"Part of {series_for(topic.category)}. What should we cover next?"
+        f"Part of {series_name(script, topic)}. What should we cover next?"
     )
 
 
@@ -285,9 +312,15 @@ def instagram_hashtags(topic: Topic, limit: int = 15) -> list[str]:
     """
     candidates = [_hashtag(t) for t in topic.tags]
     candidates.append(_hashtag(topic.category))
-    candidates += ["#ScaleWithTech", "#CodingTips", "#TechReels",
-                   "#Programming", "#WebDevelopment", "#SoftwareEngineering",
-                   "#LearnToCode", "#Coding", "#Developer"]
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        candidates += ["#ScaleWithTech", "#TechExplained",
+                       "#EverydayTech", "#TechReels", "#HowItWorks",
+                       "#LearnToCode", "#Coding", "#Developer"]
+    else:
+        candidates += ["#ScaleWithTech", "#CodingTips", "#TechReels",
+                       "#Programming", "#WebDevelopment",
+                       "#SoftwareEngineering", "#LearnToCode",
+                       "#Coding", "#Developer"]
     tags: list[str] = []
     seen: set[str] = set()
     for tag in candidates:
@@ -368,6 +401,8 @@ def build_metadata(script: Script, topic: Topic, on: date,
         "series": series_name(script, topic),
         "thumbnail_text": thumbnail_text(script, topic),
         "topic_source": topic.origin,
+        "content_kind": getattr(topic, "content_kind", "coding"),
+        "domain": getattr(topic, "domain", ""),
         "lesson_format": getattr(script, "lesson_format", "standard"),
         "duration_tier": getattr(script, "duration_tier", "standard"),
         "source_name": topic.source_name,

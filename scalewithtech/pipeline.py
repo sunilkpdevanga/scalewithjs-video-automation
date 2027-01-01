@@ -8,14 +8,26 @@ Owner email notifications (notify.py, Gmail SMTP): one mail after
 generation completes, a second with the YouTube link (plus Instagram
 status) after publishing. Fail-soft — email can never fail a run.
 
-Topic selection (never runs out of content): a quality pool of 200
-candidates is curated per run — scored trending topics from free
-public sources (trending.py, wide fetch across HN/dev.to/GitHub/RSS,
-brand-safety filtered, deduped), topped up with evergreen/curated
-backup (evergreen.py) when trending is thin — then ordered by
-quality-weighted random selection. Scheduled slots seed the draw by
-date+slot (reproducible); manual reruns seed/rotate by run number so
-the same video never regenerates. Manual --topic overrides exactly.
+Topic selection (never runs out of content): the content mix is
+decided first, deterministically by date+slot (topics.content_kind_for):
+Shorts/Reels exactly 70% JS/frameworks/coding + 30% generic tech
+curiosity (one rotating slot on nine of every ten days), long-form mostly
+coding with 12.5% curiosity bridge episodes (never on coding-demo
+days). No random drift: pool draws, manual-rerun rotation and the
+uniqueness advance all operate within the slot's kind.
+
+Coding slots: a quality pool of 200 candidates is curated per run —
+scored trending topics from free public sources (trending.py, wide
+fetch across HN/dev.to/GitHub/RSS, brand-safety filtered, deduped),
+topped up with evergreen/curated backup (evergreen.py) when trending
+is thin — then ordered by quality-weighted random selection.
+Curiosity slots: a 200-candidate pool from the generic catalogue
+(curiosity_data.py, 144 entries x 6 angles) in deterministic
+permutation order; trending is not fetched. Scheduled slots seed
+the draw by date+slot (reproducible); manual reruns rotate within
+the kind by run number so the same video never regenerates and the
+ratio never changes. Manual --topic and explicit --source trending
+override the slot kind deliberately.
 
 Uniqueness: ONLY published/uploaded YouTube videos count as duplicates
 (user clarification 2027-01-01). Generated-but-unpublished samples/
@@ -41,6 +53,7 @@ videos, so publish-off samples used to repeat forever). An explicit
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import os
@@ -52,9 +65,12 @@ from pathlib import Path
 from . import (demos, evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
                notify, prosody, quality, render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
-from .config import FORMATS, scene_gap_seconds, variant_for_seed, variant_seed
+from .config import (FORMATS, THUMBNAIL_JPEG_QUALITY,
+                     THUMBNAIL_TARGET_MAX_BYTES, scene_gap_seconds,
+                     variant_for_seed, variant_seed)
 from .models import Topic
-from .topics import get_topic, rotation_pick
+from .topics import (CURIOSITY_ANGLES, content_kind_for, curiosity_pick,
+                     get_topic, is_coding_topic, rotation_pick)
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +121,77 @@ def instagram_step(fmt: str, publish: str | None, youtube_status: str,
                           f"({type(exc).__name__}: {exc})"}
 
 
+def save_thumbnail_jpeg(image, path: Path) -> dict:
+    """Save a 4K cover/thumbnail JPEG at <=2MB (mobile-safe).
+
+    Canvas is never shrunk (config.THUMBNAIL_SIZES); JPEG quality
+    steps down from THUMBNAIL_JPEG_QUALITY until the file fits the
+    target (desktop/API accept 50MB, mobile 2MB, IG cover 8MB).
+    Returns result metadata for result.json.
+    """
+    quality = THUMBNAIL_JPEG_QUALITY
+    data = b""
+    while True:
+        buffer = io.BytesIO()
+        image.save(buffer, "JPEG", quality=quality)
+        data = buffer.getvalue()
+        if len(data) <= THUMBNAIL_TARGET_MAX_BYTES or quality <= 40:
+            break
+        quality -= 5
+    path.write_bytes(data)
+    return {"path": str(path), "width": image.width,
+            "height": image.height, "bytes": len(data),
+            "size_mb": round(len(data) / (1024 * 1024), 2),
+            "jpeg_quality": quality}
+
+
+def instagram_derivative_step(fmt: str, video_path: Path, out_dir: Path,
+                              *, preview: bool = False,
+                              video_qa_passed: bool = True,
+                              renderer=None, qa=None) -> dict:
+    """Render output instagram-reel.mp4 from the 4K Short master.
+
+    Runs after qa_video on the master: Instagram's Graph API cannot
+    take the 2160x3840 master (1920px/25Mbps/300MB/128kbps caps), so
+    the Reel file is render.render_instagram_derivative's 1080x1920
+    encode, gated by quality.qa_instagram_derivative. YouTube always
+    keeps the master. Never raises: a derivative failure is reported
+    in result metadata and blocks only Instagram (the master must
+    never be passed to the IG step as a fallback).
+    """
+    if fmt != "short":
+        return {"status": "skipped", "path": None,
+                "reason": "long-form is YouTube-only; Reels get the Short"}
+    if preview:
+        return {"status": "skipped", "path": None,
+                "reason": "preview render (half-size) is never published; "
+                          "derivative is made from the 4K master only"}
+    if not video_qa_passed:
+        return {"status": "skipped", "path": None,
+                "reason": "master video QA failed; derivative not rendered"}
+    out = out_dir / "instagram-reel.mp4"
+    render_derivative = renderer or render.render_instagram_derivative
+    qa_derivative = qa or quality.qa_instagram_derivative
+    try:
+        render_derivative(video_path, out)
+        report = qa_derivative(out)
+    except Exception as exc:  # noqa: BLE001 - IG must never fail the run
+        log.error("Instagram derivative failed: %s", exc)
+        return {"status": "failed", "path": None,
+                "reason": f"derivative render/QA failed "
+                          f"({type(exc).__name__}: {exc})"}
+    result = {"status": "rendered" if report.get("passed") else "failed",
+              "path": str(out) if report.get("passed") else None,
+              "qa": report,
+              "width": report.get("width"), "height": report.get("height"),
+              "size_mb": report.get("size_mb"),
+              "duration_seconds": report.get("duration_seconds")}
+    if not report.get("passed"):
+        result["reason"] = ("derivative failed Instagram spec QA; "
+                            "master not substituted (out of Meta spec)")
+    return result
+
+
 def playlist_step(fmt: str, publish: str | None, youtube_status: str,
                   video_id: str | None, category: str | None,
                   is_coding_demo: bool = False, adder=None,
@@ -147,10 +234,11 @@ class Candidate:
     topic: Topic
     angle: str
     cycle: int
-    source_kind: str  # manual | trending | curated | evergreen | coding-demo
+    source_kind: str  # manual | trending | curated | evergreen | coding-demo | curiosity
     score: float = 0.0    # trending score, or pseudo-score for backup
     weight: float = 1.0   # quality weight for the random draw
     pool_rank: int = 0    # rank in the curated pool before the draw
+    content_kind: str = "coding"  # coding | curiosity (70/30 mix)
 
 
 def manual_run_offset(env: dict | None = None) -> int:
@@ -226,22 +314,59 @@ def _rotate_candidates(candidates: list[Candidate],
 def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
                 source: str, trending_fetcher=None,
                 rotation_offset: int = 0) -> list[Candidate]:
-    """Curated 200-candidate pool in weighted-random selection order.
+    """200-candidate pool for the slot's content kind, in draw order.
 
-    Pool: scored trending topics (up to POOL_TARGET) topped up with
+    Slot kind first (deterministic 70/30 mix, topics.py): curiosity
+    slots pool the generic catalogue; coding slots pool scored
+    trending topics (up to POOL_TARGET) topped up with
     evergreen/curated backup to POOL_TARGET only when trending falls
-    short of 200 after the quality gate, so the draw always has 200
-    quality options. Draw seed: date+slot
-    for scheduled reproducibility; manual reruns additionally rotate
-    by run number (rotation_offset), guaranteeing a different head.
-    Coding-demo days keep demos first (rotated on manual reruns) with
-    the pool as uniqueness fall-through. A manual --topic is always
-    the only candidate, never randomised away.
+    short. Draw seed: date+slot for scheduled reproducibility;
+    manual reruns rotate within the kind by run number
+    (rotation_offset), guaranteeing a different head without ever
+    changing the ratio. Coding-demo days keep demos first (rotated
+    on manual reruns) with the coding pool as uniqueness
+    fall-through. A manual --topic is always the only candidate,
+    never randomised away; explicit source="trending" forces a
+    coding slot deliberately.
     """
     if topic_slug:
         pick = rotation_pick(fmt, on, slot=slot)
-        return [Candidate(get_topic(topic_slug), pick.angle, pick.cycle,
-                          "manual", score=100.0, weight=1.0, pool_rank=1)]
+        topic = get_topic(topic_slug)
+        angle = pick.angle
+        if getattr(topic, "content_kind", "coding") == "curiosity" \
+                and angle not in CURIOSITY_ANGLES:
+            angle = "core"
+        return [Candidate(topic, angle, pick.cycle,
+                          "manual", score=100.0, weight=1.0, pool_rank=1,
+                          content_kind=getattr(topic, "content_kind",
+                                               "coding"))]
+
+    slot_kind = ("coding" if source == "trending"
+                 else content_kind_for(fmt, on, slot))
+    if slot_kind == "curiosity":
+        # Generic pool: deterministic catalogue permutation, 200
+        # candidates for uniqueness fall-through. Trending is not
+        # fetched on curiosity slots.
+        pool = []
+        for attempt in range(POOL_TARGET):
+            pick = curiosity_pick(fmt, on, slot=slot, attempt=attempt)
+            pool.append(Candidate(
+                pick.topic, pick.angle, pick.cycle, "curiosity",
+                score=76.0, weight=1.0, pool_rank=attempt + 1,
+                content_kind="curiosity"))
+        # Dedupe by slug only: returning entries share the question
+        # title and differ by angle suffix in the script title.
+        seen: set[str] = set()
+        deduped = []
+        for candidate in pool:
+            if candidate.topic.slug not in seen:
+                seen.add(candidate.topic.slug)
+                deduped.append(candidate)
+        pool = deduped
+        log.info("Topic pool: %d curiosity candidate(s) "
+                 "(deterministic 30%% Shorts / 12.5%% long mix slot)",
+                 len(pool))
+        return _rotate_candidates(pool, rotation_offset)
 
     demo_candidates: list[Candidate] = []
     if fmt == "long" and source in ("auto", "backup") \
@@ -253,18 +378,21 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
             demo, cycle = demos.demo_pick(on, attempt=attempt)
             demo_candidates.append(Candidate(
                 demo.topic(), "core", cycle, "coding-demo",
-                score=92.0, weight=80.0, pool_rank=attempt + 1))
+                score=92.0, weight=80.0, pool_rank=attempt + 1,
+                content_kind="coding"))
 
     pool: list[Candidate] = []
     if source in ("auto", "trending"):
         for entry in trending.trending_pool(fetcher=trending_fetcher,
                                             limit=POOL_TARGET):
+            if not is_coding_topic(entry.topic):
+                continue  # coding pool only; ratio is slot-decided
             pool.append(Candidate(
                 entry.topic, "core", 0, "trending", score=entry.score,
                 # Quality weight: a 100-pt trending topic draws ~8x an
                 # evergreen top-up, a threshold 68-pt one ~1.3x.
                 weight=max(2.0, (entry.score - 60.0) * 2.0),
-                pool_rank=entry.rank))
+                pool_rank=entry.rank, content_kind="coding"))
     trending_count = len(pool)
     # Top up to 200 with evergreen/curated backup only when
     # trending < 200 after quality gate: the draw always
@@ -280,7 +408,8 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
         pool.append(Candidate(pick.topic, pick.angle, pick.cycle,
                               pick.source_kind, score=score,
                               weight=weight,
-                              pool_rank=len(pool) + 1))
+                              pool_rank=len(pool) + 1,
+                              content_kind="coding"))
     pool = _dedupe_pool(pool)[:POOL_TARGET]
     for rank, candidate in enumerate(pool, start=1):
         if candidate.source_kind != "trending":
@@ -318,6 +447,7 @@ def _select_candidate(candidates: list[Candidate], fmt: str, on: date, slot: int
         report["selected"] = {
             "topic": candidate.topic.slug,
             "source": candidate.source_kind,
+            "content_kind": candidate.content_kind,
             "pool_rank": candidate.pool_rank,
             "score": candidate.score}
         log.info("Topic pool selected: %s (%s, pool rank %d/%d, "
@@ -431,7 +561,9 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
              variant.palette.name, variant.pattern, variant.progress_style)
 
     script = (llm.maybe_llm_script(topic, fmt, angle=angle, cycle=cycle)
-              if use_llm and topic.origin != "coding-demo" else None) \
+              if use_llm and topic.origin not in ("coding-demo",
+                                                  "curiosity")
+              else None) \
         or script_mod.build_script(topic, fmt, angle=angle, cycle=cycle)
     if max_scenes:
         script.scenes = script.scenes[:max_scenes]
@@ -440,9 +572,10 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     # presence, hook) merged into script_qa so the publish gate and
     # qa-report.json see one verdict. Technical = long-form teaching a
     # code topic (facts/career episodes legitimately have no code scene).
-    technical = fmt == "long" and topic.category not in ("Tech Facts",
-                                                         "Career")
-    _canonical = script_mod.canonical_for_text(
+    curiosity = candidate.content_kind == "curiosity"
+    technical = (fmt == "long" and not curiosity
+                 and topic.category not in ("Tech Facts", "Career"))
+    _canonical = None if curiosity else script_mod.canonical_for_text(
         " ".join([topic.title, topic.slug.replace("-", " "),
                   *topic.points, *topic.tags]),
         title_text=topic.title,
@@ -475,11 +608,14 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "topic": topic.slug, "category": topic.category,
                     "topic_origin": topic.origin,
                     "topic_source": candidate.source_kind,
+                    "content_kind": candidate.content_kind,
+                    "domain": getattr(topic, "domain", ""),
                     "source_name": topic.source_name,
                     "source_url": topic.source_url,
                     "angle": angle, "cycle": cycle,
                     "rotation_offset": rotation_offset,
                     "topic_pool": {
+                        "content_kind": candidate.content_kind,
                         "pool_size": uniqueness_report.get("pool_size"),
                         "selected_rank": (uniqueness_report.get("selected")
                                           or {}).get("pool_rank"),
@@ -501,6 +637,13 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "instagram": {"platform": "instagram",
                                   "status": "skipped",
                                   "reason": "not attempted yet"},
+                    # 1080x1920 Reel derivative of the 4K Short
+                    # master (instagram_derivative_step, after QA);
+                    # this path, never the master, goes to IG.
+                    "instagram_derivative": {
+                        "status": "skipped", "path": None,
+                        "reason": "not attempted yet"},
+                    "thumbnail_qa": None,
                     # Automatic category playlist filing (youtube.py);
                     # filled in after a successful public publish.
                     "playlists": {"status": "skipped", "playlists": [],
@@ -519,6 +662,9 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     if dry_run:
         result["instagram"] = {"platform": "instagram", "status": "skipped",
                                "reason": "dry run"}
+        result["instagram_derivative"] = {"status": "skipped",
+                                          "path": None,
+                                          "reason": "dry run"}
         result["playlists"] = {"status": "skipped", "playlists": [],
                                "reason": "dry run"}
         for event in result["email_notifications"].values():
@@ -594,15 +740,26 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         result["title"] = meta["title"]
 
     thumbnail_path = out_dir / "thumbnail.jpg"
-    visuals.render_thumbnail(topic, spec, meta.get("thumbnail_text") or script.title,
-                             variant=variant).save(thumbnail_path, "JPEG", quality=90)
+    # 4K cover/thumbnail (config.THUMBNAIL_SIZES via visuals), JPEG
+    # quality stepped down to the <=2MB mobile-safe target.
+    thumbnail_info = save_thumbnail_jpeg(
+        visuals.render_thumbnail(
+            topic, spec, meta.get("thumbnail_text") or script.title,
+            variant=variant),
+        thumbnail_path)
+    thumbnail_qa = quality.qa_thumbnail(thumbnail_path, spec)
+    result["thumbnail"] = str(thumbnail_path)
+    result["thumbnail_info"] = thumbnail_info
+    result["thumbnail_qa"] = thumbnail_qa
+    if not thumbnail_qa["passed"]:
+        log.warning("Thumbnail QA failed: %s", thumbnail_qa["checks"])
     # Growth assets: pinned comment for YouTube, Reels package for Instagram.
     (out_dir / "pinned-comment.txt").write_text(meta["pinned_comment"] + "\n",
                                                 encoding="utf-8")
     if fmt == "short":
         (out_dir / "instagram-caption.txt").write_text(
             meta["instagram_caption"] + "\n", encoding="utf-8")
-        # The 9:16 Short master is the Reel; its cover doubles as reel cover.
+        # 2160x3840 cover doubles as the Reel cover (<=2MB JPEG).
         (out_dir / "reel-cover.jpg").write_bytes(thumbnail_path.read_bytes())
 
     video_path = out_dir / "video.mp4"
@@ -619,8 +776,22 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     result["video_qa"] = video_qa
     result["video"] = str(video_path)
     result["thumbnail"] = str(thumbnail_path)
+    # Instagram derivative AFTER master QA: 1080x1920 instagram-reel.mp4
+    # encoded from the 4K master, spec-QA'd, recorded in result.json;
+    # the IG step below receives this path, never the master.
+    result["instagram_derivative"] = instagram_derivative_step(
+        fmt, video_path, out_dir, preview=preview,
+        video_qa_passed=bool(video_qa["passed"]))
+    log.info("Instagram derivative: %s — %s",
+             result["instagram_derivative"].get("status"),
+             result["instagram_derivative"].get("path")
+             or result["instagram_derivative"].get("reason", ""))
     (out_dir / "qa-report.json").write_text(
-        json.dumps({"script": script_qa, "video": video_qa}, indent=2),
+        json.dumps({"script": script_qa, "video": video_qa,
+                    "thumbnail": thumbnail_qa,
+                    "instagram_derivative":
+                        result["instagram_derivative"].get("qa")},
+                   indent=2),
         encoding="utf-8")
     log.info("Rendered %s (%.1fs, %.1f MB, QA passed=%s)", video_path,
              video_qa.get("duration_seconds", 0), video_qa.get("size_mb", 0),
@@ -702,8 +873,20 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     # Dual-platform: Shorts also go to Instagram Reels. Independent of
     # the YouTube outcome above (see instagram_step policy); its result
     # lands in result.json + the job summary and can never fail the run.
-    result["instagram"] = instagram_step(
-        fmt, publish, result["youtube"]["status"], video_path, meta)
+    derivative_path = result["instagram_derivative"].get("path")
+    if fmt == "short" and publish == "public" and not derivative_path \
+            and result["youtube"]["status"] != "duplicate_refused":
+        # Never substitute the 4K master: it is out of Meta spec and
+        # would be rejected (or worse, silently mangled).
+        result["instagram"] = {
+            "platform": "instagram", "status": "failed",
+            "reason": "Instagram derivative unavailable: "
+                      + str(result["instagram_derivative"].get(
+                          "reason", "not rendered"))}
+    else:
+        result["instagram"] = instagram_step(
+            fmt, publish, result["youtube"]["status"],
+            Path(derivative_path) if derivative_path else video_path, meta)
     log.info("Instagram: %s — %s", result["instagram"].get("status"),
              result["instagram"].get("reason", ""))
 

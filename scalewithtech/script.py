@@ -74,7 +74,8 @@ BANNED_PHRASES = (
 
 # Categories where a long lesson must show real code. Career/history topics
 # teach with examples and checklists instead of fake code.
-NON_TECHNICAL_CATEGORIES = frozenset({"Career", "Tech Facts"})
+NON_TECHNICAL_CATEGORIES = frozenset(
+    {"Career", "Tech Facts", "Tech Curiosity"})
 
 _STAKES_RE = re.compile(
     r"(?:\d|\?|!|\b(?:silently|silent|breaks?|broken|wrong|trap|fail(?:s|ure)?|"
@@ -1884,7 +1885,24 @@ def angle_spec(angle: str) -> dict:
     return ANGLES.get(angle, ANGLES["core"])
 
 
+CURIOSITY_TITLE_SUFFIXES = {
+    "core": "",
+    "common-mistake": " The Common Mistake",
+    "real-world": " in Real Life",
+    "comparison": " What to Choose and When",
+    "myth-busting": " Myth vs Reality",
+    "checklist": " The Simple Checklist",
+}
+
+
 def angle_title(topic: Topic, angle: str) -> str:
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        # Curiosity question stays the title; returning episodes get
+        # a generic-safe suffix (never Interview/Career framing).
+        suffix = CURIOSITY_TITLE_SUFFIXES.get(angle, "")
+        base = topic.title.rstrip("?")
+        title = f"{base}?{suffix}" if suffix else topic.title
+        return title[:100].rstrip()
     context = " ".join(topic.points) + " " + " ".join(topic.tags)
     base = rewrite_channel_title(
         topic.title, context, topic.category,
@@ -1943,6 +1961,32 @@ def _clean_points(topic: Topic) -> list[str]:
 
 
 def _lesson_for(topic: Topic) -> _Lesson:
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        # Generic curiosity: authored points/tradeoff/bridge only.
+        # No canonical-lesson grounding (that would inject coding
+        # content/code into an everyday-tech episode) and no code.
+        points = [_sentence(clean_lesson_text(pt) or pt)
+                  for pt in topic.points]
+        checklist = [_bullet(pt, 7) for pt in points[:3]]
+        if topic.tradeoff:
+            checklist.append(_bullet(topic.tradeoff, 7))
+        name = topic.domain or "Everyday Tech"
+        return _Lesson(
+            name=name, hook=_sentence(topic.hook),
+            problem=_sentence(topic.hook) + " "
+            + _sentence(topic.misconception),
+            points=points,
+            example=" then ".join(topic.diagram) + "." if topic.diagram
+            else _sentence(topic.fact),
+            code="", language="",
+            walkthrough=[_sentence(topic.tradeoff)] if topic.tradeoff
+            else [],
+            pitfalls=[_sentence(topic.misconception)],
+            checklist=checklist[:4],
+            payoff=_sentence(topic.bridge or topic.fact),
+            fact=_sentence(topic.fact), technical=False,
+            canonical=None, bad_code="",
+            misconception=topic.misconception)
     context = " ".join([topic.title, topic.slug.replace("-", " "),
                         *topic.points, *topic.tags])
     canonical = canonical_for_text(
@@ -2473,6 +2517,425 @@ def _point_heading(point: str, checklist_item: str = "") -> str:
     return _chip_label(point)
 
 
+# ---------------------------------------------------------------------------
+# Generic tech-curiosity scripts (30% of Shorts, ~12.5% of long-form).
+#
+# Arc: relatable curiosity question -> three complete mechanism points
+# -> diagram/UI-mock scene carrying the simple tradeoff -> trap
+# (misconception correction) -> recap carrying the bridge to coding ->
+# standard outro. Code is never forced: the diagram scene is the
+# visual, and qa_script() enforces no-code + tradeoff + bridge.
+
+_CURIOSITY_ELABORATIONS = (
+    "Notice the order: {label} happens before the result you see, "
+    "which is why cause and effect feel disconnected at first.",
+    "Change one condition at a time and watch whether {label} "
+    "changes with it; that is how you separate cause from coincidence.",
+    "This is the step most explanations skip, yet it decides whether "
+    "the everyday result feels magical or obvious.",
+    "When this step struggles, the symptom appears somewhere else, "
+    "which sends people fixing the wrong thing entirely.",
+    "Think of {label} as a budget being spent: every choice here "
+    "trades something you notice for something you do not.",
+    "The design goal is invisibility, so the mechanism only becomes "
+    "visible on the day it reaches its limit.",
+    "A concrete check: predict what should happen to {label} before "
+    "you change a setting, then compare with reality.",
+    "Manufacturers tune this balance differently, which is why two "
+    "devices can behave differently in the same situation.",
+    "None of this needs specialist tools to observe; ordinary use "
+    "already shows the pattern once you know where to look.",
+    "The failure mode is gradual rather than sudden, so people "
+    "blame age or luck instead of the real mechanism.",
+    "Software makes the final decision here, following rules "
+    "engineers chose long before your device reached your hands.",
+    "That rule is a compromise, protecting the common case while "
+    "accepting weakness in the unusual one.",
+    "Watch {label} during the hardest moment, not the easy one; "
+    "limits reveal design choices that comfort hides.",
+    "The same pattern appears across {domain}, because the "
+    "underlying constraint does not care which brand made the device.",
+    "Once you see the mechanism, marketing claims become easier to "
+    "judge: ask what was traded away to earn the headline.",
+    "Keep the sequence in mind and the next strange behaviour "
+    "becomes a clue instead of a mystery.",
+    "Ask who benefits from the default setting, because defaults "
+    "are decisions made for millions of people at once.",
+    "The cheapest fix is often changing the condition, not "
+    "replacing the device that revealed the limit.",
+    "Compare two situations that differ in one detail, and "
+    "{label} usually explains why the outcomes diverged.",
+    "Precision matters less than direction here: knowing which "
+    "way the tradeoff leans already improves most decisions.",
+    "Everyday evidence beats spec sheets, because your rooms, "
+    "habits, and network are the environment that counts.",
+    "When advice conflicts, check which step of the chain each "
+    "piece of advice is actually talking about.",
+    "Small margins compound: a slightly weaker signal, older "
+    "battery, and busier hour together cross the visible threshold.",
+    "The mechanism also explains the exceptions, which is the "
+    "test that separates understanding from a memorised slogan.",
+)
+
+
+def _curiosity_hook_word(topic: Topic) -> str:
+    first = topic.title.split()[0].lower() if topic.title.split() else ""
+    return {"why": "WHY?", "how": "HOW?", "what": "WHAT?",
+            "who": "WHO?", "does": "REALLY?", "can": "CAN YOU?",
+            "is": "REALLY?"}.get(first, "WHY?")
+
+
+def _curiosity_chips(topic: Topic) -> tuple[str, ...]:
+    # Diagram labels are complete chain steps ("Bigger sensor" ->
+    # "More light captured" -> "Cleaner night photo"); checklist
+    # bullets clipped from points read as fragments in recap chips.
+    source = list(topic.diagram[:3]) or [
+        _chip_label(pt) for pt in topic.points[:3]]
+    return tuple(f"{i + 1} · {_bullet(text, 7)}"
+                 for i, text in enumerate(source))
+
+
+def build_curiosity_short(topic: Topic, angle: str = "core",
+                          cycle: int = 0) -> Script:
+    lesson = _lesson_for(topic)
+    chips = _curiosity_chips(topic)
+    third = _bullet(chips[2].split("·", 1)[1].strip(), 6) \
+        if len(chips) > 2 else "the tradeoff"
+    lead = {"common-mistake": "Common mistake. ",
+            "real-world": "Real life. "}.get(angle, "")
+    scenes: list[Scene] = [Scene(
+        kind="hook", heading=_curiosity_hook_word(topic),
+        body=angle_title(topic, angle),
+        narration=f"{lead}{topic.title} Third: "
+                  f"{third[:1].lower()}{third[1:]}.",
+        bullets=chips)]
+    leads = ("One. ", "Two. ", "Three. ")
+    for i, point in enumerate(lesson.points[:3]):
+        heading = (_bullet(topic.diagram[i], 7)
+                   if i < len(topic.diagram)
+                   else _point_heading(point))
+        scenes.append(Scene(
+            kind="point", heading=f"{i + 1}. {heading}",
+            chapter=f"{i + 1}. {heading}",
+            body=_sentence(point),
+            narration=leads[i] + _sentence(point),
+            bullets=(f"{i + 1} / 3",)))
+    # Diagram/UI-mock scene carries the tradeoff — the visual a
+    # generic episode needs, instead of irrelevant code.
+    diagram_lead = "Compare. " if angle == "comparison" else ""
+    scenes.append(Scene(
+        kind="diagram", heading="See it simply",
+        chapter="The tradeoff",
+        body=" → ".join(topic.diagram),
+        bullets=tuple(topic.diagram),
+        narration=diagram_lead + _sentence(topic.tradeoff)))
+    scenes.append(Scene(
+        kind="pitfall", heading="The trap", chapter="The trap",
+        body=_bullet(topic.misconception, 11),
+        narration="Trap. Actually, "
+        + _lower_first(_sentence(topic.misconception))))
+    recap_lead = "Save this checklist. " if angle == "checklist" else ""
+    scenes.append(Scene(
+        kind="recap", heading="Recap", bullets=chips,
+        narration=recap_lead + _sentence(topic.bridge)))
+    scenes.append(Scene(
+        kind="cta", heading="Subscribe to ScaleWithTech",
+        body=WEBSITE, bullets=chips,
+        narration="Comment 1, 2 or 3. Subscribe on YouTube. "
+                  f"{WEBSITE}. Instagram: scalewithtech.daily."))
+    # A "why" title must state a cause in the narration.
+    if "why" in topic.title.lower() and not any(
+            marker in " ".join(sc.narration for sc in scenes).lower()
+            for marker in ("because", "therefore", "that is why")):
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        recap.narration = "That is why. " + recap.narration
+    script = Script(format="short", topic_slug=topic.slug,
+                    title=angle_title(topic, angle), scenes=scenes,
+                    source="curated", angle=angle, cycle=cycle)
+    # Land in the 112-118 word band (and over the 50s floor) with
+    # real content only: clause-complete trims shrink first, then
+    # authored fact/hook sentences and recap reminders pad. No filler.
+    # Trim hook/trap/bridge before touching numbered points, and
+    # only accept trims that stay complete sentences (authored
+    # points are already concise; fragments are a named defect).
+    _trim_dangling = ("onto", "into", "for", "with", "from", "than",
+                      "clean", "first", "more", "most", "very")
+
+    def _acceptable(text: str) -> bool:
+        words = text.rstrip(".!?").split()
+        return bool(words) and is_complete_point(text) \
+            and words[-1].lower() not in _trim_dangling
+
+    if script.word_count > 118:
+        short_third = _bullet(third, 3)
+        scenes[0].narration = (
+            f"{lead}{topic.title} Third: "
+            f"{short_third[:1].lower()}{short_third[1:]}.")
+    for cap in (13, 12, 11, 10):
+        if script.word_count <= 118:
+            break
+        trap = next(sc for sc in scenes if sc.kind == "pitfall")
+        trimmed = _complete_point_sentence(topic.misconception, cap)
+        candidate = "Trap. Actually, " + _lower_first(trimmed)
+        if _acceptable(trimmed) and len(candidate.split()) \
+                < len(trap.narration.split()):
+            trap.narration = candidate
+    for cap in (14, 13, 12, 11):
+        if script.word_count <= 118:
+            break
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        trimmed = _complete_point_sentence(topic.bridge, cap)
+        candidate = recap_lead + trimmed
+        if _acceptable(trimmed) and len(candidate.split()) \
+                < len(recap.narration.split()) and any(
+                    word in trimmed.lower() for word in
+                    ("code", "coding", "developer", "software",
+                     "programmer", "programming")):
+            recap.narration = candidate
+    cap = 18
+    while script.word_count > 118 and cap > 11:
+        cap -= 1
+        for i, scene in enumerate(
+                [sc for sc in scenes if sc.kind == "point"]):
+            trimmed = _complete_point_sentence(lesson.points[i], cap)
+            candidate = leads[i] + trimmed
+            if len(candidate.split()) < len(scene.narration.split()) \
+                    and _acceptable(trimmed):
+                scene.narration = candidate
+    # Trims must not delete the why-title cause.
+    if "why" in topic.title.lower() and not any(
+            marker in script.narration.lower()
+            for marker in ("because", "therefore", "that is why",
+                           " so ")):
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        if script.word_count + 3 > 118:
+            short_third = _bullet(third, 2)
+            scenes[0].narration = (
+                f"{lead}{topic.title} Third: "
+                f"{short_third[:1].lower()}{short_third[1:]}.")
+        recap.narration = "That is why. " + recap.narration
+        if script.word_count > 118 and recap_lead:
+            recap.narration = recap.narration.replace(recap_lead, "", 1)
+    # Pad toward 116 words / 50.5s with authored sentences that fit.
+    pad_candidates = [
+        _complete_point_sentence(topic.fact, 16),
+        _complete_point_sentence(topic.hook, 14),
+    ] + [f"Remember: {_bullet(chip.split('·', 1)[1].strip(), 5).lower()}."
+         for chip in chips] + [
+        f"Remember: {_bullet(chip.split('·', 1)[1].strip(), 3).lower()}."
+        for chip in chips]
+    for extra in pad_candidates:
+        if script.word_count >= 116 \
+                and script.estimated_seconds() >= 50.5:
+            break
+        if script.word_count + len(extra.split()) > 118:
+            continue
+        if any(_similar(extra, said) >= 0.5
+               for sc in scenes for said in _sentences(sc.narration)):
+            continue
+        if extra == pad_candidates[0] and not any(
+                sc.kind == "fact" for sc in scenes):
+            scenes.insert(len(scenes) - 2, Scene(
+                kind="fact", heading="Worth knowing",
+                body=_bullet(topic.fact, 10), narration=extra))
+        else:
+            recap = next(sc for sc in scenes if sc.kind == "recap")
+            recap.narration += " " + extra
+    return script
+
+
+def build_curiosity_long(topic: Topic, angle: str = "core",
+                         cycle: int = 0) -> Script:
+    """Calm curiosity long-form: question, mechanism, tradeoff, bridge.
+
+    Mostly-coding channel, occasional generic bridge episode: the
+    everyday mechanism is taught properly, then explicitly connected
+    to software so viewers have a path into coding lessons. Diagram
+    scenes replace code scenes throughout.
+    """
+    lesson = _lesson_for(topic)
+    chips = _curiosity_chips(topic)
+    labels = list(topic.diagram) or ["Input", "Mechanism", "Result"]
+    seed = _seed_int(topic.slug + angle) + cycle * 7
+    elaborations = list(_CURIOSITY_ELABORATIONS)
+    offset = seed % len(elaborations)
+    elaborations = elaborations[offset:] + elaborations[:offset]
+    third = _bullet(chips[2].split("·", 1)[1].strip(), 6) \
+        if len(chips) > 2 else "the tradeoff"
+    scenes: list[Scene] = [
+        Scene(kind="hook", heading=_curiosity_hook_word(topic),
+              body=angle_title(topic, angle), chapter="Introduction",
+              narration=f"{topic.title} {lesson.hook} "
+                        f"Third: {third[:1].lower()}{third[1:]} "
+                        "is where simple explanations break, because "
+                        "the answer is a visible tradeoff.",
+              bullets=chips),
+        Scene(kind="chapter", heading="The everyday puzzle",
+              chapter="The everyday puzzle",
+              body=_bullet(topic.hook, 14), bullets=tuple(labels),
+              narration="Start with the moment everyone recognises: "
+                        "the behaviour feels inconsistent until the "
+                        "mechanism is visible. The tempting "
+                        "explanation is "
+                        "simpler than the mechanism, and it quietly "
+                        "leads people to wrong fixes. The real "
+                        "mechanism explains both the normal behaviour "
+                        "and the strange exceptions, so we will "
+                        "build it step by step and keep checking it "
+                        "against ordinary experience."),
+        Scene(kind="diagram", heading="See it simply",
+              chapter="See it simply",
+              body=" → ".join(labels), bullets=tuple(labels),
+              narration=f"Picture it in three steps. First, "
+                        f"{labels[0][:1].lower()}{labels[0][1:]}. "
+                        f"Then {labels[1][:1].lower()}{labels[1][1:]}. "
+                        f"Finally, {labels[2][:1].lower()}{labels[2][1:]}. "
+                        "Every point that follows explains one part "
+                        "of that chain, so keep the picture in mind "
+                        "while the details arrive."),
+    ]
+    for i, point in enumerate(lesson.points[:4]):
+        moves = elaborations[i * 5:(i + 1) * 5]
+        label = labels[min(i, len(labels) - 1)]
+        narration = _sentence(point) + " " + " ".join(
+            move.format(label=label[:1].lower() + label[1:],
+                        domain=topic.domain or "everyday tech")
+            for move in moves)
+        heading = (_bullet(labels[i], 7) if i < len(labels)
+                   else "The tradeoff")
+        scenes.append(Scene(
+            kind="point", heading=f"{i + 1}. {heading}",
+            chapter=f"{i + 1}. {heading}",
+            body=_sentence(point), narration=narration,
+            bullets=(f"{i + 1} / 4",)))
+        if i == 1:
+            scenes.append(Scene(
+                kind="chapter", heading="Still with me?",
+                chapter="Re-hook", body=_bullet(topic.tradeoff, 12),
+                bullets=chips,
+                narration="Halfway. The mechanism is on the table, "
+                          "and the remaining question is the honest "
+                          "one: what does this design give up? The "
+                          "tradeoff coming next is the part adverts "
+                          "skip, and it is the part that helps you "
+                          "choose well. Stay for that, and for the "
+                          "trap that catches almost everyone."))
+    scenes += [
+        Scene(kind="chapter", heading="The tradeoff, honestly",
+              chapter="The tradeoff",
+              body=_bullet(topic.tradeoff, 14), bullets=tuple(labels),
+              narration="That decision rule deserves a slower "
+                        "look. Neither side "
+                        "is the correct choice for everyone, because "
+                        "the right answer depends on which cost you "
+                        "feel most often. That is why identical "
+                        "products can delight one person and frustrate "
+                        "another: they bought different sides of the "
+                        "same compromise, sometimes without realising "
+                        "a compromise was being made at all."),
+        Scene(kind="pitfall", heading="The trap that catches everyone",
+              chapter="The trap",
+              body=_bullet(topic.misconception, 12),
+              bullets=tuple(_bullet(p, 9) for p in lesson.pitfalls),
+              narration="Now the trap. Actually, "
+                        f"{_lower_first(_sentence(topic.misconception))} "
+                        "Believing the simpler story leads to wrong "
+                        "fixes: changing settings that cannot help, "
+                        "blaming the wrong component, or buying a "
+                        "replacement with the identical limitation "
+                        "built in. Naming the mechanism first makes "
+                        "every later decision cheaper and calmer."),
+        Scene(kind="fact", heading="Worth knowing", chapter="Context",
+              body=topic.fact,
+              narration=f"Some context worth knowing. "
+                        f"{_sentence(topic.fact)} Details like that "
+                        "separate a memorised answer from a working "
+                        "mental model, because the model predicts new "
+                        "situations instead of only explaining old "
+                        "ones after the fact."),
+        Scene(kind="diagram", heading="Worked example",
+              chapter="Worked example",
+              body=" → ".join(labels), bullets=tuple(labels),
+              narration=f"Run the chain once more, slowly. "
+                        f"{labels[0]} leads to "
+                        f"{labels[1][:1].lower()}{labels[1][1:]}, and "
+                        f"that produces "
+                        f"{labels[2][:1].lower()}{labels[2][1:]}. "
+                        "Now change one condition in your head: a "
+                        "harder environment, an older device, a "
+                        "busier network, a tighter budget. The chain "
+                        "still holds, but the weakest step moves. "
+                        "Finding that step is the whole skill, and "
+                        "it transfers to every gadget you own."),
+        Scene(kind="chapter", heading="Choosing well, calmly",
+              chapter="Choosing well",
+              body=_bullet(topic.tradeoff, 14), bullets=chips,
+              narration="So how do you choose well in practice? "
+                        "Ask three questions. How often will I feel "
+                        "the cost of each side? How expensive is "
+                        "being wrong, and can I reverse the choice "
+                        "later? And am I buying for my real routine "
+                        "or for an imagined one? Most regret comes "
+                        "from optimising for rare moments while "
+                        "paying daily for the privilege. The calm "
+                        "answer is usually boring: match the design "
+                        "to the life you actually live, keep the "
+                        "receipt of your reasoning, and revisit only "
+                        "when your routine genuinely changes."),
+        Scene(kind="chapter", heading="What this teaches about software",
+              chapter="Bridge to coding",
+              body=_bullet(topic.bridge, 14), bullets=chips,
+              narration=f"{_sentence(topic.bridge)} That connection "
+                        "is deliberate on this channel. Everyday tech "
+                        "runs on the same ideas as the code in our "
+                        "coding lessons: inputs, constraints, queues, "
+                        "caches, tradeoffs, and failure modes. "
+                        "Understanding the device in your pocket is a "
+                        "genuine first step toward understanding the "
+                        "software inside it, and then toward writing "
+                        "software yourself."),
+        Scene(kind="recap", heading="Simple checklist",
+              chapter="Checklist", bullets=tuple(lesson.checklist),
+              narration="Steal this checklist. "
+                        + " ".join(
+                            f"{i + 1}: {_complete_phrase(item)}."
+                            for i, item in enumerate(lesson.checklist))
+                        + " And remember the decision rule from the "
+                          "tradeoff chapter: choose by the cost you "
+                          "feel most often, not by the headline "
+                          "feature. Four checks, run calmly, beat "
+                          "guessing every time."),
+        Scene(kind="exercise", heading="Try this today",
+              chapter="Exercise",
+              body="Observe the chain, change one condition, compare.",
+              narration="Your exercise takes five minutes and needs "
+                        "nothing new. Watch for the behaviour in "
+                        "ordinary use today, name which step of the "
+                        f"chain you are seeing — {labels[0].lower()}, "
+                        f"{labels[1].lower()}, or {labels[2].lower()} "
+                        "— then change exactly one condition and "
+                        "observe again. Write down what surprised "
+                        "you in one sentence. That note is a working "
+                        "mental model, and it will still be useful "
+                        "when the next device behaves strangely."),
+        Scene(kind="cta", heading="The payoff", chapter="Payoff",
+              bullets=chips,
+              narration="Everyday tech and coding share the same "
+                        "tradeoffs. If this made "
+                        "everyday tech click, subscribe to "
+                        "ScaleWithTech for Tech Curiosity, Explained "
+                        "and our coding lessons — the next lesson "
+                        "builds directly on this one. Comment 1, 2 "
+                        f"or 3: which beat surprised you most? More "
+                        f"lessons at {WEBSITE}. Daily Shorts on "
+                        "Instagram: scalewithtech.daily."),
+    ]
+    return Script(format="long", topic_slug=topic.slug,
+                  title=angle_title(topic, angle), scenes=scenes,
+                  source="curated", angle=angle, cycle=cycle,
+                  duration_tier="standard")
+
+
 def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
 
@@ -2482,6 +2945,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     1.06 rendered 48.67s) to land ~51-54s, inside 50-57s. On-screen bodies are short complete phrases, not text
     walls duplicating the caption pill.
     """
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        return build_curiosity_short(topic, angle=angle, cycle=cycle)
     lesson = _lesson_for(topic)
     spec = angle_spec(angle)
     belief = _false_belief(lesson)
@@ -2529,8 +2994,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         scenes.append(Scene(
             kind="point", heading=f"{i + 1}. {heading}",
             chapter=f"{i + 1}. {heading}",
-            body=_complete_point_sentence(point, 18),
-            narration=leads[i] + _complete_point_sentence(point, 16),
+            body=_sentence(point),
+            narration=leads[i] + _sentence(point),
             bullets=(f"{i + 1} / 3",)))
     if lesson.bad_code:
         bad_lang = _bad_language(lesson.bad_code)
@@ -2908,6 +3373,8 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
 
 
 def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        return build_curiosity_long(topic, angle=angle, cycle=cycle)
     lesson = _lesson_for(topic)
     spec = angle_spec(angle)
     seed = _seed_int(topic.slug + angle) + cycle * 7
@@ -2951,7 +3418,7 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     offset = seed % len(elaborations)
     elaborations = elaborations[offset:] + elaborations[:offset]
     for i, point in enumerate(lesson.points[:4]):
-        moves = elaborations[i * 4:(i + 1) * 4]
+        moves = elaborations[i * 5:(i + 1) * 5]
         narration = _sentence(point) + " " + " ".join(
             m.format(name=lesson.name) for m in moves)
         scenes.append(Scene(
@@ -3731,9 +4198,12 @@ def qa_script(script: Script, topic: Topic) -> dict:
     code_scenes = [s for s in script.scenes
                    if s.kind in ("code", "demo_code") and len(
                        [ln for ln in s.code.splitlines() if ln.strip()]) >= 3]
-    technical = topic.category not in NON_TECHNICAL_CATEGORIES or bool(
-        canonical_for_text(f"{topic.title} {' '.join(topic.points)}",
-                           title_text=topic.title))
+    curiosity = getattr(topic, "content_kind", "coding") == "curiosity"
+    technical = not curiosity and (
+        topic.category not in NON_TECHNICAL_CATEGORIES or bool(
+            canonical_for_text(
+                f"{topic.title} {' '.join(topic.points)}",
+                title_text=topic.title)))
     # Relevant code OR a relevant visual (diagram/point scenes).
     # Generic placeholder code never satisfies this (review defect).
     visual_scenes = [
@@ -3851,7 +4321,9 @@ def qa_script(script: Script, topic: Topic) -> dict:
     relevance_reasons = []
     for sc in code_scenes:
         relevance_reasons += code_relevance_reasons(sc.code, topic_terms)
-    _canon = canonical_for_text(
+    # Curiosity lessons have no code by design (diagram instead);
+    # a canonical match must never force code into them.
+    _canon = None if curiosity else canonical_for_text(
         f"{topic.title} {topic.slug.replace('-', ' ')} "
         f"{' '.join(topic.points)} {' '.join(topic.tags)}",
         title_text=topic.title,
@@ -3876,6 +4348,36 @@ def qa_script(script: Script, topic: Topic) -> dict:
     add("teaching_density", not density_reasons,
         "; ".join(density_reasons) or "dense concrete teaching")
 
+    if curiosity:
+        # Generic-episode gates: diagram/UI-mock instead of forced
+        # code, simple tradeoff taught, bridge to coding present,
+        # curiosity question as the title promise.
+        narration_l = script.narration.lower()
+        add("curiosity_no_forced_code", not code_scenes
+            and not topic.code.strip(),
+            "no code scene in generic episode" if not code_scenes
+            else "generic episode forced a code scene")
+        add("curiosity_diagram_visual",
+            any(sc.kind == "diagram" for sc in script.scenes),
+            "diagram/UI-mock scene present"
+            if any(sc.kind == "diagram" for sc in script.scenes)
+            else "generic episode has no diagram scene")
+        add("curiosity_tradeoff_taught",
+            narration_l.count("choose ") >= 2
+            and narration_l.count(" when ") >= 2,
+            "choose/when tradeoff taught"
+            if narration_l.count("choose ") >= 2 else
+            "generic episode missing simple tradeoff")
+        add("curiosity_bridge_to_coding",
+            bool(topic.bridge) and any(
+                word in narration_l for word in
+                ("code", "coding", "developer", "software",
+                 "programmer", "programming")),
+            "bridge to coding present" if topic.bridge else
+            "generic episode missing coding bridge")
+        add("curiosity_question_title",
+            topic.title.endswith("?"),
+            topic.title[:80])
     lengths = [len(s.split()) for s in _sentences(script.narration)]
     if script.format == "long" and lengths:
         varied = (sum(1 for n in lengths if n <= 8) >= 3

@@ -3,6 +3,74 @@
 Topics are the product. A great topic entry produces a good Short *and* a
 good long-form lesson with no other changes.
 
+## Content mix: 70% coding / 30% generic curiosity
+
+The kind of every scheduled slot is decided **deterministically by
+date+slot** (`topics.content_kind_for`), before any pool draw — there
+is no random drift to audit after the fact:
+
+- **Shorts/Reels: exactly 70% JS/frameworks/coding + 30% generic
+  tech curiosity.** In every 10-day block, nine days carry exactly
+  one curiosity Short (the slot rotates evening → midday →
+  morning, so generic episodes are not stuck at one time of day)
+  and one day is all coding. Proof: 10 days = 21 coding / 9
+  curiosity; 100 days = 210 / 90; 730 days = 1533 / 657 — exactly
+  70/30. A 365-day year is 767 / 328 (within one slot of exact,
+  because a year is not a whole number of 10-day blocks).
+- **Long-form: mostly coding, occasional curiosity bridge —
+  12.5% generic** (inside the 10-15% band). Curiosity lands on
+  days 4/12/19 of every 24-day block, never on a coding-demo day
+  (every 3rd day). On the Mon/Wed/Fri/Sun publish cadence the ratio
+  is also exact: 12 curiosity of 96 episodes per 168 days.
+- Pool draws, manual-rerun rotation (`GITHUB_RUN_NUMBER`) and the
+  uniqueness advance all operate **within the slot's kind**, so
+  they can change *which* topic airs but never the ratio. A manual
+  `--topic` and an explicit `--source trending` override the slot
+  kind deliberately; trending is not fetched on curiosity slots.
+- Coding slots are genuinely coding: automatic selection draws
+  only the 16 coding pillars (JavaScript, TypeScript, React,
+  Next.js, Microfrontends, Node.js, Backend, Microservices,
+  Databases, APIs, Security, Testing, Browser & Performance,
+  DevOps & Cloud, System Design, AI Engineering). Career and
+  Tech Facts seeds/concepts remain in the catalogue for manual
+  `--topic` use but never fill a coding slot.
+
+### Generic curiosity catalogue (`scalewithtech/curiosity_data.py`)
+
+144 hand-written entries across 12 everyday domains (Phone Cameras,
+Battery & Charging, Wi-Fi & Mobile Data, Apps & Accounts, Screens &
+Streaming, Computers & Files, Smart Home & Wearables, Maps/Travel/
+Payments, AI in Everyday Life, Privacy & Safety, Audio/Calls/
+Messaging, Internet Basics; 12 each), expanded by 6 generic-safe
+angles (core, common-mistake, real-world, comparison, myth-busting,
+checklist) into 864 combinations. At 30% of 3 Shorts/day the
+catalogue runs ~160 days before an entry returns with a new angle.
+Each entry is phone-camera-bump style:
+
+- a **curiosity question** title a non-developer would ask
+  ("Why Does Your Phone Camera Stick Out?");
+- a relatable everyday hook observation;
+- **three complete mechanism points** (never fragments);
+- one **simple tradeoff**: "choose X when ...; choose Y when ...";
+- a **bridge sentence to coding**, so curiosity viewers have a
+  path into the channel's coding lessons;
+- the misconception (stated as its correction), one verifiable
+  fact, and three **diagram/UI-mock labels** — generic episodes
+  teach with a diagram scene, **never forced code**.
+
+`topics.validate_curiosity_catalogue()` gates the catalogue (question
+title, complete points, two choose/when rules, coding bridge,
+complete diagram labels, no junk/filler, no invented statistics —
+digits only inside technology names like 5G). Script QA adds
+`curiosity_no_forced_code`, `curiosity_diagram_visual`,
+`curiosity_tradeoff_taught`, `curiosity_bridge_to_coding` and
+`curiosity_question_title` on top of the shared gates (complete
+numbered points, title-promise delivery, no filler). Curiosity
+long-form uses the same arc at calm length with a "Bridge to
+coding" chapter; metadata files it under the "Tech Curiosity,
+Explained" series with everyday-tech tags/hashtags, and
+`result.json`/`upload-metadata.json` record `content_kind`.
+
 ## Schema (`scalewithtech/topics_data.py`)
 
 Each topic is a dict with:
@@ -37,9 +105,12 @@ Each topic is a dict with:
 
 ## Where topics come from (never out of stock)
 
-Selection per run: manual `--topic` override, else a **200-candidate
-quality pool** with **quality-weighted random selection**. Content
-stock is designed for decades, not weeks:
+Selection per run: manual `--topic` override, else the slot kind
+(70/30 mix above) decides the pool. Coding slots use a
+**200-candidate quality pool** with **quality-weighted random
+selection**; curiosity slots use a 200-candidate deterministic pool
+from the curiosity catalogue. Content stock is designed for
+decades, not weeks:
 
 1. **Trending pool** (`scalewithtech/trending.py`): wide fetch of latest
    premium tech topics from free public sources — Hacker News (Algolia,
@@ -77,15 +148,21 @@ stock is designed for decades, not weeks:
 2. **Evergreen backup** (`scalewithtech/evergreen.py` +
    `concepts_data.py`): 360 concept entries (definition, pitfall, fact,
    official source) across the 18 pillars (incl. Microfrontends and
-   Microservices), combinatorially expanded by 10 angles × 3 levels ×
-   6 focuses = **64,800 distinct combinations per format**
-   (360×10×3×6). At 3 Shorts/day that is 59+ years before a combination
+   Microservices); automatic coding selection draws the 320 coding
+   concepts, combinatorially expanded by 10 angles × 3 levels ×
+   6 focuses = **57,600 distinct combinations per format**
+   (320×10×3×6) — decades of coding slots before a combination
    repeats; long-form draws from the same space with a different
    offset. Deterministic hash permutation = no repeats within the
    space, reproducible re-runs.
 3. **Curated seeds** (`topics_data.py`, schema above): the 99 hand-written
-   premium topics, interleaved into the backup rotation (every fourth
-   backup slot) with rotating angles per cycle.
+   premium topics (89 in coding pillars, interleaved into the coding
+   backup rotation every fourth backup slot; Career/Tech Facts
+   manual-only) with rotating angles per cycle.
+4. **Curiosity catalogue** (`curiosity_data.py`, see mix section
+   above): 144 generic entries × 6 angles = 864 combinations for
+   curiosity slots, deterministic permutation, no repeats within a
+   cycle and a new angle when an entry returns.
 
 **Uniqueness is enforced against published/uploaded channel videos
 only**: marker + fingerprint + topic tags on every upload;
@@ -97,11 +174,16 @@ arrives from a new angle with a new title, script and visual variant.
 
 ## Rotation
 
-`topics.py` shuffles the curated catalogue with a fixed seed and advances
-per slot; `evergreen.py` permutes the virtual catalogue by date+slot.
-Shorts and long-form use different offsets. To feature a topic on a
-specific day, run the workflow manually with its slug (or `--source
-backup`/`trending`) instead of editing the rotation.
+`topics.content_kind_for` decides coding vs curiosity per date+slot
+(70/30 Shorts, 12.5% long). Within coding, `topics.py` shuffles the
+curated coding catalogue with a fixed seed and advances per slot;
+`evergreen.py` permutes the virtual catalogue by date+slot. Within
+curiosity, `topics.curiosity_pick` walks the shuffled generic
+catalogue by curiosity-slot ordinal (long-form offset half a
+catalogue from Shorts). To feature a topic on a specific day, run
+the workflow manually with its slug (`curiosity-...` for generic
+entries) or `--source backup`/`trending` instead of editing the
+rotation.
 
 ## Adding content
 
@@ -109,6 +191,11 @@ backup`/`trending`) instead of editing the rotation.
 - **New evergreen concepts**: append `(name, definition, pitfall, fact)`
   tuples to a category in `concepts_data.py` — each one multiplies into
   180 new combinations. Keep definitions accurate and specific.
+- **New curiosity entry**: append a tuple to `curiosity_data.py`
+  (question title, hook, 3 complete points, choose/when tradeoff,
+  coding bridge, misconception, fact, 3 diagram labels, tags) and
+  keep `validate_curiosity_catalogue()` clean. Each entry adds 6
+  angle combinations. Mechanisms only — no invented statistics.
 - **New trending source**: add a fetcher in `trending.py` (public API/RSS
   only, no auth, short timeout, clear User-Agent, respect rate limits)
   and a source-quality weight. Sources can die over the years; that is
@@ -142,6 +229,12 @@ gentle transitions, warm subscribe CTA; Shorts stay punchy. See
 docs/ENGINE.md "Coding demos, calm pacing, tiered duration".
 
 ## Teaching quality (3/10 review invariants)
+
+Generic curiosity episodes obey the same invariants, adapted: complete
+numbered points, question-title promise delivered (why-titles state a
+cause; comparison angles teach both choose/when rules), no filler,
+diagram/UI-mock visual instead of forced code, tradeoff + bridge to
+coding in every episode, and the same Subscribe + website outro.
 
 Every Short and Long must teach, not merely define: complete numbered
 points, title-promise delivery (comparison topics teach choose/when

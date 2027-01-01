@@ -1,14 +1,34 @@
-"""Topic catalogue access and deterministic rotation.
+"""Topic catalogue access, deterministic rotation and the content mix.
+
+Content mix (deterministic, never random drift): the *kind* of every
+scheduled slot is decided by date+slot alone, before any pool draw.
+
+- Shorts/Reels: exactly 70% JS/frameworks/coding + 30% generic tech
+  curiosity. In every 10-day block, nine days carry exactly one
+  curiosity Short (the slot rotates evening/midday/morning) and one
+  day is all coding: 21 coding / 9 curiosity per 30 slots, exact
+  by construction, not statistical.
+- Long-form: mostly coding with an occasional curiosity bridge —
+  3 curiosity episodes per 24 days (12.5%, inside the 10-15% band),
+  placed so they never land on a coding-demo day (every 3rd day).
+
+Manual --topic and an explicit --source trending override the slot
+kind deliberately; manual rerun rotation and the uniqueness advance
+operate *within* the slot's kind pool, so they can never change the
+ratio. Coding slots draw only from coding categories (Career and
+Tech Facts are manual-only, so a "coding" slot is genuinely
+JS/frameworks/engineering); curiosity slots draw from the generic
+catalogue in curiosity_data.py (relatable question, complete points,
+simple tradeoff, bridge to coding, diagram instead of forced code).
 
 Rotation uses a fixed-seed permutation of the catalogue and advances one step
 per slot, so every topic is used exactly once per cycle before any repeat, and
 the same date always yields the same topic (safe re-runs, easy debugging).
 Shorts and long-form use different offsets so they do not collide on a day.
 
-When the catalogue cycles (Shorts: ~27 days at 3/day; long-form: 80
-episodes), a returning topic carries the next editorial angle (see
-config.ANGLE_IDS), so the episode is re-taught with a different title, hook
-and framing instead of repeating content.
+When the catalogue cycles, a returning topic carries the next editorial
+angle (see config.ANGLE_IDS), so the episode is re-taught with a different
+title, hook and framing instead of repeating content.
 """
 
 from __future__ import annotations
@@ -21,14 +41,122 @@ from datetime import date
 
 from .concepts_data import CONCEPTS as _CONCEPTS
 from .config import ANGLE_IDS
+from .curiosity_data import CURIOSITY as _CURIOSITY
+from .curiosity_data import DOMAIN_SOURCES as _DOMAIN_SOURCES
 from .models import Topic
 from .topics_data import TOPICS as _RAW_TOPICS
 
 EPOCH = date(2026, 12, 31)  # launch epoch: cycle 0 = "core" angle
 _PERMUTATION_SEED = 20261231
 
+# --- Content mix -------------------------------------------------------
+CODING = "coding"
+CURIOSITY_KIND = "curiosity"
+# Categories that count toward the 70% coding side. Career and
+# Tech Facts stay in the catalogue for manual --topic use but are
+# excluded from automatic coding selection, so the ratio is honest.
+CODING_CATEGORIES = frozenset({
+    "JavaScript", "TypeScript", "React", "Next.js", "Microfrontends",
+    "Node.js", "Backend", "Microservices", "Databases", "APIs",
+    "Security", "Testing", "Browser & Performance", "DevOps & Cloud",
+    "System Design", "AI Engineering",
+})
+NON_CODING_CATEGORIES = frozenset({"Career", "Tech Facts"})
+CURIOSITY_CATEGORY = "Tech Curiosity"
+
+# Shorts: one curiosity slot on nine of every ten days (slot
+# rotates 2 -> 1 -> 0 so generic episodes are not stuck at one
+# time of day), day 3 of the block all coding. 21/9 per 30 slots.
+SHORT_MIX_BLOCK_DAYS = 10
+SHORT_CURIOSITY_SLOT_BY_DAY = (2, 1, 0, None, 2, 1, 0, 2, 1, 0)
+# Long-form: curiosity on days 4/12/19 of every 24-day block
+# (3/24 = 12.5%). None is a coding-demo day (day % 3 == 2), and over
+# the Mon/Wed/Fri/Sun publish cadence the ratio stays exact too
+# (168-day lcm of the 24-day block and the week).
+LONG_MIX_BLOCK = 24
+LONG_CURIOSITY_POSITIONS = frozenset({4, 12, 19})
+
+# Angles that make sense for a generic curiosity episode (no
+# interview/career/performance/security framing for everyday tech).
+CURIOSITY_ANGLES = ("core", "common-mistake", "real-world",
+                    "comparison", "myth-busting", "checklist")
+
+
+def content_kind_for(fmt: str, on: date, slot: int = 0) -> str:
+    """Deterministic slot kind: "coding" or "curiosity".
+
+    Pure function of format+date+slot — same slot, same kind, forever.
+    This is the entire ratio mechanism; pool draws happen inside it.
+    """
+    days = (on - EPOCH).days
+    if fmt == "short":
+        curiosity_slot = SHORT_CURIOSITY_SLOT_BY_DAY[
+            days % SHORT_MIX_BLOCK_DAYS]
+        return (CURIOSITY_KIND if curiosity_slot is not None
+                and slot == curiosity_slot else CODING)
+    return (CURIOSITY_KIND
+            if days % LONG_MIX_BLOCK in LONG_CURIOSITY_POSITIONS
+            else CODING)
+
+
+def _generic_index(fmt: str, on: date, slot: int = 0) -> int:
+    """Ordinal of this slot among curiosity slots (0-based at epoch).
+
+    Counts curiosity slots before this one, so successive curiosity
+    episodes walk the catalogue in order without repeats until it
+    cycles, regardless of how coding slots interleave.
+    """
+    days = (on - EPOCH).days
+    if fmt == "short":
+        block, day_in_block = divmod(days, SHORT_MIX_BLOCK_DAYS)
+        before = sum(
+            1 for pattern_slot
+            in SHORT_CURIOSITY_SLOT_BY_DAY[:day_in_block]
+            if pattern_slot is not None)
+        today = SHORT_CURIOSITY_SLOT_BY_DAY[day_in_block]
+        if today is not None and slot > today:
+            before += 1
+        return block * 9 + before
+    block, position = divmod(days, LONG_MIX_BLOCK)
+    return block * len(LONG_CURIOSITY_POSITIONS) + sum(
+        1 for p in LONG_CURIOSITY_POSITIONS if p < position)
+
+
+def content_mix_counts(fmt: str, start: date, days: int) -> dict:
+    """Simulated slot-kind counts over ``days`` from ``start``.
+
+    Shorts count all 3 daily slots; long-form counts one episode per
+    day (the selection layer's view — publish cadence filtering is a
+    workflow concern and preserves the ratio, see docs/CONTENT.md).
+    """
+    from datetime import timedelta
+
+    counts = {CODING: 0, CURIOSITY_KIND: 0}
+    for offset in range(days):
+        on = start + timedelta(days=offset)
+        slots = range(3) if fmt == "short" else range(1)
+        for slot in slots:
+            counts[content_kind_for(fmt, on, slot)] += 1
+    total = sum(counts.values()) or 1
+    counts["total"] = total
+    counts["curiosity_share"] = round(counts[CURIOSITY_KIND] / total, 4)
+    counts["coding_share"] = round(counts[CODING] / total, 4)
+    return counts
+
+
+def is_coding_topic(topic: Topic) -> bool:
+    return (getattr(topic, "content_kind", CODING) == CODING
+            and topic.category in CODING_CATEGORIES)
+
+
+def is_curiosity_topic(topic: Topic) -> bool:
+    return getattr(topic, "content_kind", CODING) == CURIOSITY_KIND
+
 
 def all_topics() -> list[Topic]:
+    """Hand-curated seed topics (all 18 pillars, incl. manual-only
+    Career/Tech Facts). Automatic coding selection uses
+    coding_topics() so the 70% side stays genuinely coding."""
     topics = [Topic.from_dict(raw) for raw in _RAW_TOPICS]
     slugs = [t.slug for t in topics]
     if len(slugs) != len(set(slugs)):
@@ -36,10 +164,72 @@ def all_topics() -> list[Topic]:
     return topics
 
 
+def coding_topics() -> list[Topic]:
+    """Curated topics eligible for automatic coding slots."""
+    return [t for t in all_topics() if t.category in CODING_CATEGORIES]
+
+
+def _curiosity_topic(entry: tuple, angle: str = "core") -> Topic:
+    (domain, slug, title, hook, points, tradeoff, bridge,
+     misconception, fact, diagram, tags) = entry
+    return Topic(
+        slug=f"curiosity-{slug}" + ("" if angle == "core"
+                                    else f"-{angle}"),
+        category=CURIOSITY_CATEGORY,
+        title=title,
+        hook=hook,
+        # Points 1-3 are the mechanism; point 4 is the simple
+        # tradeoff, so long-form teaches it as a numbered beat and
+        # metadata bullets carry it too.
+        points=tuple(points) + (tradeoff,),
+        code="",  # never forced code: diagram/UI-mock scene instead
+        language="",
+        misconception=misconception,
+        fact=fact,
+        sources=(_DOMAIN_SOURCES[domain],) if domain in _DOMAIN_SOURCES
+        else (),
+        tags=tuple(tags) + ("tech curiosity", domain.lower()),
+        origin="curiosity",
+        content_kind=CURIOSITY_KIND,
+        tradeoff=tradeoff,
+        bridge=bridge,
+        diagram=tuple(diagram),
+        domain=domain,
+    )
+
+
+def all_curiosity_topics() -> list[Topic]:
+    """Generic curiosity catalogue as Topics (core angle)."""
+    topics = [_curiosity_topic(entry) for entry in _CURIOSITY]
+    slugs = [t.slug for t in topics]
+    if len(slugs) != len(set(slugs)):
+        raise ValueError("Duplicate slugs in curiosity_data.py")
+    return topics
+
+
+def curiosity_catalogue_size() -> dict:
+    """Catalogue counts for docs/reporting (entries, domains, combos)."""
+    domains = {entry[0] for entry in _CURIOSITY}
+    return {
+        "entries": len(_CURIOSITY),
+        "domains": len(domains),
+        "angles": len(CURIOSITY_ANGLES),
+        "combinations": len(_CURIOSITY) * len(CURIOSITY_ANGLES),
+    }
+
+
 def get_topic(slug: str) -> Topic:
     for topic in all_topics():
         if topic.slug == slug:
             return topic
+    # Curiosity topics: base slug, or slug-angle for a returning
+    # episode (curiosity-phone-camera-bump-comparison).
+    for entry in _CURIOSITY:
+        if slug == f"curiosity-{entry[1]}":
+            return _curiosity_topic(entry)
+        for angle in CURIOSITY_ANGLES[1:]:
+            if slug == f"curiosity-{entry[1]}-{angle}":
+                return _curiosity_topic(entry, angle)
     from .demos import get_demo
     demo = get_demo(slug)
     if demo is not None:
@@ -72,7 +262,9 @@ def rotation_pick(fmt: str, on: date, slot: int = 0, attempt: int = 0) -> Rotati
     topics that were already uploaded in this format+angle (uniqueness
     pre-check) without disturbing the rest of the rotation.
     """
-    topics = _permutation(all_topics())
+    # Coding rotation only: Career/Tech Facts seeds are manual-only,
+    # so a coding slot never quietly becomes a non-coding episode.
+    topics = _permutation(coding_topics())
     offset = 0 if fmt == "short" else len(topics) // 2
     steps_per_day = 3 if fmt == "short" else 1
     days = (on - EPOCH).days
@@ -88,6 +280,123 @@ def rotation_pick(fmt: str, on: date, slot: int = 0, attempt: int = 0) -> Rotati
     index = (days + slot * slot_stride + attempt + offset) % len(topics)
     return RotationPick(topic=topics[index], cycle=cycle,
                         angle=angle_for_cycle(cycle), attempt=attempt)
+
+
+@dataclass(frozen=True)
+class CuriosityPick:
+    topic: Topic
+    angle: str
+    cycle: int
+    attempt: int = 0
+
+
+@lru_cache(maxsize=1)
+def _curiosity_order() -> tuple[tuple, ...]:
+    """Fixed-seed permutation of the curiosity catalogue.
+
+    Domains are interleaved by the shuffle, so consecutive curiosity
+    episodes rarely share a domain, and every entry appears exactly
+    once before any repeat (144 episodes = ~160 days of Shorts at
+    30% of 3/day; then the next angle re-teaches the catalogue).
+    """
+    order = list(_CURIOSITY)
+    random.Random(_PERMUTATION_SEED + 7).shuffle(order)
+    return tuple(order)
+
+
+def curiosity_pick(fmt: str, on: date, slot: int = 0,
+                   attempt: int = 0) -> CuriosityPick:
+    """Deterministic curiosity episode for a curiosity slot.
+
+    ``attempt`` advances within the curiosity catalogue only (pool
+    fall-through / uniqueness advance / manual rerun rotation), so it
+    can never turn a curiosity slot into a coding one or vice versa.
+    Long-form starts half a catalogue away from Shorts so the two
+    formats do not teach the same question in the same week.
+    """
+    order = _curiosity_order()
+    index = _generic_index(fmt, on, slot) + attempt
+    if fmt == "long":
+        index += len(order) // 2
+    cycle, position = divmod(index, len(order))
+    angle = CURIOSITY_ANGLES[cycle % len(CURIOSITY_ANGLES)]
+    return CuriosityPick(topic=_curiosity_topic(order[position], angle),
+                         angle=angle, cycle=cycle, attempt=attempt)
+
+
+_BRIDGE_CODE_RE = re.compile(
+    r"\b(code|coding|developer|developers|software|programmer|"
+    r"programmers|programming)\b", re.IGNORECASE)
+# Digits are allowed only inside technology names (5G, 4G); invented
+# statistics/percentages/multipliers are a catalogue defect.
+_STAT_RE = re.compile(
+    r"\d+\s*%|\b\d+(?:\.\d+)?\s*(?:x|times|percent|hours?|minutes?|"
+    r"seconds?|days?|users?|people)\b", re.IGNORECASE)
+
+
+def validate_curiosity_catalogue() -> list[str]:
+    """Quality gate for the generic catalogue; [] means clean.
+
+    Every entry must be relatable-everyone material: a curiosity
+    question title, three complete mechanism points, one simple
+    choose/when tradeoff, a bridge sentence to coding, a misconception
+    correction, a verifiable fact, and three complete diagram labels.
+    No junk/filler text, no invented statistics, no forced code.
+    """
+    from .teaching_qa import (generic_filler_hits, is_complete_point,
+                              label_fragment_reasons)
+
+    errors: list[str] = []
+    seen_slugs: set[str] = set()
+    seen_titles: set[str] = set()
+    for entry in _CURIOSITY:
+        (domain, slug, title, hook, points, tradeoff, bridge,
+         misconception, fact, diagram, tags) = entry
+        where = slug or title
+        if slug in seen_slugs:
+            errors.append(f"{where}: duplicate slug")
+        seen_slugs.add(slug)
+        if title.lower() in seen_titles:
+            errors.append(f"{where}: duplicate title")
+        seen_titles.add(title.lower())
+        if not title.endswith("?"):
+            errors.append(f"{where}: title is not a curiosity question")
+        if len(title) > 70:
+            errors.append(f"{where}: title over 70 chars")
+        if len(hook.split()) < 6:
+            errors.append(f"{where}: hook too short to be relatable")
+        if len(points) != 3:
+            errors.append(f"{where}: needs exactly 3 mechanism points")
+        for point in points:
+            if not is_complete_point(point):
+                errors.append(f"{where}: incomplete point {point!r}")
+        if tradeoff.lower().count("choose ") < 2 \
+                or tradeoff.lower().count(" when ") < 2:
+            errors.append(f"{where}: tradeoff needs two choose/when rules")
+        if not is_complete_point(tradeoff):
+            errors.append(f"{where}: tradeoff is not a complete point")
+        if not _BRIDGE_CODE_RE.search(bridge):
+            errors.append(f"{where}: bridge does not reach coding")
+        if len(misconception.split()) < 6:
+            errors.append(f"{where}: misconception too short")
+        if len(fact.split()) < 6:
+            errors.append(f"{where}: fact too short")
+        if len(diagram) != 3:
+            errors.append(f"{where}: diagram needs 3 labels")
+        for label in diagram:
+            if label_fragment_reasons(label):
+                errors.append(f"{where}: diagram label fragment {label!r}")
+        if not (3 <= len(tags) <= 5):
+            errors.append(f"{where}: needs 3-5 tags")
+        text = " ".join([title, hook, *points, tradeoff, bridge,
+                         misconception, fact])
+        if is_junk_text(text) or generic_filler_hits(text):
+            errors.append(f"{where}: junk or generic filler text")
+        if _STAT_RE.search(text):
+            errors.append(f"{where}: invented-looking statistic")
+        if has_first_person_voice(title):
+            errors.append(f"{where}: first-person title")
+    return errors
 
 
 def topic_for_date(fmt: str, on: date, slot: int = 0) -> Topic:

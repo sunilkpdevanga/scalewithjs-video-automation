@@ -239,7 +239,7 @@ class CalmPacingTests(unittest.TestCase):
                 scene, spec, topic, i, len(script.scenes), 30.0)
             early = animator.frame(1.0)
             settled = animator.frame(25.0)
-            self.assertEqual(early.size, (2560, 1440))
+            self.assertEqual(early.size, (3840, 2160))  # 4K long master
             self.assertNotEqual(early.tobytes(), settled.tobytes(),
                                 scene.kind)
         # Typing: fewer code lines visible early than settled.
