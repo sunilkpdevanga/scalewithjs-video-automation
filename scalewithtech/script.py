@@ -2390,8 +2390,9 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
 
     First 2s state the false belief ("MYTH. <belief> Wrong.") on screen
-    and in narration. Target 112-118 words at Kokoro am_echo speed 1.06
-    (~150 speech-wpm measured + expressive pauses) to land 50-57s. On-screen bodies are short complete phrases, not text
+    and in narration. Target 112-118 words at Kokoro am_echo speed 0.98
+    (~146 speech-wpm + expressive pauses; run 17: 116 words at
+    1.06 rendered 48.67s) to land ~51-54s, inside 50-57s. On-screen bodies are short complete phrases, not text
     walls duplicating the caption pill.
     """
     lesson = _lesson_for(topic)

@@ -65,7 +65,7 @@ class TestVoiceProfiles(unittest.TestCase):
         self.assertEqual(short.voice, DEFAULT_VOICE)
         self.assertEqual(long.voice, DEFAULT_VOICE)
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("+6%", "-4Hz", "+3%"))  # Kokoro speed 1.06
+                         ("-2%", "-4Hz", "+3%"))  # Kokoro speed 0.98
         self.assertEqual((long.rate, long.pitch, long.volume),
                          ("+0%", "-4Hz", "+2%"))  # Kokoro speed 1.0
         self.assertEqual(short.choice, "kokoro")
