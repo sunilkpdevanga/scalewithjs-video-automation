@@ -118,13 +118,13 @@ class TestCursorPaginationLesson(unittest.TestCase):
                         qa_script(script, self.topic)["checks"])
         # Tiered duration: deep concepts run 12-20 min.
         band = (1600, 2600) if script.duration_tier == "deep" \
-            else (1200, 1600)
+            else (700, 1000)
         self.assertTrue(band[0] <= script.word_count <= band[1],
                         (script.duration_tier, script.word_count))
 
     def test_short_script_word_count_and_qa(self):
         script = build_short(self.topic)
-        self.assertTrue(100 <= script.word_count <= 112,
+        self.assertTrue(82 <= script.word_count <= 100,
                         script.word_count)
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
@@ -249,11 +249,11 @@ class TestWordCounts(unittest.TestCase):
     def test_sample_topics_long_and_short_ranges(self):
         for topic in all_topics()[::13]:
             short = build_short(topic)
-            self.assertTrue(100 <= short.word_count <= 112,
+            self.assertTrue(82 <= short.word_count <= 100,
                             (topic.slug, short.word_count))
             long = build_long(topic)
             band = (1600, 2600) if long.duration_tier == "deep" \
-                else (1200, 1600)
+                else (700, 1000)
             self.assertTrue(band[0] <= long.word_count <= band[1],
                             (topic.slug, long.duration_tier,
                              long.word_count))
@@ -281,7 +281,7 @@ class TestEngagementStructure(unittest.TestCase):
         self.assertNotIn("third:", script.scenes[0].narration.lower())
         self.assertNotIn("third decides",
                          script.scenes[0].narration.lower())
-        self.assertIn("my precious viewers",
+        self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
         self.assertIn("wrong.", script.scenes[0].narration.lower())
         # Numbered beats 1/2/3 with progress fractions.
@@ -297,9 +297,10 @@ class TestEngagementStructure(unittest.TestCase):
         self.assertIn("recap", kinds)
         last = script.scenes[-1]
         self.assertEqual(last.kind, "cta")
-        self.assertIn("comment 1 for", last.narration.lower())
-        self.assertTrue(
-            last.narration.rstrip().endswith("scalewithtech.daily."))
+        self.assertIn("comment 1 ", last.narration.lower())
+        self.assertTrue(last.narration.rstrip().endswith(
+            "Subscribe on YouTube."))
+        self.assertLessEqual(len(last.narration.split()), 15)
         self.assertTrue(qa_script(script, self.topic)["passed"])
 
     def test_long_structure(self):
@@ -310,7 +311,7 @@ class TestEngagementStructure(unittest.TestCase):
         # Cold open is greeting + claim/myth + stakes, with no
         # preview of point 3 before points 1, 2, 3 (sample23).
         self.assertNotIn("third:", script.scenes[0].narration.lower())
-        self.assertIn("my precious viewers",
+        self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
         # Mid-video re-hook near the middle.
         rehook = [i for i, s in enumerate(script.scenes)

@@ -11,6 +11,8 @@ No network: every Graph call goes through the fake opener.
 
 import json
 import re
+import ssl
+import urllib.error
 import tempfile
 import unittest
 import urllib.parse
@@ -148,7 +150,7 @@ class TestInstagramCaption(unittest.TestCase):
 
     def test_hashtag_cap_and_relevance(self):
         tags = re.findall(r"#\w+", self.caption)
-        self.assertLessEqual(len(tags), 15)
+        self.assertLessEqual(len(tags), 5)
         self.assertEqual(len(tags), len(self.data["instagram_hashtags"]))
         self.assertIn("#ScaleWithTech", tags)
         self.assertTrue(any(t.lower() in ("#backend", "#pagination",
@@ -160,10 +162,10 @@ class TestInstagramCaption(unittest.TestCase):
         script = build_short(TOPIC)
         cta = script.scenes[-1]
         self.assertEqual(cta.kind, "cta")
-        self.assertIn("Comment 1 for", cta.narration)
+        self.assertIn("Comment 1 ", cta.narration)
         self.assertIn("Subscribe on YouTube", cta.narration)
-        self.assertIn("scalewithtech.pages.dev", cta.narration)
-        self.assertIn("Instagram: scalewithtech.daily", cta.narration)
+        self.assertIn("scalewithtech.pages.dev", cta.body)
+        self.assertIn("Instagram: scalewithtech.daily", cta.body)
 
 
 class FakeGraph:
@@ -484,6 +486,169 @@ class TestUploadBinaryRegression(unittest.TestCase):
     def test_explicit_stall_retries_then_raises(self):
         with self.assertRaises(RuntimeError):
             self._run([{"offset":0}]*10)
+
+
+class FlakyGraph(FakeGraph):
+    """FakeGraph that raises a transient SSL EOF on chosen routes first."""
+
+    def __init__(self, fail_route, fail_times=2, exc_factory=None, **kw):
+        super().__init__(**kw)
+        self.fail_route = fail_route
+        self.remaining = fail_times
+        self.exc_factory = exc_factory or (lambda: urllib.error.URLError(
+            ssl.SSLEOFError("EOF occurred in violation of protocol")))
+
+    def __call__(self, method, url, headers, data, timeout):
+        route = self._route(method, url)
+        if route == self.fail_route and self.remaining > 0:
+            self.remaining -= 1
+            self.calls.append({"method": method, "url": url,
+                               "headers": dict(headers), "data": data})
+            raise self.exc_factory()
+        return super().__call__(method, url, headers, data, timeout)
+
+
+class TestTransientRetry(unittest.TestCase):
+    """One SSL EOF anywhere must not kill the Reel (2027-01-01 failure)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.video = Path(self.tmp.name) / "video.mp4"
+        self.video.write_bytes(b"\0" * 1000)
+        self.caption = "Hook line\n\n— " + MARKER
+        self.sleeps = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def publish(self, fake, env=ENV):
+        return instagram.publish_reel(
+            self.video, self.caption, MARKER, env=env, opener=fake,
+            chunk_size=400, poll_interval=0,
+            sleeper=self.sleeps.append)
+
+    def test_ssl_eof_retried_on_every_step(self):
+        for route in ("me", "accounts", "media_list", "create_container",
+                      "upload", "poll", "publish", "permalink"):
+            with self.subTest(route=route):
+                self.sleeps = []
+                fake = FlakyGraph(route, fail_times=2)
+                result = self.publish(fake)
+                self.assertEqual(result["status"], "published", result)
+                self.assertEqual(fake.routes().count(route),
+                                 3 if route != "upload" else 5)
+                # Exponential backoff before each retry.
+                self.assertIn(2.0, self.sleeps)
+                self.assertIn(4.0, self.sleeps)
+
+    def test_publish_eof_adopts_already_live_reel(self):
+        # Meta processed media_publish but the response died: the retry
+        # path must spot the marker live and NOT publish a second time.
+        class ProcessedThenEof(FakeGraph):
+            def __call__(self, method, url, headers, data, timeout):
+                if self._route(method, url) == "publish" and not self.recent:
+                    self.calls.append({"method": method, "url": url,
+                                       "headers": dict(headers),
+                                       "data": data})
+                    self.recent = [{
+                        "id": "media-live",
+                        "caption": "post\n— " + MARKER,
+                        "permalink": "https://www.instagram.com/reel/LIVE/"}]
+                    raise urllib.error.URLError(ssl.SSLEOFError("EOF"))
+                return super().__call__(method, url, headers, data, timeout)
+
+        fake = ProcessedThenEof()
+        result = self.publish(fake)
+        self.assertEqual(result["status"], "published", result)
+        self.assertEqual(result["media_id"], "media-live")
+        self.assertEqual(fake.routes().count("publish"), 1)
+
+    def test_exhausted_transient_fails_soft_after_retries(self):
+        fake = FlakyGraph("create_container", fail_times=99)
+        result = self.publish(fake)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(fake.routes().count("create_container"),
+                         instagram.TRANSIENT_RETRIES + 1)
+        self.assertEqual(self.sleeps, [2.0, 4.0, 8.0])
+
+    def test_non_transient_graph_error_not_retried(self):
+        fake = FakeGraph(error_on={"create_container": (400, {"error": {
+            "message": "bad param", "code": 100}})})
+        result = self.publish(fake)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(fake.routes().count("create_container"), 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_5xx_and_429_retried(self):
+        for status in (500, 503, 429):
+            with self.subTest(status=status):
+                self.sleeps = []
+                fake = FakeGraph()
+                calls = {"n": 0}
+                real = fake.__call__
+
+                def opener(method, url, headers, data, timeout,
+                           _real=real, _calls=calls, _status=status):
+                    if (FakeGraph._route(method, url) == "create_container"
+                            and _calls["n"] < 1):
+                        _calls["n"] += 1
+                        fake.calls.append({"method": method, "url": url,
+                                           "headers": dict(headers),
+                                           "data": data})
+                        return _status, json.dumps(
+                            {"error": {"message": "oops",
+                                       "code": 1}}).encode()
+                    return _real(method, url, headers, data, timeout)
+
+                result = instagram.publish_reel(
+                    self.video, self.caption, MARKER, env=ENV,
+                    opener=opener, poll_interval=0,
+                    sleeper=self.sleeps.append)
+                self.assertEqual(result["status"], "published", result)
+
+    def test_is_transient_classification(self):
+        t = instagram._is_transient
+        self.assertTrue(t(urllib.error.URLError(
+            ssl.SSLEOFError("EOF occurred in violation of protocol"))))
+        self.assertTrue(t(ssl.SSLEOFError("eof")))
+        self.assertTrue(t(ConnectionResetError("reset")))
+        self.assertTrue(t(TimeoutError("slow")))
+        self.assertFalse(t(ssl.SSLCertVerificationError("bad cert")))
+        self.assertFalse(t(urllib.error.URLError(
+            ssl.SSLCertVerificationError("bad cert"))))
+        self.assertFalse(t(OSError("network down")))
+        self.assertFalse(t(ValueError("nope")))
+
+    def test_upload_chunk_eof_and_5xx_retry_4xx_raises(self):
+        calls = []
+        seq = [urllib.error.URLError(ssl.SSLEOFError("EOF")),
+               (503, b'{"error":{"message":"oops","code":1}}'),
+               (200, b'{"success":true}')]
+
+        def opener(method, url, headers, data, timeout):
+            calls.append(int(headers["offset"]))
+            item = seq.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        sleeps = []
+        instagram._upload_binary(opener, "https://rupload/x", "t",
+                                 self.video, 1000, sleeper=sleeps.append)
+        self.assertEqual(calls, [0, 0, 0])
+        self.assertEqual(sleeps, [2.0, 4.0])
+
+        calls.clear()
+
+        def bad(method, url, headers, data, timeout):
+            calls.append(1)
+            return 400, b'{"error":{"message":"bad","code":100}}'
+
+        with self.assertRaises(instagram._GraphError):
+            instagram._upload_binary(bad, "https://rupload/x", "t",
+                                     self.video, 1000,
+                                     sleeper=lambda _s: None)
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

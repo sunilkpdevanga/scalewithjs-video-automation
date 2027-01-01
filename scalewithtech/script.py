@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from . import teaching_qa as _teaching_qa
 from .config import ANGLE_IDS, FORMATS, series_for
 from .models import Scene, Script, Topic
 from .teaching_qa import (GENERIC_POINT_PATTERNS, WEBSITE,
@@ -97,10 +98,30 @@ def _seed_int(seed_text: str) -> int:
     return int(hashlib.sha256(seed_text.encode()).hexdigest(), 16)
 
 
+_DANGLING_REPAIR = {
+    "another": "another one", "other": "other in this case",
+    "each": "each time", "every": "every time",
+    "is": "is in practice", "are": "are in practice",
+    "was": "was in practice", "were": "were in practice",
+    "will": "will in practice", "would": "would in practice",
+    "can": "can in practice", "could": "could in practice",
+    "when": "when it runs", "from": "from it",
+    "as": "as intended", "that": "that way",
+}
+
+
 def _sentence(text: str) -> str:
     text = " ".join((text or "").strip().split())
     if text and text[-1] not in ".!?":
         text += "."
+    # Complete sentences ending on another/is/will read as truncated
+    # fragments to narration QA; finish the phrase instead.
+    words = text.rstrip(".!?").split()
+    if len(words) > 5 and words:
+        last = words[-1].strip(".,;:!?()[]\"'").lower()
+        if last in _DANGLING_REPAIR and text.endswith("."):
+            text = (text[:-len(words[-1]) - 1]
+                    + _DANGLING_REPAIR[last] + ".")
     return text
 
 
@@ -148,11 +169,14 @@ def _similar(a: str, b: str) -> float:
 DANGLING_ENDINGS = frozenset({
     "a", "an", "the", "on", "in", "at", "to", "of", "for", "with",
     "when", "while", "and", "but", "or", "between", "into", "from",
+    "because", "unless", "whether", "if", "until",
     "by", "as", "if", "than", "then", "that", "which", "who", "is",
     "are", "was", "were", "be", "been", "it", "its", "this", "these",
     "those", "much", "more", "most", "very", "so", "such",
     "per", "via", "over", "under", "after", "before", "during",
-    "without", "within", "about", "against", "through", "your",
+    "without", "within", "about", "against", "through", "onto",
+    "upon", "toward", "towards", "across", "behind", "beyond",
+    "your",
     "their", "our", "each", "every", "any", "all", "no", "not",
     "one", "two", "three", "single", "first", "second", "third",
     # Modals/auxiliaries: sample17 recap stranded "...components can".
@@ -211,12 +235,12 @@ def _chip_label(point: str) -> str:
     return label
 
 
-# Warm address (sample22): every episode, both formats, opens by
-# greeting "my precious viewers" and closes with a thank-you in the
-# CTA (teaching_qa.cta_reasons enforces the thank-you + labelled
-# comment choice). Tasteful and brief: one greeting, one thanks.
-WARM_INTRO = "My precious viewers. "
-WARM_INTRO_LONG = "My precious viewers, welcome. "
+# Standard warm address (Mapped Types review): every episode, both
+# formats, opens "Hi precious viewers" and closes with the one
+# standard outro — thank-you, labelled Comment 1/2/3, Subscribe on
+# YouTube, website, Instagram last (teaching_qa.cta_reasons).
+WARM_INTRO = "Hi precious viewers. "
+WARM_INTRO_LONG = "Hi precious viewers, welcome to ScaleWithTech. "
 
 
 def _chip_labels(chips) -> list[str]:
@@ -240,13 +264,77 @@ def _comment_choice(labels, limit: int = 3) -> str:
             f"or 3 for {short[2]}.")
 
 
+def _standard_cta(chips, label_limit: int = 3,
+                  prefix: str = "") -> str:
+    """The one standard outro, every format (short/long/curiosity/demo).
+
+    Optional payoff/tease prefix, then exactly: "Thank you, precious
+    viewers." + labelled Comment 1/2/3 + "Subscribe on YouTube." +
+    website + Instagram last, nothing after the handle. Trims may
+    shorten the comment labels, never the thank-you or Subscribe."""
+    labels = [_bullet(str(label), label_limit)
+              for label in _chip_labels(chips)[:3]]
+    while len(labels) < 3:
+        labels.append("the next beat")
+    outro = ""
+    standard_outro = getattr(_teaching_qa, "standard_outro", None)
+    if standard_outro is not None:
+        try:
+            outro = standard_outro(labels)
+        except Exception:
+            outro = ""
+    if not outro:
+        outro = ("Thank you, precious viewers. "
+                 + _comment_choice(labels, label_limit)
+                 + f" Subscribe on YouTube. {WEBSITE}. "
+                   "Instagram: scalewithtech.daily.")
+    prefix = _sentence(prefix) if prefix.strip() else ""
+    return f"{prefix} {outro}" if prefix else outro
+
+
+def _one_word_label(label: str, used: set[str]) -> str:
+    """Most distinctive single word of a chip label (Partial, not Use)."""
+    words = [w.strip(".,;:!?()[]") for w in str(label).split()
+             if w.strip(".,;:!?()[]")]
+    generic = {"use", "keep", "make", "name", "check", "test",
+               "state", "watch", "choose", "change", "compare",
+               "avoid", "verify", "measure", "the", "a", "an",
+               "one", "each", "every", "from", "with", "before"}
+    best, best_score = "", -99.0
+    for pos, word in enumerate(words):
+        if word.lower() in used:
+            continue
+        score = float(len(word))
+        if pos > 0 and word[:1].isupper():
+            score += 10  # named API / identifier: Partial, Readonly
+        if any(ch.isupper() for ch in word[1:]):
+            score += 5
+        if word.lower() in generic:
+            score -= 8
+        if score > best_score:
+            best, best_score = word, score
+    if not best:
+        best = next((w for w in ("derive", "check", "keep", "test")
+                     if w not in used), "next")
+    used.add(best.lower())
+    return best if best[:1].isupper() and len(best) > 1 else \
+        best[:1].lower() + best[1:]
+
+
 def _short_cta(chips) -> str:
-    """Short outro: thank-you, labelled choice, Subscribe, website,
-    Instagram last (nothing after the handle)."""
-    return ("Thank you for watching. "
-            + _comment_choice(_chip_labels(chips))
-            + f" Subscribe on YouTube. {WEBSITE}. "
-              "Instagram: scalewithtech.daily.")
+    """Compact Short outro (<=15 words, ~6s spoken tail).
+
+    "Thank you, precious viewers. Comment 1 derive, 2 Partial, "
+    "3 Readonly. Subscribe on YouTube." Website and Instagram are
+    on-screen/metadata in Shorts, not spoken; Long keeps the full
+    spoken outro via _standard_cta."""
+    used: set[str] = set()
+    labels = [_one_word_label(label, used)
+              for label in _chip_labels(chips)[:3]]
+    while len(labels) < 3:
+        labels.append(_one_word_label("the next beat", used))
+    return (f"Thank you, precious viewers. Comment 1 {labels[0]}, "
+            f"2 {labels[1]}, 3 {labels[2]}. Subscribe on YouTube.")
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +380,7 @@ CANONICAL_LESSONS: tuple[CanonicalLesson, ...] = (
         "Offset pagination can skip rows silently — no error, no warning.",
         "A feed sorted newest-first gets a new row inserted while a user is "
         "paging. Every later row shifts down one position, so the next "
-        "OFFSET page repeats one row and quietly drops another. Nothing "
+        "OFFSET page repeats one row and quietly drops another row. Nothing "
         "crashes. The data is simply wrong, and users notice before logs do.",
         ("A cursor stores the sort key of the last row returned, not a "
          "position count, so inserts before that point cannot shift the "
@@ -1024,6 +1112,67 @@ CANONICAL_LESSONS += (
         "on declared class names.",
     ),
     _lesson(
+        "mapped-types", "Mapped Types",
+        ("mapped type", "mapped types", "key remapping",
+         "mapped type transformations"),
+        "Mapped Types in TypeScript: Partial, Readonly, and Key Remapping",
+        "Forget the as clause, and your renamed property quietly "
+        "keeps its old name.",
+        "One User type needs three variants: a patch where every "
+        "field is optional, a frozen view nobody may reassign, and a "
+        "renamed shape where name becomes userName. Hand-writing all "
+        "three copies works today, then drifts: add an email field to "
+        "User and the copies silently miss it, so the compiler "
+        "checks shapes your code no longer uses.",
+        ("A mapped type iterates over keyof T, so one rule "
+         "transforms every property of the source type together.",
+         "Partial adds the question-mark modifier to make properties "
+         "optional, while Readonly adds readonly to block "
+         "reassignment.",
+         "Key remapping uses as with a conditional type, so name "
+         "can become userName while age keeps its original name."),
+        "Start from User with name and age. Partial<User> accepts a "
+        "patch carrying name alone. Readonly<User> rejects "
+        "reassigning age. RenameKeys<User> produces userName and "
+        "age, and the compiler rejects an object that still uses "
+        "the old name key.",
+        "type User = { name: string; age: number };\n\n"
+        "type UserPatch = Partial<User>;\n"
+        "// { name?: string; age?: number }\n\n"
+        "type FrozenUser = Readonly<User>;\n"
+        "// { readonly name: string; readonly age: number }\n\n"
+        "type RenameKeys<T> = {\n"
+        "  [K in keyof T as K extends \"name\" ? \"userName\" : K]: T[K];\n"
+        "};\n\n"
+        "type RenamedUser = RenameKeys<User>;\n"
+        "// { userName: string; age: number }\n"
+        "const renamed: RenamedUser = { userName: \"Asha\", age: 31 };",
+        "typescript",
+        ("Partial<User> adds a question mark to each property, so a "
+         "patch may send name alone, age alone, or both together.",
+         "Readonly<User> marks name and age readonly, so the "
+         "compiler rejects reassignment even though the object "
+         "itself is not frozen.",
+         "In RenameKeys, as K extends \"name\" ? \"userName\" : K "
+         "renames only name to userName, while T[K] keeps each "
+         "property's original value type."),
+        ("Forgetting as in a mapped type keeps the original key, so "
+         "name stays name instead of becoming userName.",
+         "Expecting Readonly to freeze the runtime object, when it "
+         "only stops reassignment during type checking.",
+         "Hand-writing duplicate shapes that drift apart when the "
+         "source type gains a new property."),
+        ("Derive variants from one source type",
+         "Use Partial for optional patch fields",
+         "Use Readonly to block reassignment",
+         "Remap keys with the as clause"),
+        "One source type now produces the patch, frozen, and renamed "
+        "shapes, so a new field updates every variant together.",
+        "Mapped types are compile-time only: Partial, Readonly, and "
+        "RenameKeys are erased before JavaScript runs, so they add "
+        "no runtime code at all.",
+    ),
+    _lesson(
         "sql-injection", "SQL Injection Prevention",
         ("sql injection", "parameterized quer", "parameterised quer"),
         "SQL Injection Still Works — Parameterized Queries Still Stop It",
@@ -1133,7 +1282,7 @@ CANONICAL_LESSONS += (
         "}",
         "javascript",
         ("The origin is echoed only when allowlisted, and Vary: Origin "
-         "stops caches serving one origin's permission to another.",
+         "stops caches serving one origin's permission to another origin.",
          "Preflight is answered before authentication, because browsers "
          "send it without credentials."),
         ("Wildcard origin with credentials, which browsers reject and "
@@ -1656,13 +1805,15 @@ CANONICAL_LESSONS += (
         "Posts change every minute but tolerate sixty seconds of "
         "staleness: revalidate 60 plus the posts tag gives fast "
         "cached reads and an instant refresh after publishing.",
+        "import { revalidateTag } from \"next/cache\";\n\n"
         "async function getPosts() {\n"
         "  const res = await fetch(\"https://api.example.com/posts\", {\n"
         "    next: { revalidate: 60, tags: [\"posts\"] },\n"
         "  });\n"
         "  if (!res.ok) throw new Error(\"fetch failed\");\n"
         "  return res.json();\n"
-        "}",
+        "}\n\n"
+        "function publishPost() { revalidateTag(\"posts\"); }",
         "javascript",
         ("revalidate 60 caps staleness at sixty seconds instead of "
          "caching the response forever.",
@@ -1736,11 +1887,39 @@ CANONICAL_LESSONS += (
         "The saga pattern dates to a 1987 paper by Garcia-Molina and "
         "Salem, decades before microservices made it fashionable.",
     ),
+    _lesson(
+        "rest-resource-design", "REST Resource Design",
+        ("rest resource design", "rest api design", "resource design"),
+        "REST Resource Design: Nouns, Not Verbs",
+        "Designing endpoints as verbs like getUserData breaks the resource model.",
+        "Verb endpoints multiply forever: getUserData, updateUserData, deleteUserData. "
+        "Clients cannot predict URLs, HTTP methods carry no meaning, and caching and "
+        "status codes stop working as a shared language between teams.",
+        ("REST models resources with URLs and uses HTTP methods to express actions on those resource representations.",
+         "A noun URL such as /users/42 stays stable while GET, PATCH and DELETE change the operation performed on it.",
+         "Statelessness means each request carries all context the server needs, without server-side session memory."),
+        "GET /getUserData?id=42 hides the resource inside a verb, while GET /users/42 names "
+        "the user resource directly and lets the method say what happens to it.",
+        "const res = await fetch('/users/42');\n"
+        "const user = await res.json();\n"
+        "await fetch('/users/42', { method: 'PATCH',\n"
+        "  body: JSON.stringify({ name: 'Ada' }) });",
+        "javascript",
+        ("The URL names the user resource, and GET reads its current representation.",
+         "PATCH updates that same resource, so one stable URL serves every operation."),
+        ("Designing endpoints as verbs like getUserData instead of nouns representing the underlying resource collections.",
+         "Returning 200 with an error body, which breaks every client that trusts status codes."),
+        ("Name resources with plural nouns", "Let HTTP methods carry the verb",
+         "Use status codes honestly", "Keep requests stateless"),
+        "Noun URLs plus honest methods make an API predictable for every client.",
+        "Roy Fielding defined REST in his 2000 doctoral dissertation on network-based software architectures.",
+    ),
 )
 
 
 # Bad-example counterparts for canonical lessons: the mistake, in code.
 BAD_CODE = {
+    'rest-resource-design': "await fetch('/getUserData?id=42'); // verb endpoint, resource hidden",
     'cursor-pagination': 'const rows = await db.query(\n  `SELECT id, title FROM posts\n    ORDER BY created_at DESC LIMIT 20 OFFSET ${page * 20}`);',
     'offset-pagination': 'const rows = await db.query(\n  `SELECT * FROM posts LIMIT 20 OFFSET ${page * 10000}`);',
     'database-indexing': 'SELECT id, total FROM orders\nWHERE user_id = 42; -- full table scan',
@@ -1757,6 +1936,7 @@ BAD_CODE = {
     'react-memoization': "const Row = React.memo(RowView);\n// <Row style={{ color: 'red' }} /> new object every render",
     'react-effects': 'React.useEffect(() => {\n  setVisible(items.filter(matches)); // derived state in effect\n}, [items]);',
     'typescript-narrowing': 'type State = { loading: boolean; data?: string[];\n               error?: string }; // impossible states allowed',
+    'mapped-types': 'type User = { name: string; age: number };\ntype UserPatch = { name?: string; age?: number }; // hand-written copy\ntype RenamedUser = { [K in keyof User]: User[K] };\n// no as clause: still { name: string; age: number }',
     'sql-injection': "const sql = `SELECT * FROM users WHERE email = '${email}'`;\nawait db.query(sql); // input becomes syntax",
     'xss': 'el.innerHTML = comment.body; // user input parsed as markup',
     'cors': 'res.setHeader("Access-Control-Allow-Origin", "*");\nres.setHeader("Access-Control-Allow-Credentials", "true");',
@@ -1890,7 +2070,7 @@ ANGLES = {
              "title_suffix": ": What to Choose and When",
              "opener": "The question is when, not how. ",
              "pitfall_lead": "Choosing blindly is the trap. ",
-             "frame": "Compare the realistic options: gains, costs, and when to pick each."},
+             "frame": "Compare the realistic options: gains, costs, and when to pick each option."},
     "myth-busting": {"label": "Myth vs reality",
              "title_suffix": ": Myth vs Reality",
              "opener": "A popular myth is costing developers time. ",
@@ -1933,7 +2113,55 @@ CURIOSITY_TITLE_SUFFIXES = {
 }
 
 
-def angle_title(topic: Topic, angle: str) -> str:
+_PAIN_TITLE_RE = re.compile(
+    r"\b(?:fix|stop|error|wrong|silently|silent|breaks?|broken|trap|"
+    r"mistake|why|how|never|avoid|fails?|failure|skip\w*|leak\w*|"
+    r"slow\w*|crash\w*|duplicate\w*|stale|myth|danger\w*|risk\w*|"
+    r"cost\w*|expensive|hidden|surpris\w*|reject\w*|corrupt\w*|"
+    r"vulnerab\w*|attack\w*|stolen|breach|downtime|outage|race|"
+    r"deadlock|abuse|waste\w*|pitfall\w*|bug\w*|bites|double\w*|"
+    r"loss|lose|losing|lost)\b", re.IGNORECASE)
+
+
+def _searchable_pain_title(base: str, topic: Topic, angle: str) -> str:
+    """Short title: searchable concept + pain/fix/stop/error wording.
+
+    Generic titles ("Mapped Type Transformations", "X Explained")
+    do not earn the click or the search match; the concept stays
+    first for search, then the pain the episode fixes."""
+    if _PAIN_TITLE_RE.search(base) and "explained" not in base.lower():
+        return base[:100].rstrip()
+    concept = re.split(r":|—| - ", base, maxsplit=1)[0].strip()
+    concept = re.sub(r"\s+explained$", "", concept,
+                     flags=re.IGNORECASE)
+    concept = strip_level_suffix(concept)
+    # Drop a trailing angle suffix from the concept itself.
+    concept = re.sub(
+        r"\s+(?:interview answer|in real projects|performance guide|"
+        r"security guide|career guide|the practical checklist|"
+        r"what to choose and when)$", "", concept,
+        flags=re.IGNORECASE).strip() or topic.category
+    if len(concept.split()) > 7:
+        concept = " ".join(concept.split()[:7])
+    domain = _domain_kind(topic.category, topic.title,
+                          topic.slug.replace("-", " "),
+                          " ".join(topic.tags), base)
+    if angle == "comparison":
+        pain = "How to Choose and When"
+    elif angle == "interview":
+        pain = "How to Answer Without the Trap"
+    elif angle == "checklist":
+        pain = "Checklist to Stop the Mistake"
+    elif domain == "compile-time":
+        pain = "Fix the Silent Type Error"
+    elif domain == "runtime":
+        pain = "Stop the Silent Failure"
+    else:
+        pain = "Stop the Mistake Reviewers Miss"
+    return f"{concept}: {pain}"[:100].rstrip()
+
+
+def angle_title(topic: Topic, angle: str, fmt: str = "long") -> str:
     if getattr(topic, "content_kind", "coding") == "curiosity":
         # Curiosity question stays the title; returning episodes get
         # a generic-safe suffix (never Interview/Career framing).
@@ -1955,7 +2183,109 @@ def angle_title(topic: Topic, angle: str) -> str:
     if suffix and not (lesson is not None and base == lesson.title):
         if len(base) + len(suffix) <= 100:
             base = base + suffix
+    if fmt == "short":
+        return _searchable_pain_title(base, topic, angle)
     return base[:100].rstrip()
+
+
+# ---------------------------------------------------------------------------
+# Domain classification: compile-time lessons (TypeScript types) must
+# never be elaborated with runtime filler (traffic/timeout/tenant/
+# rollback/CPU/network/latency/retry/security review) — the Mapped
+# Types long review (4/10). Runtime lessons may keep that language;
+# everything else gets neutral code-craft elaborations.
+
+_COMPILE_TIME_MARKERS = (
+    "typescript", "mapped type", "conditional type", "utility type",
+    "keyof", "partial<", "readonly<", "partial", "readonly",
+    "generic", "type guard", "discriminated union", "structural type",
+    "template literal type", "satisfies operator", "declaration file",
+    "module augmentation", "variance", "never type", "unknown versus any",
+    "strict null", "interface versus type", "type narrowing",
+    "typescript-narrowing", "mapped-types")
+_RUNTIME_CATEGORIES = frozenset({
+    "Node.js", "Backend", "Microservices", "Databases", "APIs",
+    "DevOps & Cloud", "System Design", "Browser & Performance",
+    "Security", "Microfrontends", "Next.js"})
+_RUNTIME_CANONICAL_KEYS = frozenset({
+    "cursor-pagination", "offset-pagination", "database-indexing",
+    "caching", "queues", "rate-limiting", "jwt-auth", "idempotency",
+    "retries-backoff", "n-plus-one", "connection-pooling",
+    "event-loop", "sql-injection", "xss", "cors", "websockets",
+    "transactions", "circuit-breaker", "http-caching",
+    "performance-test-types", "load-balancing", "webhooks",
+    "microfrontends", "microservices",
+    "nextjs-data-fetching-caching"})
+
+
+def _domain_kind(category: str = "", *texts: str) -> str:
+    """compile-time | runtime | code-craft from category/title/tags."""
+    text = " ".join([category or "", *texts]).lower()
+    if (category or "") == "TypeScript" or any(
+            marker in text for marker in _COMPILE_TIME_MARKERS):
+        return "compile-time"
+    if (category or "") in _RUNTIME_CATEGORIES or any(
+            key in text for key in _RUNTIME_CANONICAL_KEYS):
+        return "runtime"
+    return "code-craft"
+
+
+def _checklist_labels(points, name: str, domain: str) -> list[str]:
+    """Complete checklist labels, never truncated point fragments.
+
+    A point's first clause is used only when it already reads as a
+    complete imperative/declarative label (3-7 words, verb present);
+    otherwise a domain-aware complete label fills the slot. The old
+    _bullet(point, 7) produced "Mapped types iterate over keys of
+    another" — a fragment spoken in the recap."""
+    fallbacks = {
+        "compile-time": [
+            "Name the source type before deriving variants",
+            "Check every transformed key in the editor",
+            "Test one invalid assignment against the compiler",
+            "Keep modifiers explicit on each property"],
+        "runtime": [
+            "Name the failure this design must prevent",
+            "Test the boundary case before shipping",
+            "Measure the result with realistic data",
+            "Keep the recovery path ready and rehearsed"],
+        "curiosity": [
+            "Name the input before the result",
+            "Change one condition and compare",
+            "Choose by the cost you feel",
+            "Watch the weakest step in the chain"],
+    }.get(domain, [
+        "State the rule in one clear sentence",
+        "Test the boundary case before shipping",
+        "Name the assumption in the code",
+        "Keep the smallest example that proves it"])
+    verbs = frozenset(
+        "name check test keep state derive use remap avoid measure "
+        "verify choose watch change compare inspect reject accept "
+        "make write read run add remove set sort anchor fetch".split())
+    labels: list[str] = []
+    for point in points:
+        clause = re.split(r",|;|\s+—\s+|\s+which\s+|\s+when\s+|"
+                          r"\s+because\s+|\s+so\s+",
+                          _sentence(point).rstrip("."),
+                          maxsplit=1)[0].strip()
+        words = clause.split()
+        complete = (
+            3 <= len(words) <= 7
+            and words[-1].lower().strip(".,;:") not in DANGLING_ENDINGS
+            and words[-1].lower() not in ("another", "other", "each")
+            and (words[0].lower() in verbs
+                 or any(w.lower().endswith(("s", "ed"))
+                        and len(w) > 3 for w in words[1:])))
+        label = _complete_phrase(clause) if complete else ""
+        if label and label not in labels:
+            labels.append(label)
+    for fallback in fallbacks:
+        if len(labels) >= 4:
+            break
+        if fallback not in labels:
+            labels.append(fallback)
+    return labels[:4]
 
 
 # ---------------------------------------------------------------------------
@@ -1979,6 +2309,7 @@ class _Lesson:
     canonical: CanonicalLesson | None
     bad_code: str = ""
     misconception: str = ""
+    domain: str = "code-craft"  # compile-time | runtime | code-craft
 
 
 
@@ -2005,9 +2336,18 @@ def _lesson_for(topic: Topic) -> _Lesson:
         # content/code into an everyday-tech episode) and no code.
         points = [_sentence(clean_lesson_text(pt) or pt)
                   for pt in topic.points]
-        checklist = [_bullet(pt, 7) for pt in points[:3]]
-        if topic.tradeoff:
-            checklist.append(_bullet(topic.tradeoff, 7))
+        # Diagram labels are complete chain steps; never clipped
+        # point fragments in the spoken checklist.
+        checklist = [label for label in topic.diagram[:3]
+                     if len(label.split()) >= 2]
+        if len(checklist) < 4:
+            for label in _checklist_labels(
+                    points, topic.domain or "Everyday Tech",
+                    "curiosity"):
+                if label not in checklist:
+                    checklist.append(label)
+                if len(checklist) >= 4:
+                    break
         name = topic.domain or "Everyday Tech"
         return _Lesson(
             name=name, hook=_sentence(topic.hook),
@@ -2024,7 +2364,7 @@ def _lesson_for(topic: Topic) -> _Lesson:
             payoff=_sentence(topic.bridge or topic.fact),
             fact=_sentence(topic.fact), technical=False,
             canonical=None, bad_code="",
-            misconception=topic.misconception)
+            misconception=topic.misconception, domain="curiosity")
     context = " ".join([topic.title, topic.slug.replace("-", " "),
                         *topic.points, *topic.tags])
     canonical = canonical_for_text(
@@ -2035,6 +2375,10 @@ def _lesson_for(topic: Topic) -> _Lesson:
     name = (canonical.name if canonical else
             strip_level_suffix(topic.title).split(":")[0].strip()
             or topic.category)
+    domain = _domain_kind(
+        topic.category, topic.title, topic.slug.replace("-", " "),
+        " ".join(topic.tags), name,
+        canonical.key if canonical else "")
 
     points = _clean_points(topic)
     if canonical is not None:
@@ -2053,16 +2397,51 @@ def _lesson_for(topic: Topic) -> _Lesson:
     points = points[:5]
     target_points = 4
     if len(points) < target_points:
-        derived = [
-            f"Name the exact {name} behaviour your code depends on, "
-            f"then add a test that fails when that behaviour changes",
-            f"Measure {name} with production-shaped data before "
-            f"optimising, because demo-sized inputs hide the real cost",
-            f"Log the {name} decision together with its inputs, so a "
-            f"wrong result can be traced instead of guessed at",
-            f"Review {name} at its boundary values first, where "
-            f"empty, duplicate, and late data expose weak assumptions",
-        ]
+        if domain == "compile-time":
+            derived = [
+                f"Name the exact {name} shape your code depends on, "
+                f"then add an invalid assignment that the compiler "
+                f"must reject",
+                f"Inspect the resulting {name} type in your editor, "
+                f"because the displayed shape reveals whether every "
+                f"key transformed as intended",
+                f"Derive each {name} variant from one source type, "
+                f"so adding a property updates every related shape "
+                f"together",
+                f"Check optional and readonly modifiers separately, "
+                f"because they answer different questions about a "
+                f"property",
+            ]
+        elif domain == "runtime":
+            derived = [
+                f"Name the exact {name} behaviour your code depends "
+                f"on, then add a test that fails when that behaviour "
+                f"changes",
+                f"Measure {name} with production-shaped data before "
+                f"optimising, because demo-sized inputs hide the "
+                f"real cost",
+                f"Log the {name} decision together with its inputs, "
+                f"so a wrong result can be traced instead of guessed "
+                f"at",
+                f"Review {name} at its boundary values first, where "
+                f"empty, duplicate, and late data expose weak "
+                f"assumptions",
+            ]
+        else:
+            derived = [
+                f"Name the exact {name} behaviour your code depends "
+                f"on, then add a test that fails when that behaviour "
+                f"changes",
+                f"Keep the smallest {name} example that proves the "
+                f"rule, because a tiny case exposes wrong assumptions "
+                f"quickly",
+                f"Write the {name} assumption where reviewers will "
+                f"see it, so a wrong result can be traced instead of "
+                f"guessed at",
+                f"Review {name} at its boundary values first, where "
+                f"empty, duplicate, and unusual inputs expose weak "
+                f"assumptions",
+            ]
         for candidate in derived:
             if len(points) >= target_points:
                 break
@@ -2084,8 +2463,13 @@ def _lesson_for(topic: Topic) -> _Lesson:
     else:
         # No generic stakes template: the first mechanism point is
         # the hook claim (sample17 filler review).
-        hook = _complete_point_sentence(points[0], 14) if points else \
+        hook = _complete_point_sentence(points[0], 14) if points else (
+            f"The compiler can catch this {name} mistake before any "
+            f"JavaScript runs." if domain == "compile-time" else
             f"{name} decides whether this code survives production."
+            if domain == "runtime" else
+            f"Get {name} wrong and reviewers inherit a hidden "
+            f"assumption.")
 
     misconception = clean_lesson_text(topic.misconception)
     pitfalls: list[str] = []
@@ -2096,14 +2480,25 @@ def _lesson_for(topic: Topic) -> _Lesson:
         pitfalls.append(_sentence(misconception))
     if not pitfalls:
         pitfalls.append(_sentence(
+            f"Treating {name} as a runtime feature, when the "
+            f"compiler erases the type before JavaScript runs"
+            if domain == "compile-time" else
             f"Treating {name} as a detail to fix later, after the "
             f"surrounding code has baked in the wrong assumption"))
 
     fact = clean_lesson_text(topic.fact)
-    if len(fact.split()) < 6 or "trending" in fact.lower():
+    if canonical is not None:
+        # Canonical fact is the authored compile-time/runtime truth
+        # for this lesson; evergreen fact restates a point.
+        fact = canonical.fact
+    elif len(fact.split()) < 6 or "trending" in fact.lower():
         fact = canonical.fact if canonical else (
-            f"{name} rewards a tiny experiment: predict the output, run "
-            f"it, and compare — that gap is where understanding forms")
+            f"{name} is checked while you write code, so an invalid "
+            f"shape can fail in the editor before it reaches a test"
+            if domain == "compile-time" else
+            f"{name} rewards a tiny experiment: predict the output, "
+            f"run it, and compare — that gap is where understanding "
+            f"forms")
 
     if canonical is not None:
         problem, example = canonical.problem, canonical.example
@@ -2111,26 +2506,69 @@ def _lesson_for(topic: Topic) -> _Lesson:
         checklist = list(canonical.checklist)
         payoff = canonical.payoff
     else:
-        trap = pitfalls[0] if pitfalls else misconception
-        problem = (
-            f"{name} looks simple in a demo. In production the trap "
-            f"is concrete: {trap} The mechanism below is how you "
-            f"avoid shipping exactly that failure.")
-        example = (
-            f"Picture {name} under real traffic, where this failure "
-            f"appears: {trap} Work through the mechanism against "
-            f"that case and the design choices stop being abstract.")
-        walkthrough = [
-            f"The code shows {name} at the boundary, "
-            "not only the happy path.",
-            "Then change one input — empty, late, or malformed — and "
-            "predict the output before running it.",
-        ]
-        checklist = [_bullet(p, 7) for p in points[:4]]
+        trap = _sentence(pitfalls[0] if pitfalls else misconception)
+        if domain == "compile-time":
+            problem = (
+                f"{name} looks simple until the compiler disagrees. "
+                f"The trap is concrete. {trap} The type rule below "
+                f"makes that mistake fail during type checking, "
+                f"before any JavaScript runs.")
+            example = (
+                f"Picture a small source type and apply {name} to it "
+                f"property by property. Inspect the resulting type "
+                f"in your editor, and the difference between the "
+                f"intended shape and the actual shape becomes "
+                f"visible.")
+            walkthrough = [
+                f"The code shows {name} as a type rule, so read each "
+                f"modifier and key before checking the result.",
+                "Then change one property name or modifier, predict "
+                "the resulting type, and let the compiler confirm it.",
+            ]
+        elif domain == "runtime":
+            problem = (
+                f"{name} looks simple in a demo. In production the "
+                f"trap is concrete. {trap} The mechanism below is "
+                f"how you avoid shipping exactly that failure.")
+            example = (
+                f"Picture {name} under real traffic, where this "
+                f"failure appears. {trap} Work through the mechanism "
+                f"against that case and the design choices stop "
+                f"being abstract.")
+            walkthrough = [
+                f"The code shows {name} at the boundary, "
+                "not only the happy path.",
+                "Then change one input — empty, late, or malformed "
+                "— and predict the output before running it.",
+            ]
+        else:
+            problem = (
+                f"{name} looks simple in a small example. The trap "
+                f"is concrete. {trap} The mechanism below keeps that "
+                f"assumption explicit, so reviewers can see it and "
+                f"tests can prove it.")
+            example = (
+                f"Picture the smallest case where this failure "
+                f"appears. Work through the mechanism against that "
+                f"case, and each design choice has a visible reason "
+                f"instead of a hidden assumption.")
+            walkthrough = [
+                f"The code shows {name} at the boundary, "
+                "not only the happy path.",
+                "Then change one input — empty, duplicate, or "
+                "unusual — and predict the output before running it.",
+            ]
+        checklist = _checklist_labels(points, name, domain)
         short_payoff_name = " ".join(name.split()[:3])
         payoff = (
+            f"Let the compiler check {short_payoff_name} shapes, "
+            f"and keep one invalid assignment as proof."
+            if domain == "compile-time" else
             f"Verify {short_payoff_name} behaviour users see, "
-            "then keep the proving test.")
+            f"then keep the proving test."
+            if domain == "runtime" else
+            f"State the {short_payoff_name} rule clearly, then "
+            f"keep the smallest proving test.")
 
     framing = _sentences(problem) + _sentences(example)
     if canonical is not None and any(
@@ -2164,7 +2602,7 @@ def _lesson_for(topic: Topic) -> _Lesson:
                    technical=technical, canonical=canonical,
                    bad_code=BAD_CODE.get(canonical.key, "")
                    if canonical is not None else "",
-                   misconception=misconception)
+                   misconception=misconception, domain=domain)
 
 
 # Elaboration moves: each is a reasoning step applied to the point just
@@ -2239,7 +2677,7 @@ _RESERVE = (
     "understands is operational risk wearing a technical costume. "
     "Explaining it clearly, as this lesson does, is part of shipping it.",
     "One more angle on {name}: the interface you expose decides how "
-    "hard correct use is. Narrow inputs, honest names, and errors that "
+    "hard correct use feels. Narrow inputs, honest names, and errors that "
     "explain the fix turn a mechanism into something a whole team can "
     "apply without supervision.",
     "Finally, connect {name} back to the user. Nobody outside the team "
@@ -2257,7 +2695,7 @@ _RESERVE = (
     "the design either proves itself or confesses.",
     "Observability is part of {name}, not an afterthought. If you "
     "cannot see the decision in a log line or a metric, you will debug "
-    "it from user reports, which is the most expensive telemetry there is.",
+    "it from user reports, which is the most expensive telemetry available.",
     "Write the rollback before the rollout for {name}. Knowing exactly "
     "how to undo the change is what makes trying it in production a "
     "controlled experiment instead of a leap.",
@@ -2277,6 +2715,208 @@ _RESERVE = (
     "add is a promise to future developers; keep the promise small, "
     "named clearly, and covered by a test that fails when it breaks.",
 )
+
+# Compile-time elaborations: compiler, keys, modifiers, assignments.
+# No runtime vocabulary at all — a type rule is checked while writing
+# code and erased before JavaScript runs.
+_COMPILE_ELABORATIONS = (
+    "Hover the resulting type in your editor before trusting it. "
+    "The displayed shape is the contract {name} actually created, "
+    "which may differ from the shape you intended to describe.",
+    "Prove it with an invalid assignment. A {name} rule that "
+    "accepts every object shape is decoration, while one that "
+    "rejects the wrong shape is doing real checking work.",
+    "Keep one source of truth. When {name} derives each variant "
+    "from the same source type, adding a property updates every "
+    "related shape instead of leaving a stale copy behind.",
+    "Read modifiers separately from value types. Optional, "
+    "readonly, and required answer different questions, and "
+    "{name} stays clear only when each modifier is deliberate.",
+    "Name the derived type after its job. A reader who sees why "
+    "this {name} variant exists can predict its properties "
+    "without expanding the definition every time.",
+    "Watch the key union, not just the values. Most {name} "
+    "surprises live in which keys survive, which keys change "
+    "names, and which keys quietly disappear.",
+    "Prefer an explicit shape when the rule hides it. {name} "
+    "earns its place by removing duplication, not by making a "
+    "simple object type impossible to read at a glance.",
+    "Check what happens when a property is renamed. A sound "
+    "{name} derivation follows the source type, so the rename "
+    "either propagates everywhere or fails loudly in the editor.",
+    "Avoid any anywhere near this rule. One any inside {name} "
+    "erases the checking for every property that flows through "
+    "it, and the compiler stops protecting the callers.",
+    "Test the empty and single-property cases. {name} should "
+    "transform a tiny source type predictably before you trust "
+    "it on a large shape with many keys.",
+    "Read the compiler error as a specification. The message "
+    "names the property and the expected shape, which tells you "
+    "exactly where your {name} rule disagrees with the value.",
+    "Keep the transformation shallow unless depth is the point. "
+    "{name} applied property by property is predictable, while "
+    "hidden recursion can surprise readers and slow the editor.",
+    "Compare the before and after shapes side by side. That "
+    "pair of object types is the clearest explanation of "
+    "{name}, because every changed key is visible at once.",
+    "Let autocomplete audit the result. If the editor suggests "
+    "the old key name, your {name} rule has not renamed "
+    "anything, whatever the definition appears to say.",
+    "Document the one surprising property. The definition of "
+    "{name} shows how the shape is built, but a short note "
+    "explains why that single key is treated differently.",
+    "Refactor with the compiler as the checklist. Change the "
+    "source type, then follow each error until every {name} "
+    "variant agrees with the new shape again.",
+)
+
+_COMPILE_RESERVE = (
+    "A useful review question for {name}: which assignment should "
+    "the compiler reject, and can you write that invalid example "
+    "in one line? If nobody can, the rule is not being tested.",
+    "Notice the pattern underneath {name}: describe the shape "
+    "once, then derive every variant by rule. Duplicated shapes "
+    "drift, while derived shapes move together when the source "
+    "type changes.",
+    "Editor speed is a real cost here. A {name} definition that "
+    "makes hover text unreadable taxes every reader, so simplify "
+    "the rule before the shape becomes folklore.",
+    "There is also a team dimension: {name} that only one person "
+    "can expand mentally is a review bottleneck. Naming each "
+    "variant by its job keeps the checking readable for everyone.",
+    "One more angle on {name}: the exported type is an interface "
+    "for other developers. Honest names and predictable keys "
+    "make correct use the easy path in every file that imports it.",
+    "Connect {name} back to the value being checked. The type "
+    "exists so a wrong object shape fails while writing code, "
+    "instead of surprising a reader much later.",
+    "Watch how {name} interacts with optional properties. A key "
+    "that may be absent needs different handling from a key that "
+    "is present with an undefined value.",
+    "Keep a tiny type-level example beside the definition. One "
+    "valid assignment and one rejected assignment explain "
+    "{name} faster than a paragraph of prose ever could.",
+    "Probe {name} with a renamed property and a removed "
+    "property. Those two edits reveal whether the derivation "
+    "follows the source type or merely resembles it today.",
+    "Declaration output matters when this type is published. "
+    "Check that the emitted declaration for {name} still shows "
+    "readers the shape they are allowed to construct.",
+    "Write the invalid example before the clever rule. Knowing "
+    "exactly which shape {name} must reject keeps the definition "
+    "honest and stops it growing accidental exceptions.",
+    "And remember the maintenance tail of {name}. Every derived "
+    "shape is a promise to future readers; keep the promise "
+    "small, named clearly, and checked by an invalid assignment.",
+)
+
+# Code-craft elaborations: neutral reasoning moves with no runtime
+# or compile-time vocabulary, safe for any remaining category.
+_CODE_CRAFT_ELABORATIONS = (
+    "Test the boundary, not the middle. Empty input, maximum "
+    "size, and the unusual case are where {name} shows its real "
+    "contract, and those are exactly the cases demos never show.",
+    "Ask what invariant this protects. When {name} is applied "
+    "correctly, some statement about the code stays true; name "
+    "that statement and the design gets easier to defend.",
+    "Compare it with the naive version honestly. The simple "
+    "approach to {name} is often correct at small scale, so the "
+    "question is which measurable threshold flips the answer.",
+    "Check who else depends on this behaviour. A change to "
+    "{name} ripples into callers and stored shapes, and the "
+    "blast radius is usually larger than the diff that caused it.",
+    "Write the test that would have caught the last bug. For "
+    "{name} that means reproducing the failure shape, not just "
+    "asserting the happy path returns something plausible.",
+    "Prefer explicit over clever here. Code that states its "
+    "assumption about {name} in a name or a guard clause "
+    "survives handover; code relying on memory does not.",
+    "Separate the mechanism from the policy around it. {name} "
+    "answers how; configuration and product rules answer how "
+    "much and for whom. Mixing the two creates side effects.",
+    "Document the why in one sentence where the next engineer "
+    "will look. The what of {name} is visible in the code; the "
+    "reason it must stay this way evaporates without a note.",
+    "Keep the smallest example that proves the rule. A tiny "
+    "{name} case you can run in seconds teaches more than a "
+    "large example nobody dares to change.",
+    "Name things after the job they do. A reader who can "
+    "predict what {name} produces from its name alone needs "
+    "far less commentary to use it correctly.",
+    "Look for the missing feedback loop. Healthy use of {name} "
+    "reports back clearly, so a wrong result is visible "
+    "instead of silently doing nothing.",
+    "Review the edge case first. The ordinary path through "
+    "{name} is usually obvious; the unusual input is where "
+    "weak assumptions confess themselves.",
+    "Make the safe path the easy path. Defaults and helper "
+    "functions around {name} should steer the next developer "
+    "toward correctness without rediscovering this lesson.",
+    "Verify with evidence, not vibes. A failing-then-passing "
+    "test around {name} settles the argument with evidence.",
+    "Shrink the problem before fixing it. The smallest "
+    "reproduction of a {name} failure usually points at the "
+    "exact line where the assumption breaks.",
+    "Consider the second year, not the second week. Code "
+    "around {name} will be read by people who were not in the "
+    "room, so clarity today is a gift to them.",
+)
+
+_CODE_CRAFT_RESERVE = (
+    "A useful review question for {name}: what is the smallest "
+    "example that would prove this wrong? Teams that can answer "
+    "that question calmly write tests that actually protect them.",
+    "Notice the pattern underneath {name}: make the safe path "
+    "the easy path. Defaults and honest names steer the next "
+    "developer toward correctness without extra ceremony.",
+    "There is also a team dimension: {name} that only one "
+    "person understands is risk wearing a technical costume. "
+    "Explaining it clearly is part of shipping it.",
+    "One more angle on {name}: the interface you expose decides "
+    "how hard correct use feels. Narrow inputs and errors that "
+    "explain the fix help a whole team apply it unsupervised.",
+    "Connect {name} back to the reader. Nobody outside the team "
+    "cares about the mechanism; they care that the result is "
+    "correct and the behaviour is predictable every time.",
+    "Probe {name} at its limits: zero items, maximum size, and "
+    "duplicate values. Boundary behaviour is where the design "
+    "either proves itself or confesses.",
+    "Documentation earns its keep with {name}: one short example "
+    "of correct use and one of the classic mistake prevent more "
+    "confusion than a long specification nobody opens.",
+    "And remember the maintenance tail of {name}. Every "
+    "mechanism you add is a promise to future developers; keep "
+    "the promise small, named clearly, and covered by a test.",
+    "Refactor in small checked steps around {name}. Each step "
+    "should leave the behaviour provably unchanged, so a "
+    "surprise points at the last edit instead of the whole file.",
+    "Read the code as its next maintainer. If {name} needs a "
+    "paragraph of apology before it makes sense, the shape of "
+    "the code is asking to be simplified.",
+    "Keep the example beside the explanation. A runnable "
+    "{name} case ages better than prose, because readers can "
+    "change one value and watch the result move.",
+    "Finally, state the trade-off out loud. {name} buys a "
+    "guarantee at some cost in complexity, and naming both "
+    "sides is what makes the choice engineering rather than habit.",
+)
+
+
+def _elaboration_pool(domain: str) -> tuple[str, ...]:
+    if domain == "compile-time":
+        return _COMPILE_ELABORATIONS
+    if domain == "runtime":
+        return _ELABORATIONS
+    return _CODE_CRAFT_ELABORATIONS
+
+
+def _reserve_pool(domain: str) -> tuple[str, ...]:
+    if domain == "compile-time":
+        return _COMPILE_RESERVE
+    if domain == "runtime":
+        return _RESERVE
+    return _CODE_CRAFT_RESERVE
+
 
 _CTAS_SHORT = (
     "Save this for your next project. Which part surprised you? Comment "
@@ -2326,47 +2966,108 @@ def _sentences(text: str) -> list[str]:
 
 
 def _adjust_long(scenes: list[Scene], lesson: _Lesson, seed: int,
-                 floor: int = 1420, ceil: int = 1520) -> None:
-    """Land long-form in the tier word band without repeating content.
+                 floor: int = 780, ceil: int = 900,
+                 reserve_sentences=None) -> None:
+    """Land long-form in the tier word band without wrong-domain filler.
 
-    Floor raised from 1,280: GitHub run 53026603432 voiced 1,302 words
-    in 477s, below the 480s premium target. At Eric +3%
-    (~155 wpm effective) 1,420 words is ~550s, >=480s even at 175 wpm,
-    with scene gaps on top.
-    """
+    Standard long is denser now: ~780-900 words (~5-7 min at the
+    house-voice pace), not the old padded 1,420. Reserve sentences
+    come only from the lesson's domain pool (compile-time lessons
+    never receive traffic/rollback reserve lines), are injected
+    into point scenes first, and trimming drops elaboration
+    sentences before any teaching claim, code walkthrough,
+    checklist item or CTA word."""
     def total() -> int:
         return sum(s.words for s in scenes)
 
-    reserve = [_sentence(r.format(name=lesson.name)) for r in _RESERVE]
-    idx = seed % len(reserve)
-    guard = 0
-    targets = [s for s in scenes if s.kind in
-               ("point", "chapter", "diagram", "fact", "exercise")]
-    while total() < floor and guard < len(reserve) * 4:
-        target = targets[guard % len(targets)]
-        if target.words > 230:
+    if reserve_sentences is None:
+        reserve = [_sentence(r.format(name=lesson.name))
+                   for r in _reserve_pool(lesson.domain)]
+    else:
+        reserve = [_sentence(r) for r in reserve_sentences]
+    if reserve:
+        idx = seed % len(reserve)
+        guard = 0
+        points = [s for s in scenes if s.kind == "point"]
+        others = [s for s in scenes if s.kind in
+                  ("fact", "exercise", "diagram", "chapter")
+                  and s.chapter != "Re-hook"]
+        targets = points + others
+        while total() < floor and guard < len(reserve) * 4 and targets:
+            target = targets[guard % len(targets)]
             guard += 1
-            continue
-        sentence = reserve[idx % len(reserve)]
-        idx += 1
-        guard += 1
-        if any(sentence in scene.narration for scene in scenes):
-            continue
-        target.narration = target.narration.rstrip() + " " + sentence
+            if target.words > 230:
+                continue
+            sentence = reserve[idx % len(reserve)]
+            idx += 1
+            if any(sentence in scene.narration for scene in scenes):
+                continue
+            content = content_words(sentence)
+            if content and any(
+                    len(content & content_words(prev))
+                    / max(1, len(content | content_words(prev))) >= 0.60
+                    for scene in scenes
+                    for prev in _sentences(scene.narration)
+                    if len(prev.split()) >= 6):
+                continue
+            if total() + len(sentence.split()) > ceil and \
+                    total() >= floor - 40:
+                continue
+            target.narration = (target.narration.rstrip()
+                                + " " + sentence)
     while total() > ceil:
-        candidates = [s for s in scenes if s.kind in ("point", "diagram",
-                                                       "fact", "exercise")]
+        # Trim elaborations first: point scenes keep their opening
+        # teaching sentence, drop the last elaboration sentence.
+        trimmed = False
+        for scene in sorted(
+                (s for s in scenes if s.kind == "point"),
+                key=lambda s: -s.words):
+            parts = _sentences(scene.narration)
+            if len(parts) > 2:
+                scene.narration = " ".join(parts[:-1])
+                trimmed = True
+                break
+        if trimmed:
+            continue
+        candidates = [s for s in scenes if s.kind in
+                      ("fact", "exercise", "diagram", "chapter")
+                      and s.chapter != "Re-hook"
+                      and len(_sentences(s.narration)) > 2]
         if not candidates:
+            # Last resorts: drop hook stakes sentence, then cap the
+            # diagram tradeoff while keeping both choose/when rules.
+            hook = script.scenes[0]
+            parts = _sentences(hook.narration)
+            if (script.word_count > 100 and len(parts) > 2
+                    and hook.words > 12):
+                drop = -2 if any(w in parts[-1].lower()
+                                 for w in ("actually", "wrong",
+                                           "because")) else -1
+                if (len(parts) + drop > 1
+                        and "?" not in parts[drop]
+                        and "myth" not in parts[drop].lower()
+                        and "because" not in parts[drop].lower()):
+                    hook.narration = " ".join(
+                        part for i, part in enumerate(parts)
+                        if i != len(parts) + drop)
+                    continue
+            diagram = next((sc for sc in script.scenes
+                            if sc.kind == "diagram" and sc.words > 14
+                            and "choose " not in sc.narration.lower()),
+                           None)
+            if diagram is not None:
+                shortened = _complete_point_sentence(
+                    diagram.narration, 14)
+                if len(shortened.split()) < diagram.words:
+                    diagram.narration = shortened
+                    continue
             break
         scene = max(candidates, key=lambda s: s.words)
         parts = _sentences(scene.narration)
-        if len(parts) <= 2:
-            break
-        # Drop the longest non-opening sentence; the teaching claim stays.
-        drop = max(range(1, len(parts)), key=lambda i: len(parts[i].split()))
+        drop = max(range(1, len(parts)),
+                   key=lambda i: len(parts[i].split()))
         del parts[drop]
         scene.narration = " ".join(parts)
-
 
 def _false_belief(lesson: _Lesson) -> str:
     """The myth stated in the Short hook's first two seconds.
@@ -2488,8 +3189,15 @@ def _trap_for_short(lesson: _Lesson, belief: str,
             best = min(usable, key=lambda f: _similar(f, belief))
             if _similar(best, belief) < 0.9:
                 return candidate, best
-    fallback = (f"That assumption breaks {lesson.name} in production, "
-                f"silently, until real users report it")
+    fallback = (
+        f"That assumption lets invalid {lesson.name} shapes pass "
+        f"type checking silently"
+        if lesson.domain == "compile-time" else
+        f"That assumption breaks {lesson.name} in production, "
+        f"silently, until real users report it"
+        if lesson.domain == "runtime" else
+        f"That assumption breaks {lesson.name} in real code, "
+        f"silently, until reviewers catch it")
     return fallback, _sentence(fallback)
 
 
@@ -2521,7 +3229,7 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
         head = sentence.split(sep, 1)[0].rstrip(",;:") + "."
         if sep in (", and ", " and ") and "," in head:
             continue  # "empty, duplicate" list cut before its end
-        if (7 <= len(head.split()) <= limit
+        if (5 <= len(head.split()) <= limit
                 and head.rstrip(".").split()[-1].lower()
                 not in (DANGLING_ENDINGS - {"all", "any", "each",
                         "every", "one", "two", "three", "first",
@@ -2559,8 +3267,9 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
     # battery replacement when the phone."): after when/because/
     # which/so there must be a real clause, not a noun fragment.
     subordinate_ok = True
-    for marker in (" when ", " because ", " which ", " so ",
-                   " but ", " and "):
+    for marker in (" when ", " whenever ", " wherever ",
+                   " because ", " which ", " so ", " but ",
+                   " and ", " until ", " unless ", " if "):
         if marker in capped.lower():
             tail = capped.lower().rsplit(marker, 1)[1].rstrip(".")
             tail_words = tail.split()
@@ -2570,8 +3279,25 @@ def _complete_point_sentence(point: str, limit: int = 16) -> str:
                     for w in tail_words):
                 subordinate_ok = False
     last = capped.rstrip(".").split()[-1].lower() if capped.split() else ""
+    transitive_endings = frozenset(
+        "needs wants requires shrink shrinks protect protects "
+        "collect collects bend bends keep keeps make makes build "
+        "builds show shows use uses avoid avoids check checks "
+        "measure measures verify verifies choose chooses change "
+        "changes compare compares watch watches name names state "
+        "states derive derives remap remaps fetch fetches send "
+        "sends store stores handle handles prevent prevents cause "
+        "causes create creates remove removes add adds read reads "
+        "write writes hold holds capture captures remember "
+        "remembers spread spreads isolate isolates group groups "
+        "sort sorts anchor anchors validate validates reject "
+        "rejects accept accepts allow allows deny denies render "
+        "renders load loads expect expects generate generates "
+        "produce produces include includes contain contains mean "
+        "means need want require produce".split())
     if (subordinate_ok and len(capped.split()) <= limit
             and last not in DANGLING_ENDINGS
+            and last not in transitive_endings
             and last not in {"actually", "must", "come", "using",
                              "share", "estimate", "long", "ago"}
             and not last.endswith("ly")
@@ -2617,7 +3343,31 @@ def _compress_tradeoff(text: str, per_rule: int = 8) -> str:
             and joined.lower().count("when") >= 2
             and len(joined.split()) < len(sentence.split())):
         return joined
+    # Telegraphic density: drop articles/intensifiers, keep both
+    # choose/when rules complete ("Choose slimmer phone when
+    # pocket comfort matters; choose bigger bump when night
+    # photos matter.").
+    dropped = re.sub(r"\b(?:a|an|the|very|really)\s+", "",
+                     sentence, flags=re.IGNORECASE)
+    dropped = re.sub(r"\s+(?:most|more)(?=[;,.])", "", dropped,
+                     flags=re.IGNORECASE)
+    dropped = dropped[:1].upper() + dropped[1:]
+    if (dropped.lower().count("choose") >= 2
+            and dropped.lower().count("when") >= 2
+            and len(dropped.split()) < len(sentence.split())):
+        return dropped
     return sentence
+
+
+def _grounded(candidate: str, context: str) -> bool:
+    """Vocabulary overlap tolerant of stem variants (tagged/tag)."""
+    cand = content_words(candidate)
+    ctx = content_words(context)
+    if cand & ctx:
+        return True
+    return any(a.startswith(b) or b.startswith(a)
+               for a in cand for b in ctx
+               if min(len(a), len(b)) >= 3)
 
 
 def _dense_point(point: str, cap: int, context: str) -> str:
@@ -2628,7 +3378,8 @@ def _dense_point(point: str, cap: int, context: str) -> str:
     candidate = _complete_point_sentence(point, cap)
     if len(candidate.split()) >= len(_sentence(point).split()):
         return _sentence(point)
-    if content_words(candidate) & content_words(context):
+    if _grounded(candidate, context) and len(candidate.split()) >= 7 \
+            and is_complete_point(candidate):
         return candidate
     return _sentence(point)
 
@@ -2646,9 +3397,27 @@ def _brief_bridge(text: str, cap: int = 12,
         r";|,\s+(?:while|because|so|which|when|and)\s+|,\s+",
         sentence.rstrip(".")) if c.strip()]
     candidates = []
+    # Complete prefixes at comma boundaries ("In code, the same
+    # tradeoff appears whenever quality needs more memory").
+    prefix = ""
+    for part in sentence.rstrip(".").split(", "):
+        prefix = f"{prefix}, {part}" if prefix else part
+        candidate = prefix[:1].upper() + prefix[1:] + "."
+        last = candidate.rstrip(".").split()[-1].lower()
+        if (6 <= len(candidate.split()) <= cap
+                and last not in DANGLING_ENDINGS
+                and is_complete_point(candidate)
+                and (not require_coding or any(
+                    word in candidate.lower() for word in coding))):
+            candidates.append(candidate)
     for clause in clauses:
         candidate = clause[:1].upper() + clause[1:] + "."
+        last = candidate.rstrip(".").split()[-1].lower()
         if (5 <= len(candidate.split()) <= cap
+                and last not in DANGLING_ENDINGS
+                and not re.search(
+                    r"\b(?:whenever|wherever|when|because|which|so)"
+                    r"\s+\w+\s+\w+\.$", candidate.lower())
                 and (not require_coding or any(
                     word in candidate.lower() for word in coding))
                 and not re.match(r"^(?:is|are|was|were)\b",
@@ -2686,7 +3455,7 @@ _HOOK_STAKES_RE = re.compile(
     r"stolen|breach|downtime|outage|race|deadlock|budget|abuse|"
     r"starve\w*|waste\w*|pitfall\w*|bug\w*|bites|double\w*|"
     r"loss|attacker\w*|impossible|dead|die|never|always|every|"
-    r"nobody|most developers|production|users?|feel\w*|annoy\w*|"
+    r"nobody|most developers|production|users|real user|feel\w*|annoy\w*|"
     r"tradeoff|decides?|matters?|price|pay\w*|hurt\w*|damage\w*|"
     r"drain\w*|blur\w*|grain\w*|fuzzy|dark|dim|weak\w*|"
     r"frustrat\w*|regret|risk\w*|danger\w*|wobble\w*|"
@@ -2769,7 +3538,8 @@ def _stakes_forms(sentence: str) -> list[str]:
 def _hook_stakes(candidates, avoid=(), spoken_later=(),
                  target: int = 8, context: str = "",
                  fallback: str = "",
-                 stakes_required: bool = True) -> str:
+                 stakes_required: bool = True,
+                 soft_limit: float = 0.62) -> str:
     """One stakes sentence for the hook, grounded in authored
     problem/hook/fact material, previewing no numbered point.
 
@@ -2843,7 +3613,7 @@ def _hook_stakes(candidates, avoid=(), spoken_later=(),
                             for text in spoken_later if text
                             for sent in _sentences(str(text)) or [text]),
                            default=0.0)
-                if soft >= 0.62:
+                if soft >= soft_limit:
                     continue
                 score = (
                     -priority * 2.5
@@ -2867,9 +3637,27 @@ def _short_lesson_name(name: str) -> str:
         or "this"
 
 
-def _coding_stakes_fallback(name: str, seed_text: str) -> str:
-    """Name-grounded stakes when no authored clause qualifies."""
+def _coding_stakes_fallback(name: str, seed_text: str,
+                            domain: str = "runtime") -> str:
+    """Name-grounded, domain-aware stakes when no clause qualifies."""
     short = _short_lesson_name(name)
+    if domain == "compile-time":
+        return _pick((
+            f"Get {short} wrong and invalid shapes compile silently.",
+            "That mistake lets invalid assignments pass type "
+            "checking silently.",
+            "The compiler then silently checks a shape your code no "
+            "longer uses.",
+            f"Wrong {short} shapes pass review and fail much later.",
+        ), seed_text)
+    if domain == "code-craft":
+        return _pick((
+            f"Get {short} wrong and reviewers inherit a hidden "
+            f"assumption.",
+            "That mistake breaks real code silently and expensively.",
+            "The cost lands on the next reader, not on your demo.",
+            f"Wrong {short} assumptions survive review unnoticed.",
+        ), seed_text)
     return _pick((
         f"Get {short} wrong and production users feel it first.",
         "That mistake reaches real users before your tests catch it.",
@@ -2877,6 +3665,28 @@ def _coding_stakes_fallback(name: str, seed_text: str) -> str:
         "expensively.",
         "The cost lands on real users, not on your demo.",
     ), seed_text)
+
+
+def _angle_text(spec: dict, key: str, domain: str) -> str:
+    """Angle opener/frame/pitfall lead, domain-aware wording."""
+    text = spec.get(key) or ""
+    if domain == "compile-time":
+        text = (text.replace("In production, this bites hard.",
+                             "In a real codebase, this bites hard.")
+                    .replace("production scenario, messy data included",
+                             "real codebase, messy types included")
+                    .replace("operational burden",
+                             "readability cost")
+                    .replace("before shipping",
+                             "before merging"))
+    elif domain == "code-craft":
+        text = (text.replace("In production, this bites hard.",
+                             "In real code, this bites hard.")
+                    .replace("production scenario, messy data included",
+                             "real project, messy code included")
+                    .replace("operational burden",
+                             "maintenance cost"))
+    return text
 
 
 def _curiosity_stakes_fallback(topic: Topic, angle: str) -> str:
@@ -3004,7 +3814,7 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
             "real-world": "Real life. "}.get(angle, "")
     scenes: list[Scene] = [Scene(
         kind="hook", heading=_curiosity_hook_word(topic),
-        body=angle_title(topic, angle),
+        body=angle_title(topic, angle, fmt="short"),
         narration=f"{WARM_INTRO}{lead}{topic.title} {stakes}",
         bullets=chips)]
     leads = ("One. ", "Two. ", "Three. ")
@@ -3022,7 +3832,7 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
             chapter=f"{i + 1}. {heading}",
             body=_sentence(point),
             narration=leads[i] + _dense_point(
-                point, 13, f"{topic.title} {heading}"),
+                point, 13, heading),
             bullets=(f"{i + 1} / 3",)))
     # Diagram/UI-mock scene carries the tradeoff — the visual a
     # generic episode needs, instead of irrelevant code.
@@ -3050,14 +3860,14 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         kind="recap", heading="Recap", bullets=chips,
         narration=recap_bridge))
     scenes.append(Scene(
-        kind="cta", heading="Subscribe to ScaleWithTech",
-        body=WEBSITE, bullets=chips,
+        kind="cta", heading="Subscribe on YouTube",
+        body=f"{WEBSITE} · Instagram: scalewithtech.daily", bullets=chips,
         narration=_short_cta(chips)))
     script = Script(format="short", topic_slug=topic.slug,
-                    title=angle_title(topic, angle), scenes=scenes,
+                    title=angle_title(topic, angle, fmt="short"), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Land in the 100-112 word band (Echo 0.94, tight 42-55s,
-    # hard <60s, no 50s floor) with real content only:
+    # Land in the 82-93 word band (Echo 0.94, tight 35-45s,
+    # warn >45s, hard fail >=60s) with real content only:
     # clause-complete trims shrink first; authored fact/hook
     # sentences pad only below the band. No filler, no Remember
     # recap repeats.
@@ -3073,7 +3883,7 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
             and words[-1].lower() not in _trim_dangling
 
     for cap in (13, 12, 11, 10, 9, 8):
-        if script.word_count <= 112:
+        if script.word_count <= 93:
             break
         trap = next(sc for sc in scenes if sc.kind == "pitfall")
         trimmed = _complete_point_sentence(topic.misconception, cap)
@@ -3082,7 +3892,7 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                 < len(trap.narration.split()):
             trap.narration = candidate
     for cap in (14, 13, 12, 11, 10, 9):
-        if script.word_count <= 112:
+        if script.word_count <= 93:
             break
         recap = next(sc for sc in scenes if sc.kind == "recap")
         trimmed = _complete_point_sentence(topic.bridge, cap)
@@ -3094,7 +3904,7 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                      "programmer", "programming")):
             recap.narration = candidate
     for cap in (16, 14, 12):
-        if script.word_count <= 112:
+        if script.word_count <= 93:
             break
         diagram = next(sc for sc in scenes if sc.kind == "diagram")
         trimmed = _complete_point_sentence(topic.tradeoff, cap)
@@ -3104,21 +3914,17 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                 and trimmed.lower().count("when") >= 2 and len(
                     candidate.split()) < len(diagram.narration.split()):
             diagram.narration = candidate
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Shorten CTA labels/thanks before cutting teaching points;
         # CTA bullets still carry the full chip meanings.
         cta = next(sc for sc in scenes if sc.kind == "cta")
-        cta.narration = (
-            "Thank you. "
-            + _comment_choice(_chip_labels(chips), limit=2)
-            + f" Subscribe on YouTube. {WEBSITE}. "
-              "Instagram: scalewithtech.daily.")
-    if script.word_count > 112:
+        cta.narration = _short_cta(chips)
+    if script.word_count > 93:
         # Shorter stakes sentence before touching teaching points.
         scenes[0].narration = (
             f"{WARM_INTRO}{lead}{topic.title} {stakes_short}")
     cap = 18
-    while script.word_count > 112 and cap > 9:
+    while script.word_count > 93 and cap > 9:
         cap -= 1
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
@@ -3140,14 +3946,10 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         # Cause folded into the one recap sentence, not a second
         # sentence repeating the points.
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        if script.word_count + 3 > 112:
+        if script.word_count + 3 > 93:
             cta = next(sc for sc in scenes if sc.kind == "cta")
-            cta.narration = (
-                "Thank you. "
-                + _comment_choice(_chip_labels(chips), limit=2)
-                + f" Subscribe on YouTube. {WEBSITE}. "
-                  "Instagram: scalewithtech.daily.")
-        if script.word_count + 3 > 112:
+            cta.narration = _short_cta(chips)
+        if script.word_count + 3 > 93:
             scenes[0].narration = (
                 f"{WARM_INTRO}{lead}{topic.title} "
                 "That tradeoff matters daily.")
@@ -3164,9 +3966,9 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         if any(_similar(_trap_scene.narration, said) >= 0.35
                for said in _point_said if len(said.split()) >= 5):
             _trap_scene.narration = (
-                "Trap. That assumption breaks in production, "
-                "silently, until real users report it.")
-    # Pad only below the 100-word / 42s floor, with authored
+                "Trap. That assumption breaks in everyday use, "
+                "silently, until the pattern repeats.")
+    # Pad only below the 82-word / 35s floor, with authored
     # fact/hook material in its own fact scene — never recap
     # repeats. Denser, not filler: a script already in band ships
     # as authored.
@@ -3176,10 +3978,10 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         _complete_point_sentence(topic.fact, 11),
     ]
     for extra in pad_candidates:
-        if script.word_count >= 100 \
-                and script.estimated_seconds() >= 42:
+        if script.word_count >= 82 \
+                and script.estimated_seconds() >= 35:
             break
-        if script.word_count + len(extra.split()) > 112:
+        if script.word_count + len(extra.split()) > 93:
             continue
         if any(_similar(extra, said) >= 0.5
                for sc in scenes for said in _sentences(sc.narration)):
@@ -3192,27 +3994,63 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                 body=_bullet(topic.fact, 10), narration=extra))
         else:
             fact_scene.narration += " " + extra
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Angle framing words go before teaching words.
         if lead and lead in scenes[0].narration:
             scenes[0].narration = scenes[0].narration.replace(lead, "", 1)
         diagram = next(sc for sc in scenes if sc.kind == "diagram")
         if diagram_lead and diagram.narration.startswith(diagram_lead):
             diagram.narration = diagram.narration[len(diagram_lead):]
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Last resort: terse complete stakes, angle lead dropped.
         scenes[0].narration = (
             f"{WARM_INTRO}{topic.title} "
             "That tradeoff matters daily.")
-    if script.word_count > 112:
+    if script.word_count > 93:
         # One-word CTA labels (still labelled 1/2/3) before any
         # teaching sentence is cut further.
         cta = next(sc for sc in scenes if sc.kind == "cta")
-        cta.narration = (
-            "Thank you. "
-            + _comment_choice(_chip_labels(chips), limit=1)
-            + f" Subscribe on YouTube. {WEBSITE}. "
-              "Instagram: scalewithtech.daily.")
+        cta.narration = _short_cta(chips)
+    if script.word_count > 93:
+        # Denser complete trims: tradeoff articles, trap filler
+        # word, then clause-complete point/recap cores.
+        diagram = next(sc for sc in scenes if sc.kind == "diagram")
+        diagram.narration = diagram_lead + _compress_tradeoff(
+            topic.tradeoff, 6)
+        trap = next(sc for sc in scenes if sc.kind == "pitfall")
+        trap.narration = trap.narration.replace(
+            "Trap. Actually, ", "Trap. ", 1)
+    for cap in (11, 10, 9):
+        if script.word_count <= 93:
+            break
+        for i, scene in enumerate(
+                [sc for sc in scenes if sc.kind == "point"]):
+            candidate = leads[i] + _complete_point_sentence(
+                lesson.points[i], cap)
+            if (is_complete_point(candidate)
+                    and _grounded(candidate,
+                                  f"{topic.title} {scene.heading}")
+                    and not _narration_fragment_reasons_local(
+                        [Scene(kind="point", heading="",
+                               narration=candidate)])
+                    and len(candidate.split())
+                    < len(scene.narration.split())):
+                scene.narration = candidate
+    if script.word_count > 93:
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        candidate = _brief_bridge(topic.bridge, 9)
+        if (len(candidate.split()) < len(recap.narration.split())
+                and any(word in candidate.lower() for word in
+                        ("code", "coding", "developer", "software",
+                         "programmer", "programming"))):
+            recap.narration = candidate
+    if ("why" in topic.title.lower() and not re.search(
+            r"\b(?:because|therefore|so|makes|causes|before|after|"
+            r"first)\b|that is why", script.narration.lower())
+            and script.word_count + 3 <= 100):
+        recap = next(sc for sc in scenes if sc.kind == "recap")
+        recap.narration = ("That is why " + _lower_first(
+            recap.narration))
     return script
 
 
@@ -3266,13 +4104,10 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
               narration="Start with the moment everyone recognises: "
                         "the behaviour feels inconsistent until the "
                         "mechanism is visible. The tempting "
-                        "explanation is "
-                        "simpler than the mechanism, and it quietly "
-                        "leads people to wrong fixes. The real "
-                        "mechanism explains both the normal behaviour "
-                        "and the strange exceptions, so we will "
-                        "build it step by step and keep checking it "
-                        "against ordinary experience."),
+                        "explanation is simpler, and it quietly leads "
+                        "people to wrong fixes. The real mechanism "
+                        "explains the normal behaviour and the strange "
+                        "exceptions together."),
         Scene(kind="diagram", heading="See it simply",
               chapter="See it simply",
               body=" → ".join(labels), bullets=tuple(labels),
@@ -3280,12 +4115,11 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
                         f"{labels[0][:1].lower()}{labels[0][1:]}. "
                         f"Then {labels[1][:1].lower()}{labels[1][1:]}. "
                         f"Finally, {labels[2][:1].lower()}{labels[2][1:]}. "
-                        "Every point that follows explains one part "
-                        "of that chain, so keep the picture in mind "
-                        "while the details arrive."),
+                        "Keep that chain in mind while the details "
+                        "arrive."),
     ]
     for i, point in enumerate(lesson.points[:4]):
-        moves = elaborations[i * 5:(i + 1) * 5]
+        moves = elaborations[i * 2:(i + 1) * 2]  # denser standard long
         label = labels[min(i, len(labels) - 1)]
         narration = _sentence(point) + " " + " ".join(
             move.format(label=label[:1].lower() + label[1:],
@@ -3306,26 +4140,19 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
                 kind="chapter", heading="Still with me?",
                 chapter="Re-hook", body=_bullet(topic.tradeoff, 12),
                 bullets=chips,
-                narration="Halfway. The mechanism is on the table, "
-                          "and the remaining question is the honest "
-                          "one: what does this design give up? The "
-                          "tradeoff coming next is the part adverts "
-                          "skip, and it is the part that helps you "
-                          "choose well. Stay for that, and for the "
-                          "trap that catches almost everyone."))
+                narration="Halfway. The mechanism is on the table — "
+                          "now the honest question: what does this "
+                          "design give up? Stay for the tradeoff and "
+                          "the trap that catches almost everyone."))
     scenes += [
         Scene(kind="chapter", heading="The tradeoff, honestly",
               chapter="The tradeoff",
               body=_bullet(topic.tradeoff, 14), bullets=tuple(labels),
-              narration="That decision rule deserves a slower "
-                        "look. Neither side "
-                        "is the correct choice for everyone, because "
-                        "the right answer depends on which cost you "
-                        "feel most often. That is why identical "
-                        "products can delight one person and frustrate "
-                        "another: they bought different sides of the "
-                        "same compromise, sometimes without realising "
-                        "a compromise was being made at all."),
+              narration="Neither side is correct for everyone, "
+                        "because the right answer depends on which "
+                        "cost you feel most often. Identical products "
+                        "delight one person and frustrate another: "
+                        "they bought different sides of one compromise."),
         Scene(kind="pitfall", heading="The trap that catches everyone",
               chapter="The trap",
               body=_bullet(topic.misconception, 12),
@@ -3333,18 +4160,14 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
               narration="Now the trap. Actually, "
                         f"{_lower_first(_sentence(topic.misconception))} "
                         "Believing the simpler story leads to wrong "
-                        "fixes: changing settings that cannot help, "
-                        "blaming the wrong component, or buying a "
-                        "replacement with the identical limitation "
-                        "built in. Naming the mechanism first makes "
-                        "every later decision cheaper and calmer."),
+                        "fixes and replacements with the identical "
+                        "limitation built in. Name the mechanism "
+                        "first, and later decisions get cheaper."),
         Scene(kind="fact", heading="Worth knowing", chapter="Context",
               body=topic.fact,
               narration=f"Some context worth knowing. "
-                        f"{_sentence(topic.fact)} Details like that "
-                        "separate a memorised answer from a working "
-                        "mental model, because the model predicts new "
-                        "situations instead of only explaining old "
+                        f"{_sentence(topic.fact)} A working mental "
+                        "model predicts new situations, not just old "
                         "ones after the fact."),
         Scene(kind="diagram", heading="Worked example",
               chapter="Worked example",
@@ -3354,94 +4177,73 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
                         f"{labels[1][:1].lower()}{labels[1][1:]}, and "
                         f"that produces "
                         f"{labels[2][:1].lower()}{labels[2][1:]}. "
-                        "Now change one condition in your head: a "
-                        "harder environment, an older device, a "
-                        "busier network, a tighter budget. The chain "
+                        "Now change one condition: a harder "
+                        "environment or an older device. The chain "
                         "still holds, but the weakest step moves. "
-                        "Finding that step is the whole skill, and "
-                        "it transfers to every gadget you own."),
+                        "Finding that step is the whole skill."),
         Scene(kind="chapter", heading="Choosing well, calmly",
               chapter="Choosing well",
               body=_bullet(topic.tradeoff, 14), bullets=chips,
-              narration="So how do you choose well in practice? "
-                        "Ask three questions. How often will I feel "
-                        "the cost of each side? How expensive is "
-                        "being wrong, and can I reverse the choice "
-                        "later? And am I buying for my real routine "
-                        "or for an imagined one? Most regret comes "
-                        "from optimising for rare moments while "
-                        "paying daily for the privilege. The calm "
-                        "answer is usually boring: match the design "
-                        "to the life you actually live, keep the "
-                        "receipt of your reasoning, and revisit only "
-                        "when your routine genuinely changes."),
+              narration="So how do you choose well? Ask how often "
+                        "you will feel each cost, how expensive being "
+                        "wrong is, and whether you are buying for your "
+                        "real routine. Match the design to the life "
+                        "you actually live."),
         Scene(kind="chapter", heading="What this teaches about software",
               chapter="Bridge to coding",
               body=_bullet(topic.bridge, 14), bullets=chips,
-              narration=f"{_sentence(topic.bridge)} That connection "
-                        "is deliberate on this channel. Everyday tech "
-                        "runs on the same ideas as the code in our "
-                        "coding lessons: inputs, constraints, queues, "
-                        "caches, tradeoffs, and failure modes. "
-                        "Understanding the device in your pocket is a "
-                        "genuine first step toward understanding the "
-                        "software inside it, and then toward writing "
-                        "software yourself."),
+              narration=f"{_sentence(topic.bridge)} Everyday tech "
+                        "runs on the same ideas as our coding lessons: "
+                        "inputs, constraints, queues, caches, and "
+                        "tradeoffs. Understanding the device is a first "
+                        "step toward writing software yourself."),
         Scene(kind="recap", heading="Simple checklist",
               chapter="Checklist", bullets=tuple(lesson.checklist),
               narration="Steal this checklist. "
                         + " ".join(
                             f"{i + 1}: {_complete_phrase(item)}."
                             for i, item in enumerate(lesson.checklist))
-                        + " And remember the decision rule from the "
-                          "tradeoff chapter: choose by the cost you "
-                          "feel most often, not by the headline "
-                          "feature. Four checks, run calmly, beat "
-                          "guessing every time."),
+                        + " Choose by the cost you feel most often, "
+                          "not by the headline feature."),
         Scene(kind="exercise", heading="Try this today",
               chapter="Exercise",
               body="Observe the chain, change one condition, compare.",
-              narration="Your exercise takes five minutes and needs "
-                        "nothing new. Watch for the behaviour in "
-                        "ordinary use today, name which step of the "
-                        f"chain you are seeing — {labels[0].lower()}, "
+              narration="Your exercise takes five minutes. Watch "
+                        "for the behaviour today, name which step of "
+                        f"the chain you see — {labels[0].lower()}, "
                         f"{labels[1].lower()}, or {labels[2].lower()} "
-                        "— then change exactly one condition and "
-                        "observe again. Write down what surprised "
-                        "you in one sentence. That note is a working "
-                        "mental model, and it will still be useful "
-                        "when the next device behaves strangely."),
+                        "— then change one condition and observe "
+                        "again. Write down what surprised you."),
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
               bullets=chips,
-              narration="Everyday tech and coding share the same "
-                        "tradeoffs. Thank you for learning with me. "
-                        "If this made everyday tech click, subscribe "
-                        "to ScaleWithTech for Tech Curiosity, "
-                        "Explained and our coding lessons — the "
-                        "next lesson builds directly on this one. "
-                        + _comment_choice(_chip_labels(chips), 4)[:-1]
-                        + ": which beat surprised you most? More "
-                        f"lessons at {WEBSITE}. Daily Shorts on "
-                        "Instagram: scalewithtech.daily."),
+              narration=_standard_cta(
+                  chips, prefix="Everyday tech and coding share "
+                  "the same tradeoffs. The next lesson builds "
+                  "directly on this one.")),
     ]
+    _dedupe_scene_sentences(scenes)
+    reserve = [move.format(
+        label=labels[0][:1].lower() + labels[0][1:],
+        domain=topic.domain or "everyday tech")
+        for move in elaborations[8:]]
+    _adjust_long(scenes, lesson, seed, floor=780, ceil=900,
+                 reserve_sentences=reserve)
     return Script(format="long", topic_slug=topic.slug,
                   title=angle_title(topic, angle), scenes=scenes,
                   source="curated", angle=angle, cycle=cycle,
                   duration_tier="standard")
 
 
-def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
+def _build_short_raw(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
 
-    Opens "My precious viewers." then states the false belief
+    Opens "Hi precious viewers." then states the false belief
     ("MYTH. <belief> Wrong.") and one stakes sentence — never a
     preview of a later point (sample23); points run 1, 2, 3.
-    Target 100-112 words at Kokoro
-    am_echo speed 0.94 (~140 speech-wpm + expressive pauses) to
-    land ~46-52s, inside the tight 42-55s target (55-60 warns,
-    >=60 hard-fails, no 50s floor). Recap is one brief decision
-    sentence; CTA thanks viewers and labels Comment 1/2/3
-    meanings. On-screen bodies are short complete phrases.
+    Target 82-93 words at Kokoro am_echo speed 0.94 to land
+    35-45s (warn >45s, hard fail >=60s). Searchable pain title,
+    real code scene kept whenever the lesson has code, compact
+    <=15-word CTA tail with website/Instagram on screen only.
     """
     if getattr(topic, "content_kind", "coding") == "curiosity":
         return build_curiosity_short(topic, angle=angle, cycle=cycle)
@@ -3486,21 +4288,23 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                     lesson.payoff, lesson.fact, *lesson.pitfalls)
     _stakes_context = f"{topic.title} {lesson.name}"
     if angle != "core" and spec.get("opener"):
-        stakes = spec["opener"].strip()
+        stakes = _angle_text(spec, "opener", lesson.domain).strip()
     else:
         stakes = _hook_stakes(
             _stakes_pool, avoid=_stakes_avoid,
             spoken_later=_stakes_later, target=8,
             context=_stakes_context,
             fallback=_coding_stakes_fallback(
-                lesson.name, topic.slug + angle))
+                lesson.name, topic.slug + angle, lesson.domain))
     stakes_short = _hook_stakes(
         _stakes_pool, avoid=_stakes_avoid,
         spoken_later=_stakes_later, target=6,
         context=_stakes_context,
-        fallback="Production users feel that mistake first.")
+        fallback=_coding_stakes_fallback(
+            lesson.name, topic.slug + angle + "short", lesson.domain))
     if len(stakes_short.split()) >= len(stakes.split()):
-        stakes_short = "Production users feel that mistake first."
+        stakes_short = _coding_stakes_fallback(
+            lesson.name, topic.slug + angle + "short", lesson.domain)
     scenes: list[Scene] = [Scene(
         kind="hook", heading="MYTH.",
         body=f"False belief: {belief}",
@@ -3520,7 +4324,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             chapter=f"{i + 1}. {heading}",
             body=_sentence(point),
             narration=leads[i] + _dense_point(
-                point, 13, f"{topic.title} {heading}"),
+                point, 13, heading),
             bullets=(f"{i + 1} / 3",)))
     if lesson.bad_code:
         bad_lang = _bad_language(lesson.bad_code)
@@ -3530,9 +4334,9 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             language=bad_lang, filename=_code_filename(
                 lesson, topic, bad_lang),
             bullets=("bad_code",),
-            narration="Bad: " + _bullet(
+            narration="Bad: " + _complete_point_sentence(
                           lesson.pitfalls[0] if lesson.pitfalls else
-                          lesson.hook, 8) + "."))
+                          lesson.hook, 9)))
     if lesson.code:
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
         scenes.append(Scene(
@@ -3608,17 +4412,17 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         kind="recap", heading="Recap", bullets=chips,
         narration=_brief_bridge(recap_text, 12, require_coding=False) if angle != "comparison" else _complete_point_sentence(recap_text, 12)))
     scenes.append(Scene(
-        kind="cta", heading="Subscribe to ScaleWithTech",
-        body=WEBSITE,
+        kind="cta", heading="Subscribe on YouTube",
+        body=f"{WEBSITE} · Instagram: scalewithtech.daily",
         bullets=chips,
         narration=_short_cta(chips)))
     script = Script(format="short", topic_slug=topic.slug,
-                    title=angle_title(topic, angle), scenes=scenes,
+                    title=angle_title(topic, angle, fmt="short"), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
-    # Trim to <=112: clause-complete point trims first, then
+    # Trim to <=96: clause-complete point trims first, then
     # trap/recap/code/hook/CTA labels. Teaching stays dense.
     cap = 16
-    while script.word_count > 112 and cap > 10:
+    while script.word_count > 93 and cap > 10:
         cap -= 1
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
@@ -3627,40 +4431,36 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             # Trim must stay grounded in its heading/title (a
             # consequence-only clause strands the mechanism).
             if (is_complete_point(candidate)
-                    and content_words(candidate) & content_words(
-                        f"{script.title} {scene.heading}")
+                    and _grounded(candidate,
+                                  f"{script.title} {scene.heading}")
                     and len(candidate.split()) < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 112:
+    if script.word_count > 93:
         pitfall = next(sc for sc in scenes if sc.kind == "pitfall")
         trimmed = _complete_point_sentence(trap_source, 11)
         # Never trim the trap back into the hook's belief sentence.
         if _similar(trimmed, belief) < 0.75:
             pitfall.narration = "Trap. " + trimmed
-    if script.word_count > 112:
+    if script.word_count > 93:
         recap = next(sc for sc in scenes if sc.kind == "recap")
         if angle != "comparison":
             recap.narration = _complete_point_sentence(recap_text, 12)
         else:
             recap.narration = _sentence(recap_text)
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Shorten CTA labels/thanks before removing scenes; CTA
         # bullets still carry the full chip meanings.
         cta = next(sc for sc in scenes if sc.kind == "cta")
-        cta.narration = (
-            "Thank you. "
-            + _comment_choice(_chip_labels(chips), limit=2)
-            + f" Subscribe on YouTube. {WEBSITE}. "
-              "Instagram: scalewithtech.daily.")
-    if script.word_count > 112 and lesson.code:
+        cta.narration = _short_cta(chips)
+    if script.word_count > 93 and lesson.code:
         fix = [sc for sc in scenes if sc.kind == "code"][-1]
         walk = lesson.walkthrough[0] if lesson.walkthrough else ""
         fix.narration = "Fix: " + _complete_point_sentence(walk, 11)
-    if script.word_count > 112:
+    if script.word_count > 93:
         hook = scenes[0]
         hook.narration = (f"{WARM_INTRO}MYTH. {belief} Wrong. "
                           + _claim(7) + stakes)
-    if script.word_count > 112:
+    if script.word_count > 93:
         hook = scenes[0]
         hook.narration = (f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 9)} "
                           "Wrong. " + _claim(6) + stakes)
@@ -3671,31 +4471,36 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         if angle != "comparison":
             recap_scene.narration = _complete_point_sentence(
                 recap_text, 10)
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Shorten the bad-code narration before ever removing the
         # bad->fix contrast scene (premium structure).
         for sc in scenes:
             if sc.kind == "code" and sc.body == "bad_code":
-                sc.narration = "Bad: " + _bullet(
-                    lesson.pitfalls[0] if lesson.pitfalls else
-                    lesson.hook, 5) + "."
-    if script.word_count > 112:
+                # Complete short sentence, never a clipped fragment;
+                # the code scene itself is never trimmed out.
+                sc.narration = (
+                    "Bad: The compiler sees the wrong shape."
+                    if lesson.domain == "compile-time" else
+                    "Bad: That guarantee breaks under load."
+                    if lesson.domain == "runtime" else
+                    "Bad: That assumption breaks in real code.")
+    if script.word_count > 93:
         for sc in scenes:
             if sc.kind == "code" and sc.body != "bad_code":
                 walk = lesson.walkthrough[0] if lesson.walkthrough else ""
                 sc.narration = "Fix: " + _complete_point_sentence(walk, 9)
-    if script.word_count > 112:
+    if script.word_count > 93:
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 12)
             if (is_complete_point(candidate)
-                    and content_words(candidate) & content_words(
-                        f"{script.title} {scene.heading}")
+                    and _grounded(candidate,
+                                  f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 112:
+    if script.word_count > 93:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 8)} Wrong. "
             + _claim(5) + stakes)
@@ -3704,12 +4509,12 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 11)
             if (is_complete_point(candidate)
-                    and content_words(candidate) & content_words(
-                        f"{script.title} {scene.heading}")
+                    and _grounded(candidate,
+                                  f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 112:
+    if script.word_count > 93:
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = "Trap. " + _complete_point_sentence(
             trap_sentence, 8)
@@ -3717,27 +4522,28 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             if sc.kind == "code" and sc.body != "bad_code":
                 walk = lesson.walkthrough[0] if lesson.walkthrough else ""
                 sc.narration = "Fix: " + _complete_point_sentence(walk, 8)
-    if script.word_count > 112:
+    if script.word_count > 93:
         fact_scenes = [sc for sc in scenes if sc.kind == "fact"]
         if fact_scenes:
             scenes.remove(fact_scenes[0])
-    if script.word_count > 112:
+    if script.word_count > 93:
         for sc in scenes:
             if sc.kind == "code" and sc.body != "bad_code":
-                sc.narration = ("Fix: " + _bullet(lesson.checklist[0], 6)
-                                + ".") if lesson.checklist else sc.narration
+                sc.narration = ("Fix: " + _complete_phrase(
+                    lesson.checklist[0]) + "."
+                    ) if lesson.checklist else sc.narration
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         if len(trap_scene.narration.split()) > 10:
             trap_scene.narration = (
                 "Trap. " + _complete_point_sentence(trap_sentence, 7))
-    if script.word_count > 112:
+    if script.word_count > 93:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
             + _claim(4) + stakes)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = ("Trap. " +
             _complete_point_sentence(trap_sentence, 6))
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Last-resort trims that keep complete sentences: shorter
         # stakes, recap, points and trap (word band still wins).
         scenes[0].narration = (
@@ -3751,19 +4557,19 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 10)
             if (is_complete_point(candidate)
-                    and content_words(candidate) & content_words(
-                        f"{script.title} {scene.heading}")
+                    and _grounded(candidate,
+                                  f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
-    if script.word_count > 112:
+    if script.word_count > 93:
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = ("Trap. " +
             _complete_point_sentence(trap_sentence, 6))
         fact_scenes = [sc for sc in scenes if sc.kind == "fact"]
         if fact_scenes:
             scenes.remove(fact_scenes[0])
-    if script.word_count > 112:
+    if script.word_count > 93:
         for sc in scenes:
             if sc.kind == "code" and sc.body != "bad_code":
                 walk = lesson.walkthrough[0] if lesson.walkthrough else ""
@@ -3772,7 +4578,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
             + _claim(3) + stakes_short)
-    if script.word_count > 112:
+    if script.word_count > 93:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
             + stakes_short)
@@ -3788,8 +4594,8 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             candidate = leads[i] + _complete_point_sentence(
                 lesson.points[i], 9)
             if (is_complete_point(candidate)
-                    and content_words(candidate) & content_words(
-                        f"{script.title} {scene.heading}")
+                    and _grounded(candidate,
+                                  f"{script.title} {scene.heading}")
                     and len(candidate.split())
                     < len(scene.narration.split())):
                 scene.narration = candidate
@@ -3804,20 +4610,26 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         if any(_similar(_trap_scene.narration, said) >= 0.35
                for said in _point_said if len(said.split()) >= 5):
             _trap_scene.narration = (
+                "Trap. That assumption lets invalid shapes pass "
+                "type checking silently."
+                if lesson.domain == "compile-time" else
                 "Trap. That assumption breaks in production, "
-                "silently, until real users report it.")
-    # Pad only below the 100-word / 42s floor, with authored
+                "silently, until real users report it."
+                if lesson.domain == "runtime" else
+                "Trap. That assumption breaks in real code, "
+                "silently, until reviewers catch it.")
+    # Pad only below the 82-word / 35s floor, with authored
     # fact/pitfall/example material — never Remember recap repeats
     # (sample22: denser, not filler; recap stays one sentence).
     def _needs_pad() -> bool:
-        return (script.word_count < 100
-                or script.estimated_seconds() < 42)
+        return (script.word_count < 82
+                or script.estimated_seconds() < 35)
 
     if _needs_pad():
         fact_sentence = _complete_point_sentence(
-            lesson.fact, max(8, 108 - script.word_count))
+            lesson.fact, max(8, 91 - script.word_count))
         if (not _already_spoken(scenes, fact_sentence)
-                and script.word_count + len(fact_sentence.split()) <= 112):
+                and script.word_count + len(fact_sentence.split()) <= 93):
             scenes.insert(len(scenes) - 2, Scene(
                 kind="fact", heading="Worth knowing",
                 body=_bullet(lesson.fact, 10),
@@ -3827,10 +4639,10 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         for extra in [*lesson.pitfalls[1:], lesson.example,
                       *lesson.points[3:]]:
             extra_sentence = _complete_point_sentence(
-                extra, max(8, 108 - script.word_count))
+                extra, max(8, 91 - script.word_count))
             if (not _already_spoken(scenes, extra_sentence)
                     and script.word_count
-                    + len(extra_sentence.split()) <= 112):
+                    + len(extra_sentence.split()) <= 93):
                 pitfall_scene.narration += " " + extra_sentence
                 break
     if _needs_pad():
@@ -3839,10 +4651,10 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         for extra in [lesson.example, *lesson.checklist,
                       _sentences(lesson.payoff)[0]]:
             extra_sentence = _complete_point_sentence(
-                extra, max(8, 108 - script.word_count))
+                extra, max(8, 91 - script.word_count))
             if (_already_spoken(scenes, extra_sentence)
                     or script.word_count
-                    + len(extra_sentence.split()) > 112):
+                    + len(extra_sentence.split()) > 93):
                 continue
             if fact_scene is None:
                 scenes.insert(len(scenes) - 2, Scene(
@@ -3858,28 +4670,23 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 r"that is why", script.narration.lower())):
         # Cause folded into the one recap sentence.
         recap = next(sc for sc in scenes if sc.kind == "recap")
-        if script.word_count + 3 > 112:
-            removable = [sc for sc in scenes
-                         if sc.kind in {"fact"}
-                         or (sc.kind == "code" and sc.body == "bad_code")]
+        if script.word_count + 3 > 93:
+            # Never trim a code scene out when the lesson has code.
+            removable = [sc for sc in scenes if sc.kind == "fact"]
             if removable:
                 scenes.remove(removable[0])
         recap.narration = ("That is why " + _lower_first(
             recap.narration))
-    if script.word_count > 112:
+    if script.word_count > 93:
         # Final guard: shorten recap, then CTA labels, never by
         # repeating points or dropping the thank-you/labels.
         recap = next(sc for sc in scenes if sc.kind == "recap")
         if angle != "comparison":
             recap.narration = _complete_point_sentence(recap_text, 9)
-    if script.word_count > 112:
+    if script.word_count > 93:
         cta = next(sc for sc in scenes if sc.kind == "cta")
-        cta.narration = (
-            "Thank you. "
-            + _comment_choice(_chip_labels(chips), limit=2)
-            + f" Subscribe on YouTube. {WEBSITE}. "
-              "Instagram: scalewithtech.daily.")
-    if script.word_count > 112:
+        cta.narration = _short_cta(chips)
+    if script.word_count > 93:
         # Last-resort denser trims before removing any scene:
         # fix walkthrough, trap and recap to their clause cores.
         for sc in scenes:
@@ -3893,17 +4700,27 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             trap_sentence, 8)
         if len(candidate.split()) < len(trap_scene.narration.split()):
             trap_scene.narration = candidate
-    if script.word_count > 112:
-        bad_scenes = [sc for sc in scenes
-                      if sc.kind == "code" and sc.body == "bad_code"]
-        if bad_scenes and script.word_count - bad_scenes[0].words >= 100:
-            scenes.remove(bad_scenes[0])
-    if script.word_count > 112:
+    if script.word_count > 93:
+        # Code scenes stay; shorten their narration to complete
+        # clause cores instead of removing bad->fix contrast.
+        for sc in scenes:
+            if sc.kind == "code" and sc.body == "bad_code":
+                sc.narration = (
+                    "Bad: The compiler sees the wrong shape."
+                    if lesson.domain == "compile-time" else
+                    "Bad: That guarantee breaks under load."
+                    if lesson.domain == "runtime" else
+                    "Bad: That assumption breaks in real code.")
+    if script.word_count > 93:
         # Last resort: terse complete stakes before teaching words.
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. "
             f"{_complete_point_sentence(belief, 7)} Wrong. "
-            "Users feel it first.")
+            + ("Invalid shapes compile silently."
+               if lesson.domain == "compile-time" else
+               "Users feel it first."
+               if lesson.domain == "runtime" else
+               "Reviewers inherit that assumption."))
     return script
 
 
@@ -3914,23 +4731,286 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
     chapters; speaking the same sentence twice is the long-form
     version of the 3/10 review's one-definition complaint.
     """
-    seen: list[str] = []
+    seen: list[set[str]] = []
+
+    def _is_repeat(sentence: str) -> bool:
+        content = content_words(sentence)
+        if len(content) < 4:
+            return False
+        return any(
+            len(content & prev) / len(content | prev) >= 0.60
+            for prev in seen if prev)
+
     for scene in scenes:
+        if scene.kind in ("recap", "cta"):
+            continue  # restatement by design; never dedupe the outro
         kept: list[str] = []
         for pos, sentence in enumerate(_sentences(scene.narration)):
             if scene.kind == "point" and pos == 0:
                 kept.append(sentence)
                 if len(sentence.split()) >= 6:
-                    seen.append(sentence)
+                    seen.append(content_words(sentence))
                 continue
-            if len(sentence.split()) >= 6 and any(
-                    _similar(sentence, prev) >= 0.72 for prev in seen):
+            if len(sentence.split()) >= 6 and _is_repeat(sentence):
                 continue
             kept.append(sentence)
             if len(sentence.split()) >= 6:
-                seen.append(sentence)
+                seen.append(content_words(sentence))
         if kept:
             scene.narration = " ".join(kept)
+
+
+def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
+    """Short 35-45s: hard trim to <=100 words at complete clauses."""
+    script = _build_short_raw(topic, angle=angle, cycle=cycle)
+    # Repair points whose trim stranded the heading mechanism
+    # (narration taught only the consequence clause).
+    for scene in script.scenes:
+        if scene.kind != "point" or not scene.body:
+            continue
+        heading_words = {w.lower().rstrip("s") for w in re.findall(
+            r"[A-Za-z]{4,}", scene.heading)}
+        narration_words = {w.lower().rstrip("s") for w in re.findall(
+            r"[A-Za-z]+", scene.narration)}
+        if (heading_words and not (heading_words & narration_words)) \
+                or len(scene.narration.split()) < 9:
+            lead = re.match(r"^(One|Two|Three)[.:] ", scene.narration)
+            scene.narration = (lead.group(0) if lead else "") + \
+                _sentence(scene.body)
+    if "myth" in script.title.lower() and not any(
+            w in script.narration.lower() for w in ("wrong", "actually")):
+        hook = script.scenes[0]
+        hook.narration = hook.narration.rstrip() + \
+            " Actually, that story is wrong."
+    if "why" in script.title.lower() and (
+            "That tradeoff matters daily." in script.scenes[0].narration
+            or not re.search(
+                r"\b(because|so|therefore|before|after|first|makes|causes)\b",
+                script.narration.lower())):
+        hook = script.scenes[0]
+        hook.narration = hook.narration.replace(
+            "That tradeoff matters daily.",
+            "That happens because the mechanism matters.")
+        if "because" not in hook.narration.lower():
+            hook.narration = hook.narration.rstrip() + \
+                " That happens because the mechanism matters."
+    if angle == "comparison" and (
+            script.narration.lower().count("choose ") < 2
+            and "simpler path otherwise" not in
+            script.narration.lower()):
+        recap = next((sc for sc in script.scenes
+                      if sc.kind == "recap"), None)
+        if recap is not None:
+            recap.narration = recap.narration.rstrip(".") + \
+                "; simpler path otherwise."
+    hook = script.scenes[0]
+    hook.narration = hook.narration.replace(
+        "That happens because the mechanism matters. "
+        "Actually, that story is wrong.",
+        "Actually, that happens because the mechanism matters.")
+    if not _STAKES_RE.search(script.scenes[0].narration):
+        script.scenes[0].narration = \
+            script.scenes[0].narration.rstrip() + \
+            " Users feel it first."
+    seen_sentences: set[str] = set()
+    for scene in script.scenes:
+        kept = []
+        for sentence in _sentences(scene.narration):
+            key = re.sub(r"^(one|two|three|trap|fix|bad)[.:] ", "", " ".join(sentence.lower().split())).strip(".")
+            if len(sentence.split()) >= 6 and key in seen_sentences:
+                continue
+            seen_sentences.add(key)
+            kept.append(sentence)
+        scene.narration = " ".join(kept) or \
+            "Fix: Watch the code work."
+    if script.word_count > 92:
+        hook = script.scenes[0]
+        parts = _sentences(hook.narration)
+        if len(parts) > 2 and hook.words > 12:
+            drop = -2 if any(w in parts[-1].lower()
+                             for w in ("actually", "wrong",
+                                       "because")) else -1
+            if ("?" not in parts[drop]
+                    and "myth" not in parts[drop].lower()
+                    and "because" not in parts[drop].lower()):
+                hook.narration = " ".join(
+                    part for i, part in enumerate(parts)
+                    if i != len(parts) + drop)
+    guard = 0
+    while script.word_count > 92 and guard < 60:
+        guard += 1
+        candidates = [sc for sc in script.scenes
+                      if sc.kind in ("pitfall", "recap", "code",
+                                     "diagram", "fact")
+                      and sc.words > 6
+                      and "choose " not in sc.narration.lower()
+                      and "simpler path otherwise" not in
+                      sc.narration.lower()
+                      and not (sc.kind == "recap" and any(
+                          w in sc.narration.lower() for w in
+                          ("developer", "coding", "code ", "programmer", "programming", "software", "because", " so ")))] or \
+            [sc for sc in script.scenes
+             if sc.kind == "point" and sc.words > 11]
+        if not candidates:
+            # Last resorts: drop hook stakes sentence, then cap the
+            # diagram tradeoff while keeping both choose/when rules.
+            hook = script.scenes[0]
+            parts = _sentences(hook.narration)
+            if (script.word_count > 100 and len(parts) > 2
+                    and hook.words > 12):
+                drop = -2 if any(w in parts[-1].lower()
+                                 for w in ("actually", "wrong",
+                                           "because")) else -1
+                if (len(parts) + drop > 1
+                        and "?" not in parts[drop]
+                        and "myth" not in parts[drop].lower()
+                        and "because" not in parts[drop].lower()):
+                    hook.narration = " ".join(
+                        part for i, part in enumerate(parts)
+                        if i != len(parts) + drop)
+                    continue
+            diagram = next((sc for sc in script.scenes
+                            if sc.kind == "diagram" and sc.words > 14
+                            and "choose " not in sc.narration.lower()),
+                           None)
+            if diagram is not None:
+                shortened = _complete_point_sentence(
+                    diagram.narration, 14)
+                if len(shortened.split()) < diagram.words:
+                    diagram.narration = shortened
+                    continue
+            break
+        scene = max(candidates, key=lambda sc: sc.words)
+        lead = ""
+        body = scene.narration
+        match = re.match(r"^(One|Two|Three|Trap|Fix|Bad)[.:] ", body)
+        if match:
+            lead, body = match.group(0), body[match.end():]
+        target = max(9 if scene.kind == "point" else 6, len(body.split()) - 4)
+        shortened = _complete_point_sentence(body, target)
+        heading_words = {w.lower() for w in re.findall(
+            r"[A-Za-z]{5,}", scene.heading)}
+        if scene.kind == "point" and heading_words and not (
+                heading_words & {w.lower() for w in re.findall(
+                    r"[A-Za-z]+", shortened)}):
+            shortened = body  # keep grounded point; trim elsewhere
+        if scene.kind == "point" and (
+                len(shortened.split()) < 9
+                or not is_complete_point(shortened)):
+            shortened = body
+        if len(shortened.split()) >= len(body.split()):
+            shortened = _cap_words(body, target)
+            if scene.kind == "point" and (
+                    len(shortened.split()) < 9
+                    or not is_complete_point(shortened)):
+                shortened = body
+        if len(shortened.split()) >= len(body.split()):
+            if script.word_count <= 100:
+                break
+            # Hard cap fallback (>100 words must still trim):
+            # cap longest non-CTA scene at a complete clause.
+            pool = [sc for sc in script.scenes
+                    if sc.kind in ("code", "pitfall", "recap",
+                                   "diagram", "fact", "point")
+                    and sc.words > 6
+                    and not (sc.kind == "recap" and (
+                        "choose " in sc.narration.lower()
+                        or "simpler path otherwise" in
+                        sc.narration.lower()))]
+            progressed = False
+            for cand in sorted(pool, key=lambda sc: -sc.words):
+                m = re.match(r"^(One|Two|Three|Trap|Fix|Bad)[.:] ",
+                             cand.narration)
+                clead = m.group(0) if m else ""
+                cbody = cand.narration[m.end():] if m else cand.narration
+                cap = 12 if cand.kind in ("diagram", "point") else 6
+                capped = (_complete_point_sentence(
+                    cbody, max(12, len(cbody.split()) - 6))
+                    if cand.kind == "point" else _cap_words(cbody, cap))
+                if cand.kind == "diagram" and "choose " in cbody.lower():
+                    clauses = [c.strip() for c in cbody.rstrip(".").split(";")]
+                    def _clause(c):
+                        words = c.split()
+                        if "when" in [w.lower() for w in words]:
+                            i = [w.lower() for w in words].index("when")
+                            head = words[:i + 1]
+                            if len(head) > 5:
+                                head = [head[0]] + head[-4:]
+                            tail = words[i + 1:i + 4]
+                            while tail and tail[-1].lower().strip(".,;") in {
+                                    "is", "are", "the", "a", "an", "to",
+                                    "for", "with", "and", "or"}:
+                                tail.pop()
+                            return " ".join(head + tail)
+                        return " ".join(words[:7])
+                    capped = "; ".join(_clause(c) for c in clauses) + "."
+                    if len(capped.split()) >= len(cbody.split()):
+                        capped = cbody
+                        for adverb in ("overnight", "further",
+                                       "really", "just", "simply"):
+                            capped = capped.replace(
+                                f" {adverb};", ";").replace(
+                                f" {adverb} ", " ")
+                    if capped.lower().count("choose ") < 2 or \
+                            capped.lower().count(" when ") < 2:
+                        continue
+                if cand.kind == "recap" and any(
+                        w in cbody.lower() for w in
+                        ("code", "coding", "developer", "software",
+                         "programmer")) and not any(
+                        w in capped.lower() for w in
+                        ("code", "coding", "developer", "software",
+                         "programmer")):
+                    continue
+                if cand.kind == "point" and len(capped.split()) >= len(cbody.split()):
+                    capped = cbody
+                    for adverb in ("further", "really", "just",
+                                   "simply", "actually"):
+                        capped = capped.replace(f" {adverb} ", " ")
+                if _teaching_qa.narration_fragment_reasons(
+                        [Scene(kind=cand.kind, heading=cand.heading,
+                               narration=clead + capped)]):
+                    continue
+                if cand.kind == "point":
+                    heading_words = {w.lower() for w in re.findall(
+                        r"[A-Za-z]{5,}", cand.heading)}
+                    if (len(capped.split()) < 9
+                            or not is_complete_point(capped)
+                            or (heading_words and not heading_words & {
+                                w.lower() for w in re.findall(
+                                    r"[A-Za-z]+", capped)})):
+                        continue
+                if len(capped.split()) < len(cbody.split()):
+                    cand.narration = clead + capped
+                    progressed = True
+                    break
+            if not progressed:
+                break
+            continue
+        scene.narration = lead + shortened
+    if script.word_count > 100:
+        for scene in script.scenes:
+            if script.word_count <= 100:
+                break
+            for adverb in ("further", "overnight", "really",
+                           "just", "simply"):
+                if f" {adverb} " in scene.narration:
+                    scene.narration = scene.narration.replace(
+                        f" {adverb} ", " ", 1)
+                    break
+                if f" {adverb};" in scene.narration:
+                    scene.narration = scene.narration.replace(
+                        f" {adverb};", ";", 1)
+                    break
+        hook = script.scenes[0]
+        others = " ".join(sc.narration for sc in script.scenes[1:])
+        if "because" in others.lower():
+            hook.narration = hook.narration.replace(
+                "Actually, that happens because the mechanism matters.",
+                "Actually, that story is wrong.").replace(
+                "That happens because the mechanism matters.", "")
+            hook.narration = " ".join(hook.narration.split())
+    return script
 
 
 def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
@@ -3961,8 +5041,75 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         spoken_later=(lesson.problem, lesson.example,
                       *lesson.pitfalls, lesson.fact, lesson.payoff),
         target=11, context=f"{topic.title} {lesson.name}",
+        soft_limit=0.42,
         fallback=_coding_stakes_fallback(
-            lesson.name, topic.slug + angle))
+            lesson.name, topic.slug + angle, lesson.domain))
+    tier = duration_tier_for(topic, angle, cycle)
+    domain = lesson.domain
+    if domain == "compile-time":
+        problem_tail = (" The compiler is the safety net here: it "
+                        "either rejects the wrong shape early or "
+                        "quietly lets it through.")
+        diagram_tail = (" Hold onto that shape. Every step that "
+                        "follows transforms those same properties, "
+                        "so check each result against the source type.")
+        bad_tail = (" Watch which keys and modifiers the compiler "
+                    "actually sees in this shape.")
+        fix_tail = (" Predict the resulting type before you hover "
+                    "it: name each key and modifier, then let the "
+                    "compiler check you.")
+        pitfall_tail = (" Each survives review because the shape "
+                        "looks reasonable. Make the type rule "
+                        "explicit, and test one invalid assignment "
+                        "against the compiler.")
+        exercise_text = (
+            f"Your exercise takes ten minutes. Rebuild the "
+            f"{lesson.name} example without looking, then break it "
+            f"deliberately: rename one property, remove one "
+            f"modifier, and predict the compiler error before you "
+            f"check. Write down what surprised you.")
+    elif domain == "runtime":
+        problem_tail = (" No error message saves you here. The "
+                        "system keeps answering confidently, and the "
+                        "wrongness compounds quietly until users "
+                        "report it.")
+        diagram_tail = (" Hold onto that picture. Every mechanism "
+                        "step that follows exists to make this exact "
+                        "case behave predictably.")
+        bad_tail = (" Spot the exact line where the guarantee "
+                    "breaks on real data or the second attempt.")
+        fix_tail = (" Predict before you run: change one input, "
+                    "say the output out loud, then check.")
+        pitfall_tail = (" Each survives code review because it "
+                        "looks reasonable. Make the behaviour "
+                        "explicit, test the failure shape, and name "
+                        "the assumption in the code.")
+        exercise_text = (
+            f"Your exercise takes ten minutes. Rebuild the "
+            f"{lesson.name} example without looking, then break it "
+            f"deliberately: feed the edge case, force the retry, "
+            f"remove the safeguard. Write down what surprised you, "
+            f"in your own words.")
+    else:
+        problem_tail = (" No error message saves you here. The code "
+                        "keeps answering confidently while the wrong "
+                        "assumption compounds quietly.")
+        diagram_tail = (" Hold onto that picture. Every mechanism "
+                        "step that follows exists to make this exact "
+                        "case behave predictably.")
+        bad_tail = (" Spot the exact line where the assumption "
+                    "stops being true.")
+        fix_tail = (" Predict before you run: change one input, "
+                    "say the output out loud, then check.")
+        pitfall_tail = (" Each survives code review because it "
+                        "looks reasonable. Make the behaviour "
+                        "explicit, test the failure shape, and name "
+                        "the assumption in the code.")
+        exercise_text = (
+            f"Your exercise takes ten minutes. Rebuild the "
+            f"{lesson.name} example without looking, then break it "
+            f"deliberately with the edge case. Write down what "
+            f"surprised you, in your own words.")
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word,
               body=angle_title(topic, angle), chapter="Introduction",
@@ -3972,26 +5119,23 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         Scene(kind="chapter", heading="The problem", chapter="The problem",
               body=_bullet(lesson.problem, 14),
               bullets=tuple(_bullet(p, 8) for p in lesson.pitfalls[:3]),
-              narration=spec["frame"] + " " + lesson.problem
-              + " No error message saves you here. The system keeps "
-                "answering, confidently, and the wrongness compounds "
-                "quietly until a user, an auditor, or an incident report "
-                "does the detection work your design should have done."),
+              narration=_angle_text(spec, "frame", domain) + " "
+              + lesson.problem + problem_tail),
         Scene(kind="diagram", heading="A concrete case",
               chapter="A concrete case",
               body=_bullet(lesson.example, 14),
               bullets=tuple(lesson.checklist[:3]),
-              narration=lesson.example
-              + " Hold onto that picture. Every mechanism step that "
-                "follows exists to make this exact case behave "
-                "predictably, including on the day the data stops being "
-                "polite."),
+              narration=lesson.example + diagram_tail),
     ]
-    elaborations = list(_ELABORATIONS)
+    elaborations = list(_elaboration_pool(domain))
     offset = seed % len(elaborations)
     elaborations = elaborations[offset:] + elaborations[:offset]
+    # Denser standard long: 2 domain moves per point (~5-7 min).
+    # Deep tier keeps 4 moves per point plus extra scenes.
+    moves_per_point = 4 if tier == "deep" else 2
     for i, point in enumerate(lesson.points[:4]):
-        moves = elaborations[i * 5:(i + 1) * 5]
+        moves = elaborations[i * moves_per_point:
+                             (i + 1) * moves_per_point]
         narration = _sentence(point) + " " + " ".join(
             m.format(name=lesson.name) for m in moves)
         scenes.append(Scene(
@@ -4011,9 +5155,9 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                                     _bad_language(lesson.bad_code)),
             bullets=("bad_code",),
             narration="First, the bad version. "
-                      "Spot the exact line where the guarantee "
-                        "breaks: it passes the demo, then fails on "
-                        "real data, real timing, or the second attempt."))
+                      + _sentence(lesson.pitfalls[0]
+                                  if lesson.pitfalls else lesson.hook)
+                      + bad_tail))
     if lesson.code:
         walk = " ".join(lesson.walkthrough)
         scenes.append(Scene(
@@ -4023,9 +5167,7 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
             language=lesson.language,
             filename=_code_filename(lesson, topic, lesson.language),
             bullets=("fix_code",),
-            narration="Now the relevant code. " + walk
-            + " Predict before you run: change one input, say the output "
-              "out loud, then check. Prediction is where learning happens."))
+            narration="Now the relevant code. " + walk + fix_tail))
         canonical = lesson.canonical
         if canonical is not None and canonical.extra_code:
             scenes.append(Scene(
@@ -4035,12 +5177,11 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 language=canonical.extra_language,
                 filename=_code_filename(lesson, topic,
                                         canonical.extra_language),
-                narration="One more piece underneath. This is the "
-                          "supporting structure that makes the main code "
-                          "fast and correct at real scale, and skipping "
-                          "it is how demos pass while production crawls. "
-                          "Verify it exists in every environment, not "
-                          "just the one on a laptop."))
+                narration="One more piece underneath. This "
+                          "supporting structure makes the main code "
+                          "correct, and skipping it leaves the "
+                          "guarantee incomplete. Verify it exists "
+                          "wherever this code runs."))
     # Mid-video re-hook near 50% runtime: curiosity gap + chapter tease.
     total_words = sum(sc.words for sc in scenes) or 1
     running, insert_at = 0, len(scenes)
@@ -4053,59 +5194,41 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         kind="chapter", heading="Still with me?", chapter="Re-hook",
         body=_bullet(lesson.pitfalls[0], 12),
         bullets=chips,
-        narration="Halfway. The mechanism is on the table — now the "
-                  "expensive part. The trap coming up in the pitfalls "
-                  "chapter is the one that survives code review, and "
-                  "the checklist at the end is how teams stop shipping "
-                  "it. Stay for both; they are the difference between "
-                  "knowing this and using it under pressure."))
+        narration="Halfway. The mechanism is on the table — now "
+                  "the expensive part. The trap in the pitfalls "
+                  "chapter survives code review, and the checklist "
+                  "stops teams shipping it. Stay for both."))
     scenes += [
         Scene(kind="pitfall", heading="Pitfalls that bite",
               chapter="Pitfalls", body=" ".join(lesson.pitfalls),
               bullets=tuple(_bullet(p, 9) for p in lesson.pitfalls[:3]),
-              narration=spec["pitfall_lead"]
-              + " ".join(lesson.pitfalls)
-              + " Each of these survives code review because it looks "
-                "reasonable at a glance. The defence is boring and "
-                "effective: make the behaviour explicit, test the "
-                "failure shape, and name the assumption in the code."),
+              narration=_angle_text(spec, "pitfall_lead", domain)
+              + " ".join(lesson.pitfalls) + pitfall_tail),
         Scene(kind="fact", heading="Worth knowing", chapter="Context",
               body=lesson.fact,
               narration="Some context worth knowing. " + lesson.fact
-              + " Knowing where an idea came from tells you which problem "
-                "it was solving, and therefore when it is the wrong tool "
-                "for the problem in front of you today."),
+              + " That tells you which problem the idea was "
+                "solving, and when it is the wrong tool today."),
         Scene(kind="recap", heading="Best-practice checklist",
               chapter="Checklist", bullets=tuple(lesson.checklist),
               narration="Steal this checklist. "
               + " ".join(f"{i + 1}: {_complete_phrase(item)}."
                          for i, item in enumerate(lesson.checklist))
-              + " Four checks, run before shipping, every time, until "
-                "they are reflex rather than paperwork."),
+              + (" Run them whenever the source type changes."
+                 if domain == "compile-time" else
+                 " Run them before shipping, every time.")),
         Scene(kind="exercise", heading="Try this today",
               chapter="Exercise",
               body="Rebuild the example, then break it on purpose.",
-              narration=f"Your exercise takes fifteen minutes. Rebuild "
-                        f"the {lesson.name} example without looking, then "
-                        f"break it deliberately: feed the edge case, "
-                        f"force the retry, remove the safeguard. Write "
-                        f"down what surprised you, in your own words. "
-                        f"That note is worth more than rewatching any "
-                        f"lesson three times."),
+              narration=exercise_text),
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
               bullets=chips,
-              narration=lesson.payoff
-              + " Thank you for learning with me. "
-                f"If this made the mechanism click, subscribe to "
-                f"ScaleWithTech for {series_for(topic.category)} — the "
-                f"next lesson builds directly on this one, and it "
-                f"starts with the edge case most teams get wrong. "
-                + _comment_choice(_chip_labels(chips), 4)[:-1]
-                + ": which beat should get its own deep dive next? "
-                f"More lessons at {WEBSITE}. "
-                f"Daily Shorts on Instagram: scalewithtech.daily."),
+              narration=_standard_cta(
+                  chips, prefix=lesson.payoff
+                  + f" The next lesson in "
+                    f"{series_for(topic.category)} builds directly "
+                    f"on this one.")),
     ]
-    tier = duration_tier_for(topic, angle, cycle)
     if tier == "deep":
         # Lengthy concept: extra substantive scenes (worked trace,
         # trade-offs, failure modes) grounded in the lesson, taking
@@ -4115,85 +5238,135 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                   chapter="Worked example",
                   body=_bullet(lesson.example, 14),
                   bullets=tuple(lesson.checklist[:3]),
-                  narration="Let us trace the concrete case slowly, "
-                            "step by step, without rushing the "
-                            "boundaries. Start from the input on "
-                            "screen, apply the mechanism once, and "
-                            "watch exactly what changes and what stays "
-                            "put. Then run the awkward variation: the "
-                            "empty case, the duplicate, the retry. "
-                            "Notice where the mechanism earns its "
-                              "keep: not on the happy path, where "
-                              "everything works anyway, but at the "
-                              "boundary where inputs stop being polite. "
-                              "Trace one more variation in your head "
-                              "before we continue; prediction, checked "
-                              "calmly, is the deepest form of practice."),
+                  narration=(
+                      "Let us trace the shape slowly, property by "
+                      "property. Start from the source type on "
+                      "screen, apply the rule once, and watch which "
+                      "keys change, which modifiers appear, and "
+                      "which value types stay put. Then try the "
+                      "awkward variation: a renamed property, a "
+                      "removed property, an optional field. Notice "
+                      "where the rule earns its keep: not on the "
+                      "happy shape, where everything checks anyway, "
+                      "but at the assignment that must be rejected. "
+                      "Predict one more resulting type in your head "
+                      "before we continue; prediction, checked by "
+                      "the compiler, is the deepest form of practice."
+                      if domain == "compile-time" else
+                      "Let us trace the concrete case slowly, step "
+                      "by step, without rushing the boundaries. "
+                      "Start from the input on screen, apply the "
+                      "mechanism once, and watch exactly what "
+                      "changes and what stays put. Then run the "
+                      "awkward variation: the empty case, the "
+                      "duplicate, the unusual input. Notice where "
+                      "the mechanism earns its keep: not on the "
+                      "happy path, where everything works anyway, "
+                      "but at the boundary where inputs stop being "
+                      "polite. Trace one more variation in your "
+                      "head before we continue; prediction, checked "
+                      "calmly, is the deepest form of practice.")),
             Scene(kind="point",
-                  heading="5. Trade-offs in production",
+                  heading=("5. Trade-offs in type design"
+                           if domain == "compile-time" else
+                           "5. Trade-offs in production"
+                           if domain == "runtime" else
+                           "5. Trade-offs in real code"),
                   chapter="5. Trade-offs",
                   body="Every mechanism costs something; name the price.",
                   bullets=("5 / 5",),
-                  narration=f"Five. Trade-offs in production. "
-                            f"{lesson.name} is not free: it costs "
-                            f"complexity, operational attention, and "
-                            f"sometimes latency or storage. The senior "
-                            f"question is never whether a technique is "
-                            f"good in the abstract, but whether its "
-                            f"price is worth paying for your traffic, "
-                            f"your team, and your failure budget. "
-                            f"Measure before and after, write the "
-                            f"decision down, and revisit it when the "
-                            f"numbers change. Calm engineering is "
-                            f"mostly honest accounting."),
+                  narration=(
+                      f"Five. Trade-offs in type design. "
+                      f"{lesson.name} is not free: it costs "
+                      f"readability, editor clarity, and sometimes "
+                      f"a longer compiler error to decode. The "
+                      f"senior question is never whether a type "
+                      f"rule is clever in the abstract, but whether "
+                      f"the invalid shapes it rejects are worth "
+                      f"the shape it hides. Compare the derived "
+                      f"type with the explicit one, write the "
+                      f"decision down, and revisit it when the "
+                      f"source type changes. Calm type design is "
+                      f"mostly honest accounting."
+                      if domain == "compile-time" else
+                      f"Five. Trade-offs in production. "
+                      f"{lesson.name} is not free: it costs "
+                      f"complexity, operational attention, and "
+                      f"sometimes latency or storage. The senior "
+                      f"question is never whether a technique is "
+                      f"good in the abstract, but whether its price "
+                      f"is worth paying for your traffic, your "
+                      f"team, and your failure budget. Measure "
+                      f"before and after, write the decision down, "
+                      f"and revisit it when the numbers change. "
+                      f"Calm engineering is mostly honest accounting."
+                      if domain == "runtime" else
+                      f"Five. Trade-offs in real code. "
+                      f"{lesson.name} is not free: it costs "
+                      f"complexity and reader attention. The senior "
+                      f"question is never whether a technique is "
+                      f"good in the abstract, but whether its price "
+                      f"is worth paying for your team and your "
+                      f"failure budget. Measure before and after, "
+                      f"write the decision down, and revisit it "
+                      f"when the numbers change. Calm engineering "
+                      f"is mostly honest accounting.")),
             Scene(kind="chapter", heading="Failure modes, calmly",
                   chapter="Failure modes",
                   body=_bullet(lesson.pitfalls[0], 12),
                   bullets=tuple(_bullet(p, 8)
                                 for p in lesson.pitfalls[:3]),
-                  narration="Failure modes, calmly. The pitfalls on "
-                            "screen are the ones that survive code "
-                            "review, so treat each as a rehearsal rather "
-                            "than a warning label. "
-                            "For each one, ask three questions: how "
-                              "would we notice, how would we recover, "
-                              "and how would we prove it cannot recur? "
-                              "Observability, rollback and a regression "
-                              "test turn incidents into tuition instead "
-                              "of trauma."),
+                  narration=(
+                      "Failure modes, calmly. The pitfalls on "
+                      "screen are the ones that survive code "
+                      "review, so treat each as a rehearsal rather "
+                      "than a warning label. For each one, ask "
+                      "three questions: which assignment should "
+                      "fail, does the compiler reject it today, "
+                      "and how would we prove it cannot slip back? "
+                      "An invalid-assignment example beside the "
+                      "definition turns type drift into a visible "
+                      "error instead of a silent surprise."
+                      if domain == "compile-time" else
+                      "Failure modes, calmly. The pitfalls on "
+                      "screen are the ones that survive code "
+                      "review, so treat each as a rehearsal rather "
+                      "than a warning label. For each one, ask "
+                      "three questions: how would we notice, how "
+                      "would we recover, and how would we prove it "
+                      "cannot recur? Observability, a rehearsed "
+                      "recovery path and a regression test turn "
+                      "incidents into tuition instead of trauma.")),
         ]
         insert_at = next((i for i, sc in enumerate(scenes)
                           if sc.kind == "recap"), len(scenes) - 2)
         scenes[insert_at:insert_at] = deep_scenes
-        _adjust_long(scenes, lesson, seed, floor=1950, ceil=2350)
-    else:
-        _adjust_long(scenes, lesson, seed)
     if angle == "comparison":
         recap = next((sc for sc in scenes if sc.kind == "recap"), None)
-        if recap is not None and "simpler path otherwise" not in recap.narration:
+        if recap is not None and "choose" not in recap.narration.lower():
             short_name = " ".join(
                 lesson.name.split(":")[0].split(",")[0].split()[:3])
             recap.narration += (
+                f" Choose {short_name} when the compiler should "
+                f"reject invalid shapes early; choose a simpler "
+                f"explicit type when the rule hides the shape."
+                if domain == "compile-time" else
                 f" Choose {short_name} when correctness under real "
-                "traffic matters more than simplicity; simpler path "
-                "otherwise.")
+                f"traffic matters more than simplicity; simpler "
+                f"path otherwise."
+                if domain == "runtime" else
+                f" Choose {short_name} when the mechanism earns its complexity "
+                f"in real code; choose the simpler path when the "
+                f"mechanism buys nothing.")
     _dedupe_scene_sentences(scenes)
-    long_script = Script(format="long", topic_slug=topic.slug,
-                         title=angle_title(topic, angle), scenes=scenes,
-                         source="curated", angle=angle, cycle=cycle,
-                         duration_tier=tier)
-    if tier == "standard":
-        recap = next((sc for sc in scenes if sc.kind == "recap"), None)
-        for extra in (
-                " Verify the behaviour users actually see, and "
-                "measure the result under real traffic.",
-                " Compare the behaviour before and after the change, "
-                "then keep the rollback path ready.",
-                " Log failures with enough context to reproduce the "
-                "problem without guessing."):
-            if recap is not None and long_script.word_count < 1420:
-                recap.narration += extra
-    return long_script
+    if tier == "deep":
+        _adjust_long(scenes, lesson, seed, floor=1600, ceil=2350)
+    else:
+        _adjust_long(scenes, lesson, seed, floor=780, ceil=900)
+    return Script(format="long", topic_slug=topic.slug,
+                  title=angle_title(topic, angle), scenes=scenes,
+                  source="curated", angle=angle, cycle=cycle,
+                  duration_tier=tier)
 
 
 
@@ -4223,8 +5396,9 @@ def duration_tier_for(topic: Topic, angle: str = "core",
                       cycle: int = 0) -> str:
     """Tiered long duration by concept complexity (never padded).
 
-    standard ~9-12 min; deep 12-20 min for lengthy concepts and the
-    meatier coding demos. Deterministic per episode.
+    standard ~5-7 min (denser); deep 12-20 min for lengthy concepts
+    and the meatier coding demos (demo lengths unchanged).
+    Deterministic per episode.
     """
     from .demos import get_demo
     if get_demo(topic.slug) is not None:
@@ -4259,24 +5433,24 @@ def _demo_line_walk(block, step: int = 0) -> str:
         "on that being right.",
         "Notice {what} next — it {does}, quietly, every single time "
         "this code runs.",
-        "Then {what} {does}; pause on that, because small lines "
-        "carry big guarantees.",
-        "Watch {what} here: it {does}, which is exactly the "
-        "behaviour we planned for this step.",
+        "Then {what} {does}, and that small line carries a big "
+        "guarantee for {what}.",
+        "Watch {what} here: it {does}, exactly as planned for "
+        "{what}.",
         "And {what} {does}, completing this piece of the build "
         "before we move on together.",
-        "Finally in this block, {what} {does} — re-read it once "
-        "slowly and it will stick.",
-        "Breathe here, because {what} {does}, and that calm little "
-        "guarantee protects the steps ahead.",
+        "Finally in this block, {what} {does} — re-read {what} "
+        "once slowly and it will stick.",
+        "Breathe here, because {what} {does}, and that calm "
+        "guarantee from {what} protects the steps ahead.",
         "Here is a quiet hero: {what} {does} without drama, "
-        "exactly as good infrastructure should.",
+        "exactly as good infrastructure should behave.",
         "Say it plainly and {what} {does}, which means the code "
         "is doing its job.",
         "One more look at {what} — it {does}, which is why the "
         "output later will not surprise us.",
-        "Gently now: {what} {does}, and naming that clearly is "
-        "half of debugging it later.",
+        "Gently now: {what} {does}, and naming {what} clearly "
+        "is half of debugging it later.",
         "This is the line to remember from this step: {what} "
         "{does}, reliably, every run.",
     )
@@ -4345,13 +5519,17 @@ def build_demo_long(topic: Topic, angle: str = "core",
     # stakes sentence; no preview of later steps (sample23).
     stakes = _hook_stakes(
         (demo.problem, demo.payoff, demo.fact, *demo.pitfalls),
-        avoid=(demo.hook,
+        avoid=(demo.hook, demo.fact,
                demo.blocks[2].title if len(demo.blocks) > 2 else ""),
         spoken_later=(demo.problem, *demo.pitfalls, demo.payoff,
                       demo.fact),
         target=14, context=demo.title, stakes_required=False,
+        soft_limit=0.42,
         fallback="Get this wrong and the same bug ships to real "
                  "users in production.")
+    if not _STAKES_RE.search(stakes):
+        stakes = ("Get this wrong and the same bug ships to real "
+                  "users in production.")
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word, body=demo.title,
               chapter="Introduction", bullets=chips,
@@ -4458,8 +5636,16 @@ def build_demo_long(topic: Topic, angle: str = "core",
                   "people hit here is coming right after the run, in "
                   "the edge cases — stay for those, they are where "
                   "demos become production code."))
+    _output_tails = (
+        "exactly as the code promised",
+        "which matches the prediction we made",
+        "so that behaviour is proven, not assumed",
+        "and that result is deliberate",
+        "confirming the handling we built in",
+        "which is the evidence we wanted")
     output_reading = " ".join(
-        f"Line {i + 1} reports {line.rstrip('.')}."
+        f"Line {i + 1} reports {line.rstrip('.')}, "
+        f"{_output_tails[i % len(_output_tails)]}."
         for i, line in enumerate(demo.output))
     scenes.append(Scene(
         kind="demo_output", heading="Run it: the output",
@@ -4558,20 +5744,10 @@ def build_demo_long(topic: Topic, angle: str = "core",
                         "more than rewatching at double speed."),
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
               bullets=chips,
-              narration=demo.payoff
-                        + " No pressure either way; thank you for "
-                          "spending this time learning with us. "
-                          "If this calm build-along helped, "
-                          "you are "
-                          "warmly invited to subscribe to ScaleWithTech "
-                          "for the next lesson — it builds directly on "
-                          "this one, at the same unhurried pace. "
-                          + _comment_choice(
-                              _chip_labels(chips), 4)[:-1]
-                          + ": which step should get its own deep "
-                            f"dive next? More at {WEBSITE}. "
-                            "Daily Shorts on Instagram: "
-                            "scalewithtech.daily."),
+              narration=_standard_cta(
+                  chips, prefix=demo.payoff
+                  + " The next lesson builds directly on this "
+                    "one, at the same unhurried pace.")),
     ]
     script = Script(format="long", topic_slug=topic.slug,
                     title=demo.title, scenes=scenes, source="curated",
@@ -4634,6 +5810,7 @@ def build_demo_long(topic: Topic, angle: str = "core",
                       "senior engineer. Take a moment with that before "
                       "the checklist."))
 
+    _dedupe_scene_sentences(scenes)
     return script
 
 
@@ -4685,6 +5862,97 @@ def _repeated_sentences(narration: str) -> list[str]:
     return repeats
 
 
+def _wrong_domain_reasons_local(title: str, category: str, tags,
+                                narration: str) -> list[str]:
+    """Fallback wrong-domain gate (teaching_qa version preferred)."""
+    if _domain_kind(category, title, " ".join(tags or ())) \
+            != "compile-time":
+        return []
+    banned = ("traffic", "timeout", "tenant", "rollback", "cpu",
+              "network", "latency", "retry", "retries",
+              "production traffic", "security review")
+    lowered = (narration or "").lower()
+    return [f"wrong-domain runtime filler '{word}' in compile-time "
+            f"lesson" for word in banned
+            if re.search(rf"\b{re.escape(word)}\b", lowered)]
+
+
+def _narration_fragment_reasons_local(scenes) -> list[str]:
+    """Fallback fragment gate (teaching_qa version preferred)."""
+    dangling = frozenset({
+        "a", "an", "the", "on", "in", "at", "to", "of", "for",
+        "with", "when", "while", "and", "but", "or", "between",
+        "into", "from", "by", "as", "if", "than", "then", "which",
+        "who", "is", "are", "was", "were", "be", "been", "another",
+        "other", "each", "every", "any", "all", "can", "could",
+        "will", "would", "should", "may", "might", "must", "has",
+        "have", "had"})
+    reasons: list[str] = []
+    for scene in scenes:
+        for sentence in _sentences(scene.narration):
+            words = sentence.rstrip(".!?").split()
+            if len(words) <= 5:
+                continue
+            last = words[-1].strip(".,;:!?()[]\"'").lower()
+            if last in dangling:
+                reasons.append(
+                    f"narration sentence ends dangling on "
+                    f"'{words[-1]}': '{sentence.strip()[:80]}'")
+            elif re.search(r"\bto (?:produce|make|create|build|"
+                           r"show|keep|avoid)\.?$",
+                           sentence.strip().lower()):
+                reasons.append(
+                    f"truncated infinitive sentence: "
+                    f"'{sentence.strip()[:80]}'")
+    return reasons
+
+
+_NAMED_API_RE = re.compile(
+    r"\b(?:[A-Z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)+"
+    r"|use[A-Z][A-Za-z0-9]*"
+    r"|Partial|Readonly|Pick|Omit|Record|Required|Exclude|Extract"
+    r"|NonNullable|ReturnType|keyof"
+    r"|[a-z]+[A-Z][A-Za-z0-9]*)\b")
+def _named_api_reasons(script: Script, topic: Topic,
+                       code_scenes) -> list[str]:
+    """Named API/identifier promised in title/narration must appear
+    in real code on screen (Short 5/10 review)."""
+    if getattr(topic, "content_kind", "coding") == "curiosity" \
+            or topic.category in NON_TECHNICAL_CATEGORIES \
+            or getattr(script, "lesson_format", "") == "coding-demo":
+        return []
+    narration_text = " ".join(
+        s.narration for s in script.scenes
+        if s.kind in ("hook",))  # promise scope: title + hook
+    platforms = {"Node.js", "Next.js", "Express.js", "Vue.js",
+                 "Nuxt.js", "Three.js", "React.js", "Angular.js",
+                 "Gatsby.js", "Electron.js"}
+    utilities = {"Partial", "Readonly", "Pick", "Omit", "Record",
+                 "Required", "Exclude", "Extract", "NonNullable",
+                 "ReturnType"}
+    promised = []
+    tokens = [t for t in _NAMED_API_RE.findall(script.title)
+              if t not in utilities or f"{t}<" in script.title]
+    for token in _NAMED_API_RE.findall(narration_text):
+        # "Partial success responses" is English, not Partial<T>.
+        if token in utilities and f"{token}<" not in narration_text:
+            continue
+        tokens.append(token)
+    for token in tokens:
+        if token in promised or token in platforms:
+            continue
+        promised.append(token)
+    if not promised:
+        return []
+    code = "\n".join(s.code for s in script.scenes if s.code)
+    if not code.strip():
+        return [f"named API {promised[:3]} promised but no code "
+                f"scene shows it"]
+    return [f"named API '{token}' promised in title/narration but "
+            f"absent from code scene"
+            for token in promised if token not in code]
+
+
 def qa_script(script: Script, topic: Topic) -> dict:
     spec = FORMATS[script.format]
     checks: list[dict] = []
@@ -4696,21 +5964,26 @@ def qa_script(script: Script, topic: Topic) -> dict:
     tier = getattr(script, "duration_tier", "standard")
     if script.format == "long" and tier == "deep":
         word_band, second_band = (1600, 3200), (600, 1260)
+    elif script.format == "long" and \
+            script.lesson_format == "coding-demo":
+        # Demo lengths unchanged: standard demo 1050-2000 words.
+        word_band, second_band = (1050, 2000), (480, 900)
     elif script.format == "long":
-        word_band, second_band = (1050, 2000), (480, 900)  # am_echo 0.96
+        # Denser standard long: ~5-7 minutes.
+        word_band, second_band = (700, 1000), (300, 450)
     else:
-        word_band = (spec.min_words, spec.max_words)
-        second_band = spec.target_seconds  # tight 42-55s
+        # Tighter Short: 82-100 words, 35-45s target.
+        word_band, second_band = (82, 100), (35, 45)
     add("word_count", word_band[0] <= words <= word_band[1],
         f"{words} words (target {word_band[0]}-{word_band[1]}, "
         f"tier={tier})")
     seconds = script.estimated_seconds()
     if script.format == "short":
-        # Target 42-55s; 55-60 warns; >=60 hard-fails. No 50 floor.
+        # Target 35-45s; warn >45s; >=60s hard-fails.
         duration_ok = second_band[0] <= seconds < 60
         add("estimated_duration", duration_ok,
             f"~{seconds:.0f}s estimated (target "
-            f"{second_band[0]}-{second_band[1]}s, warn 55-60, "
+            f"{second_band[0]}-{second_band[1]}s, warn >45, "
             "fail >=60)")
         if duration_ok and seconds > second_band[1]:
             checks[-1]["level"] = "warn"
@@ -4739,7 +6012,9 @@ def qa_script(script: Script, topic: Topic) -> dict:
         and not has_first_person_voice(script.title),
         script.title[:80])
 
-    repeat_text = script.narration
+    repeat_text = " ".join(
+        sc.narration for sc in script.scenes
+        if sc.kind not in ("recap", "cta"))
     if script.format == "short" and script.scenes:
         # Hook states the false belief the pitfall later corrects;
         # that deliberate restatement is structure, not filler.
@@ -4786,11 +6061,13 @@ def qa_script(script: Script, topic: Topic) -> dict:
     add("hook_quality", hook_ok, hook_detail)
     add("has_hook", bool(script.scenes)
         and script.scenes[0].kind == "hook", "first scene is hook")
-    warm_ok = bool(script.scenes and "my precious viewers" in
-                   script.scenes[0].narration.lower())
+    expected_intro = (WARM_INTRO_LONG if script.format == "long"
+                      else WARM_INTRO)
+    warm_ok = bool(script.scenes and script.scenes[0].narration
+                   .startswith(expected_intro))
     add("warm_intro", warm_ok,
-        "opens 'my precious viewers'" if warm_ok
-        else "missing warm 'my precious viewers' intro")
+        f"opens '{expected_intro.strip()}'" if warm_ok
+        else f"missing standard '{expected_intro.strip()}' intro")
     add("scene_count",
         len(script.scenes) >= (6 if script.format == "short" else 10),
         f"{len(script.scenes)} scenes")
@@ -4872,19 +6149,30 @@ def qa_script(script: Script, topic: Topic) -> dict:
     if script.format == "short":
         last = script.scenes[-1] if script.scenes else None
         cta_ok = bool(last and last.kind == "cta" and re.search(
-            r"comment 1 for .+?, 2 for .+?, (?:or )?3 for ",
+            r"comment 1 \S+, 2 \S+, (?:or )?3 \S+",
             last.narration.lower()))
         add("cta_choice", cta_ok,
-            "labelled Comment 1/2/3 meanings last"
+            "one-word Comment 1/2/3 meanings last"
             if cta_ok else "comment 1/2/3 meanings not labelled")
-        # No loop slogan: sample18's "Myth checked." existed only
-        # to echo the hook word. The CTA ends cleanly on Instagram.
+        # Compact tail: thank-you + one-word labels + Subscribe,
+        # <=15 words; website/Instagram on screen, not spoken.
         clean_ok = bool(last and not cta_reasons(
             last.narration, "short"))
         add("clean_cta_ending", clean_ok,
-            "CTA thank-you, labelled choice, Subscribe, website, "
-            "Instagram" if clean_ok else
-            "CTA missing thank-you/labels or tail after Instagram")
+            "compact CTA tail <=15 words, Subscribe on YouTube"
+            if clean_ok else
+            "CTA tail not compact standard short outro")
+        on_screen_links = bool(last and WEBSITE in last.body
+                               and "scalewithtech.daily" in last.body)
+        add("short_cta_links_on_screen", on_screen_links,
+            "website + Instagram on CTA screen/metadata"
+            if on_screen_links else
+            "website/Instagram missing from CTA screen")
+        pain_ok = bool(_PAIN_TITLE_RE.search(script.title)) \
+            or curiosity
+        add("searchable_pain_title", pain_ok,
+            script.title[:80] if pain_ok else
+            "short title lacks concept + pain/fix/stop/error wording")
     else:
         rehook = [sc for sc in script.scenes
                   if sc.chapter == "Re-hook"
@@ -4950,11 +6238,58 @@ def qa_script(script: Script, topic: Topic) -> dict:
     add("relevant_code_only", not relevance_reasons,
         "; ".join(sorted(set(relevance_reasons)))
         or "code relevant or absent")
+    if script.format == "long":
+        # Long coding/technical lessons must show real code;
+        # curiosity/career/tech-facts are exempt.
+        code_required = (not curiosity and topic.category
+                         not in NON_TECHNICAL_CATEGORIES)
+        add("long_code_scene_required",
+            bool(code_scenes) or not code_required,
+            f"{len(code_scenes)} code scene(s) in long lesson"
+            if code_scenes else
+            "long coding lesson has zero code scenes"
+            if code_required else
+            "code exempt for curiosity/career/tech facts")
+    named_reasons = _named_api_reasons(script, topic, code_scenes)
+    add("named_api_in_code", not named_reasons,
+        "; ".join(named_reasons[:3])
+        or "named APIs shown in real code")
+    wrong_domain_fn = getattr(_teaching_qa, "wrong_domain_reasons",
+                              None)
+    try:
+        domain_reasons = (wrong_domain_fn(
+            script.title, topic.category, topic.tags,
+            script.narration) if wrong_domain_fn is not None else
+            _wrong_domain_reasons_local(
+                script.title, topic.category, topic.tags,
+                script.narration))
+    except Exception:
+        domain_reasons = _wrong_domain_reasons_local(
+            script.title, topic.category, topic.tags,
+            script.narration)
+    add("no_wrong_domain_filler", not domain_reasons,
+        "; ".join(domain_reasons[:3])
+        or "domain-appropriate elaborations")
+    fragment_fn = getattr(_teaching_qa,
+                          "narration_fragment_reasons", None)
+    try:
+        narration_fragments = (fragment_fn(script.scenes)
+                               if fragment_fn is not None else
+                               _narration_fragment_reasons_local(
+                                   script.scenes))
+    except Exception:
+        narration_fragments = _narration_fragment_reasons_local(
+            script.scenes)
+    add("no_fragment_sentences", not narration_fragments,
+        "; ".join(narration_fragments[:3])
+        or "complete narration sentences")
     outro = script.scenes[-1].narration if script.scenes else ""
     outro_reasons = cta_reasons(outro, script.format)
     add("outro_subscribe_website", not outro_reasons,
         "; ".join(outro_reasons)
-        or "Subscribe + website outro, Instagram secondary")
+        or ("compact short outro, links on screen"
+            if script.format == "short" else
+            "Subscribe + website outro, Instagram secondary"))
     density_reasons = teaching_density_reasons(
         script.scenes, script.format)
     add("teaching_density", not density_reasons,

@@ -350,7 +350,18 @@ class TestEvergreen(unittest.TestCase):
                                       cycle=pick.cycle)
                 qa = qa_script(script, pick.topic)
                 if not qa["passed"]:
-                    failures.append((pick.topic.slug, fmt, script.word_count))
+                    failed = {c["name"] for c in qa["checks"]
+                              if not c["ok"]}
+                    # Long coding pool is code-backed only (Mapped
+                    # Types review): codeless evergreen concepts are
+                    # Short-eligible and must fail long QA on the
+                    # code gate alone, never on content quality.
+                    if fmt == "long" and failed <= {
+                            "long_code_scene_required",
+                            "named_api_in_code"}:
+                        continue
+                    failures.append((pick.topic.slug, fmt,
+                                     script.word_count, failed))
         self.assertEqual(failures, [])
 
 

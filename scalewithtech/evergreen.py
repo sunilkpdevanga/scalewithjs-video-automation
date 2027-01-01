@@ -162,6 +162,36 @@ class EvergreenPick:
     combination: int  # index into the virtual catalogue
 
 
+_COMPILE_TIME_MARKERS = (
+    "typescript", "mapped type", "conditional type", "utility type",
+    "keyof", "partial", "readonly", "generic", "type guard",
+    "discriminated union", "structural type", "template literal type",
+    "satisfies operator", "declaration file", "module augmentation",
+    "variance", "never type", "unknown versus any", "strict null",
+    "interface versus type", "enum")
+_RUNTIME_CATEGORIES = frozenset({
+    "Node.js", "Backend", "Microservices", "Databases", "APIs",
+    "DevOps & Cloud", "System Design", "Browser & Performance",
+    "Security", "Microfrontends", "Next.js"})
+
+
+def _concept_domain(concept: Concept) -> str:
+    """compile-time | runtime | code-craft for decision/boundary points.
+
+    A TypeScript concept must never be taught with traffic/rollback
+    language (Mapped Types long review, 4/10): its decision is about
+    what the compiler rejects, and its boundary test is a valid versus
+    invalid assignment. Runtime categories keep the traffic framing;
+    everything else gets neutral code-craft wording."""
+    text = f"{concept.category} {concept.name}".lower()
+    if concept.category == "TypeScript" or any(
+            marker in text for marker in _COMPILE_TIME_MARKERS):
+        return "compile-time"
+    if concept.category in _RUNTIME_CATEGORIES:
+        return "runtime"
+    return "code-craft"
+
+
 def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
     slug = f"ev-{concept.slug}-{angle}-{level}-{focus}"
     definition = concept.definition.rstrip(".")
@@ -172,13 +202,32 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
     # a Short capped them to 14 words (UDxoj0Q9toQ review, 3/10):
     # definition -> consequence -> failure to avoid -> decision rule.
     avoid = f"Avoid {pitfall[:1].lower() + pitfall[1:]}"
-    decision = (
-        f"Choose {concept.name} when correctness under real traffic "
-        f"matters more than simplicity; choose the simpler path "
-        f"when measured cost buys nothing")
-    boundary = (
-        f"Test {concept.name} with empty, duplicate, and late inputs, "
-        f"then predict the output before you run it")
+    domain = _concept_domain(concept)
+    if domain == "compile-time":
+        decision = (
+            f"Choose {concept.name} when the compiler should reject "
+            f"invalid shapes early; choose a simpler explicit type "
+            f"when the rule hides the resulting shape")
+        boundary = (
+            f"Test {concept.name} with one valid assignment and one "
+            f"invalid assignment, then confirm the compiler accepts "
+            f"only the valid shape")
+    elif domain == "runtime":
+        decision = (
+            f"Choose {concept.name} when correctness under real traffic "
+            f"matters more than simplicity; choose the simpler path "
+            f"when measured cost buys nothing")
+        boundary = (
+            f"Test {concept.name} with empty, duplicate, and late "
+            f"inputs, then predict the output before you run it")
+    else:
+        decision = (
+            f"Choose {concept.name} when the extra mechanism earns its complexity in "
+            f"real code; choose the simpler path when the extra "
+            f"mechanism buys nothing")
+        boundary = (
+            f"Test {concept.name} with empty, duplicate, and unusual "
+            f"inputs, then predict the output before you run it")
     points = [definition, fact, avoid, decision, boundary]
     if angle == "comparison":
         # A comparison title promises a choice: the decision rule is
@@ -191,7 +240,8 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
         hook=definition + ".",
         points=tuple(points),
         code="",
-        language="javascript",
+        language=("typescript" if domain == "compile-time"
+                  else "javascript"),
         misconception=concept.pitfall.rstrip("."),
         fact=concept.fact.rstrip("."),
         sources=(concept.source,),

@@ -32,14 +32,17 @@ from .config import (INSTAGRAM_MAX_FILE_MB,
                      THUMBNAIL_HARD_MAX_BYTES, THUMBNAIL_SIZES,
                      THUMBNAIL_TARGET_MAX_BYTES, FormatSpec)
 from .teaching_qa import (code_relevance_reasons, content_words,
-                          cta_reasons, generic_filler_hits,
+                          cta_reasons, fake_metric_reasons,
+                          generic_filler_hits,
                           hook_grammar_reasons,
                           hook_preview_reasons,
                           label_fragment_reasons,
+                          narration_fragment_reasons,
                           point_fragment_reasons,
                           points_order_reasons,
                           teaching_density_reasons,
-                          title_promise_reasons)
+                          title_promise_reasons,
+                          wrong_domain_reasons)
 
 # ---------------------------------------------------------------------------
 # Content gates (pure text/scene checks; no ffmpeg, unit-testable)
@@ -112,10 +115,17 @@ _STAKES_WORDS = (
 # Duration targets (seconds). Sample22: Shorts aim tight
 # 42-55s at Echo 0.94, denser not filler; 55-60s warns,
 # >=60s is a hard fail. The old 50s floor is gone.
-SHORT_TARGET = (42.0, 55.0)
+SHORT_TARGET = (35.0, 45.0)
 SHORT_HARD_MAX = 60.0
-LONG_TARGET = (480.0, 900.0)        # standard ~11-12 min (am_echo 0.96), tolerance to 15
-LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 12-20 min
+# Long-form bands by lesson format x duration tier: a standard
+# lesson is a tight 5-7.5 min, a coding demo (Build It Live) gets
+# 8-15 min to show code from scratch plus real output, and the
+# deep tier runs 10-20 min regardless of format.
+LONG_TARGET = (300.0, 450.0)        # standard lesson 5-7.5 min
+LONG_DEMO_TARGET = (480.0, 900.0)   # coding-demo, standard tier
+LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 10-20 min
+LONG_DEEP = LONG_DEEP_TARGET
+LONG_DEMO = LONG_DEMO_TARGET
 
 
 def _check(name: str, ok: bool, detail: str, warn: bool = False) -> dict:
@@ -177,15 +187,61 @@ def _text_of(script, scenes: list, script_text: str | None) -> str:
     return ""
 
 
+def _topic_info(script, topic, title, category, tags):
+    """(title, category, tags) from explicit kwargs, a topic
+    object/dict, or fields on the script object/dict (including a
+    nested topic dict). Missing pieces come back empty."""
+    sources = [topic, script]
+    if isinstance(script, dict) and isinstance(
+            script.get("topic"), dict):
+        sources.append(script["topic"])
+
+    def pick(name, override):
+        if override:
+            return override
+        for source in sources:
+            if source is None:
+                continue
+            value = (source.get(name) if isinstance(source, dict)
+                     else getattr(source, name, None))
+            if value:
+                return value
+        return override
+
+    resolved_title = pick("title", title) or ""
+    resolved_category = pick("category", category) or ""
+    resolved_tags = pick("tags", tags)
+    if isinstance(resolved_tags, str):
+        resolved_tags = [t.strip() for t in resolved_tags.split(",")
+                         if t.strip()]
+    return (str(resolved_title), str(resolved_category),
+            list(resolved_tags or ()))
+
+
 def qa_script_content(script=None, *, script_text: str | None = None,
                       scenes: list | None = None, fmt: str = "short",
                       technical: bool = False,
-                      lesson_has_code: bool = False) -> dict:
+                      lesson_has_code: bool = False,
+                      lesson_format: str | None = None,
+                      title: str | None = None,
+                      category: str | None = None,
+                      tags=None, topic=None) -> dict:
     """Content gates over a script (object, dict, scenes, or raw text).
 
     Returns {"passed", "checks", "warnings"} in the same check shape as
     qa_video, so pipeline can merge or store it directly.
+
+    Optional lesson_format/title/category/tags/topic are backward
+    compatible additions: title/category/tags (or the same fields
+    on script/topic) feed the wrong-domain gate; lesson_format is
+    accepted for pipeline wiring symmetry with qa_video.
     """
+    title, category, tags = _topic_info(
+        script, topic, title, category, tags)
+    if lesson_format is None:
+        lesson_format = (
+            script.get("lesson_format") if isinstance(script, dict)
+            else getattr(script, "lesson_format", None)) or "standard"
     scene_list = scenes if scenes is not None else _scenes_of(script)
     text = _text_of(script, scene_list, script_text)
     checks: list[dict] = []
@@ -243,23 +299,23 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         ("truncated: " + "; ".join(truncated[:3])) if truncated
         else "no truncated on-screen text"))
 
-    # (d) Relevant code OR relevant visual. Generic placeholder code
-    # is a defect, not a requirement (UDxoj0Q9toQ review): a lesson
-    # without relevant code teaches with diagram/point scenes.
+    # (d) Technical long-form REQUIRES a real code scene, whether
+    # or not the lesson catalogue flagged lesson_has_code: a
+    # diagram/point visual alone does not teach code. Generic
+    # placeholder code still fails relevant_code_only below.
+    # Curiosity/facts episodes arrive with technical=False (caller
+    # decides) and keep the no-code path.
     if fmt == "long" and technical:
         has_code = any(
             str(_scene_field(s, "kind", "")) in ("code", "demo_code")
             and len([ln for ln in str(_scene_field(s, "code", "") or "")
                      .splitlines() if ln.strip()]) >= 2
             for s in scene_list)
-        has_visual = any(
-            str(_scene_field(s, "kind", ""))
-            in ("diagram", "point", "demo_output")
-            for s in scene_list)
         checks.append(_check(
-            "relevant_code_or_visual", has_code or has_visual,
-            "relevant code/visual present" if (has_code or has_visual)
-            else "technical long-form has no code or visual scene"))
+            "relevant_code_or_visual", has_code,
+            "relevant code scene present" if has_code
+            else "technical long-form has no code scene "
+                 "(visual alone is not enough)"))
 
     if lesson_has_code:
         has_code_scene = any(
@@ -319,9 +375,8 @@ def qa_script_content(script=None, *, script_text: str | None = None,
     # (j) Teaching quality: complete numbered points, title promise,
     # relevant code only, Subscribe+website outro, dense Shorts.
     if scene_list:
-        title = str(getattr(script, "title", "") or
-                    (script.get("title", "") if isinstance(script, dict)
-                     else ""))
+        # title/category/tags already resolved from kwargs, topic,
+        # or script fields by _topic_info above.
         angle = str(getattr(script, "angle", "") or
                     (script.get("angle", "") if isinstance(script, dict)
                      else ""))
@@ -372,14 +427,46 @@ def qa_script_content(script=None, *, script_text: str | None = None,
             "teaching_density", not density,
             "; ".join(density) or "dense concrete teaching"))
 
+    # (k) Wrong-domain / fragment / fake-metric gates. Explicit
+    # checks here (teaching_density_reasons enforces the same set
+    # when called with title/category/tags); raw text without
+    # scenes is checked as one narration block.
+    fragment_scenes = scene_list or (
+        [{"kind": "body", "narration": text}] if text else [])
+    if fragment_scenes:
+        wrong_domain = wrong_domain_reasons(
+            title, category, tags, text)
+        checks.append(_check(
+            "no_wrong_domain_claims", not wrong_domain,
+            "; ".join(wrong_domain[:3])
+            or "no wrong-domain runtime claims"))
+        fake_metrics = fake_metric_reasons(fragment_scenes)
+        fragments = [r for r in narration_fragment_reasons(
+            fragment_scenes)
+            if not r.startswith("fake metric:")]
+        checks.append(_check(
+            "no_narration_fragments", not fragments,
+            "; ".join(fragments[:3])
+            or "no dangling, truncated, or repeated narration"))
+        checks.append(_check(
+            "no_fake_metrics", not fake_metrics,
+            "; ".join(fake_metrics[:3])
+            or "no invented metrics"))
+
     return {"passed": all(c["ok"] for c in checks), "checks": checks,
             "warnings": [c["name"] for c in checks
                          if c.get("level") == "warn"]}
 
 
 def duration_check(duration: float, spec: FormatSpec,
-                   duration_tier: str = "standard") -> dict:
-    """(f) Duration gate for the format (non-preview renders)."""
+                   duration_tier: str = "standard",
+                   lesson_format: str = "standard") -> dict:
+    """(f) Duration gate for the format (non-preview renders).
+
+    Long-form band by tier x lesson format: deep tier always
+    LONG_DEEP_TARGET (600-1200s, demo or not); standard tier is
+    LONG_DEMO_TARGET (480-900s) for coding demos ("demo" /
+    "coding-demo") and LONG_TARGET (300-450s) otherwise."""
     if spec.is_short:
         low, high = SHORT_TARGET
         if duration >= SHORT_HARD_MAX:
@@ -393,11 +480,21 @@ def duration_check(duration: float, spec: FormatSpec,
                           warn=True)
         return _check("duration", duration >= low,
                       f"{duration:.1f}s (target {low:.0f}-{high:.0f}s)")
-    low, high = (LONG_DEEP_TARGET if duration_tier == "deep"
-                 else LONG_TARGET)
+    tier = str(duration_tier or "standard").lower()
+    fmt_name = str(lesson_format or "standard").lower()
+    is_demo = "demo" in fmt_name
+    if tier == "deep":
+        low, high = LONG_DEEP_TARGET
+        band = "deep demo" if is_demo else "deep"
+    elif is_demo:
+        low, high = LONG_DEMO_TARGET
+        band = "coding-demo"
+    else:
+        low, high = LONG_TARGET
+        band = "standard"
     return _check("duration", low <= duration <= high,
-                  f"{duration:.1f}s (target {low / 60:.0f}-"
-                  f"{high / 60:.0f} min)")
+                  f"{duration:.1f}s ({band} target {low / 60:g}-"
+                  f"{high / 60:g} min)")
 
 
 def voice_engine_check(voice_engine: str | None, publishing: bool,
@@ -585,7 +682,16 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
              scenes: list | None = None, voice_engine: str | None = None,
              publishing: bool = False,
              technical: bool = False,
-             duration_tier: str = "standard") -> dict:
+             duration_tier: str = "standard",
+             lesson_format: str | None = None,
+             lesson_has_code: bool = False,
+             title: str | None = None,
+             category: str | None = None,
+             tags=None, topic=None) -> dict:
+    if lesson_format is None:
+        lesson_format = (
+            script.get("lesson_format") if isinstance(script, dict)
+            else getattr(script, "lesson_format", None)) or "standard"
     checks: list[dict] = []
 
     def add(name: str, ok: bool, detail: str, warn: bool = False) -> None:
@@ -618,7 +724,9 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
         add("resolution", (width, height) == (spec.width, spec.height),
             f"{width}x{height} (expected 4K master "
             f"{spec.width}x{spec.height})")
-        checks.append(duration_check(duration, spec, duration_tier))
+        checks.append(duration_check(
+            duration, spec, duration_tier,
+            lesson_format=lesson_format))
         fps = _stream_fps(video)
         add("frame_rate", fps is not None and abs(fps - spec.fps) < 0.6,
             f"{fps} fps (expected {spec.fps})")
@@ -692,7 +800,10 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     if script is not None or script_text is not None or scenes is not None:
         content = qa_script_content(
             script, script_text=script_text, scenes=scenes,
-            fmt=spec.name, technical=technical)
+            fmt=spec.name, technical=technical,
+            lesson_has_code=lesson_has_code,
+            lesson_format=lesson_format, title=title,
+            category=category, tags=tags, topic=topic)
         checks.extend(content["checks"])
 
     return {"passed": all(c["ok"] for c in checks), "checks": checks,

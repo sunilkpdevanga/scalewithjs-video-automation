@@ -78,7 +78,7 @@ class TestScript(unittest.TestCase):
     def test_short_word_bounds(self):
         for topic in all_topics()[:10]:
             script = script_mod.build_short(topic)
-            self.assertTrue(100 <= script.word_count <= 165, script.word_count)
+            self.assertTrue(82 <= script.word_count <= 100, script.word_count)
             self.assertEqual(script.scenes[0].kind, "hook")
 
     def test_long_structure(self):
@@ -88,7 +88,7 @@ class TestScript(unittest.TestCase):
         self.assertEqual(kinds[0], "hook")
         self.assertNotIn("roadmap", kinds)  # no roadmap repetition (premium redesign)
         self.assertIn("exercise", kinds)
-        self.assertTrue(1050 <= script.word_count <= 1750, script.word_count)
+        self.assertTrue(700 <= script.word_count <= 1000, script.word_count)
 
     def test_code_syntax_check(self):
         ok, _ = script_mod.check_code_syntax("const x = 1;\nconsole.log(x);", "javascript")

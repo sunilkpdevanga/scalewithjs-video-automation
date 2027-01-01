@@ -168,8 +168,9 @@ def thumbnail_text(script: Script, topic: Topic) -> str:
                  if w.strip(".,:;!?").lower() not in stop][:4]
         return " ".join(words).upper() or "TECH CURIOSITY"
     hook = script.scenes[0].heading.strip(".?!") if script.scenes else ""
-    name = topic.title.split(":")[0]
-    words = f"{hook} {name}".split()[:5]
+    name = re.sub(r"\s*\([^)]*\)\s*$", "",
+                  topic.title.split(":")[0]).strip()
+    words = f"{hook} {name}".split()[:4]
     while len(words) > 2 and words[-1].strip(".,:;!?").lower() in {
             "at", "the", "a", "an", "and", "or", "of", "to", "in", "on",
             "for", "with", "is", "are", "be", "as", "by"}:
@@ -193,13 +194,28 @@ def build_description(script: Script, topic: Topic,
          if sc.kind == "cta" and "payoff" in sc.heading.lower()), None)
     payoff = ""
     if payoff_scene is not None:
-        payoff = payoff_scene.narration.split(".")[0].strip() + "."
-    lines = [hook.strip(), payoff, ""] if payoff else [hook.strip(), ""]
+        # Never a truncated/numbered fragment in the description:
+        # take the first complete sentence of the recap/payoff.
+        for sentence in re.split(r"(?<=[.!?])\s+",
+                                 payoff_scene.narration):
+            candidate = sentence.strip().rstrip(".")
+            if len(candidate.split()) >= 6 and not re.match(
+                    r"^\d+[:.)]", candidate):
+                payoff = candidate + "."
+                break
+    if not payoff:
+        bullets = _lesson_bullets(script, topic)
+        if bullets:
+            payoff = bullets[0].rstrip(".") + "."
+    hook_line = hook.strip()
+    if hook_line and not hook_line.endswith((".", "!", "?")):
+        hook_line += "."
+    lines = [hook_line, payoff, ""] if payoff else [hook_line, ""]
     if script.angle != "core":
         from .script import angle_spec
         lines += [f"Episode angle: {angle_spec(script.angle)['label']}.", ""]
     lines.append("You will learn:")
-    lines += [f"- {bullet}" for bullet in _lesson_bullets(script, topic)]
+    lines += [f"- {bullet}." if not bullet.endswith((".", "!", "?")) else f"- {bullet}" for bullet in _lesson_bullets(script, topic)]
     if chapters and script.format == "long":
         lines += ["", "Chapters:"]
         lines += [f"{_timestamp(start)} {label}" for start, label in chapters]
@@ -238,7 +254,7 @@ def build_description(script: Script, topic: Topic,
     category_tag = "#" + "".join(topic.category.replace("&", " ").split())
     if category_tag not in hashtags:
         hashtags.append(category_tag)
-    lines += ["", " ".join(hashtags[:6])]
+    lines += ["", " ".join(hashtags[:5])]  # hashtags max 5
     return "\n".join(lines)[:4900]
 
 
@@ -304,8 +320,8 @@ def _hashtag(phrase: str) -> str:
     return "#" + "".join(w[:1].upper() + w[1:] for w in words)
 
 
-def instagram_hashtags(topic: Topic, limit: int = 15) -> list[str]:
-    """<=15 relevant hashtags: niche (topic/category) first, then broad.
+def instagram_hashtags(topic: Topic, limit: int = 5) -> list[str]:
+    """<=5 relevant hashtags: niche (topic/category) first, then broad.
 
     Instagram allows 30, but a tight relevant set reads premium and avoids
     spam signals; the cap is a hard design limit, enforced here.
@@ -338,7 +354,7 @@ def instagram_caption(script: Script, topic: Topic,
 
     Structure: hook first line (the only line guaranteed visible before
     "...more"), value bullets, the same comment 1/2/3 CTA used on
-    YouTube, follow/YouTube lines, <=15 hashtags, and a subtle marker
+    YouTube, follow/YouTube lines, <=5 hashtags, and a subtle marker
     line carrying the episode marker — instagram.py searches recent
     captions for that marker as its duplicate guard, so it must survive
     verbatim. YouTube Subscribe + scalewithtech.pages.dev are primary;
@@ -417,4 +433,8 @@ def build_metadata(script: Script, topic: Topic, on: date,
             marker=marker_tag(script.format, topic.slug, on, slot,
                               script.angle)),
         "instagram_hashtags": instagram_hashtags(topic),
+        # Selectable captions are uploaded as an English SRT track
+        # (youtube.captions.insert, isDraft=False), not burned-only.
+        "captions_language": "en",
+        "captions_selectable": True,
     }

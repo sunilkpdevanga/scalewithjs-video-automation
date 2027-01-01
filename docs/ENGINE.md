@@ -398,6 +398,17 @@ after master QA (`pipeline.instagram_derivative_step`, recorded in
 (not the master, never as a fallback) to the Instagram step;
 YouTube always gets the master.
 
+**Instagram transient retry:** every Graph/rupload step (token health,
+Page derivation, refresh, duplicate scan, container create, chunk
+upload, status poll, publish, permalink) retries transient network
+failures — SSL EOF/reset, timeouts, HTTP 5xx/429 — up to 3 times with
+2s/4s/8s backoff (`instagram._call`/`_is_transient`); one Meta
+"EOF occurred in violation of protocol" must never kill a Reel
+(2027-01-01). Non-transient 4xx/token/cert errors fail immediately.
+`media_publish` re-checks the duplicate marker before retrying, so a
+publish Meta processed but whose response died is adopted, never
+double-posted.
+
 **Thumbnails/covers** match the masters: Short cover **2160x3840**,
 long thumbnail **3840x2160** (`config.THUMBNAIL_SIZES`; YouTube
 recommends these, desktop/API limit 50MB, mobile 2MB, so JPEGs
@@ -661,16 +672,28 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   stay punchy. Constants: `config.SCENE_GAP_BY_FORMAT`,
   `TRANSITION_SECONDS_BY_FORMAT`, `REVEAL_SPAN_BY_FORMAT`,
   `CAPTION_MAX_WORDS_BY_FORMAT`.
-- **Tiered long duration** by concept complexity, never padded:
-  standard lessons ~11-12 min at am_echo 1.0; deep tier 12-20 min
-  for lengthy concepts (extra worked-example / trade-offs / failure-
-  mode scenes, 1,950-2,500 words) and meatier coding demos
-  (`script.DEEP_DEMO_SLUGS`); standard demos target 10-14 min.
-  `script.duration_tier_for` decides deterministically; QA bounds are
-  tier-aware (`quality.LONG_TARGET` 480-720s standard,
-  `LONG_DEEP_TARGET` 600-1200s deep — rushed/too-short still fails,
-  >20 min still fails). Chapters come from scene chapter labels, so
-  deep/demo episodes get fuller chapter lists automatically.
+- **Tiered long duration** by concept complexity, never padded
+  (Mapped Types 4/10 review): standard lessons are a dense 5-7 min
+  (780-900 words, QA 300-450s); deep tier 10-20 min for lengthy
+  concepts (extra worked-example / trade-offs / failure-mode scenes)
+  and meatier coding demos (`script.DEEP_DEMO_SLUGS`); standard
+  demos 8-15 min. `script.duration_tier_for` decides
+  deterministically; QA bounds are tier/format-aware
+  (`quality.LONG_TARGET` 300-450s standard, `LONG_DEMO_TARGET`
+  480-900s demo, `LONG_DEEP_TARGET` 600-1200s deep).
+- **Long coding = real code, domain-true** (same review): automatic
+  long pool draws only code-backed topics (topic/canonical code or
+  demos); script QA fails a technical long with no code scene.
+  Compile-time topics (TypeScript/mapped/generic/utility) never get
+  runtime filler (traffic/timeout/tenant/rollback/CPU); elaborations
+  are domain-pooled. No fake "Live results" % bars — charts only
+  from explicit measured percentages; type topics show the animated
+  transform mock (name -> userName, Partial ?, Readonly lock).
+  Standard greeting "Hi precious viewers", outro "Thank you,
+  precious viewers" + labelled Comment 1/2/3 + "Subscribe on
+  YouTube" + website + Instagram (Short spoken tail compact <=6s,
+  links on screen). Shorts target 35-45s, hashtags max 5, selectable
+  English captions uploaded, thumbnail = big <=5-word hook.
 
 ## 10. Procedural 3D tech scenes (invariant — both formats, every video)
 

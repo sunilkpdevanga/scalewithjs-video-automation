@@ -114,8 +114,8 @@ class DemoScriptTests(unittest.TestCase):
         for demo in demos.all_demos():
             script = build_demo_long(demo.topic())
             last = script.scenes[-1].narration.lower()
-            self.assertIn("warmly invited to subscribe", last)
-            self.assertIn("no pressure", last)
+            self.assertIn("thank you, precious viewers", last)
+            self.assertIn("subscribe on youtube", last)
             self.assertIn("next lesson", last)
 
     def test_build_script_routes_demo_topics(self):
@@ -197,14 +197,15 @@ class TieredDurationTests(unittest.TestCase):
 
     def test_duration_check_tiers(self):
         spec = FORMATS["long"]
-        self.assertTrue(duration_check(600, spec, "standard")["ok"])
-        self.assertTrue(duration_check(900, spec, "standard")["ok"])
-        self.assertFalse(duration_check(901, spec, "standard")["ok"])
+        self.assertTrue(duration_check(360, spec, "standard")["ok"])
+        self.assertFalse(duration_check(555, spec, "standard")["ok"])
+        self.assertTrue(duration_check(677, spec, "standard", lesson_format="coding-demo")["ok"])
+        self.assertFalse(duration_check(901, spec, "standard", lesson_format="coding-demo")["ok"])
         self.assertTrue(duration_check(900, spec, "deep")["ok"])
         self.assertTrue(duration_check(1200, spec, "deep")["ok"])
         self.assertFalse(duration_check(1260, spec, "deep")["ok"])
         self.assertFalse(duration_check(420, spec, "deep")["ok"])
-        self.assertFalse(duration_check(300, spec, "standard")["ok"])
+        self.assertTrue(duration_check(300, spec, "standard")["ok"])
 
 
 class CalmPacingTests(unittest.TestCase):

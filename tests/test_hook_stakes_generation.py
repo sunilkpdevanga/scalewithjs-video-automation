@@ -41,7 +41,7 @@ class TestHookStakesGeneration(unittest.TestCase):
     def assert_hook_clean(self, script, topic):
         hook = script.scenes[0]
         self.assertEqual(hook.kind, "hook")
-        self.assertIn("my precious viewers", hook.narration.lower())
+        self.assertIn("hi precious viewers", hook.narration.lower())
         self.assertNotIn("third:", hook.narration.lower())
         self.assertIsNone(PREVIEW_RE.search(hook.narration),
                           hook.narration)
@@ -60,7 +60,7 @@ class TestHookStakesGeneration(unittest.TestCase):
     def test_coding_short_and_long_hooks(self):
         topic = all_topics()[0]
         short = build_script(topic, "short")
-        self.assertTrue(100 <= short.word_count <= 112,
+        self.assertTrue(82 <= short.word_count <= 100,
                         short.word_count)
         self.assertIn("wrong.", short.scenes[0].narration.lower())
         self.assert_hook_clean(short, topic)
@@ -69,7 +69,7 @@ class TestHookStakesGeneration(unittest.TestCase):
     def test_curiosity_short_and_long_hooks(self):
         topic = all_curiosity_topics()[0]
         short = build_script(topic, "short")
-        self.assertTrue(100 <= short.word_count <= 112,
+        self.assertTrue(82 <= short.word_count <= 100,
                         short.word_count)
         self.assertIn("?", short.scenes[0].narration)
         self.assert_hook_clean(short, topic)
@@ -81,12 +81,12 @@ class TestHookStakesGeneration(unittest.TestCase):
         for fmt in ("short", "long"):
             script = build_script(topic, fmt)
             if fmt == "short":
-                self.assertTrue(100 <= script.word_count <= 112)
+                self.assertTrue(82 <= script.word_count <= 100)
             self.assert_hook_clean(script, topic)
         pick = evergreen_pick("short", date(2027, 1, 1), slot=0)
         script = build_script(pick.topic, "short",
                               angle=pick.angle, cycle=pick.cycle)
-        self.assertTrue(100 <= script.word_count <= 112,
+        self.assertTrue(82 <= script.word_count <= 100,
                         script.word_count)
         self.assert_hook_clean(script, pick.topic)
 
@@ -113,7 +113,7 @@ class TestHookStakesGeneration(unittest.TestCase):
         for script in (core, interview):
             self.assertNotIn("third", script.scenes[0].narration
                              .lower().split("wrong.")[-1])
-            self.assertTrue(100 <= script.word_count <= 112)
+            self.assertTrue(82 <= script.word_count <= 100)
 
 
 if __name__ == "__main__":

@@ -17,11 +17,8 @@ from scalewithtech.teaching_qa import (cta_reasons, generic_filler_hits,
                                        teaching_density_reasons)
 from scalewithtech.topics import all_curiosity_topics
 
-CLEAN_SHORT_CTA = ("Thank you for watching. Comment 1 for the "
-                   "first beat, 2 for the second beat, or 3 for "
-                   "the third beat. Subscribe on YouTube. "
-                   "scalewithtech.pages.dev. "
-                   "Instagram: scalewithtech.daily.")
+CLEAN_SHORT_CTA = ("Thank you, precious viewers. Comment 1 first, "
+                   "2 second, 3 third. Subscribe on YouTube.")
 
 
 def rate_limiting_topic():
@@ -64,11 +61,11 @@ class TestGeneratedCtas(unittest.TestCase):
             cta_reasons(script.scenes[-1].narration, "short"), [])
         self.assertIn("thank you",
                       script.scenes[-1].narration.lower())
-        self.assertIn("comment 1 for",
+        self.assertIn("comment 1 ",
                       script.scenes[-1].narration.lower())
-        self.assertIn("my precious viewers",
+        self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
-        self.assertTrue(100 <= script.word_count <= 112,
+        self.assertTrue(82 <= script.word_count <= 100,
                         script.word_count)
         qa = qa_script(script, topic)
         self.assertTrue(qa["passed"],
@@ -123,16 +120,16 @@ class TestSample22ScriptFixes(unittest.TestCase):
         recap = next(s for s in script.scenes if s.kind == "recap")
         self.assertLessEqual(len(recap.narration.split()), 16)
         self.assertEqual(recap.narration.count("."), 1)
-        self.assertIn("my precious viewers",
+        self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
         cta = script.scenes[-1].narration.lower()
         self.assertIn("thank you", cta)
-        self.assertIn("comment 1 for", cta)
-        self.assertIn("2 for", cta)
-        self.assertIn("3 for", cta)
-        self.assertIn("scalewithtech.pages.dev", cta)
-        self.assertTrue(100 <= script.word_count <= 112)
-        self.assertTrue(42 <= script.estimated_seconds() <= 55)
+        self.assertIn("comment 1 ", cta)
+        self.assertIn("2 ", cta)
+        self.assertIn("3 ", cta)
+        self.assertIn("scalewithtech.pages.dev", script.scenes[-1].body)
+        self.assertTrue(82 <= script.word_count <= 100)
+        self.assertTrue(35 <= script.estimated_seconds() <= 45)
 
     def test_short_duration_gate_42_55_warn_55_60_fail_60(self):
         self.assertTrue(duration_check(42, SHORT)["ok"])
@@ -142,7 +139,7 @@ class TestSample22ScriptFixes(unittest.TestCase):
         self.assertTrue(warn["ok"])
         self.assertEqual(warn.get("level"), "warn")
         self.assertFalse(duration_check(60, SHORT)["ok"])
-        self.assertFalse(duration_check(41.9, SHORT)["ok"])
+        self.assertFalse(duration_check(34.9, SHORT)["ok"])
 
 
 if __name__ == "__main__":

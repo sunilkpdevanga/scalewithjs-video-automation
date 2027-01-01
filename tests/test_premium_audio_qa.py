@@ -43,7 +43,7 @@ def good_long_scenes():
         Scene(kind="cta", heading="Recap",
               narration="Try rebuilding the counter from memory today, "
                         "then break it on purpose and observe the result. "
-                        "Thank you for learning with me. Comment 1 for "
+                        "Thank you, precious viewers. Comment 1 for "
                         "capture, 2 for latest value, or 3 for the trap. "
                         "Subscribe on YouTube. scalewithtech.pages.dev. "
                         "Instagram: scalewithtech.daily."),
@@ -307,13 +307,14 @@ class TestDurationAndVoiceGates(unittest.TestCase):
         self.assertTrue(quality.duration_check(59, SHORT)["ok"])
         self.assertFalse(quality.duration_check(60, SHORT)["ok"])
         self.assertFalse(quality.duration_check(60.5, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(41.9, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(41.9, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(34.9, SHORT)["ok"])
 
     def test_long_duration_targets(self):
-        self.assertTrue(quality.duration_check(600, LONG)["ok"])
-        self.assertFalse(quality.duration_check(479, LONG)["ok"])
-        self.assertTrue(quality.duration_check(900, LONG)["ok"])
-        self.assertFalse(quality.duration_check(901, LONG)["ok"])
+        self.assertTrue(quality.duration_check(360, LONG)["ok"])
+        self.assertFalse(quality.duration_check(299, LONG)["ok"])
+        self.assertTrue(quality.duration_check(450, LONG)["ok"])
+        self.assertFalse(quality.duration_check(451, LONG)["ok"])
 
     def test_voice_engine_publish_gate(self):
         self.assertTrue(quality.voice_engine_check(

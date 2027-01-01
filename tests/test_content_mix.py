@@ -265,7 +265,7 @@ class TestCuriosityScripts(unittest.TestCase):
         self.assertEqual(kinds.count("point"), 3)
         self.assertIn("diagram", kinds)
         self.assertNotIn("code", kinds)
-        self.assertTrue(100 <= script.word_count <= 112)
+        self.assertTrue(82 <= script.word_count <= 100)
         narration = script.narration.lower()
         self.assertGreaterEqual(narration.count("choose "), 2)
         self.assertIn("code", narration)  # bridge to coding
@@ -278,7 +278,7 @@ class TestCuriosityScripts(unittest.TestCase):
         self.assertNotIn("code", kinds)
         self.assertGreaterEqual(kinds.count("diagram"), 2)
         self.assertGreaterEqual(kinds.count("point"), 4)
-        self.assertTrue(1050 <= script.word_count <= 1600)
+        self.assertTrue(700 <= script.word_count <= 1000)
         self.assertIn("bridge to coding",
                       " ".join(s.chapter.lower()
                                for s in script.scenes))
@@ -296,7 +296,7 @@ class TestCuriosityScripts(unittest.TestCase):
         self.assertNotIn("WHY WHY", data["thumbnail_text"])
         short = build_script(topic, "short")
         caption = meta.instagram_caption(short, topic)
-        self.assertIn("#TechExplained", caption)
+        self.assertLessEqual(caption.count("#"), 5)
 
 
 if __name__ == "__main__":

@@ -54,13 +54,13 @@ class TestPerformanceLessonCorrected(unittest.TestCase):
         self.assertIn("expected peak", text)
         self.assertIn("beyond capacity", text)
         self.assertIn("sustained hours", text)
-        self.assertIn("comment 1 for", text)
+        self.assertIn("comment 1 ", text)
         self.assertIn("subscribe on youtube", text)
-        self.assertIn("scalewithtech.pages.dev", text)
-        self.assertIn("instagram: scalewithtech.daily", text)
-        self.assertTrue(100 <= script.word_count <= 112,
+        self.assertIn("scalewithtech.pages.dev", script.scenes[-1].body)
+        self.assertIn("scalewithtech.daily", script.scenes[-1].body)
+        self.assertTrue(82 <= script.word_count <= 100,
                         script.word_count)
-        self.assertTrue(42 <= script.estimated_seconds() <= 55)
+        self.assertTrue(35 <= script.estimated_seconds() <= 45)
         self.assertTrue(qa_script(script, topic)["passed"],
                         qa_script(script, topic)["checks"])
         code = "\n".join(s.code for s in script.scenes if s.code)
@@ -102,9 +102,8 @@ class TestTitlePromiseAndCode(unittest.TestCase):
         self.assertTrue(cta_reasons(
             "Comment 1, 2 or 3. Follow ScaleWithTech Daily."))
         self.assertEqual(cta_reasons(
-            "Thank you. Comment 1 for load, 2 for stress, or 3 "
-            "for soak. Subscribe on YouTube. "
-            "scalewithtech.pages.dev. Instagram: scalewithtech.daily."),
+            "Thank you, precious viewers. Comment 1 load, 2 stress, "
+            "3 soak. Subscribe on YouTube."),
             [])
 
 

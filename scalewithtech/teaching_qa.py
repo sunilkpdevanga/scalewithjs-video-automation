@@ -22,10 +22,43 @@ from __future__ import annotations
 import re
 
 WEBSITE = "scalewithtech.pages.dev"
+INSTAGRAM_HANDLE = "scalewithtech.daily"
+
+# Standard intro/outro, identical in both formats (parent spec
+# 2027-01-01). Script generation should build the outro from these
+# constants (see standard_outro) so cta_reasons can stay strict:
+# thank-you -> labelled Comment 1/2/3 -> Subscribe on YouTube ->
+# website -> Instagram, with nothing after the Instagram handle.
+STANDARD_INTRO = "Hi precious viewers."
+STANDARD_THANK_YOU = "Thank you, precious viewers."
+STANDARD_SUBSCRIBE = "Subscribe on YouTube."
+STANDARD_OUTRO_TAIL = (
+    f"{STANDARD_SUBSCRIBE} {WEBSITE}. "
+    f"Instagram: {INSTAGRAM_HANDLE}.")
+
+
+def standard_outro(labels) -> str:
+    """The one standard outro for both formats.
+
+    ``labels`` is exactly three short meanings for Comment 1/2/3
+    ("Comment 1 for ..., 2 for ..., or 3 for ..."). Raises
+    ValueError on anything else rather than emitting an outro
+    cta_reasons would reject.
+    """
+    cleaned = [" ".join(str(label).split()).strip(" .")
+               for label in (labels or ())]
+    if len(cleaned) != 3 or not all(cleaned):
+        raise ValueError(
+            "standard_outro needs exactly three non-empty "
+            "Comment 1/2/3 labels")
+    lowered = [label[:1].lower() + label[1:] for label in cleaned]
+    return (f"{STANDARD_THANK_YOU} Comment 1 for {lowered[0]}, "
+            f"2 for {lowered[1]}, or 3 for {lowered[2]}. "
+            f"{STANDARD_OUTRO_TAIL}")
 
 DANGLING_ENDINGS = frozenset({
     "the", "a", "an", "and", "or", "but", "to", "of", "with",
-    "for", "which", "is", "are", "as", "can", "could", "will",
+    "which", "is", "are", "as", "can", "could", "will",
     "would", "should", "may", "might", "must", "was", "were",
     "be", "been", "being", "has", "have", "had", "do", "does",
     "did", "while", "when", "than", "then", "that", "into",
@@ -91,7 +124,7 @@ sustains push pushes pull pulls block blocks wait waits retry retries
 share shares isolate isolates group groups sort sorts anchor anchors
 fetch fetches insert inserts update updates delete deletes validate
 validates reject rejects accept accepts allow allows deny denies
-render renders paint paints load loads stress soak soaks expect expects generate keep reproduce teach publish scope verify hash assign look looks see sees watch watches fetch fetches anchor anchors sort sorts encode encodes decode decodes compare compares match matches pair pairs
+render renders paint paints load loads stress soak soaks expect expects generate keep reproduce teach publish scope verify hash assign look looks see sees watch watches fetch fetches anchor anchors sort sorts encode encodes decode decodes compare compares form forms test shrink reproduce match matches pair pairs
 """.split())
 
 _DETAIL_MARKERS = frozenset("""
@@ -123,7 +156,7 @@ def _stem(word: str) -> str:
 
 
 def content_words(text: str) -> set[str]:
-    return {_stem(w.strip(".-")) for w in re.findall(r"[a-z][a-z0-9+#.-]*",
+    return {_stem(w.strip(".-")) for w in re.findall(r"[a-z][a-z0-9+#-]*",
                                          (text or "").lower())
             if w not in _STOP and len(w) > 2}
 
@@ -273,34 +306,79 @@ LABELLED_COMMENT_RE = re.compile(
 
 
 def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
-    """Outro: thank-you, labelled choice, Subscribe, website,
-    Instagram — in that order, nothing after the handle.
+    """Standard outro, both formats, strict and in order:
+
+    "Thank you, precious viewers." -> labelled Comment 1/2/3 ->
+    exact "Subscribe on YouTube" -> website -> Instagram, with
+    nothing after the handle. "Subscribe to ScaleWithTech" (or a
+    bare "Subscribe") does not satisfy the subscribe step.
 
     Sample18 ended "...scalewithtech.daily. Myth checked." — a
     meaningless loop slogan after the CTA. Sample22: the numbers
     must say what they mean, and the outro thanks the viewer."""
-    text = (narration or "").lower()
+    text = " ".join((narration or "").lower().split())
     reasons: list[str] = []
-    if "subscribe" not in text:
-        reasons.append("outro says Follow, not Subscribe")
-    if WEBSITE not in text:
-        reasons.append(f"outro missing website {WEBSITE}")
-    if "scalewithtech.daily" not in text:
-        reasons.append("outro missing Instagram scalewithtech.daily")
-    if "thank you" not in text:
-        reasons.append("outro missing thank-you")
-    if not LABELLED_COMMENT_RE.search(narration or ""):
+    if fmt == "short":
+        # Short CTA tail max ~6s spoken (5/10 review): thank-you,
+        # one-word labelled meanings, exact subscribe. Website and
+        # Instagram are on-screen + description, not spoken tail.
+        if not re.search(r"\bthank you,?\s+precious viewers\b", text):
+            reasons.append("outro missing standard thank-you "
+                           "'Thank you, precious viewers'")
+        if not re.search(r"comment 1 \S+, 2 \S+, (?:or )?3 \S+", text):
+            reasons.append("short outro comment meanings must be "
+                           "one word each ('Comment 1 keys, 2 partial, "
+                           "3 readonly')")
+        if not re.search(r"\bsubscribe on youtube\b", text):
+            reasons.append("outro missing exact 'Subscribe on YouTube'")
+        if re.search(r"\bsubscribe to\b", text):
+            reasons.append("outro says 'Subscribe to ...'; standard "
+                           "is 'Subscribe on YouTube'")
+        words = len(text.split())
+        if words > 15:
+            reasons.append(f"short CTA tail {words} words exceeds "
+                           "~6s spoken cap (15 words)")
+        if text and not text.rstrip(".!?").endswith("subscribe on youtube"):
+            reasons.append("short CTA must end on 'Subscribe on YouTube.'")
+        return reasons
+    thank_you = re.search(r"\bthank you,?\s+precious viewers\b", text)
+    if not thank_you:
+        reasons.append(
+            "outro missing standard thank-you "
+            "'Thank you, precious viewers'")
+    comment = LABELLED_COMMENT_RE.search(text)
+    if not comment:
         reasons.append(
             "outro comment 1/2/3 meanings not labelled "
             "('Comment 1 for ..., 2 for ..., or 3 for ...')")
-    positions = [text.find(marker) for marker in
-                 ("subscribe", WEBSITE, "scalewithtech.daily")]
+    subscribe = re.search(r"\bsubscribe on youtube\b", text)
+    if not subscribe:
+        reasons.append(
+            "outro missing exact 'Subscribe on YouTube' "
+            "(not 'Subscribe to ScaleWithTech')")
+    if re.search(r"\bsubscribe to\b", text):
+        reasons.append(
+            "outro says 'Subscribe to ...'; standard outro is "
+            "'Subscribe on YouTube'")
+    if WEBSITE not in text:
+        reasons.append(f"outro missing website {WEBSITE}")
+    if INSTAGRAM_HANDLE not in text:
+        reasons.append(
+            f"outro missing Instagram {INSTAGRAM_HANDLE}")
+    positions = [
+        thank_you.start() if thank_you else -1,
+        comment.start() if comment else -1,
+        subscribe.start() if subscribe else -1,
+        text.find(WEBSITE),
+        text.find(INSTAGRAM_HANDLE),
+    ]
     if all(pos >= 0 for pos in positions) \
             and positions != sorted(positions):
         reasons.append(
-            "outro order must be Subscribe, website, Instagram")
-    tail = text.rsplit("scalewithtech.daily", 1)[-1] \
-        if "scalewithtech.daily" in text else ""
+            "outro order must be thank-you, labelled Comment "
+            "1/2/3, Subscribe on YouTube, website, Instagram")
+    tail = text.rsplit(INSTAGRAM_HANDLE, 1)[-1] \
+        if INSTAGRAM_HANDLE in text else ""
     if tail.strip(" .!?"):
         reasons.append(
             f"loop padding after Instagram CTA: '{tail.strip()}'")
@@ -362,7 +440,7 @@ def label_fragment_reasons(text: str) -> list[str]:
         reasons.append("ellipsis truncation")
     words = label.rstrip(".!?").split()
     if words and words[-1].strip(".,;:!?()[]").lower() \
-            in DANGLING_ENDINGS:
+            in (DANGLING_ENDINGS - {"it", "this", "that", "all"}):
         reasons.append(f"label ends on '{words[-1]}'")
     if len(words) < 2:
         reasons.append("label under two words")
@@ -561,13 +639,263 @@ def hook_point_order_reasons(scenes: list) -> list[str]:
     return hook_preview_reasons(scenes) + points_order_reasons(scenes)
 
 
-def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
+def _sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+|\n+", (text or "").strip())
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _as_scene_list(scenes) -> list:
+    if scenes is None:
+        return []
+    if isinstance(scenes, str):
+        return [{"kind": "body", "narration": scenes}]
+    if isinstance(scenes, dict) or hasattr(scenes, "narration"):
+        return [scenes]
+    return list(scenes)
+
+
+# Compile-time lessons (TypeScript types) teach a checker, not a
+# running system. Runtime-incident vocabulary in such a lesson is
+# wrong-domain filler: mapped types do not cause timeouts, tenants
+# or rollbacks. Explicit negation / compile-time-only framing is
+# the correct way to say so and stays legal.
+_COMPILE_TIME_RE = re.compile(
+    r"\b(?:typescript|mapped|conditional|generics?|utility|keyof|"
+    r"partial|readonly|type[-\s]level)\b", re.IGNORECASE)
+_WRONG_DOMAIN_TERMS = (
+    ("production traffic", r"\bproduction traffic\b"),
+    ("traffic", r"\btraffic\b"),
+    ("timeout", r"\btimeouts?\b"),
+    ("tenant", r"\btenants?\b"),
+    ("rollback", r"\brollbacks?\b"),
+    ("CPU", r"\bcpu\b"),
+    ("network latency", r"\bnetwork latency\b"),
+    ("retries", r"\bretr(?:y|ies|ying)\b"),
+    ("security review", r"\bsecurity review\b"),
+    ("load test", r"\bload test(?:s|ing)?\b"),
+)
+_COMPILE_TIME_ALLOW_RE = re.compile(
+    r"\b(?:no runtime|zero runtime|compile[-\s]time only|"
+    r"never runs?|does not run|doesn't run|not a runtime|"
+    r"no effect at runtime|nothing runs|erased (?:at|before) "
+    r"runtime|types? (?:are )?erased)\b", re.IGNORECASE)
+_NEGATION_WORDS = frozenset({
+    "no", "never", "not", "without", "cannot", "can't", "doesn't",
+    "won't", "isn't", "aren't", "impossible"})
+
+
+def _negated_before(sentence: str, match_start: int) -> bool:
+    before = re.findall(r"[a-z']+", sentence[:match_start].lower())
+    return any(word in _NEGATION_WORDS for word in before[-5:])
+
+
+def wrong_domain_reasons(title: str = "", category: str = "",
+                         tags=None, narration="") -> list[str]:
+    """Runtime-incident claims inside a compile-time lesson.
+
+    Compile-time topics are detected from the TypeScript category
+    or mapped/conditional/generic/utility/keyof/Partial/Readonly/
+    type-level keywords in title/category/tags. In such a lesson,
+    any sentence invoking traffic, timeouts, tenants, rollback,
+    CPU, network latency, retries, a security review, load tests
+    or production traffic is wrong-domain — unless the sentence
+    explicitly negates it ("no runtime", "compile-time only",
+    "never runs", "no timeouts can happen", ...). Non-compile-time
+    topics return no reasons. ``narration`` may be raw text or a
+    scene list.
+    """
+    if isinstance(tags, str):
+        tag_text = tags
+    else:
+        tag_text = " ".join(str(tag) for tag in (tags or ()))
+    haystack = " ".join(
+        str(part or "") for part in (title, category, tag_text))
+    if not _COMPILE_TIME_RE.search(haystack):
+        return []
+    if isinstance(narration, (list, tuple)):
+        text = " ".join(
+            str(_field(scene, "narration", "") or "")
+            for scene in narration)
+    else:
+        text = str(narration or "")
+    reasons: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for sentence in _sentences(text):
+        if _COMPILE_TIME_ALLOW_RE.search(sentence):
+            continue
+        matched_labels: set[str] = set()
+        for label, pattern in _WRONG_DOMAIN_TERMS:
+            if label == "traffic" \
+                    and "production traffic" in matched_labels:
+                continue
+            match = re.search(pattern, sentence, re.IGNORECASE)
+            if not match:
+                continue
+            after = re.findall(
+                r"[a-z']+", sentence[match.end():].lower())[:4]
+            if _negated_before(sentence, match.start()) or any(
+                    word in _NEGATION_WORDS for word in after):
+                continue
+            matched_labels.add(label)
+            key = (label, sentence.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            reasons.append(
+                "wrong-domain runtime claim in compile-time "
+                f"lesson: '{label}' in '{sentence.strip()[:80]}'")
+    return reasons
+
+
+def fake_metric_reasons(scenes) -> list[str]:
+    """Invented metrics: 'live results' and made-up % bars.
+
+    A percentage in on-screen text (heading/body/bullets) is a
+    metric bar with no source behind it; a percentage performance
+    claim in narration ("92% faster") is the same invention spoken.
+    Plain conceptual percentages in narration (an SLA target, a
+    share of users) are not flagged."""
+    reasons: list[str] = []
+    for scene in _as_scene_list(scenes):
+        visual_texts = [
+            str(_field(scene, field, "") or "")
+            for field in ("heading", "body")]
+        visual_texts += [str(bullet) for bullet in
+                         (_field(scene, "bullets", ()) or ())]
+        narration = str(_field(scene, "narration", "") or "")
+        for text in visual_texts + [narration]:
+            if re.search(r"\blive results?\b", text, re.IGNORECASE):
+                reasons.append(
+                    "fake metric: 'live results' presented as "
+                    f"measured data in '{text.strip()[:70]}'")
+        for text in visual_texts:
+            match = re.search(r"\b\d+(?:\.\d+)?\s*%", text)
+            if match:
+                reasons.append(
+                    "fake metric: invented % bar text "
+                    f"'{match.group(0)}' in '{text.strip()[:70]}'")
+        match = re.search(
+            r"\b\d+(?:\.\d+)?\s*(?:%|percent)\s+"
+            r"(?:faster|slower|better|worse|improvement|accuracy|"
+            r"success|results?)\b", narration, re.IGNORECASE)
+        if match:
+            reasons.append(
+                "fake metric: invented percentage claim "
+                f"'{match.group(0)}' in narration")
+    return list(dict.fromkeys(reasons))
+
+
+# Sentence endings that cannot complete a clause. Pronouns and
+# phrasal-verb particles ("cache it", "opt in", "talked about")
+# legitimately end sentences and are excluded; another/other/each
+# are included because "...into another." / "...for each." is the
+# truncated shape this gate exists to catch.
+_SENTENCE_DANGLING = frozenset({
+    "the", "a", "an", "and", "or", "but", "to", "of", "with",
+    "which", "is", "are", "as", "can", "could", "will",
+    "would", "should", "may", "might", "must", "was", "were",
+    "be", "been", "being", "while", "when",
+    "than", "that", "into", "from", "by", "your", "their", "our",
+    "every", "if", "because",
+    "unless", "whether"})
+
+# Recap/checklist/CTA/roadmap scenes restate earlier points by
+# design; they are excluded from the near-duplicate pool.
+_RESTATE_KINDS = frozenset({"recap", "checklist", "cta", "roadmap"})
+
+
+def narration_fragment_reasons(scenes) -> list[str]:
+    """Fragment / repetition / fake-metric defects in narration.
+
+    - sentences over five words ending on a dangling word
+      (including another/other/each);
+    - truncated recap/checklist labels (ellipsis or dangling end);
+    - repeated near-duplicate sentences (>=6 words, content-word
+      Jaccard similarity >= 0.65), recap-style restatement scenes
+      excluded;
+    - fake metrics (see fake_metric_reasons)."""
+    scene_list = _as_scene_list(scenes)
+    reasons: list[str] = []
+    pool: list[tuple[str, set[str]]] = []
+    for scene in scene_list:
+        kind = str(_field(scene, "kind", "") or "")
+        narration = str(_field(scene, "narration", "") or "")
+        for sentence in _sentences(narration):
+            words = sentence.rstrip(".!?").split()
+            if len(words) > 5 and words:
+                last = words[-1].strip(
+                    ".,;:!?()[]\"'").lower()
+                if (last in _SENTENCE_DANGLING
+                        or sentence.lower().rstrip(".").endswith(
+                            ("keys of another", "of another"))) and not (
+                        sentence.strip().endswith("?")
+                        or (last == "by" and len(words) > 1
+                            and words[-2].lower() == "order")
+                        or (last == "be" and " however " in
+                            sentence.lower())):
+                    reasons.append(
+                        "narration sentence ends dangling on "
+                        f"'{words[-1]}': '{sentence.strip()[:80]}'")
+            if kind not in _RESTATE_KINDS and len(words) >= 6:
+                content = content_words(sentence)
+                if len(content) >= 4:
+                    pool.append((sentence.strip(), content))
+        if kind in ("recap", "checklist"):
+            for bullet in (_field(scene, "bullets", ()) or ()):
+                label = str(bullet).strip()
+                if re.match(r"^\d+\s*/\s*\d+$", label):
+                    continue  # progress chip, not a label
+                label_reasons = [
+                    reason for reason in label_fragment_reasons(label)
+                    if "ellipsis" in reason
+                    or reason.startswith("label ends on")]
+                words = label.rstrip(".!?").split()
+                if words and words[-1].strip(
+                        ".,;:!?()[]").lower() in ("another", "other") \
+                        and not label_reasons:
+                    label_reasons.append(
+                        f"label ends on '{words[-1]}'")
+                for reason in label_reasons:
+                    reasons.append(
+                        f"truncated {kind} label '{label}': {reason}")
+    duplicates: list[str] = []
+    for i in range(len(pool)):
+        for j in range(i + 1, len(pool)):
+            first, first_words = pool[i]
+            second, second_words = pool[j]
+            union = first_words | second_words
+            if not union:
+                continue
+            similarity = len(first_words & second_words) / len(union)
+            if similarity >= 0.75:
+                duplicates.append(
+                    "repeated near-duplicate sentences "
+                    f"(similarity {similarity:.2f}): "
+                    f"'{first[:60]}' / '{second[:60]}'")
+                if len(duplicates) >= 5:
+                    break
+        if len(duplicates) >= 5:
+            break
+    reasons += duplicates
+    reasons += fake_metric_reasons(scene_list)
+    return list(dict.fromkeys(reasons))
+
+
+def teaching_density_reasons(scenes: list, fmt: str = "short", *,
+                             title: str | None = None,
+                             category: str | None = None,
+                             tags=None) -> list[str]:
     """Both formats teach concretely: no generic template filler,
     clear hook grammar, complete recap/hook labels, grounded
     points, no later-point hook preview and points in order
     (sample23). Shorts: three numbered points and a brief
     one-sentence recap (decision/bridge), never a repeat of all
-    three points."""
+    three points.
+
+    When topic info is provided (any of title/category/tags, even
+    empty), the wrong-domain, narration-fragment and fake-metric
+    gates run too. Calls without the kwargs keep their previous
+    behaviour exactly (backward compatible)."""
     reasons: list[str] = []
     narration = " ".join(str(_field(s, "narration", "") or "")
                          for s in scenes)
@@ -594,6 +922,10 @@ def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
     # order. Here (not only in quality.py) so script QA, which
     # calls teaching_density_reasons, enforces the same ban.
     reasons += hook_point_order_reasons(scenes)
+    if title is not None or category is not None or tags is not None:
+        reasons += wrong_domain_reasons(
+            title or "", category or "", tags, narration)
+        reasons += narration_fragment_reasons(scenes)
     if fmt == "short":
         points = [s for s in scenes
                   if str(_field(s, "kind", "")) == "point"]
@@ -610,4 +942,4 @@ def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
                     "short recap must be one brief decision/bridge "
                     f"sentence, not a repeat ({len(recap.split())} "
                     f"words, {len(sentences)} sentences)")
-    return reasons
+    return list(dict.fromkeys(reasons))

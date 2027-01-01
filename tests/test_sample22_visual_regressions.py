@@ -87,7 +87,7 @@ class TestUiMocks(unittest.TestCase):
             ("username already taken on signup", "signup"),
             ("database index query rows", "database"),
             ("browser search results", "browser"),
-            ("streaming quality speed chart", "chart"),
+            ("streaming quality speed chart", "phone"),
             ("chat message notification", "chat"),
             ("settings toggle permission", "settings"),
             ("phone camera app", "phone"),

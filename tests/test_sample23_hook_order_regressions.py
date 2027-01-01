@@ -44,11 +44,8 @@ def clean_scenes():
               "Choose a distinct username, then check "
               "availability before building your profile."),
         Scene("cta", "Subscribe",
-              "Thank you for learning with me. Comment 1 for "
-              "millions registered, 2 for reserved names, or 3 "
-              "for collisions. Subscribe on YouTube. "
-              "scalewithtech.pages.dev. Instagram: "
-              "scalewithtech.daily."),
+              "Thank you, precious viewers. Comment 1 millions, "
+              "2 reserved, 3 collisions. Subscribe on YouTube."),
     ]
 
 

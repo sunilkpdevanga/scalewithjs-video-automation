@@ -94,8 +94,12 @@ class FormatSpec:
 # FROM the finished 4K Short master and never replaces it.
 # Shorts: tight 42-55s at Echo 0.94 (~140 speech-wpm + pauses);
 # 55-60s warns in QA, >=60s hard-fails. No 50s floor, no filler.
-SHORT = FormatSpec("short", 2160, 3840, 30, 100, 112, (42, 55))
-LONG = FormatSpec("long", 3840, 2160, 24, 1050, 3200, (480, 1200))
+SHORT = FormatSpec("short", 2160, 3840, 30, 82, 100, (35, 45))
+# Long-form envelope across lesson formats/tiers (quality.py owns
+# the per-band gates): standard 300-450s, coding-demo 480-900s,
+# deep 600-1200s. min_words follows the standard band (~700 words
+# at calm long-form pace); max_words covers the deep band.
+LONG = FormatSpec("long", 3840, 2160, 24, 700, 3200, (300, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
 
 # Thumbnail / cover sizes match the 4K masters (YouTube now recommends

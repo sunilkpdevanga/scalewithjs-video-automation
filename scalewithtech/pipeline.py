@@ -311,6 +311,27 @@ def _rotate_candidates(candidates: list[Candidate],
     return candidates[shift:] + candidates[:shift]
 
 
+def _long_code_backed(topic: Topic) -> bool:
+    """Long coding lessons must show real relevant code (Mapped Types
+    4/10 review: a TypeScript long with zero code is unshippable).
+    The automatic long pool therefore only draws topics carrying
+    topic code or a canonical lesson with code; codeless concepts
+    remain Short-eligible and manual long runs fail script QA
+    honestly instead of padding with generic runtime filler."""
+    if getattr(topic, "content_kind", "coding") == "curiosity":
+        return True
+    if topic.category in ("Tech Facts", "Career"):
+        return True
+    if topic.code.strip():
+        return True
+    canonical = script_mod.canonical_for_text(
+        " ".join([topic.title, topic.slug.replace("-", " "),
+                  *topic.points, *topic.tags]),
+        title_text=topic.title,
+        require_title=topic.origin in {"curated", "evergreen"})
+    return bool(canonical is not None and canonical.code.strip())
+
+
 def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
                 source: str, trending_fetcher=None,
                 rotation_offset: int = 0) -> list[Candidate]:
@@ -390,6 +411,8 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
                                             limit=POOL_TARGET):
             if not is_coding_topic(entry.topic):
                 continue  # coding pool only; ratio is slot-decided
+            if fmt == "long" and not _long_code_backed(entry.topic):
+                continue  # long coding = real code on screen, always
             pool.append(Candidate(
                 entry.topic, "core", 0, "trending", score=entry.score,
                 # Quality weight: a 100-pt trending topic draws ~8x an
@@ -401,9 +424,12 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
     # trending < 200 after quality gate: the draw always
     # has a full pool, and trending failure can never stall a job.
     attempt = 0
-    while len(_dedupe_pool(pool)) < POOL_TARGET and attempt < POOL_TARGET * 4:
+    attempt_cap = POOL_TARGET * (40 if fmt == "long" else 4)
+    while len(_dedupe_pool(pool)) < POOL_TARGET and attempt < attempt_cap:
         pick = evergreen.backup_pick(fmt, on, slot=slot, attempt=attempt)
         attempt += 1
+        if fmt == "long" and not _long_code_backed(pick.topic):
+            continue
         if pick.source_kind == "curated":
             score, weight = 76.0, 24.0
         else:
@@ -775,7 +801,8 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                                 script=script, voice_engine=engine,
                                 publishing=bool(publish),
                                 technical=technical,
-                                duration_tier=script.duration_tier)
+                                duration_tier=script.duration_tier,
+                                lesson_format=script.lesson_format)
     result["video_qa"] = video_qa
     result["video"] = str(video_path)
     result["thumbnail"] = str(thumbnail_path)

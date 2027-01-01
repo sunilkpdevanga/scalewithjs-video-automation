@@ -44,8 +44,8 @@ class TestEchoDurationCalibration(unittest.TestCase):
     def test_cdn_short_estimate_in_band(self):
         short = script.build_short(
             topics.get_topic("system-design-cdn-edge-caching"))
-        self.assertTrue(100 <= short.word_count <= 112)
-        self.assertTrue(42 <= short.estimated_seconds() <= 55,
+        self.assertTrue(82 <= short.word_count <= 100)
+        self.assertTrue(35 <= short.estimated_seconds() <= 45,
                         short.estimated_seconds())
 
     def test_run17_script_predicted_at_sample22_speed(self):
@@ -62,13 +62,13 @@ class TestEchoDurationCalibration(unittest.TestCase):
     def test_catalogue_short_estimates_in_band(self):
         for topic in topics.all_topics():
             short = script.build_short(topic)
-            self.assertTrue(42 <= short.estimated_seconds() < 60,
+            self.assertTrue(35 <= short.estimated_seconds() < 60,
                             (topic.slug, short.estimated_seconds()))
 
     def test_long_estimate_in_tier(self):
         long = script.build_long(
             topics.get_topic("system-design-cdn-edge-caching"))
-        self.assertTrue(480 <= long.estimated_seconds() <= 900,
+        self.assertTrue(300 <= long.estimated_seconds() <= 450,
                         long.estimated_seconds())
 
 

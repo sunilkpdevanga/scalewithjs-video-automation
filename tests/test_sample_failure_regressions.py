@@ -108,15 +108,15 @@ class PipeFramesTest(unittest.TestCase):
 
 
 class LongDurationFloorTest(unittest.TestCase):
-    def test_long_scripts_clear_480s_estimate(self):
+    def test_long_scripts_dense_5_to_7_min(self):
         topics = list(all_topics())[:20]
         topics += [evergreen.evergreen_pick(
             "long", date(2027, 1, 1) + timedelta(days=i), 0).topic
             for i in range(20)]
         for topic in topics:
             script = build_long(topic)
-            self.assertGreaterEqual(script.word_count, 1420, topic.slug)
-            self.assertGreaterEqual(script.estimated_seconds(), 480,
+            self.assertTrue(700 <= script.word_count <= 1000 or script.duration_tier == "deep", (topic.slug, script.word_count))
+            self.assertGreaterEqual(script.estimated_seconds(), 300,
                                     topic.slug)
             qa = qa_script(script, topic)
             check = [c for c in qa["checks"]

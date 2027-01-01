@@ -49,9 +49,12 @@ resumable-upload contract and is covered by fake-opener tests.
 
 from __future__ import annotations
 
+import errno
+import http.client
 import json
 import logging
 import os
+import ssl
 import time
 from datetime import datetime, timezone
 import urllib.error
@@ -75,6 +78,16 @@ DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
 DEFAULT_POLL_ATTEMPTS = 30
 DEFAULT_POLL_INTERVAL = 10.0     # seconds between status polls
 HTTP_TIMEOUT = 120
+# Transient network failures (SSL EOF/reset, timeouts, 5xx/429) are
+# retried with backoff on EVERY Graph/rupload step: a single
+# "EOF occurred in violation of protocol" from Meta must not kill an
+# otherwise healthy publish (2027-01-01 run: YouTube+playlist OK,
+# Instagram failed on one URLError EOF with no retry).
+TRANSIENT_RETRIES = 3            # retries after the first attempt
+TRANSIENT_BACKOFF_CAP = 30.0     # seconds; delays 2, 4, 8, ... capped
+_TRANSIENT_ERRNOS = {errno.ECONNRESET, errno.ECONNABORTED, errno.EPIPE,
+                     errno.ETIMEDOUT, errno.EAGAIN, errno.ENETRESET,
+                     errno.EHOSTUNREACH, errno.ENETUNREACH}
 
 _TOKEN_EXPIRED_CODES = {190}                 # OAuthException
 _RATE_LIMIT_CODES = {4, 17, 32, 613, 80002}  # app/user/page throttling
@@ -133,7 +146,7 @@ REFRESH_WINDOW_DAYS = 10.0  # exchange/rotate when expiry is this near
 
 
 def token_health(env: dict, token: str, opener,
-                 now: datetime | None = None) -> dict:
+                 now: datetime | None = None, sleeper=time.sleep) -> dict:
     """Pre-upload token health check. Never raises, never returns secrets.
 
     With IG_APP_ID + IG_APP_SECRET, uses debug_token (authoritative:
@@ -154,7 +167,8 @@ def token_health(env: dict, token: str, opener,
             url = _graph_url(api_version(env), "debug_token", {
                 "input_token": token,
                 "access_token": f"{app_id}|{app_secret}"})
-            payload = _call(opener, "GET", url, context="debug IG token")
+            payload = _call(opener, "GET", url, context="debug IG token",
+                            sleeper=sleeper)
             data = payload.get("data") or {}
             health["checked_via"] = "debug_token"
             health["valid"] = bool(data.get("is_valid"))
@@ -173,7 +187,8 @@ def token_health(env: dict, token: str, opener,
             return health
         url = _graph_url(api_version(env), "me",
                          {"fields": "id,name", "access_token": token})
-        payload = _call(opener, "GET", url, context="check IG token via /me")
+        payload = _call(opener, "GET", url, context="check IG token via /me",
+                        sleeper=sleeper)
         health["checked_via"] = "me"
         health["valid"] = bool(payload.get("id"))
         return health
@@ -183,7 +198,8 @@ def token_health(env: dict, token: str, opener,
         return health
 
 
-def derive_page_token(env: dict, user_token: str, opener) -> str | None:
+def derive_page_token(env: dict, user_token: str, opener,
+                      sleeper=time.sleep) -> str | None:
     """Non-expiring Page access token for the linked Facebook Page.
 
     GET /me/accounts with a long-lived USER token returns Page tokens
@@ -196,7 +212,8 @@ def derive_page_token(env: dict, user_token: str, opener) -> str | None:
         url = _graph_url(api_version(env), "me/accounts", {
             "fields": "id,name,access_token,instagram_business_account",
             "access_token": user_token})
-        payload = _call(opener, "GET", url, context="list Pages for IG token")
+        payload = _call(opener, "GET", url, context="list Pages for IG token",
+                        sleeper=sleeper)
     except Exception as exc:  # noqa: BLE001
         log.warning("Page-token derivation unavailable (%s)",
                     type(exc).__name__)
@@ -246,7 +263,7 @@ def _persist_token(env: dict, new_token: str, expires_at_value: str,
 
 def ensure_fresh_token(env: dict, token: str, opener,
                        warnings: list[str], *,
-                       now: datetime | None = None,
+                       now: datetime | None = None, sleeper=time.sleep,
                        github_opener=None, sealer=None) -> tuple[str, dict]:
     """Health-check + auto-refresh/upgrade the IG token. Never raises.
 
@@ -259,7 +276,7 @@ def ensure_fresh_token(env: dict, token: str, opener,
     YouTube publishing is never affected by anything here.
     """
     now = now or datetime.now(timezone.utc)
-    health = token_health(env, token, opener, now=now)
+    health = token_health(env, token, opener, now=now, sleeper=sleeper)
     health.update({"refreshed": False, "secret_updated": False,
                    "page_token": health.get("token_type") == "PAGE"})
     if health["valid"] is False:
@@ -287,7 +304,7 @@ def ensure_fresh_token(env: dict, token: str, opener,
     # Prefer the non-expiring Page token: deriving it now, while the
     # user token is still valid, ends the 60-day rotation cycle.
     if health.get("token_type") != "PAGE":
-        page_token = derive_page_token(env, token, opener)
+        page_token = derive_page_token(env, token, opener, sleeper=sleeper)
         if page_token and page_token != token:
             health.update({"refreshed": True, "page_token": True,
                            "never_expires": True, "days_left": None})
@@ -315,7 +332,8 @@ def ensure_fresh_token(env: dict, token: str, opener,
             "IG_ACCESS_TOKEN manually before expiry.")
         return token, health
     refreshed = refresh_long_lived_token(app_id, app_secret, token,
-                                         env=env, opener=opener)
+                                         env=env, opener=opener,
+                                         sleeper=sleeper)
     if not refreshed.get("access_token"):
         warnings.append("IG token auto-refresh failed "
                         f"({refreshed.get('error')}); continuing with "
@@ -328,7 +346,7 @@ def ensure_fresh_token(env: dict, token: str, opener,
     if isinstance(expires_in, (int, float)) and expires_in > 0:
         from datetime import timedelta
         expires_value = (now + timedelta(seconds=expires_in)).date().isoformat()
-    page_token = derive_page_token(env, fresh, opener)
+    page_token = derive_page_token(env, fresh, opener, sleeper=sleeper)
     final = page_token or fresh
     health.update({"refreshed": True, "page_token": bool(page_token),
                    "never_expires": bool(page_token),
@@ -378,17 +396,74 @@ class _GraphError(Exception):
     def rate_limited(self) -> bool:
         return self.code in _RATE_LIMIT_CODES
 
+    @property
+    def transient(self) -> bool:
+        return self.status >= 500 or self.status == 429 or self.rate_limited
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """True for network failures worth retrying (SSL EOF/reset/timeout).
+
+    Certificate-verification failures and plain 4xx Graph errors are
+    NOT transient: retrying them only wastes the slot. URLError wraps
+    the real cause in .reason (e.g. ssl.SSLEOFError for the Meta
+    "EOF occurred in violation of protocol" failure).
+    """
+    if isinstance(exc, _GraphError):
+        return exc.transient
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            return False
+        return True
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return False
+    if isinstance(exc, (ssl.SSLError, EOFError, ConnectionError,
+                        TimeoutError, BrokenPipeError,
+                        http.client.RemoteDisconnected,
+                        http.client.IncompleteRead)):
+        return True
+    if isinstance(exc, OSError) and exc.errno in _TRANSIENT_ERRNOS:
+        return True
+    return False
+
+
+def _backoff(attempt: int) -> float:
+    return min(2.0 ** attempt, TRANSIENT_BACKOFF_CAP)
+
 
 def _call(opener, method: str, url: str, *, headers: dict | None = None,
-          data: bytes | None = None, context: str) -> dict:
-    status, body = opener(method, url, headers or {}, data, HTTP_TIMEOUT)
-    try:
-        payload = json.loads(body.decode("utf-8", "replace")) if body else {}
-    except (ValueError, UnicodeDecodeError):
-        payload = {}
-    if status >= 400 or "error" in payload:
-        raise _GraphError(status, payload, context)
-    return payload if isinstance(payload, dict) else {}
+          data: bytes | None = None, context: str,
+          retries: int = TRANSIENT_RETRIES, sleeper=time.sleep) -> dict:
+    """One Graph/rupload request, retrying transient failures.
+
+    SSL EOF/reset, timeouts and 5xx/429 responses retry up to
+    `retries` times with exponential backoff (2s, 4s, 8s, capped).
+    Non-transient errors (4xx, token expiry, cert failure) raise
+    immediately. Callers with their own retry loop (rupload chunks,
+    media_publish) pass retries=0 to avoid multiplying attempts.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            status, body = opener(method, url, headers or {}, data,
+                                  HTTP_TIMEOUT)
+            try:
+                payload = (json.loads(body.decode("utf-8", "replace"))
+                           if body else {})
+            except (ValueError, UnicodeDecodeError):
+                payload = {}
+            if status >= 400 or "error" in payload:
+                raise _GraphError(status, payload, context)
+            return payload if isinstance(payload, dict) else {}
+        except Exception as exc:
+            if attempt > retries or not _is_transient(exc):
+                raise
+            delay = _backoff(attempt)
+            log.warning("IG %s transient failure (%s); retry %s/%s in %.0fs",
+                        context, type(exc).__name__, attempt, retries, delay)
+            sleeper(delay)
 
 
 def _form(fields: dict) -> tuple[dict, bytes]:
@@ -404,7 +479,7 @@ def _graph_url(version: str, path: str, params: dict | None = None) -> str:
 
 
 def find_duplicate(opener, version: str, user_id: str, token: str,
-                   marker: str) -> dict | None:
+                   marker: str, sleeper=time.sleep) -> dict | None:
     """Recent media whose caption carries the episode marker, if any."""
     if not marker:
         return None
@@ -413,7 +488,8 @@ def find_duplicate(opener, version: str, user_id: str, token: str,
         "limit": RECENT_MEDIA_LIMIT,
         "access_token": token,
     })
-    payload = _call(opener, "GET", url, context="duplicate-guard media scan")
+    payload = _call(opener, "GET", url,
+                    context="duplicate-guard media scan", sleeper=sleeper)
     for media in payload.get("data") or []:
         if marker in (media.get("caption") or ""):
             return media
@@ -440,11 +516,13 @@ def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
     offset as a stall falsely aborted every file after 4 chunks =
     32MiB.) An explicit server offset resumes from there; an explicit
     non-advancing offset retries the same chunk, as do transient
-    network/5xx errors, with backoff.
+    transient network/5xx errors (SSL EOF/reset included), with
+    backoff; non-transient 4xx errors raise immediately.
     """
     size = video_path.stat().st_size
     offset = 0
     stalls = 0
+    max_stalls = TRANSIENT_RETRIES + 1
     with video_path.open("rb") as handle:
         while offset < size:
             handle.seek(offset)
@@ -460,14 +538,17 @@ def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
             }
             try:
                 payload = _call(opener, "POST", upload_uri, headers=headers,
-                                data=chunk, context="resumable video upload")
+                                data=chunk, context="resumable video upload",
+                                retries=0, sleeper=sleeper)
             except Exception as exc:
-                stalls += 1
-                if stalls > 3:
+                if not _is_transient(exc):
                     raise
-                log.warning("IG upload chunk at %s failed (%s); retry %s/3",
-                            offset, type(exc).__name__, stalls)
-                sleeper(min(2 ** stalls, 10))
+                stalls += 1
+                if stalls > max_stalls:
+                    raise
+                log.warning("IG upload chunk at %s failed (%s); retry %s/%s",
+                            offset, type(exc).__name__, stalls, max_stalls)
+                sleeper(_backoff(stalls))
                 continue
             raw = payload.get("offset")
             try:
@@ -482,11 +563,11 @@ def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
                 stalls = 0
             else:
                 stalls += 1
-                if stalls > 3:
+                if stalls > max_stalls:
                     raise RuntimeError(
                         "resumable upload made no server-side progress "
                         f"(stuck near offset {offset} of {size})")
-                sleeper(min(2 ** stalls, 10))
+                sleeper(_backoff(stalls))
 
 def publish_reel(video_path: Path, caption: str, marker: str = "", *,
                  env: dict | None = None, opener=None, cover_url: str | None = None,
@@ -530,9 +611,10 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
 
     try:
         token, health = ensure_fresh_token(
-            env, token, opener, warnings,
+            env, token, opener, warnings, sleeper=sleeper,
             github_opener=github_opener, sealer=sealer)
-        duplicate = find_duplicate(opener, version, user_id, token, marker)
+        duplicate = find_duplicate(opener, version, user_id, token, marker,
+                                   sleeper=sleeper)
         if duplicate:
             return finish(_result(
                 "skipped",
@@ -553,7 +635,7 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
         created = _call(opener, "POST",
                         _graph_url(version, f"{user_id}/media"),
                         headers=headers, data=data,
-                        context="create Reel container")
+                        context="create Reel container", sleeper=sleeper)
         container_id = created.get("id")
         if not container_id:
             return finish(_result(
@@ -570,7 +652,7 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
                 opener, "GET",
                 _graph_url(version, str(container_id), {
                     "fields": "status_code,status", "access_token": token}),
-                context="poll Reel container status")
+                context="poll Reel container status", sleeper=sleeper)
             status_code = str(payload.get("status_code") or "")
             if status_code == "FINISHED":
                 break
@@ -593,10 +675,40 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
 
         headers, data = _form({"creation_id": container_id,
                                "access_token": token})
-        published = _call(opener, "POST",
-                          _graph_url(version, f"{user_id}/media_publish"),
-                          headers=headers, data=data,
-                          context="publish Reel container")
+        # Publish is the one non-idempotent step: if Meta processed it
+        # but the response died (SSL EOF), a blind retry could error or
+        # double-post. Retry transient failures only after re-checking
+        # the duplicate marker; if the Reel is already live, adopt it.
+        published = None
+        for attempt in range(1, TRANSIENT_RETRIES + 2):
+            try:
+                published = _call(
+                    opener, "POST",
+                    _graph_url(version, f"{user_id}/media_publish"),
+                    headers=headers, data=data,
+                    context="publish Reel container",
+                    retries=0, sleeper=sleeper)
+                break
+            except Exception as exc:
+                if attempt > TRANSIENT_RETRIES or not _is_transient(exc):
+                    raise
+                delay = _backoff(attempt)
+                log.warning("IG publish transient failure (%s); checking "
+                            "for an already-live Reel, retry %s/%s in %.0fs",
+                            type(exc).__name__, attempt,
+                            TRANSIENT_RETRIES, delay)
+                sleeper(delay)
+                already = find_duplicate(opener, version, user_id, token,
+                                         marker, sleeper=sleeper)
+                if already:
+                    log.info("IG Reel already live after transient "
+                             "publish failure: media=%s", already.get("id"))
+                    return finish(_result(
+                        "published",
+                        "Reel published to @scalewithtech.daily",
+                        media_id=already.get("id"),
+                        permalink=already.get("permalink"),
+                        container_id=container_id))
         media_id = published.get("id")
         permalink = None
         if media_id:  # best-effort; a permalink miss is not a failure
@@ -605,7 +717,8 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
                              _graph_url(version, str(media_id), {
                                  "fields": "permalink",
                                  "access_token": token}),
-                             context="fetch Reel permalink")
+                             context="fetch Reel permalink",
+                             sleeper=sleeper)
                 permalink = info.get("permalink")
             except Exception:  # noqa: BLE001 - cosmetic only
                 permalink = None
@@ -635,7 +748,8 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
 
 
 def refresh_long_lived_token(app_id: str, app_secret: str, token: str, *,
-                             env: dict | None = None, opener=None) -> dict:
+                             env: dict | None = None, opener=None,
+                             sleeper=time.sleep) -> dict:
     """Exchange/refresh a long-lived user token (fb_exchange_token).
 
     GET /oauth/access_token with grant_type=fb_exchange_token. Returns
@@ -653,7 +767,8 @@ def refresh_long_lived_token(app_id: str, app_secret: str, token: str, *,
         "fb_exchange_token": token,
     })
     try:
-        payload = _call(opener, "GET", url, context="refresh IG token")
+        payload = _call(opener, "GET", url, context="refresh IG token",
+                        sleeper=sleeper)
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
     if not payload.get("access_token"):
