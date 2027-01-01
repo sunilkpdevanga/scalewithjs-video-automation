@@ -11,7 +11,10 @@ shown. These pure checks make that class of failure unshippable:
   delivered in the narration, with decision criteria for comparisons;
 - code is relevant to the lesson or absent — never generic filler;
 - the outro carries Subscribe (YouTube) + website, Instagram secondary;
-- Shorts teach densely: concrete points, no meta filler sentences.
+- Shorts teach densely: concrete points, no meta filler sentences;
+- points are taught in order (sample23): the hook never previews a
+  later point ("Third: ...") before point 1, and numbered point
+  scenes run 1, 2, 3, ... in scene order.
 """
 
 from __future__ import annotations
@@ -436,11 +439,135 @@ def stretched_point_reasons(scenes: list) -> list[str]:
     return reasons
 
 
+# Sample23 hook-order ban: the hook used to end with a preview of
+# the third takeaway ("Third: new names collide.") before point 1
+# was ever taught. Viewers hear point 3 first, then 1, 2, 3 — the
+# numbering stops meaning anything. The hook may state the belief /
+# stakes / question; later points are taught only in their turn.
+# Ordinary ordinal language is NOT a preview and stays legal:
+# "third-party cookies", "one third of requests", "the third
+# request fails" name no numbered point.
+_LATER_ORDINAL = r"(?:second|third|fourth|fifth)"
+_HOOK_PREVIEW_PATTERNS = (
+    # Label form, incl. angle tag: "Third: ...", "Third (myth): ..."
+    rf"\b{_LATER_ORDINAL}(?:\s*\([^)]*\))?\s*:",
+    # Sentence-initial enumeration label: "Third. ...", "Third, ..."
+    rf"(?:^|[.!?]\s+){_LATER_ORDINAL}\s*[.,]",
+    # Named later point: "the third point/takeaway/step/...",
+    # "the third one is ..."
+    rf"\b{_LATER_ORDINAL}\s+(?:point|takeaway|step|rule|lesson|"
+    rf"check|reason|thing|idea|one)\b",
+    # "point three", "point 3", "number three"
+    r"\bpoint\s+(?:two|three|four|five|[2-9])\b",
+    r"\bnumber\s+(?:two|three|four|five)\b",
+)
+_HOOK_PREVIEW_RES = tuple(
+    re.compile(p, re.IGNORECASE) for p in _HOOK_PREVIEW_PATTERNS)
+
+_ORDINAL_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4,
+                  "five": 5}
+
+
+def hook_preview_reasons(scenes: list) -> list[str]:
+    """Later-point preview in narration before point 1 (sample23).
+
+    Every scene before the first point scene is checked (the hook
+    above all); with no point scenes at all, hook scenes are still
+    checked, since a "Third:" preview with no point 1 is worse, not
+    better. Narration only: on-screen 1/2/3 chips are a roadmap,
+    not a spoken preview.
+    """
+    first_point = next(
+        (i for i, s in enumerate(scenes)
+         if str(_field(s, "kind", "")) == "point"), None)
+    if first_point is None:
+        pre_point = [s for s in scenes
+                     if str(_field(s, "kind", "")) == "hook"]
+    else:
+        pre_point = scenes[:first_point]
+    reasons: list[str] = []
+    for scene in pre_point:
+        narration = str(_field(scene, "narration", "") or "")
+        for pattern in _HOOK_PREVIEW_RES:
+            match = pattern.search(narration)
+            if match:
+                kind = str(_field(scene, "kind", "") or "scene")
+                reasons.append(
+                    f"{kind} narration previews a later point "
+                    f"before point 1: '{match.group(0).strip()}' "
+                    f"in '{narration.strip()[:70]}' (sample23: "
+                    "teach points in order, no 'Third:' hook "
+                    "preview)")
+                break
+    return reasons
+
+
+def _point_numbers(scene) -> dict[str, int]:
+    """Point numbers a scene declares: heading/chapter, narration
+    lead ("One. ..."), or progress bullet ("1 / 3")."""
+    numbers: dict[str, int] = {}
+    for field in ("heading", "chapter"):
+        match = re.match(r"\s*(\d+)\s*[.)]",
+                         str(_field(scene, field, "") or ""))
+        if match:
+            numbers[field] = int(match.group(1))
+            break
+    lead = re.match(r"\s*(one|two|three|four|five|[1-9])[.:]\s",
+                    str(_field(scene, "narration", "") or ""),
+                    re.IGNORECASE)
+    if lead:
+        token = lead.group(1).lower()
+        numbers["narration"] = _ORDINAL_WORDS.get(
+            token, int(token) if token.isdigit() else 0)
+    for bullet in (_field(scene, "bullets", ()) or ()):
+        match = re.match(r"\s*(\d+)\s*/\s*\d+\s*$", str(bullet))
+        if match:
+            numbers["bullet"] = int(match.group(1))
+            break
+    return numbers
+
+
+def points_order_reasons(scenes: list) -> list[str]:
+    """Numbered point scenes must run 1, 2, 3, ... in scene order.
+
+    A point that declares a number (heading, narration lead, or
+    progress bullet) must declare its own position, and all of its
+    declarations must agree. Wholly unnumbered point scenes are
+    left to the other gates; they cannot be out of order.
+    """
+    points = [s for s in scenes
+              if str(_field(s, "kind", "")) == "point"]
+    reasons: list[str] = []
+    for position, scene in enumerate(points, start=1):
+        numbers = _point_numbers(scene)
+        if not numbers:
+            continue
+        declared = set(numbers.values())
+        heading = str(_field(scene, "heading", "") or "")
+        if len(declared) > 1:
+            reasons.append(
+                f"point at position {position} declares "
+                f"conflicting numbers {numbers} ('{heading}')")
+        elif declared != {position}:
+            reasons.append(
+                f"points out of order: point scene {position} is "
+                f"numbered {declared.pop()} ('{heading}'), "
+                f"expected {position}")
+    return reasons
+
+
+def hook_point_order_reasons(scenes: list) -> list[str]:
+    """Sample23 combined gate: no hook preview + points in order."""
+    return hook_preview_reasons(scenes) + points_order_reasons(scenes)
+
+
 def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
     """Both formats teach concretely: no generic template filler,
     clear hook grammar, complete recap/hook labels, grounded
-    points. Shorts: three numbered points and a brief one-sentence
-    recap (decision/bridge), never a repeat of all three points."""
+    points, no later-point hook preview and points in order
+    (sample23). Shorts: three numbered points and a brief
+    one-sentence recap (decision/bridge), never a repeat of all
+    three points."""
     reasons: list[str] = []
     narration = " ".join(str(_field(s, "narration", "") or "")
                          for s in scenes)
@@ -463,6 +590,10 @@ def teaching_density_reasons(scenes: list, fmt: str = "short") -> list[str]:
                         reasons.append(
                             f"truncated recap label '{bullet}': {reason}")
     reasons += stretched_point_reasons(scenes)
+    # Sample23: no later-point preview in the hook, points in
+    # order. Here (not only in quality.py) so script QA, which
+    # calls teaching_density_reasons, enforces the same ban.
+    reasons += hook_point_order_reasons(scenes)
     if fmt == "short":
         points = [s for s in scenes
                   if str(_field(s, "kind", "")) == "point"]

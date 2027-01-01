@@ -274,12 +274,16 @@ class TestEngagementStructure(unittest.TestCase):
     def test_short_structure(self):
         script = build_short(self.topic)
         kinds = [s.kind for s in script.scenes]
-        # Huge hook word first, open loop in the hook scene.
+        # Huge hook word first; hook is greeting + myth + stakes,
+        # never a preview of point 3 (sample23).
         self.assertEqual(kinds[0], "hook")
         self.assertLessEqual(len(script.scenes[0].heading.split()), 3)
-        self.assertIn("third:", script.scenes[0].narration.lower())
+        self.assertNotIn("third:", script.scenes[0].narration.lower())
         self.assertNotIn("third decides",
                          script.scenes[0].narration.lower())
+        self.assertIn("my precious viewers",
+                      script.scenes[0].narration.lower())
+        self.assertIn("wrong.", script.scenes[0].narration.lower())
         # Numbered beats 1/2/3 with progress fractions.
         numbered = [s for s in script.scenes
                     if s.heading[:2].rstrip(".").isdigit()]
@@ -303,8 +307,11 @@ class TestEngagementStructure(unittest.TestCase):
         kinds = [s.kind for s in script.scenes]
         self.assertEqual(kinds[0], "hook")
         self.assertLessEqual(len(script.scenes[0].heading.split()), 3)
-        # Curiosity gap / chapter tease in the cold open.
-        self.assertIn("third:", script.scenes[0].narration.lower())
+        # Cold open is greeting + claim/myth + stakes, with no
+        # preview of point 3 before points 1, 2, 3 (sample23).
+        self.assertNotIn("third:", script.scenes[0].narration.lower())
+        self.assertIn("my precious viewers",
+                      script.scenes[0].narration.lower())
         # Mid-video re-hook near the middle.
         rehook = [i for i, s in enumerate(script.scenes)
                   if s.chapter == "Re-hook"]

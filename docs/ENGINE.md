@@ -559,9 +559,10 @@ looks fresh, but the cache is serving stale responses"), never
 "is fresh while ... stale" (QA `hook_grammar_clear`); generic
 template filler is banned by pattern ("Third matters/decides",
 "smallest concrete case: one input", "when its guarantee matters",
-"failure hides until real users arrive") — the hook previews the
-actual third takeaway and every scene teaches concept-specific
-content (QA `teaching_density` + `no_generic_filler`, both formats);
+"failure hides until real users arrive") — every scene teaches
+concept-specific content (QA `teaching_density` +
+`no_generic_filler`, both formats); the sample17-era hook preview
+of the third takeaway is superseded by the sample23 ban below;
 recap/hook/CTA labels never end on a modal/auxiliary/function word
 ("...components can" truncation, QA `no_truncated_bullets` +
 teaching_density label check, render-time `complete_label` strips
@@ -575,6 +576,21 @@ panel, point panel near-opaque; the first frame is the thumbnail —
 lesson title + huge hook word + belief visible at t=0 (negative
 entrance starts, chrome visible), never a blank background.
 Regression tests: tests/test_sample17_review_regressions.py.
+
+Sample23 invariant (hook order — do not revert): points are taught
+in order. Hook narration must not preview a later point before
+point 1 — no "Third: ..." / "third point" / "point three" in the
+hook (or any pre-point scene), in either format; the hook states
+the belief/stakes/question only, and on-screen 1/2/3 chips are the
+roadmap. Numbered point scenes run 1, 2, 3, ... in scene order,
+with heading, narration lead and progress bullet agreeing. QA
+`hook_no_third_preview` + `points_in_order`
+(`teaching_qa.hook_preview_reasons` / `points_order_reasons`),
+enforced in both script QA (via `teaching_density`) and
+content/video QA (`quality.qa_script_content`). Ordinary ordinals
+are not previews ("third-party", "one third of requests", "the
+third request"). Regression tests:
+tests/test_sample23_hook_order_regressions.py.
 
 Topic pool (invariant): every auto run curates **200 quality
 candidates** — wide trending fetch (HN 4×100 incl. a

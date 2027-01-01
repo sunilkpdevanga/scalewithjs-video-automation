@@ -34,8 +34,10 @@ from .config import (INSTAGRAM_MAX_FILE_MB,
 from .teaching_qa import (code_relevance_reasons, content_words,
                           cta_reasons, generic_filler_hits,
                           hook_grammar_reasons,
+                          hook_preview_reasons,
                           label_fragment_reasons,
                           point_fragment_reasons,
+                          points_order_reasons,
                           teaching_density_reasons,
                           title_promise_reasons)
 
@@ -298,6 +300,21 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         "strong_hook", hook_ok,
         f"first scene kind={hook_kind or 'none'}, {hook_words} words "
         f"(limit {word_limit}), stakes/number/question={has_stakes}"))
+    # (e2) Sample23 hook-order ban: no later-point preview
+    # ("Third: ...") in hook narration before point 1, and the
+    # numbered point scenes run 1, 2, 3, ... in scene order.
+    # teaching_density enforces the same ban for script QA.
+    if scene_list:
+        preview = hook_preview_reasons(scene_list)
+        checks.append(_check(
+            "hook_no_third_preview", not preview,
+            "; ".join(preview)
+            or "hook previews no later point before point 1"))
+        order = points_order_reasons(scene_list)
+        checks.append(_check(
+            "points_in_order", not order,
+            "; ".join(order)
+            or "numbered points run in order from point 1"))
 
     # (j) Teaching quality: complete numbered points, title promise,
     # relevant code only, Subscribe+website outro, dense Shorts.

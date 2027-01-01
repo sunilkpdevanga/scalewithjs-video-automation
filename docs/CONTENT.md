@@ -265,4 +265,10 @@ tests/test_sample17_review_regressions.py. Sample18 adds: no loop
 slogan after the CTA ("Myth checked." banned) — the outro ends
 Subscribe -> scalewithtech.pages.dev -> Instagram, nothing after,
 and word count comes from meaningful teaching only. See
-tests/test_sample18_cta_regressions.py.
+tests/test_sample18_cta_regressions.py. Sample23 adds the
+hook-order invariant: points are taught in order — hook narration
+never previews a later point ("Third: ...", "third point",
+"point three") before point 1, and numbered point scenes run
+1, 2, 3, ... in scene order (QA `hook_no_third_preview` +
+`points_in_order`, script QA via `teaching_density`). See
+tests/test_sample23_hook_order_regressions.py.

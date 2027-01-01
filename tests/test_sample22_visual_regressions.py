@@ -41,7 +41,7 @@ class TestHookTitleOnce(unittest.TestCase):
     def test_title_once_body_duplicate_suppressed(self):
         scene = Scene("hook", "WHY?",
                       "Hello precious viewers. Why Is Every Username "
-                      "Already Taken? Third: new names collide.",
+                      "Already Taken? Invented usernames still collide.",
                       body="Why Is Every Username Already Taken?",
                       bullets=LABELS)
         anim = animator(scene)

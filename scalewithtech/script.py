@@ -542,7 +542,7 @@ CANONICAL_LESSONS: tuple[CanonicalLesson, ...] = (
          "global limit lets one abuser starve everyone.",
          "Rejected requests get 429 with a Retry-After hint, so "
          "well-behaved clients back off instead of hammering harder."),
-        "Bucket size 100, refill 10 per second: a dashboard burst loads "
+        "Bucket size 100, refill 10 per second — a dashboard burst loads "
         "instantly, but a scraper settles at 10 requests a second instead "
         "of ten thousand.",
         "function allow(bucket, nowMs) {\n"
@@ -2659,6 +2659,235 @@ def _brief_bridge(text: str, cap: int = 12,
     return _complete_point_sentence(sentence, cap)
 
 
+# Sample23 hook order: the hook is greeting + question/myth + stakes
+# only. It must never preview a later numbered point before point 1
+# (the old hook ended with a preview of the third takeaway, so the
+# numbering taught nothing). Points are then taught 1, 2, 3 in order.
+_HOOK_PREVIEW_RE = re.compile(
+    r"\b(?:second|third|fourth|fifth)(?:\s*\([^)]*\))?\s*[:.,]"
+    r"|\b(?:second|third|fourth|fifth)\s+(?:point|takeaway|step|"
+    r"rule|lesson|check|reason|thing|idea|one)\b"
+    r"|\bpoint\s+(?:two|three|four|five|[2-9])\b"
+    r"|\bnumber\s+(?:two|three|four|five)\b", re.IGNORECASE)
+_STAKES_TEMPLATE_MARKERS = (
+    "looks simple in a demo", "mechanism below",
+    "trap is concrete", "under real traffic",
+    "avoid shipping exactly that failure", "here is the roadmap",
+    "in this lesson", "in this video", "work through the mechanism",
+    "stop being abstract", "hold onto that picture",
+    "picture ", "looks simple", "the mechanism below is how")
+# A stakes sentence must name a consequence, not just a mechanism
+# claim ("The cause is not a framework quirk" is not stakes).
+_HOOK_STAKES_RE = re.compile(
+    r"(?:\b(?:silently|silent|breaks?|broken|wrong|trap|"
+    r"fail(?:s|ure)?|lose|losing|lost|skip(?:s|ped)?|duplicate|"
+    r"leak\w*|crash\w*|slow\w*|expensive|cost(?:s|ly)?|hidden|"
+    r"surpris\w*|reject\w*|stale|corrupt\w*|vulnerab\w*|attack\w*|"
+    r"stolen|breach|downtime|outage|race|deadlock|budget|abuse|"
+    r"starve\w*|waste\w*|pitfall\w*|bug\w*|bites|double\w*|"
+    r"loss|attacker\w*|impossible|dead|die|never|always|every|"
+    r"nobody|most developers|production|users?|feel\w*|annoy\w*|"
+    r"tradeoff|decides?|matters?|price|pay\w*|hurt\w*|damage\w*|"
+    r"drain\w*|blur\w*|grain\w*|fuzzy|dark|dim|weak\w*|"
+    r"frustrat\w*|regret|risk\w*|danger\w*|wobble\w*|"
+    r"collid\w*|taken|locked|expires?|missing|empty|full|"
+    r"hot|warm|cold|loud|quiet\w*)\b)", re.IGNORECASE)
+_STAKES_BAD_ENDINGS = frozenset({
+    "bright", "clear", "sharp", "dull", "soft", "grainy", "fuzzy",
+    "blurry", "wrong", "right", "safe", "fresh", "stale", "fast",
+    "slow", "slower", "faster", "worse", "better", "bigger",
+    "smaller", "expensive", "cheap", "free", "full", "empty",
+    "invisible", "visible", "real", "true", "false", "impossible",
+    "possible", "available", "ready", "alive", "new", "old",
+    "same", "different", "certain", "sure", "likely", "unlikely"})
+# Finite-verb evidence in the main clause: aux/modal, a third-person
+# verb, or a base verb after a plural subject. Noun-phrase fragments
+# ("Three base64url chunks and an HMAC signature.") have none.
+_STAKES_FINITE = frozenset("""
+is are was were can could will would does do has have must should
+appear tempt break fail cost make take keep hide leak grow shrink
+change move work matter decide depend stay remain become cause
+create build send receive check verify compare handle avoid prevent
+capture remember spread store hold run choose use need give show
+reveal prove catch find measure test save read write return behave
+wobble collide expire lock unlock drain waste hurt damage pay feel
+look seem turn stretch blur eat fade drop rise fall vanish swallow
+consume invite accept reject allow force let help protect validate
+load freeze request employ sit stand wait arrive leave enter join
+""".split())
+_STAKES_NUMBER_STARTS = frozenset({
+    "one", "two", "three", "four", "five", "six", "seven",
+    "eight", "nine", "ten"})
+_STAKES_IMPERATIVE_STARTS = frozenset({
+    "verify", "choose", "test", "measure", "log", "review", "work",
+    "picture", "start", "keep", "avoid", "use", "add", "check",
+    "name", "predict", "compare", "watch", "notice", "remember",
+    "steal", "try", "run", "build", "write", "read", "look",
+    "think", "ask", "change", "hold", "stay", "wait", "get",
+    "hash", "store", "put", "set", "make", "take", "give", "send",
+    "show", "hide", "trust", "treat", "ship", "protect",
+    "validate", "cache", "fetch", "parse", "render"})
+_STAKES_TAIL_STARTS = frozenset({
+    "is", "are", "was", "were", "be", "been", "being", "has",
+    "have", "had", "do", "does", "did", "can", "could", "will",
+    "would", "should", "may", "might", "must", "and", "but", "or",
+    "which", "when", "while", "because", "so", "then", "than",
+    "into", "onto", "with", "without", "for", "from", "to", "of"})
+
+
+def _stakes_forms(sentence: str) -> list[str]:
+    """Complete forms of an authored sentence: the full sentence or
+    a clause-boundary head/tail. Never an arbitrary word cap, which
+    strands fragments ("turns a dark room into a bright.")."""
+    sentence = _sentence(sentence)
+    forms = [sentence]
+    for sep in ("; ", " — ", ", but ", ", so ", ", because ",
+                ", which ", ", when ", ", while ", ", until ",
+                ", and ", ", then ", ", yet ", ": ", ", ",
+                " after ", " before ", " until ", " yet ",
+                " but "):
+        if sep not in sentence:
+            continue
+        head, tail = sentence.split(sep, 1)
+        head = head.strip().rstrip(",;:") + "."
+        if head not in forms:
+            forms.append(head)
+        # A tail is only a sentence when it carries its own subject
+        # ("the phone wobbles..."), not a stranded verb phrase
+        # ("eats an ear...") or subordinate clause.
+        tail = tail.strip().rstrip(".")
+        first = tail.split()[0].lower().strip(".,;:") if tail else ""
+        if (sep in ("; ", " — ", ", but ", ", so ", ": ")
+                and first not in _STAKES_TAIL_STARTS
+                and not first.endswith(("ing", "ed", "ly"))):
+            form = tail[:1].upper() + tail[1:] + "."
+            if form not in forms:
+                forms.append(form)
+    return forms
+
+
+def _hook_stakes(candidates, avoid=(), spoken_later=(),
+                 target: int = 8, context: str = "",
+                 fallback: str = "",
+                 stakes_required: bool = True) -> str:
+    """One stakes sentence for the hook, grounded in authored
+    problem/hook/fact material, previewing no numbered point.
+
+    ``avoid`` holds texts the stakes must not echo (the myth, the
+    hook claim, point 3 and its chip label); ``spoken_later`` holds
+    material later scenes speak (trap, recap, fact), which the
+    stakes may resemble only loosely. Falls back to a caller-built
+    stakes sentence when no authored clause stays complete.
+    """
+    best: tuple[float, str] | None = None
+    for priority, source in enumerate(candidates):
+        if not source:
+            continue
+        for sentence in _sentences(str(source)):
+            lowered = sentence.lower()
+            if any(marker in lowered
+                   for marker in _STAKES_TEMPLATE_MARKERS):
+                continue
+            for form in _stakes_forms(sentence):
+                words = len(form.split())
+                if not 5 <= words <= target + 4:
+                    continue
+                tokens = [w.lower().strip(".,;:!?()[]")
+                          for w in form.rstrip(".!?").split()]
+                last = tokens[-1] if tokens else ""
+                # Complete declarative stakes: own subject and verb,
+                # no imperative instruction, no pronoun-aux fragment,
+                # no stranded adjective ("into a bright.").
+                if (last in DANGLING_ENDINGS
+                        or last in _STAKES_BAD_ENDINGS
+                        or tokens[0] in _STAKES_IMPERATIVE_STARTS
+                        or tokens[0] in ("we", "i")
+                        or (tokens[0] in ("it", "this", "that", "they")
+                            and len(tokens) > 1
+                            and tokens[1] in ("is", "are", "was",
+                                              "were"))
+                        or not any(
+                            w in _STAKES_FINITE
+                            # Third-person verb, unless the form
+                            # opens with a counted noun phrase
+                            # ("Three storage options, ..."), where
+                            # plural nouns masquerade as verbs.
+                            or (tokens[0] not in _STAKES_NUMBER_STARTS
+                                and not tokens[0].isdigit()
+                                and w.endswith("s") and len(w) > 3
+                                and not w.endswith(("ss", "us", "is")))
+                            for w in tokens[:next(
+                                (i for i, w in enumerate(tokens)
+                                 if w in ("that", "which", "who")),
+                                len(tokens))])
+                        or (form.count(",") >= 2 and not any(
+                            w in ("is", "are", "was", "were", "can",
+                                  "could", "will", "would", "does",
+                                  "has", "have", "must")
+                            for w in tokens))
+                        or (stakes_required
+                            and not _HOOK_STAKES_RE.search(form))
+                        or _HOOK_PREVIEW_RE.search(form)
+                        or is_junk_text(form)):
+                    continue
+                # Similarity is sentence-level: a clause lifted from
+                # a multi-sentence problem/fact that a later scene
+                # speaks in full must not read as a repeat.
+                hard = max((_similar(form, sent)
+                            for text in avoid if text
+                            for sent in _sentences(str(text)) or [text]),
+                           default=0.0)
+                if hard >= 0.38:
+                    continue
+                soft = max((_similar(form, sent)
+                            for text in spoken_later if text
+                            for sent in _sentences(str(text)) or [text]),
+                           default=0.0)
+                if soft >= 0.62:
+                    continue
+                score = (
+                    -priority * 2.5
+                    - max(0, words - target) * 1.6
+                    - max(0, target - words) * 0.4
+                    + (2.0 if _HOOK_STAKES_RE.search(form) else 0.0)
+                    + min(len(content_words(form)
+                              & content_words(context)), 3)
+                    - hard * 4.0 - soft * 2.0)
+                if best is None or score > best[0]:
+                    best = (score, form)
+    return best[1] if best is not None else fallback
+
+
+def _short_lesson_name(name: str) -> str:
+    cleaned = re.sub(r"^(?:why|how|what|when)\s+", "",
+                     (name or "").strip(), flags=re.IGNORECASE)
+    short = " ".join(
+        cleaned.split(":")[0].split(",")[0].split()[:3])
+    return re.sub(r"\s+(?:for|with|and|of|the)$", "", short) \
+        or "this"
+
+
+def _coding_stakes_fallback(name: str, seed_text: str) -> str:
+    """Name-grounded stakes when no authored clause qualifies."""
+    short = _short_lesson_name(name)
+    return _pick((
+        f"Get {short} wrong and production users feel it first.",
+        "That mistake reaches real users before your tests catch it.",
+        "In production, that assumption breaks quietly and "
+        "expensively.",
+        "The cost lands on real users, not on your demo.",
+    ), seed_text)
+
+
+def _curiosity_stakes_fallback(topic: Topic, angle: str) -> str:
+    return _pick((
+        "That everyday annoyance is a design tradeoff, not magic.",
+        "The reason decides what you feel every day.",
+        "Get the mechanism wrong and the annoyance keeps returning.",
+        "That tradeoff shapes what you feel in daily use.",
+    ), topic.slug + angle)
+
+
 # ---------------------------------------------------------------------------
 # Generic tech-curiosity scripts (30% of Shorts, ~12.5% of long-form).
 #
@@ -2741,15 +2970,42 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                           cycle: int = 0) -> Script:
     lesson = _lesson_for(topic)
     chips = _curiosity_chips(topic)
-    third = _bullet(chips[2].split("·", 1)[1].strip(), 6) \
-        if len(chips) > 2 else "the tradeoff"
+    # Hook = greeting + question + stakes only (sample23): the
+    # stakes sentence comes from the authored everyday hook/fact,
+    # never from point 3 or its diagram label. Shorter stakes
+    # variants serve the word-band trims below.
+    _stakes_avoid = (
+        lesson.points[2] if len(lesson.points) > 2 else "",
+        topic.diagram[2] if len(topic.diagram) > 2 else "",
+        chips[2] if len(chips) > 2 else "")
+    _stakes_later = (topic.misconception, topic.bridge,
+                     topic.tradeoff)
+    stakes = _hook_stakes(
+        (topic.hook, topic.fact), avoid=_stakes_avoid,
+        spoken_later=_stakes_later, target=7,
+        stakes_required=False,
+        context=f"{topic.title} {topic.domain}",
+        fallback=_curiosity_stakes_fallback(topic, angle))
+    _short_fallback = _pick((
+        "That tradeoff shapes your everyday experience.",
+        "That tradeoff decides your daily experience.",
+        "The mechanism decides what you feel daily.",
+        "That everyday tradeoff is not magic at all.",
+    ), topic.slug + angle)
+    stakes_short = _hook_stakes(
+        (topic.hook, topic.fact), avoid=_stakes_avoid,
+        spoken_later=_stakes_later, target=6,
+        stakes_required=False,
+        context=f"{topic.title} {topic.domain}",
+        fallback=_short_fallback)
+    if len(stakes_short.split()) >= len(stakes.split()):
+        stakes_short = _short_fallback
     lead = {"common-mistake": "Common mistake. ",
             "real-world": "Real life. "}.get(angle, "")
     scenes: list[Scene] = [Scene(
         kind="hook", heading=_curiosity_hook_word(topic),
         body=angle_title(topic, angle),
-        narration=f"{WARM_INTRO}{lead}{topic.title} Third: "
-                  f"{third[:1].lower()}{third[1:]}.",
+        narration=f"{WARM_INTRO}{lead}{topic.title} {stakes}",
         bullets=chips)]
     leads = ("One. ", "Two. ", "Three. ")
     for i, point in enumerate(lesson.points[:3]):
@@ -2816,11 +3072,6 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         return bool(words) and is_complete_point(text) \
             and words[-1].lower() not in _trim_dangling
 
-    if script.word_count > 112:
-        short_third = _bullet(third, 3)
-        scenes[0].narration = (
-            f"{WARM_INTRO}{lead}{topic.title} Third: "
-            f"{short_third[:1].lower()}{short_third[1:]}.")
     for cap in (13, 12, 11, 10, 9, 8):
         if script.word_count <= 112:
             break
@@ -2862,6 +3113,10 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
             + _comment_choice(_chip_labels(chips), limit=2)
             + f" Subscribe on YouTube. {WEBSITE}. "
               "Instagram: scalewithtech.daily.")
+    if script.word_count > 112:
+        # Shorter stakes sentence before touching teaching points.
+        scenes[0].narration = (
+            f"{WARM_INTRO}{lead}{topic.title} {stakes_short}")
     cap = 18
     while script.word_count > 112 and cap > 9:
         cap -= 1
@@ -2893,10 +3148,9 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                 + f" Subscribe on YouTube. {WEBSITE}. "
                   "Instagram: scalewithtech.daily.")
         if script.word_count + 3 > 112:
-            short_third = _bullet(third, 2)
             scenes[0].narration = (
-                f"{WARM_INTRO}{lead}{topic.title} Third: "
-                f"{short_third[:1].lower()}{short_third[1:]}.")
+                f"{WARM_INTRO}{lead}{topic.title} "
+                "That tradeoff matters daily.")
         recap.narration = ("That is why " + _lower_first(
             recap.narration))
     # Trap caps can strip the consequence tail that separated the
@@ -2946,10 +3200,19 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         if diagram_lead and diagram.narration.startswith(diagram_lead):
             diagram.narration = diagram.narration[len(diagram_lead):]
     if script.word_count > 112:
-        short_third = _bullet(third, 2)
+        # Last resort: terse complete stakes, angle lead dropped.
         scenes[0].narration = (
-            f"{WARM_INTRO}{topic.title} Third: "
-            f"{short_third[:1].lower()}{short_third[1:]}.")
+            f"{WARM_INTRO}{topic.title} "
+            "That tradeoff matters daily.")
+    if script.word_count > 112:
+        # One-word CTA labels (still labelled 1/2/3) before any
+        # teaching sentence is cut further.
+        cta = next(sc for sc in scenes if sc.kind == "cta")
+        cta.narration = (
+            "Thank you. "
+            + _comment_choice(_chip_labels(chips), limit=1)
+            + f" Subscribe on YouTube. {WEBSITE}. "
+              "Instagram: scalewithtech.daily.")
     return script
 
 
@@ -2969,15 +3232,33 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
     elaborations = list(_CURIOSITY_ELABORATIONS)
     offset = seed % len(elaborations)
     elaborations = elaborations[offset:] + elaborations[:offset]
-    third = _bullet(chips[2].split("·", 1)[1].strip(), 6) \
-        if len(chips) > 2 else "the tradeoff"
+    # Hook = greeting + question + authored hook + stakes; no
+    # preview of point 3 / the final diagram label (sample23).
+    stakes = _hook_stakes(
+        (topic.fact, topic.misconception, topic.bridge),
+        avoid=(lesson.hook,
+               lesson.points[2] if len(lesson.points) > 2 else "",
+               topic.diagram[2] if len(topic.diagram) > 2 else "",
+               chips[2] if len(chips) > 2 else ""),
+        spoken_later=(topic.misconception, topic.bridge,
+                      topic.fact),
+        target=13, context=f"{topic.title} {topic.domain}",
+        stakes_required=False,
+        fallback=_pick((
+            "Simple explanations break here, because the answer "
+            "is a visible tradeoff.",
+            "The simple story breaks here, because every gain "
+            "is paid for somewhere.",
+            "That tradeoff decides what you feel every day, "
+            "not the headline feature.",
+            "Get the mechanism wrong and the annoyance keeps "
+            "returning in daily use.",
+        ), topic.slug + angle))
     scenes: list[Scene] = [
         Scene(kind="hook", heading=_curiosity_hook_word(topic),
               body=angle_title(topic, angle), chapter="Introduction",
               narration=f"{WARM_INTRO_LONG}{topic.title} {lesson.hook} "
-                        f"Third: {third[:1].lower()}{third[1:]} "
-                        "is where simple explanations break, because "
-                        "the answer is a visible tradeoff.",
+                        f"{stakes}",
               bullets=chips),
         Scene(kind="chapter", heading="The everyday puzzle",
               chapter="The everyday puzzle",
@@ -3153,7 +3434,9 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     """Myth-first hook, numbered beats, bad -> fix, recap, CTA.
 
     Opens "My precious viewers." then states the false belief
-    ("MYTH. <belief> Wrong."). Target 100-112 words at Kokoro
+    ("MYTH. <belief> Wrong.") and one stakes sentence — never a
+    preview of a later point (sample23); points run 1, 2, 3.
+    Target 100-112 words at Kokoro
     am_echo speed 0.94 (~140 speech-wpm + expressive pauses) to
     land ~46-52s, inside the tight 42-55s target (55-60 warns,
     >=60 hard-fails, no 50s floor). Recap is one brief decision
@@ -3171,14 +3454,6 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                    else [_chip_label(pt) for pt in lesson.points[:3]])
     chips = tuple(f"{i + 1} · {_bullet(text, 7)}"
                   for i, text in enumerate(chip_source))
-    # Concrete open loop: preview the actual third takeaway instead
-    # of generic "Third matters/decides" filler (sample17 review).
-    third_label = _bullet(chip_source[2], 6) if len(chip_source) > 2 \
-        else "the trap"
-    _angle_tag = "" if angle == "core" else \
-        f" ({spec['label'].lower()})"
-    third_preview = (f"Third{_angle_tag}: "
-                     f"{third_label[:1].lower()}{third_label[1:]}.")
     # Canonical hooks often restate the belief ("data looks fresh,
     # but cache serves stale"); speaking both wastes the word budget
     # and forced trims that degraded code/trap narration.
@@ -3195,11 +3470,42 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         # an over-long claim is omitted, not spoken in full.
         return sentence + " " if len(sentence.split()) <= limit + 4 \
             else ""
+    # Hook = greeting + myth + stakes only (sample23). Core angle:
+    # an authored stakes sentence from problem/example/hook/fact
+    # material, echoing neither the myth/claim nor point 3. Other
+    # angles use their angle opener as the stakes framing, which
+    # also keeps a returning topic's hook distinct per angle (the
+    # old angle tag on the point-3 preview did that job).
+    _stakes_avoid = (
+        belief, _claim(8).strip(),
+        lesson.points[2] if len(lesson.points) > 2 else "",
+        chip_source[2] if len(chip_source) > 2 else "")
+    _stakes_later = (*lesson.pitfalls, lesson.payoff, lesson.fact,
+                     *lesson.points[:2])
+    _stakes_pool = (lesson.problem, lesson.example, lesson.hook,
+                    lesson.payoff, lesson.fact, *lesson.pitfalls)
+    _stakes_context = f"{topic.title} {lesson.name}"
+    if angle != "core" and spec.get("opener"):
+        stakes = spec["opener"].strip()
+    else:
+        stakes = _hook_stakes(
+            _stakes_pool, avoid=_stakes_avoid,
+            spoken_later=_stakes_later, target=8,
+            context=_stakes_context,
+            fallback=_coding_stakes_fallback(
+                lesson.name, topic.slug + angle))
+    stakes_short = _hook_stakes(
+        _stakes_pool, avoid=_stakes_avoid,
+        spoken_later=_stakes_later, target=6,
+        context=_stakes_context,
+        fallback="Production users feel that mistake first.")
+    if len(stakes_short.split()) >= len(stakes.split()):
+        stakes_short = "Production users feel that mistake first."
     scenes: list[Scene] = [Scene(
         kind="hook", heading="MYTH.",
         body=f"False belief: {belief}",
         narration=f"{WARM_INTRO}MYTH. {belief} Wrong. " + _claim(8)
-                  + third_preview,
+                  + stakes,
         bullets=chips,
     )]
     leads = ("One. ", "Two. ", "Three. ")
@@ -3353,11 +3659,11 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 112:
         hook = scenes[0]
         hook.narration = (f"{WARM_INTRO}MYTH. {belief} Wrong. "
-                          + _claim(7) + third_preview)
+                          + _claim(7) + stakes)
     if script.word_count > 112:
         hook = scenes[0]
         hook.narration = (f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 9)} "
-                          "Wrong. " + _claim(6) + third_preview)
+                          "Wrong. " + _claim(6) + stakes)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = "Trap. " + _complete_point_sentence(
             trap_sentence, 11)
@@ -3392,7 +3698,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 112:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 8)} Wrong. "
-            + _claim(5) + third_preview)
+            + _claim(5) + stakes)
         for i, scene in enumerate(
                 [sc for sc in scenes if sc.kind == "point"]):
             candidate = leads[i] + _complete_point_sentence(
@@ -3427,20 +3733,16 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
     if script.word_count > 112:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
-            + _claim(4) + third_preview)
+            + _claim(4) + stakes)
         trap_scene = next(sc for sc in scenes if sc.kind == "pitfall")
         trap_scene.narration = ("Trap. " +
             _complete_point_sentence(trap_sentence, 6))
     if script.word_count > 112:
         # Last-resort trims that keep complete sentences: shorter
-        # third preview, recap, points and trap (sample17 hook
-        # preview lengthened the hook; word band still wins).
-        short_third = _bullet(chip_source[2], 4) if len(
-            chip_source) > 2 else "the trap"
+        # stakes, recap, points and trap (word band still wins).
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 7)} Wrong. "
-            + _claim(4)
-            + f"Third: {short_third[:1].lower()}{short_third[1:]}.")
+            + _claim(4) + stakes_short)
         recap_scene = next(sc for sc in scenes if sc.kind == "recap")
         recap_scene.narration = _complete_point_sentence(
             recap_text, 9 if angle != "comparison" else 10)
@@ -3469,12 +3771,11 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                     walk, 6)
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
-            + _claim(3)
-            + f"Third: {_bullet(chip_source[2], 3).lower()}.")
+            + _claim(3) + stakes_short)
     if script.word_count > 112:
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. {_complete_point_sentence(belief, 6)} Wrong. "
-            f"Third: {_bullet(chip_source[2], 3).lower()}.")
+            + stakes_short)
         recap_scene = next(sc for sc in scenes if sc.kind == "recap")
         if angle != "comparison":
             recap_scene.narration = _complete_point_sentence(
@@ -3598,13 +3899,11 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         if bad_scenes and script.word_count - bad_scenes[0].words >= 100:
             scenes.remove(bad_scenes[0])
     if script.word_count > 112:
-        # Hook preview words go before teaching words.
-        short_third = _bullet(chip_source[2], 3) if len(
-            chip_source) > 2 else "the trap"
+        # Last resort: terse complete stakes before teaching words.
         scenes[0].narration = (
             f"{WARM_INTRO}MYTH. "
             f"{_complete_point_sentence(belief, 7)} Wrong. "
-            f"Third: {short_third[:1].lower()}{short_third[1:]}.")
+            "Users feel it first.")
     return script
 
 
@@ -3651,12 +3950,24 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         # Evergreen hook = definition = point 1; state the false
         # belief instead so hook and point do not repeat.
         hook_text = _false_belief(lesson) + " Wrong."
+    # Hook = greeting + hook word + claim/myth + stakes only
+    # (sample23); no preview of point 3 before points 1, 2, 3.
+    stakes = _hook_stakes(
+        (lesson.problem, lesson.example, lesson.payoff,
+         lesson.fact, *lesson.pitfalls),
+        avoid=(hook_text,
+               lesson.points[2] if len(lesson.points) > 2 else "",
+               chip_source[2] if len(chip_source) > 2 else ""),
+        spoken_later=(lesson.problem, lesson.example,
+                      *lesson.pitfalls, lesson.fact, lesson.payoff),
+        target=11, context=f"{topic.title} {lesson.name}",
+        fallback=_coding_stakes_fallback(
+            lesson.name, topic.slug + angle))
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word,
               body=angle_title(topic, angle), chapter="Introduction",
               narration=f"{WARM_INTRO_LONG}{word} " + hook_text
-              + f" Third: {_bullet(chip_source[2], 6).lower()} "
-                "is where production usually breaks.",
+              + f" {stakes}",
               bullets=chips),
         Scene(kind="chapter", heading="The problem", chapter="The problem",
               body=_bullet(lesson.problem, 14),
@@ -4030,14 +4341,22 @@ def build_demo_long(topic: Topic, angle: str = "core",
     word = hook_word(angle, topic.slug + str(cycle))
     chips = tuple(f"{i + 1} · {_chip_label(b.title)}"
                   for i, b in enumerate(demo.blocks[:3]))
+    # Hook = greeting + hook word + authored stakes hook + one
+    # stakes sentence; no preview of later steps (sample23).
+    stakes = _hook_stakes(
+        (demo.problem, demo.payoff, demo.fact, *demo.pitfalls),
+        avoid=(demo.hook,
+               demo.blocks[2].title if len(demo.blocks) > 2 else ""),
+        spoken_later=(demo.problem, *demo.pitfalls, demo.payoff,
+                      demo.fact),
+        target=14, context=demo.title, stakes_required=False,
+        fallback="Get this wrong and the same bug ships to real "
+                 "users in production.")
     scenes: list[Scene] = [
         Scene(kind="hook", heading=word, body=demo.title,
               chapter="Introduction", bullets=chips,
               narration=f"{WARM_INTRO_LONG}{word} {demo.hook} "
-                        "Stay for the moment we "
-                        f"run it together, read the output line by "
-                        f"line, and test the version that breaks "
-                        f"production."),
+                        f"{stakes}"),
         Scene(kind="chapter", heading="The problem",
               chapter="The problem",
               body=_bullet(demo.problem, 14),
@@ -4525,13 +4844,18 @@ def qa_script(script: Script, topic: Topic) -> dict:
         "every scene has narration")
 
     # Engagement structure: open loop, numbered beats, payoff, CTA /
-    # re-hook + tease. Retention is a QA gate, not a hope.
-    opening = " ".join(sc.narration for sc in script.scenes[:2]).lower()
-    open_loop = bool(re.search(
-        r"number three|third one|third[: (]|stay for|wait for|the trap|"
-        r"breaks production|fix lives|where it bites", opening))
+    # re-hook + tease. Retention is a QA gate, not a hope. The open
+    # loop is the hook's unanswered question/myth plus stakes
+    # (sample23) — never a preview of a later point.
+    hook_narration = script.scenes[0].narration if script.scenes else ""
+    hook_heading = script.scenes[0].heading if script.scenes else ""
+    open_loop = bool(
+        (re.search(r"\?|\bmyth\b|\bwrong\b", hook_narration,
+                   re.IGNORECASE)
+         or hook_heading.strip().endswith((".", "?")))
+        and _STAKES_RE.search(hook_narration))
     add("open_loop", open_loop,
-        "open loop in first two scenes" if open_loop else "missing")
+        "question/myth + stakes hook" if open_loop else "missing")
     numbered = [sc for sc in script.scenes
                 if re.match(r"^\d+\.", sc.heading)]
     add("numbered_beats", len(numbered) >= 3,
