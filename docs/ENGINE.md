@@ -421,13 +421,13 @@ the cover key box survives the 1:1 grid crop (y 840..3000) and
 
 Parallelism: both formats shard scenes into **2.5s (Short) / 5s
 (long)** chunks, rendered+encoded by a process pool of
-`min(16, cpu+2)` workers (6 on the 4-vCPU GitHub runner;
+`min(8, cpu)` workers (4 on the 4-vCPU GitHub runner; 6 oversubscribed and thrash-stalled Long at chunk 30/115 for 58min, so workers = vCPUs), per-chunk watchdog 240s (`SWT_CHUNK_TIMEOUT`) kills hung ffmpeg, failed chunks retry once with 2 workers, progress logged per chunk with 60s heartbeat;
 `SWT_RENDER_WORKERS` overrides up to 40, `SWT_RENDER_POOL=thread`
 forces threads), each ffmpeg pinned to 1 x264 thread, stream-copy
 concat/mux. Memory is a real bound at 4K: measured locally,
 8 workers OOM-killed inside a 6GB cell (a chunk worker + its
 full-frame-blend ffmpeg peaks at roughly 0.75GB+), while
-2 workers ran clean — 6 workers on the runner's 16GB keeps
+2 workers ran clean — 4 workers on the runner's 16GB keeps
 headroom, and cpu*4 would oversubscribe CPU and RAM for no gain
 (already true at 1440p). A chunk ffmpeg failure (e.g. OOM kill)
 now fails the render instead of retrying every chunk with

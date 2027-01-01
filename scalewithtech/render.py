@@ -31,7 +31,7 @@ Reel is render_instagram_derivative() encoded from the finished
 
 Speed on free 4-vCPU GitHub runners: both formats shard scenes
 into 2.5s (Short) / 5s (long) chunks rendered+encoded in parallel
-by a process pool of min(16, cpu+2) workers (6 on the standard
+by a process pool of cpu workers (4 on the standard
 runner; measured: 8 workers OOM-killed in a 6GB cell, so a chunk
 worker + its 4K blend ffmpeg peaks at roughly 0.75GB+ — 6 workers
 stay well inside the runner's 16GB while hiding Pillow/ffmpeg/IO
@@ -54,6 +54,7 @@ import math
 import os
 import subprocess
 import threading
+import time
 from concurrent.futures import (ProcessPoolExecutor, ThreadPoolExecutor,
                                 as_completed)
 from concurrent.futures.process import BrokenProcessPool
@@ -108,7 +109,7 @@ def _ffmpeg(cmd: list[str], timeout: int = 3600) -> None:
         raise RuntimeError(f"ffmpeg failed: {(proc.stderr or '')[-800:]}")
 
 
-def _pipe_frames(cmd: list[str], frames, label: str) -> int:
+def _pipe_frames(cmd: list[str], frames, label: str, timeout: float = 600) -> int:
     """Pipe raw frames to ffmpeg; surface the real ffmpeg error.
 
     GitHub run 53026579413 died with a bare BrokenPipeError: ffmpeg had
@@ -132,8 +133,17 @@ def _pipe_frames(cmd: list[str], frames, label: str) -> int:
     drain.start()
     written = 0
     broken = False
+    deadline = time.monotonic() + timeout
+    def _watchdog():
+        if proc.poll() is None:
+            proc.kill()
+    timer = threading.Timer(timeout, _watchdog); timer.daemon=True; timer.start()
     try:
         for frame in frames:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise RuntimeError(f"ffmpeg {label} watchdog timeout after {timeout:.0f}s / {written} frames")
+
             try:
                 proc.stdin.write(frame.tobytes())
             except (BrokenPipeError, OSError):
@@ -145,7 +155,12 @@ def _pipe_frames(cmd: list[str], frames, label: str) -> int:
             proc.stdin.close()
         except (BrokenPipeError, OSError):
             broken = True
-    returncode = proc.wait()
+    try:
+        returncode = proc.wait(timeout=max(1, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        proc.kill(); proc.wait()
+        raise RuntimeError(f"ffmpeg {label} watchdog timeout waiting exit after {written} frames")
+    timer.cancel()
     drain.join(timeout=10)
     if proc.stderr is not None:
         proc.stderr.close()
@@ -246,13 +261,13 @@ INSTAGRAM_BUFSIZE = "40M"
 
 
 def render_workers() -> int:
-    """Parallel chunk workers: min(16, cpu+2), env-overridable.
+    """Parallel chunk workers: min(8, cpu), env-overridable.
 
     At 4K each worker holds full-frame RGB/RGBA sprites plus a
     1-thread ffmpeg doing a full-frame blend; measured locally,
     8 workers OOM-killed inside a 6GB memory cell while 2 ran
     clean, putting a chunk worker + ffmpeg at roughly 0.75GB+
-    peak. cpu+2 = 6 workers on the 4-vCPU/16GB GitHub runner
+    peak. cpu = 4 workers on the 4-vCPU/16GB GitHub runner; 6 oversubscribed CPU+RAM and thrash-stalled Long at chunk 30/115 for 58min
     hides pipe/IO stalls and balances the 2.5s/5s chunks with
     memory headroom; the old cpu*4 default oversubscribes CPU
     and RAM for no gain (already true at 1440p: 16 workers were
@@ -265,7 +280,7 @@ def render_workers() -> int:
             return max(1, min(40, int(raw)))
         except ValueError:
             pass
-    return min(16, (os.cpu_count() or 4) + 2)
+    return min(8, os.cpu_count() or 4)
 
 
 def _chunk_jobs(scenes, durations, captions, topic, spec, variant,
@@ -358,8 +373,10 @@ def _render_chunk(job: dict) -> Path:
                 prev_frame, job["direction"], job["variant"], spec.name,
                 caption_t=t, spec=spec)
 
+    chunk_timeout = float(os.environ.get("SWT_CHUNK_TIMEOUT", "240"))
     _pipe_frames(cmd, frames(),
-                 f"{spec.name} chunk scene {job['index']}")
+                 f"{spec.name} chunk scene {job['index']}",
+                 timeout=chunk_timeout)
     return job["segment"]
 
 
@@ -374,31 +391,43 @@ def _run_chunk_jobs(jobs: list[dict], label: str) -> None:
                 else ProcessPoolExecutor)
     log.info("%s: %d chunks, %d workers (%s)", label, len(jobs),
              workers, pool_cls.__name__)
+    def run_batch(batch, batch_workers, cls):
+        failed=[]
+        started=time.monotonic(); done=0
+        with cls(max_workers=batch_workers) as pool:
+            fut={pool.submit(_render_chunk,job):job for job in batch}
+            # heartbeat: wake every 60s, log progress even if no chunk finished
+            pending=set(fut)
+            while pending:
+                try:
+                    finished=as_completed(pending, timeout=60)
+                    for future in finished:
+                        pending.discard(future); done+=1
+                        try: future.result()
+                        except Exception as exc:
+                            failed.append((fut[future],exc))
+                            log.warning("%s chunk failed (%s): %s",label,fut[future].get("segment"),exc)
+                        elapsed=time.monotonic()-started
+                        rate=done/max(elapsed,1)
+                        eta=(len(batch)-done)/rate if rate else 0
+                        log.info("%s chunks %d/%d rendered elapsed=%.0fs eta=%.0fs",label,done,len(batch),elapsed,eta)
+                        break
+                except TimeoutError:
+                    log.warning("%s heartbeat: %d/%d done, %d pending, elapsed=%.0fs (watchdog per chunk)",label,done,len(batch),len(pending),time.monotonic()-started)
+        return failed
     try:
-        with pool_cls(max_workers=workers) as pool:
-            futures = [pool.submit(_render_chunk, job) for job in jobs]
-            done = 0
-            for future in as_completed(futures):
-                future.result()  # propagate the first failure
-                done += 1
-                if done % 10 == 0 or done == len(jobs):
-                    log.info("%s chunks %d/%d rendered", label, done,
-                             len(jobs))
-    except (BrokenProcessPool, OSError) as exc:
-        if pool_cls is ThreadPoolExecutor:
-            raise
-        # Process pool unavailable (restricted sandbox): threads still
-        # parallelise ffmpeg encodes; Pillow partly releases the GIL.
-        # A chunk RuntimeError (ffmpeg exit, e.g. OOM-killed at 4K)
-        # must NOT retry here: re-rendering every chunk with threads
-        # doubles memory pressure and masks the real failure.
-        log.warning("process pool failed (%s); retrying with threads",
-                    exc)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(_render_chunk, job) for job in jobs]
-            for future in as_completed(futures):
-                future.result()
-
+        failed=run_batch(jobs,workers,pool_cls)
+    except (BrokenProcessPool,OSError) as exc:
+        if pool_cls is ThreadPoolExecutor: raise
+        log.warning("process pool failed (%s); retrying with threads",exc)
+        failed=run_batch(jobs,workers,ThreadPoolExecutor)
+    if failed:
+        # Retry only failed/timed-out chunks, fewer workers to relieve CPU/RAM thrash
+        retry=[job for job,_ in failed]
+        log.warning("%s retrying %d failed chunks with 2 workers",label,len(retry))
+        failed2=run_batch(retry,min(2,len(retry)),ThreadPoolExecutor)
+        if failed2:
+            raise RuntimeError(f"{label}: {len(failed2)} chunks failed after retry: {failed2[0][1]}")
 
 def _concat_mux(jobs: list[dict], audio: Path, out: Path,
                 workdir: Path, total: float) -> Path:

@@ -170,7 +170,7 @@ class TestRenderSettings(unittest.TestCase):
         self.assertIn('ENCODER_CRF = "16"', source)
         self.assertIn('"-c:v", "copy"', source)
         self.assertIn("ProcessPoolExecutor", source)
-        self.assertIn("min(16, (os.cpu_count() or 4) + 2)", source)
+        self.assertIn("min(8, os.cpu_count() or 4)", source)
         self.assertIn('"-threads", "1"', source)
         self.assertIn("quality=95", source)
         self.assertNotIn("video-noaudio", source)
@@ -193,7 +193,7 @@ class TestParallel4K(unittest.TestCase):
         from scalewithtech import render
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(render.render_workers(),
-                             min(16, (os.cpu_count() or 4) + 2))
+                             min(8, os.cpu_count() or 4))
         with mock.patch.dict(os.environ, {"SWT_RENDER_WORKERS": "40"}):
             self.assertEqual(render.render_workers(), 40)
         with mock.patch.dict(os.environ, {"SWT_RENDER_WORKERS": "99"}):

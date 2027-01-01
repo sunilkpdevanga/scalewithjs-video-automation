@@ -218,23 +218,44 @@ def curiosity_catalogue_size() -> dict:
     }
 
 
-def get_topic(slug: str) -> Topic:
+def resolve_manual_topic(slug: str) -> tuple[Topic, str | None]:
+    """Resolve a manual --topic slug to (topic, encoded angle).
+
+    Every slug the system itself emits must be forceable again:
+    curated seeds, coding demos, curiosity base/angle slugs (with or
+    without the ``curiosity-`` prefix), and evergreen episodes in
+    base (``ev-deterministic-time-control``) or full variant form
+    (``ev-deterministic-time-control-core-advanced-production``).
+    The angle is the one encoded in the slug, or None when the slug
+    carries none (caller falls back to the rotation angle).
+    """
+    slug = (slug or "").strip().lower()
     for topic in all_topics():
         if topic.slug == slug:
-            return topic
+            return topic, None
     # Curiosity topics: base slug, or slug-angle for a returning
-    # episode (curiosity-phone-camera-bump-comparison).
+    # episode (curiosity-phone-camera-bump-comparison); the bare
+    # catalogue slug and an explicit -core suffix also resolve.
     for entry in _CURIOSITY:
-        if slug == f"curiosity-{entry[1]}":
-            return _curiosity_topic(entry)
-        for angle in CURIOSITY_ANGLES[1:]:
-            if slug == f"curiosity-{entry[1]}-{angle}":
-                return _curiosity_topic(entry, angle)
+        for prefix in (f"curiosity-{entry[1]}", entry[1]):
+            if slug in (prefix, f"{prefix}-core"):
+                return _curiosity_topic(entry), "core"
+            for angle in CURIOSITY_ANGLES[1:]:
+                if slug == f"{prefix}-{angle}":
+                    return _curiosity_topic(entry, angle), angle
     from .demos import get_demo
     demo = get_demo(slug)
     if demo is not None:
-        return demo.topic()
+        return demo.topic(), "core"
+    from .evergreen import resolve_evergreen_slug
+    resolved = resolve_evergreen_slug(slug)
+    if resolved is not None:
+        return resolved
     raise KeyError(f"Unknown topic slug: {slug!r}. Run `python -m scalewithtech topics`.")
+
+
+def get_topic(slug: str) -> Topic:
+    return resolve_manual_topic(slug)[0]
 
 
 def _permutation(topics: list[Topic]) -> list[Topic]:

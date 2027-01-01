@@ -70,7 +70,7 @@ from .config import (FORMATS, THUMBNAIL_JPEG_QUALITY,
                      variant_for_seed, variant_seed)
 from .models import Topic
 from .topics import (CURIOSITY_ANGLES, content_kind_for, curiosity_pick,
-                     get_topic, is_coding_topic, rotation_pick)
+                     is_coding_topic, resolve_manual_topic, rotation_pick)
 
 log = logging.getLogger(__name__)
 
@@ -331,8 +331,11 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
     """
     if topic_slug:
         pick = rotation_pick(fmt, on, slot=slot)
-        topic = get_topic(topic_slug)
-        angle = pick.angle
+        # Evergreen base/full-variant and curiosity slugs resolve
+        # here; an angle encoded in the slug wins over the day's
+        # rotation angle so the forced episode is the one named.
+        topic, encoded_angle = resolve_manual_topic(topic_slug)
+        angle = encoded_angle or pick.angle
         if getattr(topic, "content_kind", "coding") == "curiosity" \
                 and angle not in CURIOSITY_ANGLES:
             angle = "core"

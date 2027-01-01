@@ -201,6 +201,61 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
     )
 
 
+def resolve_evergreen_slug(slug: str) -> tuple[Topic, str] | None:
+    """Resolve a manual evergreen --topic slug, or None.
+
+    Accepts every form a human/workflow would paste:
+    - base:  ``ev-deterministic-time-control``
+    - full:  ``ev-deterministic-time-control-core-advanced-production``
+      (the exact slug a generated episode carries in result.json)
+    - partial suffixes: ``-core``, ``-core-advanced`` (defaults fill
+      the rest: angle core, level intermediate, focus fundamentals)
+    - bare concept slug without the ``ev-`` prefix.
+    The encoded angle is returned so the manual episode is taught
+    with the angle its slug names, not the rotation angle of the day.
+    """
+    text = (slug or "").strip().lower()
+    if not text:
+        return None
+    body = text[3:] if text.startswith("ev-") else text
+    # Longest concept slug first: concept names can prefix each other,
+    # and angle/level/focus words can also appear inside a name.
+    for concept in sorted(all_concepts(), key=lambda c: -len(c.slug)):
+        if body != concept.slug and not body.startswith(concept.slug + "-"):
+            continue
+        rest = body[len(concept.slug):].lstrip("-")
+        angle, level, focus = "core", "intermediate", "fundamentals"
+        if rest:
+            # Angle (may be hyphenated, e.g. common-mistake).
+            for candidate in sorted(ANGLE_IDS, key=len, reverse=True):
+                if rest == candidate or rest.startswith(candidate + "-"):
+                    angle = candidate
+                    rest = rest[len(candidate):].lstrip("-")
+                    break
+            else:
+                return None
+            if rest:
+                for candidate in LEVELS:
+                    if rest == candidate or rest.startswith(candidate + "-"):
+                        level = candidate
+                        rest = rest[len(candidate):].lstrip("-")
+                        break
+                else:
+                    return None
+            if rest:
+                # Generated slugs are truncated to 90 chars, so a
+                # pasted slug may end mid-focus; accept a prefix.
+                for candidate in FOCUSES:
+                    if rest == candidate or candidate.startswith(rest):
+                        focus = candidate
+                        rest = ""
+                        break
+                else:
+                    return None
+        return _topic_for(concept, angle, level, focus), angle
+    return None
+
+
 def evergreen_pick(fmt: str, on: date, slot: int = 0,
                    attempt: int = 0) -> EvergreenPick:
     """Deterministic evergreen episode for a date/slot (+ uniqueness attempt)."""

@@ -117,7 +117,12 @@ Each topic is a dict with:
 ## Where topics come from (never out of stock)
 
 Selection per run: manual `--topic` override, else the slot kind
-(70/30 mix above) decides the pool. Coding slots use a
+(70/30 mix above) decides the pool. Every slug the system emits is
+forceable: curated, `demo-...`, curiosity base/angle slugs, and
+evergreen episodes in base (`ev-deterministic-time-control`) or
+full variant form
+(`ev-deterministic-time-control-core-advanced-production`); an
+angle encoded in the slug wins over the day's rotation angle. Coding slots use a
 **200-candidate quality pool** with **quality-weighted random
 selection**; curiosity slots use a 200-candidate deterministic pool
 from the curiosity catalogue. Content stock is designed for
