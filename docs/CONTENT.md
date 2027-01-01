@@ -157,4 +157,8 @@ example whenever the lesson has relevant code (Next.js fetch
 revalidate/tags), text-safe visuals (dimmed 3D/glass bars, backdrop
 panels), and a first frame that already shows lesson title + hook
 word + belief as the thumbnail. See
-tests/test_sample17_review_regressions.py.
+tests/test_sample17_review_regressions.py. Sample18 adds: no loop
+slogan after the CTA ("Myth checked." banned) — the outro ends
+Subscribe -> scalewithtech.page.dev -> Instagram, nothing after,
+and word count comes from meaningful teaching only. See
+tests/test_sample18_cta_regressions.py.

@@ -459,7 +459,10 @@ without topic/canonical code, a diagram/fact scene teaches instead.
 Canonical lessons match on title (curated/evergreen) so a body phrase
 cannot hijack an unrelated lesson. Outro is YouTube Subscribe primary
 + scalewithtech.page.dev, Instagram @scalewithtech.daily secondary,
-with Comment 1, 2 or 3 on Shorts (QA `outro_subscribe_website`).
+with Comment 1, 2 or 3 on Shorts (QA `outro_subscribe_website` +
+`clean_cta_ending`): nothing follows the Instagram handle — loop
+slogans ("Myth checked.", "Case closed.", "Stop guessing. Start
+checking.") are banned filler; word count comes from teaching.
 Shorts stay dense inside the user-approved 50s floor: 112-118 words,
 50-57s estimated, three complete points plus bad/fix or fact, trap,
 recap decision, CTA (QA `teaching_density`). Performance-test-types

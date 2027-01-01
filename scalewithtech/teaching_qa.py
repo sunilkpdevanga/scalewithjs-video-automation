@@ -260,15 +260,32 @@ def code_relevance_reasons(code: str,
 
 
 def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
-    """Outro: Subscribe (YouTube) primary, website, Instagram secondary."""
+    """Outro ends cleanly: Subscribe, then website, then Instagram.
+
+    Sample18 ended "...scalewithtech.daily. Myth checked." — a
+    meaningless loop slogan after the CTA. Nothing may follow the
+    Instagram handle, and the three beats stay in order."""
     text = (narration or "").lower()
     reasons: list[str] = []
     if "subscribe" not in text:
         reasons.append("outro says Follow, not Subscribe")
     if WEBSITE not in text:
         reasons.append(f"outro missing website {WEBSITE}")
+    if "scalewithtech.daily" not in text:
+        reasons.append("outro missing Instagram scalewithtech.daily")
     if fmt == "short" and "comment 1, 2 or 3" not in text:
         reasons.append("outro missing comment 1-2-3 choice")
+    positions = [text.find(marker) for marker in
+                 ("subscribe", WEBSITE, "scalewithtech.daily")]
+    if all(pos >= 0 for pos in positions) \
+            and positions != sorted(positions):
+        reasons.append(
+            "outro order must be Subscribe, website, Instagram")
+    tail = text.rsplit("scalewithtech.daily", 1)[-1] \
+        if "scalewithtech.daily" in text else ""
+    if tail.strip(" .!?"):
+        reasons.append(
+            f"loop padding after Instagram CTA: '{tail.strip()}'")
     return reasons
 
 
@@ -294,6 +311,14 @@ GENERIC_FILLER_PATTERNS = (
     r"\btest empty, duplicate, and late inputs before shipping\b",
     r"\bthat mistake breaks production\b",
     r"\bwatch the boundary case in code\b",
+    # Loop-slogan padding (sample18: CTA ended "Myth checked.").
+    # Word count comes from meaningful teaching, never a slogan.
+    r"\bmyth (?:checked|busted|debunked)\b",
+    r"\b(?:case closed|lesson learned|now you know|"
+    r"done and dusted)\b",
+    r"\bstop (?:\w+ )?guessing\b",
+    r"\bstart checking\b",
+    r"\bthat(?:'s| is) the whole trick\b",
 )
 
 

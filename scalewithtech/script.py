@@ -2603,8 +2603,7 @@ def build_short(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
         body=WEBSITE,
         bullets=chips,
         narration="Comment 1, 2 or 3. Subscribe on YouTube. "
-                  f"{WEBSITE}. Instagram: scalewithtech.daily. "
-                  "Myth checked."))
+                  f"{WEBSITE}. Instagram: scalewithtech.daily."))
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
@@ -3062,8 +3061,7 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 f"starts with the edge case most teams get wrong. "
                 f"Comment 1, 2 or 3: which beat should get its own "
                 f"deep dive next? More lessons at {WEBSITE}. "
-                f"Daily Shorts on Instagram: scalewithtech.daily. "
-                f"{word.rstrip('.?!')} guessing. Start checking."),
+                f"Daily Shorts on Instagram: scalewithtech.daily."),
     ]
     tier = duration_tier_for(topic, angle, cycle)
     if tier == "deep":
@@ -3510,14 +3508,17 @@ def build_demo_long(topic: Topic, angle: str = "core",
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
               bullets=tuple(demo.checklist[:3]),
               narration=demo.payoff
-                        + " If this calm build-along helped, you are "
+                        + " No pressure either way; thank you for "
+                          "spending this time learning with us. "
+                          "If this calm build-along helped, "
+                          "you are "
                           "warmly invited to subscribe to ScaleWithTech "
                           "for the next lesson — it builds directly on "
                           "this one, at the same unhurried pace. "
                           "Comment 1, 2 or 3: which step should get "
                           f"its own deep dive next? More at {WEBSITE}. "
-                          "No pressure either way; thank you for "
-                          "spending this time learning with us."),
+                          "Daily Shorts on Instagram: "
+                          "scalewithtech.daily."),
     ]
     script = Script(format="long", topic_slug=topic.slug,
                     title=demo.title, scenes=scenes, source="curated",
@@ -3799,12 +3800,13 @@ def qa_script(script: Script, topic: Topic) -> dict:
             r"comment 1, 2 or 3|comment below", last.narration.lower()))
         add("cta_choice", cta_ok, "easy-choice comment CTA last"
             if cta_ok else "missing comment-choice CTA")
-        hook_token = (script.scenes[0].heading.strip(".?!").lower()
-                      if script.scenes else "")
-        loop_ok = bool(last and hook_token
-                       and hook_token in last.narration.lower())
-        add("loopable_ending", loop_ok,
-            "last line connects back to hook" if loop_ok else "no loop")
+        # No loop slogan: sample18's "Myth checked." existed only
+        # to echo the hook word. The CTA ends cleanly on Instagram.
+        clean_ok = bool(last and not cta_reasons(
+            last.narration, "short"))
+        add("clean_cta_ending", clean_ok,
+            "CTA ends Subscribe, website, Instagram"
+            if clean_ok else "CTA tail after Instagram")
     else:
         rehook = [sc for sc in script.scenes
                   if sc.chapter == "Re-hook"

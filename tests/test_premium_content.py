@@ -288,14 +288,14 @@ class TestEngagementStructure(unittest.TestCase):
         # Bad-code -> fix-code contrast, machine-readable for renderer.
         bodies = [s.body for s in script.scenes if s.kind == "code"]
         self.assertEqual(bodies, ["bad_code", "fix_code"])
-        # Recap chips, payoff, easy-choice CTA, loopable ending.
+        # Recap chips, payoff, easy-choice CTA, clean ending (no
+        # loop slogan echoing the hook word, e.g. "Myth checked.").
         self.assertIn("recap", kinds)
         last = script.scenes[-1]
         self.assertEqual(last.kind, "cta")
         self.assertIn("comment 1, 2 or 3", last.narration.lower())
-        self.assertIn("scalewithtech.daily", last.narration.lower())
-        hook_token = script.scenes[0].heading.strip(".?!").lower()
-        self.assertIn(hook_token, last.narration.lower())
+        self.assertTrue(
+            last.narration.rstrip().endswith("scalewithtech.daily."))
         self.assertTrue(qa_script(script, self.topic)["passed"])
 
     def test_long_structure(self):
