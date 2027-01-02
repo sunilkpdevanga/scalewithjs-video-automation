@@ -182,12 +182,17 @@ class TestDeletedFilesAnimation(unittest.TestCase):
         self.assertIn("gone", groups(0.95))
 
     def test_blocks_and_scan_render_not_text_slide(self):
-        img = _frame(4.6)
-        pixels = list(img.getdata())
-        green = sum(1 for r, g, b in pixels
-                    if g > 140 and r < 120 and b < 140)
-        amber = sum(1 for r, g, b in pixels
+        # Amber marks the FREE blocks before the scan; green marks
+        # FOUND blocks during it. Sample each beat separately: at
+        # the scan beat the only amber-ish pixels came from the
+        # variant palette's violet slot, so a single-frame amber
+        # assertion passed or failed with test order / palette.
+        free_pixels = list(_frame(2.8).getdata())
+        amber = sum(1 for r, g, b in free_pixels
                     if r > 170 and g > 120 and b < 90)
+        scan_pixels = list(_frame(4.6).getdata())
+        green = sum(1 for r, g, b in scan_pixels
+                    if g > 140 and r < 120 and b < 140)
         self.assertGreater(green, 200)
         self.assertGreater(amber, 100)
 

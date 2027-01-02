@@ -98,6 +98,8 @@ class GateTests(unittest.TestCase):
         self.assertTrue(quality.duration_check(360, LONG, "standard")["ok"])
         self.assertFalse(quality.duration_check(555, LONG, "standard")["ok"])
         self.assertTrue(quality.duration_check(
+            420, LONG, "standard", lesson_format="coding-demo")["ok"])
+        self.assertFalse(quality.duration_check(
             677, LONG, "standard", lesson_format="coding-demo")["ok"])
         self.assertTrue(quality.duration_check(900, LONG, "deep")["ok"])
 
