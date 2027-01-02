@@ -62,7 +62,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import (demos, evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
+from . import (catalogue30k, demos, evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
                notify, prosody, quality, render, script as script_mod, trending, tts, visuals)
 from .captions import build_captions, to_srt
 from .config import (FORMATS, THUMBNAIL_JPEG_QUALITY,
@@ -332,6 +332,28 @@ def _long_code_backed(topic: Topic) -> bool:
     return bool(canonical is not None and canonical.code.strip())
 
 
+def _catalogue_anchor(fmt: str, on: date, slot: int):
+    """30k catalogue anchor Candidate for a Short slot, or None.
+
+    None when outside the catalogue range or the anchor fails its
+    QA gate / cannot ground in an authored lesson (fall through
+    the pool, never filler)."""
+    if fmt != "short":
+        return None
+    entry = catalogue30k.entry_for(on, slot)
+    if entry is None:
+        return None
+    anchored = catalogue30k.anchor_candidate(entry)
+    if anchored is None:
+        log.info("Catalogue30k anchor %s QA/grounding rejected; "
+                 "pool fall-through", entry.topic)
+        return None
+    topic, angle, cycle = anchored
+    return Candidate(topic, angle, cycle, "catalogue30k", score=88.0,
+                     weight=120.0, pool_rank=1,
+                     content_kind=entry.kind)
+
+
 def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
                 source: str, trending_fetcher=None,
                 rotation_offset: int = 0) -> list[Candidate]:
@@ -387,6 +409,11 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
                 seen.add(candidate.topic.slug)
                 deduped.append(candidate)
         pool = deduped
+        anchor = _catalogue_anchor(fmt, on, slot)
+        if anchor is not None:
+            pool = [anchor] + [c for c in pool
+                               if c.topic.slug != anchor.topic.slug]
+            pool = pool[:POOL_TARGET]
         log.info("Topic pool: %d curiosity candidate(s) "
                  "(deterministic 30%% Shorts / 12.5%% long mix slot)",
                  len(pool))
@@ -417,7 +444,12 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
                 entry.topic, "core", 0, "trending", score=entry.score,
                 # Quality weight: a 100-pt trending topic draws ~8x an
                 # evergreen top-up, a threshold 68-pt one ~1.3x.
-                weight=max(2.0, (entry.score - 60.0) * 2.0),
+                weight=max(2.0, (entry.score - 60.0) * 2.0)
+                * catalogue30k.trending_boost(
+                    f"{entry.topic.category} {entry.topic.title} "
+                    f"{' '.join(entry.topic.tags)}", entry.score,
+                    catalogue30k.entry_for(on, slot)
+                    if fmt == "short" else None),
                 pool_rank=entry.rank, content_kind="coding"))
     trending_count = len(pool)
     # Top up to 200 with evergreen/curated backup only when
@@ -450,6 +482,26 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
     seed = f"{fmt}|{on.isoformat()}|s{slot}|{source}"
     ordered = _rotate_candidates(_weighted_order(pool, seed),
                                  rotation_offset)
+    anchor = _catalogue_anchor(fmt, on, slot) if fmt == "short" else None
+    if anchor is not None and not rotation_offset:
+        # Scheduled slot: catalogue anchor heads the pool, unless a
+        # recent trending topic is similar to the anchor AND better
+        # (score >= 88, similarity >= 0.5) — then the weighted
+        # draw head stands. Uniqueness vs published videos still
+        # advances past repeats; ungrounded anchors never reach here.
+        entry = catalogue30k.entry_for(on, slot)
+        better = [c for c in ordered if c.source_kind == "trending"
+                  and c.score >= 88 and entry is not None
+                  and catalogue30k.similarity(
+                      f"{c.topic.category} {c.topic.title}", entry) >= 0.5]
+        if better:
+            log.info("Catalogue30k anchor displaced by similar-and-"
+                     "better trending: %s (%.0f)", better[0].topic.slug,
+                     better[0].score)
+        else:
+            ordered = ([anchor] + [c for c in ordered
+                                   if c.topic.slug != anchor.topic.slug]
+                       )[:POOL_TARGET]
     if demo_candidates:
         return _rotate_candidates(demo_candidates, rotation_offset) + ordered
     return ordered

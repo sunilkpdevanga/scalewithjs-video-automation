@@ -896,3 +896,14 @@ dashboard. Burned captions always show — de-duplication applies to
 on-screen body text, never to the caption pill. Description/recap
 sentences are never cap-trimmed into fragments ("...into one
 seamless."); the complete authored sentence wins over a word cap.
+
+## 30,000-topic catalogue (invariant)
+
+Short selection from 2027-01-02 is anchored to the user-supplied
+30,000-topic catalogue (`catalogue30k.py`, compressed exact data in
+`catalogue30k_data.py`): date+slot row decides kind (exact
+21,000 tech / 9,000 generic), recent trending displaces the anchor
+only when similar to it and better-scored, every row passes the
+per-topic QA gate, and anchors must ground in an authored lesson
+or fall through the pool — never filler. Duplicates only against
+published/uploaded videos.

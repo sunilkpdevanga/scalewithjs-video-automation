@@ -114,7 +114,7 @@ class TestSelectionHonoursMix(unittest.TestCase):
             if head.content_kind == "coding":
                 self.assertIn(head.topic.category, CODING_CATEGORIES)
             else:
-                self.assertEqual(head.source_kind, "curiosity")
+                self.assertIn(head.source_kind, ("curiosity", "catalogue30k"))
                 self.assertTrue(head.topic.title.endswith("?"))
 
     def test_long_heads_ratio_and_demo_days(self):

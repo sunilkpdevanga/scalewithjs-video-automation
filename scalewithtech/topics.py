@@ -90,6 +90,12 @@ def content_kind_for(fmt: str, on: date, slot: int = 0) -> str:
     """
     days = (on - EPOCH).days
     if fmt == "short":
+        # 30,000-topic catalogue governs Short slots from
+        # 2027-01-02 (exact 21,000 tech / 9,000 generic).
+        from .catalogue30k import kind_for as _catalogue_kind
+        catalogue_kind = _catalogue_kind(on, slot)
+        if catalogue_kind is not None:
+            return catalogue_kind
         curiosity_slot = SHORT_CURIOSITY_SLOT_BY_DAY[
             days % SHORT_MIX_BLOCK_DAYS]
         return (CURIOSITY_KIND if curiosity_slot is not None

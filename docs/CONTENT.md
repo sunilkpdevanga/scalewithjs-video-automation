@@ -277,3 +277,22 @@ never previews a later point ("Third: ...", "third point",
 1, 2, 3, ... in scene order (QA `hook_no_third_preview` +
 `points_in_order`, script QA via `teaching_density`). See
 tests/test_sample23_hook_order_regressions.py.
+
+## 30,000-topic catalogue (10,000 days)
+
+User-supplied catalogue from 2027-01-02: 30,000 Short topics
+(3/day x 10,000 days), exactly 21,000 tech (70%) + 9,000 generic
+(30%), category + angle + production QA criteria per row, levels
+deepening each cycle. Stored compressed in
+`catalogue30k_data.py` (231 bases + indexed sequence, ~57KB text,
+canonical SHA-256 verified) and served by `catalogue30k.py`.
+
+- The catalogue row for date+slot is the anchor and decides the
+  slot kind; exact 70/30 over every 10/100/1000/10000-day block.
+- Recent trending topics are scored against the anchor: similar
+  (concept/category overlap) and better (score >= 88) may displace
+  it; weaker/unrelated trending cannot.
+- Per-topic QA gate (`qa_gate`) plus grounding in an authored
+  lesson are mandatory. Ungrounded anchors fall through the pool;
+  catalogue titles are never padded into filler.
+- Duplicates count only against published/uploaded videos.
