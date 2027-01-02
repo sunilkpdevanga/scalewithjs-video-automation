@@ -238,7 +238,7 @@ animated editor → run it in a terminal/browser mock and read the output
 → verify against the plan → edge cases → pitfalls → checklist →
 exercise → warm payoff. On-screen output is verified: tests execute the
 shown code with node and assert stdout matches exactly. Standard demos
-target 10-14 minutes (calm am_echo); deep demos and lengthy concepts run 12-20
+target 5-8 minutes (flagship checklist, calm am_echo, no padding); lengthy deep concepts may run longer
 minutes (tiered duration, never padded). Pacing is calm by invariant —
 readable typing, pause after output, breathing room between scenes,
 gentle transitions, warm subscribe CTA; Shorts stay punchy. See

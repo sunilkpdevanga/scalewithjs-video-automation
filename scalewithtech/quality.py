@@ -135,12 +135,13 @@ SHORT_HARD_MIN = 30.0
 # material; forcing thin lessons to an arbitrary runtime floor
 # reintroduced generic elaboration templates. Deep lessons add
 # worked trace/trade-off/failure scenes; coding
-# demos show code from scratch plus real output (8-15 min,
-# deep demos 10-20 min).
+# demos show code from scratch plus real output. Flagship
+# checklist: every demo Long lands 5-8 minutes, no padding,
+# whatever its tier.
 LONG_TARGET = (200.0, 480.0)        # standard lesson, grounded
-LONG_DEMO_TARGET = (480.0, 900.0)   # coding-demo, standard tier
+LONG_DEMO_TARGET = (300.0, 480.0)   # coding-demo, flagship 5-8 min
 LONG_DEEP_TARGET = (225.0, 900.0)   # deep lesson, grounded depth
-LONG_DEEP_DEMO_TARGET = (600.0, 1200.0)  # deep coding demo
+LONG_DEEP_DEMO_TARGET = (300.0, 480.0)  # deep demo, same 5-8 min
 LONG_DEEP = LONG_DEEP_TARGET
 LONG_DEMO = LONG_DEMO_TARGET
 
@@ -585,11 +586,10 @@ def duration_check(duration: float, spec: FormatSpec,
                    lesson_format: str = "standard") -> dict:
     """(f) Duration gate for the format (non-preview renders).
 
-    Long-form band by tier x lesson format: deep demo
-    LONG_DEEP_DEMO_TARGET (600-1200s), deep lesson
-    LONG_DEEP_TARGET (225-900s); standard tier is
-    LONG_DEMO_TARGET (480-900s) for coding demos ("demo" /
-    "coding-demo") and LONG_TARGET (200-480s) otherwise."""
+    Long-form band by tier x lesson format: demos (any tier)
+    LONG_DEMO_TARGET (300-480s, flagship checklist 5-8 min, no
+    padding); deep lesson LONG_DEEP_TARGET (225-900s); standard
+    LONG_TARGET (200-480s)."""
     if spec.is_short:
         low, high = SHORT_TARGET
         if not (SHORT_HARD_MIN <= duration <= SHORT_HARD_MAX):

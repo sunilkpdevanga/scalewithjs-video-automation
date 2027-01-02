@@ -680,7 +680,7 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   lessons land from grounded lesson material only —
   never filler padding to an arbitrary runtime; deep tier adds
   worked-example / trade-offs / failure-mode scenes; standard
-  demos 8-15 min, deep demos 10-20 min
+  demos 5-8 min any tier (flagship checklist, no padding)
   (`script.DEEP_DEMO_SLUGS`). `script.duration_tier_for` decides
   deterministically; QA bounds are tier/format-aware
   (`quality.LONG_TARGET` 200-480s standard, `LONG_DEMO_TARGET`

@@ -58,6 +58,20 @@ class TestEvergreenShortAudit(unittest.TestCase):
                  if "repeated" in r or "fragment" in r], [],
                 f"{pick.topic.slug}: {reasons}")
 
+    def test_visual_variety_slugs(self):
+        # Sample39 visual-variety QA: React StrictMode must not
+        # summon the settings mock via bare "mode"; web-font
+        # loading legitimately stages in the browser.
+        for attempt in (16, 163):
+            pick = evergreen_pick("short", date(2027, 1, 2), 0,
+                                  attempt)
+            script = build_script(pick.topic, "short", pick.angle,
+                                  pick.cycle)
+            reasons = _failures(script, pick.topic)
+            self.assertEqual(
+                [r for r in reasons if "visual_variety" in r], [],
+                f"{pick.topic.slug}: {reasons}")
+
     def test_duration_slugs_inside_flagship_band(self):
         for attempt in (9, 18, 50, 52, 61, 72, 79, 82, 88, 99,
                         127, 143):

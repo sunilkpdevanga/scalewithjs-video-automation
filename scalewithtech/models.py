@@ -85,7 +85,7 @@ class Script:
     angle: str = "core"      # editorial angle; rotates each catalogue cycle
     cycle: int = 0           # catalogue cycle number for this episode
     lesson_format: str = "standard"  # standard | coding-demo
-    duration_tier: str = "standard"  # standard (~9-12m) | deep (12-20m)
+    duration_tier: str = "standard"  # standard | deep (demo Longs 5-8m any tier)
 
     @property
     def narration(self) -> str:

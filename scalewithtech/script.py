@@ -9291,8 +9291,12 @@ def _finalise_flagship_long(script: Script, topic: Topic) -> Script:
     # Word floor for the tier (deep 480 / standard 430): dedupe
     # can shave a script just under the band; restore substance
     # with the authored fact in the exercise, never filler.
-    floor = 700 if getattr(script, "duration_tier", "") == "deep" \
-        else 640
+    # Demos: no word-floor padding — authored demo material only,
+    # flagship 5-8 min band gates duration instead.
+    floor = 0 if getattr(script, "lesson_format", "") == \
+        "coding-demo" else \
+        (700 if getattr(script, "duration_tier", "") == "deep"
+         else 640)
     if script.word_count < floor and lesson.checklist:
         trace = ["Let us trace the concrete case once more, "
                  "slowly, against the checklist."]
@@ -9801,11 +9805,10 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
 # ---------------------------------------------------------------------------
 # Coding-demo long-form (demos.py): write code from scratch, then run it.
 #
-# Calm pacing invariant: demos target 10-12 minutes (deep demos
-# 12-20), code types at readable speed in the renderer, output scenes
-# hold, and narration leaves breathing room. Length comes from real
-# explanation — block walkthroughs, output reading, edge cases — never
-# padding. Subscribe CTA is warm, not pushy.
+# Flagship checklist: demo Longs land 5-8 minutes, no padding.
+# Code types at readable speed, output holds, narration is the
+# authored explanation only — no line-walk/production/deep-dive
+# filler scenes. Subscribe CTA is warm, not pushy.
 
 DEEP_DEMO_SLUGS = frozenset({
     "demo-website-authentication", "demo-jwt-from-scratch",
@@ -9824,8 +9827,9 @@ def duration_tier_for(topic: Topic, angle: str = "core",
                       cycle: int = 0) -> str:
     """Tiered long duration by concept complexity (never padded).
 
-    standard ~5-7 min (denser); deep 12-20 min for lengthy concepts
-    and the meatier coding demos (demo lengths unchanged).
+    standard ~5-7 min (denser); deep for lengthy concepts. Demo
+    Longs always land in the flagship 5-8 minute band regardless
+    of tier (tier only marks the meatier demos).
     Deterministic per episode.
     """
     from .demos import get_demo
@@ -9850,7 +9854,7 @@ def _demo_identifiers(code: str, limit: int = 3) -> list[str]:
 
 
 
-def _demo_line_walk(block, step: int = 0) -> str:
+def _demo_line_walk(block, step: int = 0, limit: int = 1) -> str:
     """Plain-words walk through a block's significant lines.
 
     Substantive length: each sentence teaches what that line does in
@@ -9922,7 +9926,7 @@ def _demo_line_walk(block, step: int = 0) -> str:
                          .replace("this step", block.title.lower())
                          .replace("this piece of the build",
                                   block.title.lower()))
-        if len(sentences) >= 5:
+        if len(sentences) >= limit:
             break
     return " ".join(sentences)
 
@@ -9965,32 +9969,17 @@ def build_demo_long(topic: Topic, angle: str = "core",
               chapter="The problem",
               body=_bullet(demo.problem, 14),
               bullets=tuple(_bullet(x, 8) for x in demo.pitfalls[:3]),
-              narration=demo.problem + " We will build the answer "
-                        "from an empty file, slowly enough to follow "
-                        "every line, and we will not move on until the "
-                        "output proves it works. No rushing, no "
-                        "hand-waving — just code, then evidence."),
+              narration=demo.problem + " We build the answer from "
+                        "an empty file, then run it for proof."),
         Scene(kind="diagram", heading="The plan",
               chapter="The plan",
               body="Write it in small pieces, then run the whole thing.",
               bullets=tuple(b.title for b in demo.blocks),
-              narration="Here is the plan, in four calm steps. "
+              narration="The plan: "
                         + " ".join(
-                            f"Step {i + 1}: {b.title.lower()}."
+                            f"Step {i + 1}, {b.title.lower()}."
                             for i, b in enumerate(demo.blocks))
-                        + " Each step adds a few lines to the same "
-                          "file, so by the end you have watched the "
-                          "whole program grow from nothing. Then we "
-                          "run it, read every line of output together, "
-                          "and test the edge cases that usually break "
-                          "in production. If you are following along "
-                          "in your own editor, type each block with "
-                          "us and pause whenever you like; the lesson "
-                          "will wait. Typing it yourself, even slowly, "
-                          "builds memory that watching alone cannot. "
-                          "And if a line confuses you, that confusion "
-                          "is useful data — note it, keep going, and "
-                          "watch the run answer it."),
+                        + " Then we run it and test the edge cases."),
     ]
     cumulative = ""
     line_no = 0
@@ -10039,29 +10028,15 @@ def build_demo_long(topic: Topic, angle: str = "core",
             highlight_from=highlight_from,
             bullets=(f"{i + 1} / {len(demo.blocks)}",),
             narration=f"{leads[min(i, len(leads) - 1)]} "
-                      f"{block.title.lower()}. {block.explain}"
-                      f"{name_text} {_demo_line_walk(block, i)} "
-                      + (
-                          f"Step {i + 1} glows as it types in, while "
-                          f"earlier lines rest calmly above it.",
-                          f"Only the newest lines for "
-                          f"{block.title.lower()} are lit; the rest of "
-                          f"the file waits patiently.",
-                          f"Watch {demo.filename} grow: the bright "
-                          f"lines are new, the soft ones are history.",
-                          f"That completes {block.title.lower()} — "
-                          f"highlight fades, understanding stays.",
-                      )[i % 4] + deep_text))
+                      f"{block.title.lower()}. {block.explain} "
+                      f"{_demo_line_walk(block, i)}{name_text}"))
     scenes.append(Scene(
         kind="chapter", heading="Still with me?", chapter="Re-hook",
         body="The file is complete. Now we run it.",
         bullets=chips,
-        narration="Still with me? The file is complete, and this is "
-                  "the satisfying part. Before we run it, predict the "
-                  "output in your head, line by line. The trap most "
-                  "people hit here is coming right after the run, in "
-                  "the edge cases — stay for those, they are where "
-                  "demos become production code."))
+        narration="Still with me? The file is complete. Predict "
+                  "the output, then stay for the edge cases — that "
+                  "is where demos become production code."))
     _output_tails = (
         "exactly as the code promised",
         "which matches the prediction we made",
@@ -10070,50 +10045,18 @@ def build_demo_long(topic: Topic, angle: str = "core",
         "confirming the handling we built in",
         "which is the evidence we wanted")
     output_reading = " ".join(
-        f"Line {i + 1} reports {line.rstrip('.')}, "
-        f"{_output_tails[i % len(_output_tails)]}."
+        f"Line {i + 1} reports "
+        f"{line.rstrip('.').replace(': ', ', ').replace(':', ' ')}."
         for i, line in enumerate(demo.output))
     scenes.append(Scene(
         kind="demo_output", heading="Run it: the output",
         chapter="Run it", body=demo.run_command,
         output=demo.output, output_kind=demo.output_kind,
         filename=demo.filename,
-        narration=f"Now we run it: {demo.run_command}. Watch the "
-                  f"output arrive line by line, and take your time "
-                  f"reading it. {output_reading} Every line matches "
-                  f"what the code promised — no surprises, because we "
-                  f"built each piece deliberately. Let that settle for "
-                  f"a moment; this pause after output is where "
-                  f"understanding actually forms. Compare it with the "
-                  f"prediction you made before the run. Where they "
-                  f"match, your mental model is accurate. Where they "
-                  f"differ, you have found the exact place to learn "
-                  f"next, which is a gift, not a failure."))
-    scenes.append(Scene(
-        kind="chapter", heading="Verify against the plan",
-        chapter="Verify",
-        body="Output checked against every step of the plan.",
-        bullets=tuple(b.title for b in demo.blocks),
-        narration="Let us verify calmly against the plan we made. "
-                  + " ".join(
-                      (
-                          f"Step {i + 1}, {b.title.lower()}, earned "
-                          f"its place in the output we just read.",
-                          f"Without {b.title.lower()}, one of those "
-                          f"output lines simply could not exist.",
-                          f"{b.title} checks out against the evidence "
-                          f"on screen, exactly as planned.",
-                          f"And {b.title.lower()} — verified, not "
-                          f"assumed, which is the whole point.",
-                      )[i % 4]
-                      for i, b in enumerate(demo.blocks))
-                  + " That habit — plan, build, run, verify against "
-                    "the plan — is the difference between code that "
-                    "happens to work and code you understand. If one "
-                    "line of output had surprised us, we would stop "
-                    "here, shrink the problem, and inspect actual "
-                    "values instead of guessing. Nothing surprised us, "
-                    "so we earn the right to test the edges next."))
+        narration=f"Now we run it: {demo.run_command}. "
+                  f"{output_reading} Compare that with your "
+                  f"prediction; any difference is the exact place "
+                  f"to learn next."))
     for i, edge in enumerate(demo.edges):
         scenes.append(Scene(
             kind="demo_output",
@@ -10123,17 +10066,7 @@ def build_demo_long(topic: Topic, angle: str = "core",
             language="javascript", filename=demo.filename,
             output=edge.output, output_kind=demo.output_kind,
             narration=f"Edge case {i + 1}: {edge.title.lower()}. "
-                      f"{edge.explain} " + (
-                          f"Watch the {edge.title.lower()} snippet "
-                          f"run, then read its output slowly.",
-                          f"The {edge.title.lower()} test runs now; "
-                          f"compare it with your prediction.",
-                      )[i % 2] + (
-                          " Uncomfortable inputs, tested calmly on "
-                          "purpose, keep production boring.",
-                          f" That is {edge.title.lower()} handled "
-                          f"without drama, exactly as designed.",
-                      )[i % 2]))
+                      f"{edge.explain}"))
     scenes += [
         Scene(kind="pitfall", heading="Pitfalls that bite",
               chapter="Pitfalls",
@@ -10141,102 +10074,35 @@ def build_demo_long(topic: Topic, angle: str = "core",
               bullets=tuple(_bullet(p, 9) for p in demo.pitfalls),
               narration="Three pitfalls to carry with you. "
                         + " ".join(_sentence(p) for p in demo.pitfalls)
-                        + " Each one looks reasonable in a hurry, "
-                          "which is exactly why we name them slowly "
-                          "now, while there is no incident clock "
-                          "ticking."),
+                        + " Each looks reasonable in a hurry; name "
+                          "them now, before an incident does."),
         Scene(kind="fact", heading="Worth knowing", chapter="Context",
               body=demo.fact,
-              narration="A little context worth knowing. " + demo.fact
-                        + " Knowing where an idea came from tells you "
-                          "which problem it was solving, and therefore "
-                          "when it is the wrong tool for yours."),
+              narration="Worth knowing: " + demo.fact),
         Scene(kind="recap", heading="Best-practice checklist",
               chapter="Checklist", bullets=tuple(demo.checklist),
-              narration="Steal this checklist, and take a screenshot "
-                        "if it helps. "
+              narration="Steal this checklist. "
                         + " ".join(f"{i + 1}: {_complete_phrase(item)}."
                                    for i, item in enumerate(demo.checklist))
-                        + " Four calm checks before shipping, every "
-                          "time, until they are reflex."),
+                        + " Run these checks before shipping."),
         Scene(kind="exercise", heading="Try this today",
               chapter="Exercise",
               body="Rebuild it from an empty file, then break it gently.",
-              narration="Your exercise is unhurried: rebuild this "
-                        "from an empty file without looking, run it, "
-                        "then break it on purpose with the edge cases "
-                        "we tested. Write down what surprised you. "
-                        "That small note, in your own words, is worth "
-                        "more than rewatching at double speed."),
+              narration="Your exercise: rebuild this from an empty "
+                        "file without looking, run it, then break it "
+                        "with the edge cases we tested. Write down "
+                        "what surprised you."),
         Scene(kind="cta", heading="The payoff", chapter="Payoff",
               bullets=_cta_bullets(
                   _storyboard.storyboard_for(topic), chips),
               narration=_standard_cta(
                   chips, prefix=demo.payoff
-                  + " The next lesson builds directly on this "
-                    "one, at the same unhurried pace.")),
+                  + " The next lesson builds directly on this.")),
     ]
     script = Script(format="long", topic_slug=topic.slug,
                     title=demo.title, scenes=scenes, source="curated",
                     angle=angle, cycle=cycle,
                     lesson_format="coding-demo", duration_tier=tier)
-    # Tier word bands: standard demo 10-12 min, deep demo 12-20 min.
-    if True:
-        # Substantive deepening: a production-readiness walkthrough
-        # scene grounded in this demo's checklist and pitfalls.
-        extra = Scene(
-            kind="chapter", heading="Making it production-ready",
-            chapter="Production-ready",
-            body="What changes between this demo and real traffic",
-            bullets=tuple(_bullet(c, 8) for c in demo.checklist),
-            narration="Before we finish, let us walk the road from "
-                      f"this {demo.filename} demo to production, "
-                      "slowly. The checklist on screen is the map; "
-                      "here is how to travel it. Start with the item "
-                      "that protects users, then the one that protects "
-                      "data, then the ones that protect your future "
-                      "self. None of these change the shape of what we "
-                        "built; they harden the edges we deliberately "
-                        "kept simple. Add logging where decisions "
-                        "happen, so the next engineer can see why the "
-                        "system answered the way it did. Add tests "
-                        "named after the edge cases we ran today, so "
-                        "they can never silently regress. And keep "
-                        "the code this readable — the calm structure "
-                        "is a feature your future self will thank you "
-                        "for during the first real incident.")
-        scenes.insert(len(scenes) - 3, extra)
-    if deep:
-        scenes.insert(len(scenes) - 3, Scene(
-            kind="chapter", heading="Deep dive: design decisions",
-            chapter="Deep dive",
-            body="Why this shape, and what would change at scale",
-            bullets=tuple(_bullet(p, 8) for p in demo.pitfalls),
-            narration="Because this concept deserves the longer, "
-                      "calmer treatment, let us examine the design "
-                      "decisions underneath the demo. First, the "
-                      "shape: small named pieces, each testable alone, "
-                      "composed in one readable file. That shape is "
-                      "not an accident; it is what lets a reviewer "
-                      "verify behaviour block by block instead of "
-                      "trusting a monolith. Second, the defaults: "
-                      "every choice we made fails closed and explains "
-                      "itself, because production surprises arrive at "
-                      "the worst hour and clarity is a form of "
-                      "kindness to whoever is on call. Third, scale: "
-                      "the first thing that changes under real traffic "
-                      "is storage and coordination, not the logic you "
-                      "just learned. Swap the in-memory pieces for "
-                      "durable ones, add observability at the decision "
-                      "points, and load-test the edge cases we ran "
-                      "today. Finally, the trade-off we accepted: a "
-                      "little more code, written slowly, in exchange "
-                      "for behaviour you can predict under pressure. "
-                      "That exchange is almost always worth it, and "
-                      "recognising when it is not is the mark of a "
-                      "senior engineer. Take a moment with that before "
-                      "the checklist."))
-
     _dedupe_scene_sentences(scenes)
     return _finalise_flagship_long(script, topic)
 
@@ -10428,12 +10294,13 @@ def qa_script(script: Script, topic: Topic) -> dict:
 
     words = script.word_count
     tier = getattr(script, "duration_tier", "standard")
-    if script.format == "long" and tier == "deep":
-        word_band, second_band = (480, 3200), (225, 1260)
-    elif script.format == "long" and \
+    if script.format == "long" and \
             script.lesson_format == "coding-demo":
-        # Demo lengths unchanged: standard demo 1050-2000 words.
-        word_band, second_band = (1050, 2000), (480, 900)
+        # Flagship checklist: demo Long 5-8 min, no padding,
+        # any tier. ~650-1050 words at calm am_echo pace.
+        word_band, second_band = (640, 1050), (300, 480)
+    elif script.format == "long" and tier == "deep":
+        word_band, second_band = (480, 3200), (225, 1260)
     elif script.format == "long":
         # Natural standard long: complete teaching without filler
         # padding to an arbitrary runtime (~4.5-7.5 calm minutes).

@@ -2165,9 +2165,10 @@ _UI_MOCK_KEYWORDS = (
                  "webpage", "internet")),
     ("chat", ("chat", "message", "comment", "email",
               "social", "inbox", "reply")),
+    # No bare "mode"/"option"/"enable": React StrictMode and
+    # generic coding options are not a settings screen.
     ("settings", ("settings", "toggle", "permission", "privacy",
-                  "dark mode", "option", "enable", "disable",
-                  "preference", "mode")),
+                  "dark mode", "preference")),
     # No "chart" keyword entry: generic speed/performance/data/traffic
     # words must never invent a chart. Chart is gated separately on
     # explicit measured percentages plus metric context (below).

@@ -550,7 +550,7 @@ _MOCK_KIND_TOPIC_SIGNALS = {
     "browser": ("browser", "http", "https", "dns", "website",
                 "web page", "webpage", "url", "internet", "web",
                 "api", "server", "captcha", "cookie", "cookies",
-                "search"),
+                "search", "font", "fonts", "web font"),
     "signup": ("username", "password", "account", "login",
                "log in", "sign up", "signup", "register",
                "authentication", "two-factor", "phishing",

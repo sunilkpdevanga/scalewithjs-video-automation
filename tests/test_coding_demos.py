@@ -85,13 +85,11 @@ class DemoScriptTests(unittest.TestCase):
             self.assertTrue(qa["passed"],
                             f"{demo.slug}: "
                             f"{[c for c in qa['checks'] if not c['ok']]}")
+            # Flagship checklist: demo Long 5-8 min, no padding,
+            # whatever the tier.
             minutes = script.estimated_seconds() / 60
-            if script.duration_tier == "deep":
-                self.assertGreaterEqual(minutes, 11.0, demo.slug)
-                self.assertLessEqual(minutes, 20.0, demo.slug)
-            else:
-                self.assertGreaterEqual(minutes, 8.8, demo.slug)
-                self.assertLessEqual(minutes, 14.5, demo.slug)  # am_echo 1.0
+            self.assertGreaterEqual(minutes, 5.0, demo.slug)
+            self.assertLessEqual(minutes, 8.0, demo.slug)
             kinds = [s.kind for s in script.scenes]
             self.assertGreaterEqual(kinds.count("demo_code"), 3)
             self.assertGreaterEqual(kinds.count("demo_output"), 3)
@@ -199,16 +197,17 @@ class TieredDurationTests(unittest.TestCase):
         spec = FORMATS["long"]
         self.assertTrue(duration_check(360, spec, "standard")["ok"])
         self.assertFalse(duration_check(555, spec, "standard")["ok"])
-        self.assertTrue(duration_check(677, spec, "standard", lesson_format="coding-demo")["ok"])
-        self.assertFalse(duration_check(901, spec, "standard", lesson_format="coding-demo")["ok"])
+        self.assertTrue(duration_check(420, spec, "standard", lesson_format="coding-demo")["ok"])
+        self.assertFalse(duration_check(568, spec, "standard", lesson_format="coding-demo")["ok"])
+        self.assertFalse(duration_check(299, spec, "standard", lesson_format="coding-demo")["ok"])
         self.assertTrue(duration_check(900, spec, "deep")["ok"])
         self.assertFalse(duration_check(901, spec, "deep")["ok"])
         self.assertTrue(duration_check(420, spec, "deep")["ok"])
         self.assertFalse(duration_check(224, spec, "deep")["ok"])
         self.assertTrue(duration_check(
-            1200, spec, "deep", lesson_format="coding-demo")["ok"])
+            480, spec, "deep", lesson_format="coding-demo")["ok"])
         self.assertFalse(duration_check(
-            1260, spec, "deep", lesson_format="coding-demo")["ok"])
+            568, spec, "deep", lesson_format="coding-demo")["ok"])
         self.assertTrue(duration_check(200, spec, "standard")["ok"])
         self.assertFalse(duration_check(199, spec, "standard")["ok"])
 
