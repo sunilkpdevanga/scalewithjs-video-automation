@@ -255,8 +255,10 @@ coding in every episode, and the same Subscribe + website outro.
 Every Short and Long must teach, not merely define: complete numbered
 points, title-promise delivery (comparison topics teach choose/when
 decision criteria), relevant code or no code, dense Short teaching
-inside natural 50-75s (hard <80s, no filler, no rushing), and a Subscribe-on-YouTube + scalewithtech.pages.dev
-outro with Instagram follow secondary. See docs/ENGINE.md
+inside the flagship 30-45s Short band (one idea, three beats, proof,
+loop; concise scripting, never rushed voice), meaningful comment
+question + labelled Comment 1/2/3 before the exact spoken outro:
+"Thank you precious viewers for watching. Subscribe to ScaleWithTech for daily tech insights and interesting real-time facts. See you in the next video." Website/Instagram on screen + metadata only. See docs/ENGINE.md
 "Teaching-quality invariants" and
 tests/test_review_3of10_regressions.py. Sample17 (6.5/10) adds:
 clear looks-vs-reality hook grammar, no generic template filler
@@ -267,9 +269,9 @@ revalidate/tags), text-safe visuals (dimmed 3D/glass bars, backdrop
 panels), and a first frame that already shows lesson title + hook
 word + belief as the thumbnail. See
 tests/test_sample17_review_regressions.py. Sample18 adds: no loop
-slogan after the CTA ("Myth checked." banned) — the outro ends
-Subscribe -> scalewithtech.pages.dev -> Instagram, nothing after,
-and word count comes from meaningful teaching only. See
+slogan after the CTA ("Myth checked." banned) — nothing after
+the exact spoken outro, and word count comes from
+meaningful teaching only. See
 tests/test_sample18_cta_regressions.py. Sample23 adds the
 hook-order invariant: points are taught in order — hook narration
 never previews a later point ("Third: ...", "third point",
@@ -296,3 +298,21 @@ canonical SHA-256 verified) and served by `catalogue30k.py`.
   lesson are mandatory. Ungrounded anchors fall through the pool;
   catalogue titles are never padded into filler.
 - Duplicates count only against published/uploaded videos.
+
+
+## Flagship checklist (default gate)
+
+Every generated Short and Long is self-reviewed against the flagship
+checklist and is only sent to the user when every applicable item
+passes; any fail means needs-improvement, not ready for review and
+not publishable. Short intro is exactly "Hi precious viewers." with
+the hook immediately after and a bold thumbnail/hook in frame one;
+Long intro is exactly "Hi precious viewers, welcome to ScaleWithTech, where you will get daily tech insights, JavaScript, frameworks, AI tools, and interesting real-time facts to help you grow faster." Both put the comment question +
+labelled Comment 1/2/3 before the exact spoken outro "Thank you precious viewers for watching. Subscribe to ScaleWithTech for daily tech insights and interesting real-time facts. See you in the next video."
+Website/Instagram on screen + metadata only. Shorts are 30-45s, one idea, three beats, real code/demo,
+loop. Longs have 5-8 chapters, roadmap, code typing, before/after,
+mistake, fix, exercise, mid-video hook, end screen and thumbnail;
+a promo Short is minted only after the Long is approved. SEO,
+playlist plan, AI disclosure, not-made-for-kids, Instagram cover and
+caption, watermark, 4K, exact voice/caption match and user approval
+before YouTube + Instagram publish are all gated.

@@ -163,7 +163,7 @@ class TestInstagramCaption(unittest.TestCase):
         cta = script.scenes[-1]
         self.assertEqual(cta.kind, "cta")
         self.assertIn("Comment 1 ", cta.narration)
-        self.assertIn("Subscribe on YouTube", cta.narration)
+        self.assertIn("Subscribe to ScaleWithTech", cta.narration)
         self.assertIn("scalewithtech.pages.dev", cta.body)
         self.assertIn("Instagram: scalewithtech.daily", cta.body)
 

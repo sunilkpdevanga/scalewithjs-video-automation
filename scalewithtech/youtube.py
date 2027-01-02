@@ -41,7 +41,12 @@ import time
 from pathlib import Path
 
 from .config import expected_channel_id
-from .metadata import content_fingerprint, normalise_text
+from .metadata import (AI_DISCLOSURE, AUDIENCE_NOT_MADE_FOR_KIDS,
+                       CODING_DEMOS_PLAYLIST, CONTAINS_SYNTHETIC_MEDIA,
+                       FALLBACK_PLAYLIST, PLAYLIST_BY_CATEGORY,
+                       SELF_DECLARED_MADE_FOR_KIDS, SHORTS_PLAYLIST,
+                       content_fingerprint, normalise_text,
+                       playlist_titles_for)
 
 log = logging.getLogger(__name__)
 VISIBILITIES = ("private", "unlisted", "public")
@@ -221,9 +226,101 @@ def check_uniqueness(uploads: list[dict], metadata: dict,
             "checked_uploads": len(uploads)}
 
 
+def _metadata_flag_values(metadata: dict, *keys: str) -> list:
+    """Values supplied for a flag at top level / in flagship_package /
+    in an audience dict, in that order (absent keys skipped)."""
+    package = metadata.get("flagship_package")
+    package = package if isinstance(package, dict) else {}
+    audience = metadata.get("audience")
+    audience = audience if isinstance(audience, dict) else {}
+    values = []
+    for source in (metadata, package, audience):
+        for key in keys:
+            if key in source and source[key] is not None:
+                values.append(source[key])
+    return values
+
+
+def validate_insert_metadata(metadata: dict) -> dict:
+    """Validate disclosure/audience flags before an insert.
+
+    Legacy callers that supply no flags keep the house defaults
+    (containsSyntheticMedia=True, selfDeclaredMadeForKids=False).
+    But a caller/package that *does* supply a flag must supply the
+    correct one: a wrong, non-bool, or conflicting synthetic-media /
+    made-for-kids / audience value, a non-exact AI disclosure, or a
+    flagship playlist plan that does not mirror playlist_titles_for
+    raises YouTubeError instead of being silently overwritten.
+    Returns the validated flags for build_insert_body.
+    """
+    metadata = metadata or {}
+    flags: dict = {}
+    for name, keys, expected in (
+            ("contains_synthetic_media",
+             ("contains_synthetic_media", "containsSyntheticMedia"),
+             CONTAINS_SYNTHETIC_MEDIA),
+            ("self_declared_made_for_kids",
+             ("self_declared_made_for_kids", "selfDeclaredMadeForKids"),
+             SELF_DECLARED_MADE_FOR_KIDS)):
+        values = _metadata_flag_values(metadata, *keys)
+        for value in values:
+            if type(value) is not bool or value is not expected:
+                raise YouTubeError(
+                    f"Refusing to publish: {name} must be {expected} "
+                    f"for ScaleWithTech flagship uploads, got "
+                    f"{value!r}. Fix the metadata package; the flag "
+                    "is not silently overwritten.")
+        flags[name] = expected
+
+    audiences = []
+    for source in (metadata, metadata.get("flagship_package") or {}):
+        if isinstance(source, dict) and isinstance(
+                source.get("audience"), str):
+            audiences.append(source["audience"])
+    for audience in audiences:
+        normalised = re.sub(r"[\s-]+", "_", audience.strip().lower())
+        if normalised not in (AUDIENCE_NOT_MADE_FOR_KIDS,
+                              "notmadeforkids"):
+            raise YouTubeError(
+                "Refusing to publish: audience must be "
+                f"{AUDIENCE_NOT_MADE_FOR_KIDS!r}, got {audience!r}")
+    flags["audience"] = AUDIENCE_NOT_MADE_FOR_KIDS
+
+    disclosures = _metadata_flag_values(metadata, "ai_disclosure")
+    for disclosure in disclosures:
+        if disclosure != AI_DISCLOSURE:
+            raise YouTubeError(
+                "Refusing to publish: ai_disclosure must be the exact "
+                "house disclosure text")
+        if AI_DISCLOSURE not in str(metadata.get("description") or ""):
+            raise YouTubeError(
+                "Refusing to publish: description does not carry the "
+                "AI disclosure text")
+
+    package = metadata.get("flagship_package")
+    if isinstance(package, dict) and package.get("playlist_titles") \
+            is not None:
+        category = metadata.get("category") or (
+            (package.get("playlist_plan") or {}).get("category")
+            if isinstance(package.get("playlist_plan"), dict)
+            else None)
+        expected_titles = playlist_titles_for(
+            str(metadata.get("format") or package.get("format") or ""),
+            category,
+            is_coding_demo=metadata.get("lesson_format")
+            == "coding-demo")
+        if package["playlist_titles"] != expected_titles:
+            raise YouTubeError(
+                "Refusing to publish: flagship playlist plan "
+                f"{package['playlist_titles']!r} does not mirror "
+                f"playlist_titles_for {expected_titles!r}")
+    return flags
+
+
 def build_insert_body(metadata: dict, visibility: str) -> dict:
     if visibility not in VISIBILITIES:
         raise YouTubeError(f"Invalid visibility: {visibility!r}")
+    flags = validate_insert_metadata(metadata)
     return {
         "snippet": {
             "title": metadata["title"][:100],
@@ -235,8 +332,10 @@ def build_insert_body(metadata: dict, visibility: str) -> dict:
         },
         "status": {
             "privacyStatus": visibility,
-            "selfDeclaredMadeForKids": False,
-            "containsSyntheticMedia": True,
+            "selfDeclaredMadeForKids":
+                flags["self_declared_made_for_kids"],
+            "containsSyntheticMedia":
+                flags["contains_synthetic_media"],
         },
     }
 
@@ -468,38 +567,10 @@ def upload_video(video_path: Path, thumbnail_path: Path, captions_path: Path,
 WEBSITE_URL = "https://scalewithtech.pages.dev"
 CHANNEL_URL = "https://www.youtube.com/@ScaleWithTech"
 
-# All 18 coding/facts pillars plus Tech Curiosity, sensibly grouped so a viewer bingeing one
-# subject finds one obvious list (Node.js/Backend/APIs share a home;
-# Browser & Performance reads better as Web Performance;
-# Microfrontends and Microservices each get their own architecture
-# list so the two series binge independently).
-PLAYLIST_BY_CATEGORY = {
-    "JavaScript": "JavaScript | ScaleWithTech",
-    "TypeScript": "TypeScript | ScaleWithTech",
-    "React": "React | ScaleWithTech",
-    "Next.js": "Next.js | ScaleWithTech",
-    "Microfrontends": "Microfrontends | ScaleWithTech",
-    "Node.js": "Node.js & Backend | ScaleWithTech",
-    "Backend": "Node.js & Backend | ScaleWithTech",
-    "APIs": "Node.js & Backend | ScaleWithTech",
-    "Microservices": "Microservices | ScaleWithTech",
-    "Databases": "Databases | ScaleWithTech",
-    "Security": "Security | ScaleWithTech",
-    "Testing": "Testing | ScaleWithTech",
-    "Browser & Performance": "Web Performance | ScaleWithTech",
-    "DevOps & Cloud": "DevOps & Cloud | ScaleWithTech",
-    "System Design": "System Design | ScaleWithTech",
-    "AI Engineering": "AI Engineering | ScaleWithTech",
-    "Career": "Developer Career | ScaleWithTech",
-    "Tech Facts": "Tech Facts | ScaleWithTech",
-    # Curiosity long-form (category "Tech Curiosity", topics.py):
-    # its own bingeable list, matching the "Tech Curiosity,
-    # Explained" series. Curiosity Shorts still go to Shorts only.
-    "Tech Curiosity": "Tech Curiosity | ScaleWithTech",
-}
-CODING_DEMOS_PLAYLIST = "Coding Demos | ScaleWithTech"
-SHORTS_PLAYLIST = "Shorts | ScaleWithTech"
-FALLBACK_PLAYLIST = "Tech Lessons | ScaleWithTech"
+# Playlist mapping + playlist_titles_for live in metadata.py (single
+# source of truth, imported above and re-exported here) so the
+# flagship metadata plan and this publish step can never drift; the
+# reverse import would be circular because youtube imports metadata.
 
 _PLAYLIST_BLURBS = {
     CODING_DEMOS_PLAYLIST: (
@@ -522,24 +593,6 @@ _PLAYLIST_BLURBS = {
         "resilience, observability and distributed data, without the "
         "distributed-monolith trap."),
 }
-
-
-def playlist_titles_for(fmt: str, category: str | None,
-                        is_coding_demo: bool = False) -> list[str]:
-    """Playlist titles a published video belongs in (ordered, unique).
-
-    Long-form: its category playlist, plus Coding Demos for demo
-    lessons. Shorts: the Shorts playlist only (one 50-unit insert per
-    Short keeps a 3-Shorts day quota-safe; category bingeing is a
-    long-form behaviour). Unknown categories fall back to Tech Lessons
-    so a video is never left unfiled.
-    """
-    if fmt == "short":
-        return [SHORTS_PLAYLIST]
-    titles = [PLAYLIST_BY_CATEGORY.get(category or "", FALLBACK_PLAYLIST)]
-    if is_coding_demo and CODING_DEMOS_PLAYLIST not in titles:
-        titles.append(CODING_DEMOS_PLAYLIST)
-    return titles
 
 
 def playlist_description(title: str) -> str:

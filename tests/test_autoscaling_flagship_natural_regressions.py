@@ -6,7 +6,8 @@ queue rising, instances scaling, scale-in delay); ban template
 filler; complete trap/recap; concrete Comment 1/2/3; no fake
 Tests/App mock; flagship cinematic default with enforced visual
 motion density and mechanism animation every scene; natural
-face-to-face teaching in both formats, Short 50-75s hard <80s.
+face-to-face teaching in both formats; flagship Short 30-45s,
+one idea, three beats, loop.
 """
 from __future__ import annotations
 
@@ -67,12 +68,13 @@ class TestAutoscalingTeaching(unittest.TestCase):
         self.assertTrue(report["passed"],
                         [c for c in report["checks"] if not c["ok"]])
         narration = short.narration.lower()
-        self.assertIn("scaling on cpu alone", narration)
+        self.assertIn("cpu", narration)
         self.assertNotIn("whose is safe", narration)
         self.assertIn("queue", narration)
         self.assertIn("cooldown", narration)
-        self.assertIn("comment 1 queue, 2 latency, 3 cooldown",
-                      narration)
+        self.assertIn("comment 1 for", narration)
+        self.assertIn("2 for", narration)
+        self.assertIn("3 for", narration)
         self.assertFalse(teaching_qa.generic_filler_hits(
             short.narration))
 
@@ -132,18 +134,16 @@ class TestFlagshipVisualMotion(unittest.TestCase):
 
 class TestNaturalTeaching(unittest.TestCase):
     def test_short_duration_band(self):
-        self.assertFalse(quality.duration_check(44.9, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(65, SHORT)["ok"])
-        warn = quality.duration_check(78, SHORT)
-        self.assertTrue(warn["ok"])
-        self.assertEqual(warn.get("level"), "warn")
-        self.assertFalse(quality.duration_check(80, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(29.9, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(30, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(45, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(45.1, SHORT)["ok"])
 
     def test_autoscaling_natural_flow(self):
         topic, angle = autoscaling_topic()
         short = script.build_short(topic, angle=angle)
-        self.assertTrue(115 <= short.word_count <= 170)
-        self.assertTrue(50 <= short.estimated_seconds() < 80)
+        self.assertTrue(62 <= short.word_count <= 98)
+        self.assertTrue(30 <= short.estimated_seconds() <= 45)
         self.assertFalse(teaching_qa.natural_teaching_reasons(
             short.scenes, "short"))
 

@@ -114,8 +114,8 @@ class DemoScriptTests(unittest.TestCase):
         for demo in demos.all_demos():
             script = build_demo_long(demo.topic())
             last = script.scenes[-1].narration.lower()
-            self.assertIn("thank you, precious viewers", last)
-            self.assertIn("subscribe on youtube", last)
+            self.assertIn("thank you precious viewers for watching", last)
+            self.assertIn("subscribe to scalewithtech", last)
             self.assertIn("next lesson", last)
 
     def test_build_script_routes_demo_topics(self):

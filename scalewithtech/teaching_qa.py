@@ -24,20 +24,34 @@ import re
 WEBSITE = "scalewithtech.pages.dev"
 INSTAGRAM_HANDLE = "scalewithtech.daily"
 
-# Standard intro/outro, identical in both formats (parent spec
-# 2027-01-01). Script generation should build the outro from these
-# constants (see standard_outro) so cta_reasons can stay strict:
-# thank-you -> labelled Comment 1/2/3 -> Subscribe on YouTube ->
-# website -> Instagram, with nothing after the Instagram handle.
-STANDARD_INTRO = "Hi precious viewers."
-STANDARD_THANK_YOU = "Thank you, precious viewers."
-STANDARD_SUBSCRIBE = "Subscribe on YouTube."
-STANDARD_OUTRO_TAIL = (
-    f"{STANDARD_SUBSCRIBE} {WEBSITE}. "
-    f"Instagram: {INSTAGRAM_HANDLE}.")
+# Flagship checklist intro/outro (user direction 2027-01-02).
+# Long opens with the full exact intro. Short opens with only the
+# precious-viewers line and the hook sentence immediately after it:
+# no welcome/title/signpost delay. Both formats put the comment
+# question + labelled Comment 1/2/3 BEFORE the exact spoken outro.
+# Website + Instagram stay on screen and in metadata, not spoken.
+STANDARD_INTRO_SHORT = "Hi precious viewers."
+STANDARD_INTRO_LONG = (
+    "Hi precious viewers, welcome to ScaleWithTech, where you will "
+    "get daily tech insights, JavaScript, frameworks, AI tools, and "
+    "interesting real-time facts to help you grow faster.")
+# Backward-compatible alias: the full/long intro.
+STANDARD_INTRO = STANDARD_INTRO_LONG
+STANDARD_THANK_YOU = "Thank you precious viewers for watching."
+STANDARD_SUBSCRIBE = (
+    "Subscribe to ScaleWithTech for daily tech insights and "
+    "interesting real-time facts.")
+STANDARD_SEE_YOU = "See you in the next video."
+STANDARD_OUTRO = (
+    f"{STANDARD_THANK_YOU} {STANDARD_SUBSCRIBE} {STANDARD_SEE_YOU}")
+# Backward-compatible alias: the exact spoken outro.
+STANDARD_OUTRO_TAIL = STANDARD_OUTRO
 
 
-def standard_outro(labels) -> str:
+STANDARD_COMMENT_QUESTION = "Which matches your experience?"
+
+
+def standard_outro(labels, question: str = "") -> str:
     """The one standard outro for both formats.
 
     ``labels`` is exactly three short meanings for Comment 1/2/3
@@ -52,9 +66,14 @@ def standard_outro(labels) -> str:
             "standard_outro needs exactly three non-empty "
             "Comment 1/2/3 labels")
     lowered = [label[:1].lower() + label[1:] for label in cleaned]
-    return (f"{STANDARD_THANK_YOU} Comment 1 for {lowered[0]}, "
+    ask = " ".join(str(question or "").split()).strip()
+    if not ask:
+        ask = STANDARD_COMMENT_QUESTION
+    if not ask.endswith("?"):
+        ask += "?"
+    return (f"{ask} Comment 1 for {lowered[0]}, "
             f"2 for {lowered[1]}, or 3 for {lowered[2]}. "
-            f"{STANDARD_OUTRO_TAIL}")
+            f"{STANDARD_OUTRO}")
 
 DANGLING_ENDINGS = frozenset({
     "the", "a", "an", "and", "or", "but", "to", "of", "with",
@@ -107,6 +126,12 @@ GENERIC_CODE_PATTERNS = (
 )
 
 _VERBS = frozenset("""
+adapt adapts reflect reflects accumulate accumulates decide decides
+design designs timestamp timestamps profile profiles manage manages
+overwhelm overwhelms demand demands negotiate negotiates authenticate
+authenticates classify classifies reserve reserves declare declares
+tighten tightens beat beats ship ships track tracks grant grants
+solve solves expose exposes consume consumes model models chain chains cascade cascades centralize centralizes standardize standardizes affect affects tokenize tokenizes resist resists trick tricks limit limits embed embeds hijack hijacks
 is are was were be been being has have had do does did can could will
 would should may might must measure measures measured test tests reveal
 reveals show shows prove proves catch catches find finds hide hides
@@ -125,7 +150,190 @@ share shares isolate isolates group groups sort sorts anchor anchors
 fetch fetches insert inserts update updates delete deletes validate
 validates reject rejects accept accepts allow allows deny denies
 render renders paint paints load loads stress soak soaks expect expects generate keep reproduce teach publish scope verify hash assign look looks see sees watch watches fetch fetches anchor anchors sort sorts encode encodes decode decodes compare compares form forms test shrink reproduce match matches pair pairs
+accept accepts act acts add adds align aligns allow allows appear appears
+apply applies ask asks assign assigns assume assumes avoid avoids bend bends
+block blocks blur blurs boost boosts bounce bounces break breaks bring brings
+build builds cache caches call calls capture captures carry carries cause causes
+change changes charge charges check checks choose chooses claim claims close closes
+collect collects come comes compare compares compile compiles compress compresses
+connect connects contain contains convert converts copy copies corrupt corrupts
+cost costs count counts create creates cut cuts decide decides decode decodes
+delay delays delete deletes deliver delivers depend depends describe describes
+detect detects differ differs disable disables discard discards disconnect disconnects
+display displays distribute distributes divide divides drain drains draw draws
+drive drives drop drops earn earns eject ejects emit emits enable enables
+encode encodes encrypt encrypts end ends enforce enforces enter enters erase erases
+escape escapes estimate estimates exceed exceeds exchange exchanges exist exists
+expand expands expect expects expire expires explain explains expose exposes
+extend extends fail fails fall falls fetch fetches fill fills filter filters
+find finds finish finishes fit fits fix fixes flip flips flood floods flush flushes
+follow follows force forces form forms freeze freezes gain gains generate generates
+get gets give gives go goes grow grows guarantee guarantees guess guesses
+handle handles happen happens hide hides hit hits hold holds identify identifies
+ignore ignores improve improves include includes increase increases insert inserts
+inspect inspects install installs interrupt interrupts introduce introduces invent invents
+invite invites isolate isolates keep keeps kill kills land lands leak leaks
+learn learns leave leaves let lets limit limits listen listens live lives
+load loads lock locks log logs look looks lose loses make makes manage manages
+map maps match matches matter matters mean means measure measures merge merges
+miss misses model models monitor monitors move moves multiply multiplies name names
+need needs notice notices notify notifies offer offers open opens operate operates
+opt opts overflow overflows pack packs pass passes pause pauses pay pays
+perform performs permit permits pick picks place places play plays point points
+predict predicts prefer prefers prepare prepares present presents preserve preserves
+prevent prevents print prints process processes produce produces protect protects
+prove proves provide provides publish publishes pull pulls push pushes put puts
+queue queues raise raises reach reaches read reads receive receives recognise recognises
+recognize recognizes record records reduce reduces reflect reflects refresh refreshes
+register registers reject rejects release releases rely relies remain remains
+remember remembers remove removes render renders repeat repeats replace replaces
+report reports require requires reset resets resolve resolves respond responds
+restart restarts restore restores restrict restricts retain retains reveal reveals
+rewrite rewrites route routes run runs save saves scale scales scan scans
+schedule schedules score scores search searches secure secures see sees
+select selects sell sells send sends separate separates serve serves set sets
+share shares sharpen sharpens shift shifts show shows shrink shrinks sign signs
+signal signals sit sits skip skips slow slows solve solves sort sorts
+spend spends spread spreads squeeze squeezes stabilise stabilises stabilize stabilizes
+stand stands start starts stay stays steady steadies stop stops store stores
+stream streams stretch stretches strip strips substitute substitutes support supports
+survive survives switch switches sync syncs take takes teach teaches tell tells
+test tests throttle throttles throw throws touch touches trace traces track tracks
+trade trades transfer transfers transform transforms translate translates treat treats
+trigger triggers trust trusts try tries tune tunes turn turns understand understands
+update updates use uses validate validates vanish vanishes verify verifies
+wait waits wake wakes want wants warn warns waste wastes watch watches
+wear wears win wins work works wrap wraps write writes yield yields
+control controls govern governs determine determines define defines
+smooth smooths permit permits satisfy satisfies catch catches unpack unpacks
+own owns compose composes block blocks let lets follow follows connect connects
+collect collects enforce enforces bother bothers review reviews ask asks
+track tracks sign signs deploy deploys release releases require requires
+host hosts serve serves handle handles process processes store stores
+send sends receive receives deliver delivers route routes render renders
+paint paints load loads fetch fetches insert inserts update updates
+delete deletes validate validates reject rejects accept accepts deny denies
+grant grants revoke revokes expire expires refresh refreshes rotate rotates
+encrypt encrypts decrypt decrypts hash hashes encode encodes decode decodes
+compress compresses expand expands merge merges split splits join joins
+group groups sort sorts filter filters map maps reduce reduces fold folds
+scan scans seek seeks probe probes measure measures profile profiles
+trace traces log logs monitor monitors alert alerts scale scales shrink shrinks
+grow grows shrink shrinks rise rises fall falls drop drops climb climbs
+stick sticks protrude protrudes bend bends focus focuses steady steadies
+capture captures record records play plays stream streams buffer buffers
+cache caches evict evicts invalidate invalidates expire expires persist persists
+survive survives restart restarts recover recovers fail fails succeed succeeds
+pass passes miss misses hit hits reach reaches arrive arrives leave leaves
+enter enters exit exits open opens close closes start starts stop stops
+begin begins end ends continue continues pause pauses resume resumes
+wait waits sleep sleeps wake wakes lock locks unlock unlocks share shares
+isolate isolates separate separates combine combines attach attaches detach detaches
+mount mounts unmount unmounts register registers unregister unregisters
+subscribe subscribes publish publishes emit emits listen listens trigger triggers
+invoke invokes call calls return returns throw throws raise raises catch catches
+retry retries timeout times out abort aborts cancel cancels schedule schedules
+queue queues drain drains flush flushes commit commits rollback rollbacks
+crop crops estimate estimates guess guesses belong belongs apply applies
+count counts gather gathers decide decides reserve reserves shift shifts
+cancel cancels reflect reflects suffer suffers preserve preserves blend blends
+convert converts trap traps transfer transfers align aligns hold holds
+wash washes flip flips reverse reverses become becomes notice notices
+store stores carry carries contain contains include includes consist consists
+receive receives describe describes explain explains indicate indicates
+represent represents govern governs determine determines define defines
+control controls smooth smooths permit permits satisfy satisfies
+move moves travel travels pass passes cross crosses enter enters
+leave leaves reach reaches arrive arrives return returns bounce bounces
+scatter scatters absorb absorbs emit emits radiate radiates conduct conducts
+insulate insulates heat heats cool cools warm warms freeze freezes melt melts
+expand contracts contract contracts shrink shrinks stretch stretches
+bend bends twist twists vibrate vibrates oscillate oscillates rotate rotates
+spin spins orbit orbits pull pulls push pushes attract attracts repel repels
+lift lifts drop drops fall falls rise rises sink sinks float floats
+flow flows leak leaks spill spills pour pours drip drips spray sprays
+glow glows shine shines flash flashes flicker flickers fade fades
+dim dims brighten brightens darken darkens sharpen sharpens soften softens
+blur blurs focus focuses zoom zooms magnify magnifies shrink shrinks
+listen listens hear hears speak speaks talk talks whisper whispers shout shouts
+ring rings buzz buzzes beep beeps chirp chirps hum hums click clicks
+inflate inflates deflate deflates swell swells shrink shrinks expand expands
+generate generates produce produces create creates build builds make makes
+decide decides choose chooses pick picks select selects prefer prefers
+balance balances hunt hunts request requests distrust distrusts budget budgets
+target targets trade trades encode encodes restart restarts watch watches
+see sees flip flips watch watches guard guards protect protects expose exposes
+communicate communicates bound bounds lean leans parse parses defer defers
+suit suits outnumber outnumbers remap remaps query queries clear clears
+renegotiate renegotiates detour detours mix mixes redirect redirects
+age ages compete competes forgive forgives accumulate accumulates
+suggest suggests cap caps extract extracts predict predicts subtract subtracts
+mute mutes hand hands adjust adjusts label labels forward forwards
+identify identifies group groups help helps arrive arrives fly flies
+recognise recognises recognize recognizes share shares follow follows
+visit visits name names pass passes add adds take takes change changes
+reuse reuses watch watches steal steals circulate circulates create creates
+recur recurs dominate dominates demand demands receive receives deserve deserves
+struggle struggles upgrade upgrades remove removes add adds disable disables
+enable enables optimise optimises optimize optimizes stall stalls exploit exploits
+discard discards notify notifies weaponise weaponises authenticate authenticates
+slip slips inspect inspects profile profiles guess guesses measure measures
+eat eats rank ranks overrule overrules type types predict predicts learn learns
+reset resets share shares help helps touch touches reach reaches start starts
+upload uploads download downloads preload preloads refresh refreshes allow allows
+remove removes mask masks reveal reveals matter matters deliver delivers
+force forces drop drops reconnect reconnects choose chooses cause causes
+clone clones hide hides pressure pressures click clicks check checks
+power powers derive derives render renders verify verifies retain retains
+delay delays refresh refreshes sync syncs upload uploads download downloads
+persist persists tempt tempts overload overloads instruct instructs
+outweigh outweighs misbehave misbehaves act acts edit edits call calls
+want wants keep keeps lock locks matter matters risk risks
+
+
+
+
+
+
+
+expand expands apply applies authenticate authenticates authorize authorizes
+pass passes mark marks intercept intercepts limit limits recognize recognizes
+represent represents indicate indicates describe describes explain explains
+contain contains include includes consist consists comprise comprises
+belong belongs matter matters count counts amount amounts total totals
+average averages range ranges vary varies differ differs match matches
+resemble resembles seem seems appear appears look looks feel feels
+sound sounds smell smells taste tastes remain remains stay stays
+become becomes grow grows turn turns prove proves turn out
 """.split())
+
+# Finite-verb evidence for fragment detection. A word merely ending
+# in "s" is not a verb ("a longer lens path inside the bump" and
+# "cleaner night photo for moving lens" are noun phrases, and the
+# old any-s-ending rule passed both). Only a known finite/base verb
+# form, an auxiliary/modal, or a known verb stem with a regular
+# inflection counts.
+_AUX_VERBS = frozenset("""
+is are was were am be been being has have had do does did can could
+will would shall should may might must ought
+""".split())
+
+
+def has_finite_verb(words) -> bool:
+    """True when a word list carries a finite/base verb form."""
+    for raw in words or ():
+        word = str(raw).strip(".,;:!?()[]\"'").lower()
+        if word in _VERBS or word in _AUX_VERBS:
+            return True
+        # Regular inflections of known base verbs not listed above
+        # in every form (collects/collecting is participle, not
+        # finite; collects/collected count).
+        for suffix in ("es", "s", "ed", "d"):
+            if word.endswith(suffix) and len(word) > len(suffix) + 2:
+                stem = word[:-len(suffix)]
+                if stem in _VERBS or (stem + "e") in _VERBS:
+                    return True
+    return False
 
 _DETAIL_MARKERS = frozenset("""
 when if because so before after under without with within beyond
@@ -133,6 +341,7 @@ expected sustained extreme peak hours minutes seconds production
 empty duplicate late maximum minimum instead rather than against
 through during until once every each only first second third in on
 from into over per via always never not no is are to for by inside default
+more less automatically usually rarely often already still together
 """.split())
 
 _STOP = frozenset(
@@ -189,7 +398,86 @@ def point_fragment_reasons(text: str,
         reasons.append("pronoun fragment without antecedent")
     if re.match(r"^(?:is|are|was|were) (?:why|how|what)\b", lowered):
         reasons.append("auxiliary fragment without subject")
-    if len(words) < 7:
+    clean_words = [w.strip(".,;:!?()[]\"'").lower() for w in words]
+    # Participle fragment: "Balancing bright skies against dark
+    # faces automatically." A gerund subject with a later finite
+    # verb ("Ejecting flushes those writes...") is complete.
+    if clean_words and clean_words[0].endswith("ing") \
+            and len(clean_words[0]) > 4 \
+            and not has_finite_verb(clean_words[1:]):
+        reasons.append("participle fragment without finite verb")
+    # Third-person verb with no subject: "Expects editing before
+    # the image looks finished." / "Asks you to approve...". A
+    # plural noun subject followed by its verb ("Phones merge...",
+    # "Updates add...") has the verb second and stays legal, as
+    # does an imperative base verb ("Limit by API key...").
+    # Plural noun subject phrase: "Tests that share state fail",
+    # "Downloads and bookmarks created ... remain", "Models trained
+    # ... predict" — the first word is the subject, not a stranded
+    # third-person verb, when a relative/conjunction/participle
+    # modifier leads to the real finite verb.
+    subject_phrase = len(clean_words) >= 3 and (
+        clean_words[1] in ("that", "and", "or")
+        or (clean_words[1].endswith("ed")
+            and has_finite_verb(clean_words[2:])))
+    if len(clean_words) >= 2 and clean_words[0] in _VERBS \
+            and clean_words[0].endswith(("s", "es")) \
+            and not clean_words[0].endswith("ss") \
+            and clean_words[0] not in _AUX_VERBS \
+            and not subject_phrase \
+            and "," not in " ".join(words[:4]) \
+            and not has_finite_verb(clean_words[1:2]):
+        reasons.append("verb fragment without subject")
+    # Relative clause stranded before its verb: "Constraints
+    # guarantee the properties your function." (relies on cut).
+    possessive_tail = re.search(
+        r"\b(\w+s) (?:your|their|its|his|her) \w+[.!?]?$",
+        lowered)
+    if possessive_tail and possessive_tail.group(1) not in _VERBS \
+            and has_finite_verb(clean_words):
+        reasons.append("possessive relative clause without verb")
+    # Object + stranded participle: "leaves the core feature
+    # working." Progressive, prepositional, list-gerund-noun
+    # ("caching, codes, and tooling") and "for fast searching"
+    # endings are complete and stay legal.
+    if len(clean_words) >= 3 and clean_words[-1].endswith("ing") \
+            and clean_words[-1] not in (
+                "nothing", "something", "everything", "anything",
+                "thing", "king", "ring", "string", "spring",
+                "setting", "warning", "meaning", "building",
+                "opening", "beginning", "ending", "heading",
+                "landing", "understanding", "morning", "evening",
+                "answering", "scaling", "handling", "captioning") \
+            and clean_words[-2] not in (
+                _AUX_VERBS | {"you're", "it's", "that's", "there's",
+                              "we're", "they're", "he's", "she's",
+                              "before", "after", "without", "by",
+                              "for", "from", "during", "while",
+                              "of", "to", "in", "on", "at", "instead",
+                              "keep", "keeps", "start",
+                              "starts", "stop", "stops", "finish",
+                              "finishes", "and", "or", "busy",
+                              "worth", "mechanical", "simple",
+                              "rate", "fast", "genuinely", "helps",
+                              "still", "not", "already", "now",
+                              "share", "shares", "full", "modulo",
+                              "quick", "ordinary"}) \
+            and not ("," in sentence and clean_words[-1] in (
+                "caching", "tooling", "networking", "shopping",
+                "styling", "posting", "saving", "waiting",
+                "searching", "limiting", "convincing", "hashing",
+                "sharding", "scanning", "handling", "checking",
+                "editing")) \
+            and not (len(clean_words) >= 4
+                     and clean_words[-3] in ("for", "without",
+                                             "before", "after")) \
+            and has_finite_verb(clean_words[:-1]):
+        reasons.append("sentence ends on stranded participle")
+    if re.search(r"\bmeasure[sd]?\s+(?:the\s+)?behaviou?r\.?$",
+                 lowered):
+        reasons.append("measures behaviour with no condition or "
+                       "consequence named")
+    if len(words) < 6:
         reasons.append(f"only {len(words)} words")
     if not sentence.endswith((".", "!", "?")):
         reasons.append("no sentence ending")
@@ -200,10 +488,13 @@ def point_fragment_reasons(text: str,
     if colon > len(sentence) * 0.45 and re.search(
             r":\s*[a-z]+\s*[.!?]?$", sentence.strip()):
         reasons.append("one-word colon tail")
-    if re.search(r"\b(?:a|an|the) \w+(?:ed|ous|ive|al)"
+    if re.search(r"\b(?:a|an|the) \w+(?:ed|en|ous|ive|al|ing)"
                  r"\s*[.!?]?$", lowered) and not re.search(
             r"\b(?:a|an|the) (?:rival|signal|total|final|central|"
-            r"general|local|global|original|seed)\s*[.!?]?$", lowered):
+            r"general|local|global|original|seed|thing|king|ring|"
+            r"string|spring|setting|warning|meaning|building|"
+            r"opening|beginning|ending|heading|landing|"
+            r"understanding)\s*[.!?]?$", lowered):
         reasons.append("article+adjective with no noun")
     if len(words) <= 8 and re.match(
             r"^(?:prove|choose|verify|test)\b", lowered) and not re.search(
@@ -211,15 +502,24 @@ def point_fragment_reasons(text: str,
             lowered):
         reasons.append("imperative naming the lesson, no criterion")
     word_set = {w.strip(".,;:!?()[]").lower() for w in words}
-    if not (word_set & _VERBS) and not any(
-            w.endswith(("ed", "es", "s")) and len(w) > 3
-            for w in word_set):
+    if not has_finite_verb(clean_words):
         reasons.append("no finite verb")
     for pattern in GENERIC_POINT_PATTERNS:
         if re.search(pattern, lowered):
             reasons.append("generic template point")
             break
-    if (len(words) < 8 and not (word_set & _DETAIL_MARKERS)
+    # Flagship concise beats (30-45s, three beats): a concrete
+    # enumeration ("Sender, authentication, links, wording signals
+    # light up") or a two-clause mechanism ("OCR boxes lock words;
+    # letters become characters") is concrete detail in itself, so
+    # it does not need a condition marker to count as teaching.
+    concrete_list = sentence.count(",") >= 2 or ";" in sentence
+    # A 6-7 word flagship beat with subject, finite verb and a
+    # concrete object ("The phone estimates a depth map") teaches
+    # completely; requiring an extra condition marker would force
+    # the longer authored sentence and break the 30-45s band.
+    if (len(words) < 6 and not (word_set & _DETAIL_MARKERS)
+            and not concrete_list
             and not re.search(r"\d", sentence)):
         reasons.append("no condition, consequence, or concrete detail")
     if topic_terms:
@@ -320,83 +620,57 @@ LABELLED_COMMENT_RE = re.compile(
 
 
 def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
-    """Standard outro, both formats, strict and in order:
+    """Exact outro, both formats, strict and in order:
 
-    "Thank you, precious viewers." -> labelled Comment 1/2/3 ->
-    exact "Subscribe on YouTube" -> website -> Instagram, with
-    nothing after the handle. "Subscribe to ScaleWithTech" (or a
-    bare "Subscribe") does not satisfy the subscribe step.
-
-    Sample18 ended "...scalewithtech.daily. Myth checked." — a
-    meaningless loop slogan after the CTA. Sample22: the numbers
-    must say what they mean, and the outro thanks the viewer."""
-    text = " ".join((narration or "").lower().split())
+    comment question -> labelled Comment 1/2/3 -> exact
+    "Thank you precious viewers for watching. Subscribe to
+    ScaleWithTech for daily tech insights and interesting
+    real-time facts. See you in the next video.", nothing after.
+    Website + Instagram are on screen / in metadata, never spoken
+    in the outro. The old "Subscribe on YouTube. website.
+    Instagram. See you in the next one." tail is rejected.
+    """
+    raw = " ".join((narration or "").split())
+    text = raw.lower()
     reasons: list[str] = []
-    if fmt == "short":
-        # Natural Short outro: thank-you, a face-to-face question,
-        # one-word labelled meanings, exact subscribe. Website and
-        # Instagram are on-screen + description, not spoken tail.
-        # Timing is no longer a reason to rush the goodbye.
-        if not re.search(r"\bthank you,?\s+precious viewers\b", text):
-            reasons.append("outro missing standard thank-you "
-                           "'Thank you, precious viewers'")
-        if not re.search(r"comment 1 \S+, 2 \S+, (?:or )?3 \S+", text):
-            reasons.append("short outro comment meanings must be "
-                           "one word each ('Comment 1 keys, 2 partial, "
-                           "3 readonly')")
-        if not re.search(r"\bsubscribe on youtube\b", text):
-            reasons.append("outro missing exact 'Subscribe on YouTube'")
-        if re.search(r"\bsubscribe to\b", text):
-            reasons.append("outro says 'Subscribe to ...'; standard "
-                           "is 'Subscribe on YouTube'")
-        words = len(text.split())
-        if words > 24:
-            reasons.append(f"short CTA tail {words} words exceeds "
-                           "natural outro cap (24 words)")
-        if text and not text.rstrip(".!?").endswith("subscribe on youtube"):
-            reasons.append("short CTA must end on 'Subscribe on YouTube.'")
-        return reasons
-    thank_you = re.search(r"\bthank you,?\s+precious viewers\b", text)
-    if not thank_you:
-        reasons.append(
-            "outro missing standard thank-you "
-            "'Thank you, precious viewers'")
     comment = LABELLED_COMMENT_RE.search(text)
+    question = re.search(r"[^.!?]*\?[^.!?]*comment 1\b", text)
+    if not question:
+        reasons.append(
+            "outro missing comment question before Comment 1/2/3 "
+            "and before the exact outro")
     if not comment:
         reasons.append(
             "outro comment 1/2/3 meanings not labelled "
             "('Comment 1 for ..., 2 for ..., or 3 for ...')")
-    subscribe = re.search(r"\bsubscribe on youtube\b", text)
-    if not subscribe:
+    outro_at = raw.find(STANDARD_OUTRO)
+    if outro_at < 0:
         reasons.append(
-            "outro missing exact 'Subscribe on YouTube' "
-            "(not 'Subscribe to ScaleWithTech')")
-    if re.search(r"\bsubscribe to\b", text):
+            f"outro must end exactly '{STANDARD_OUTRO}'")
+    if WEBSITE in text or INSTAGRAM_HANDLE in text:
         reasons.append(
-            "outro says 'Subscribe to ...'; standard outro is "
-            "'Subscribe on YouTube'")
-    if WEBSITE not in text:
-        reasons.append(f"outro missing website {WEBSITE}")
-    if INSTAGRAM_HANDLE not in text:
+            "website/Instagram belong on screen and in metadata, "
+            "not in spoken outro narration")
+    if "subscribe on youtube" in text or \
+            "see you in the next one" in text or \
+            "thank you, precious viewers" in text:
         reasons.append(
-            f"outro missing Instagram {INSTAGRAM_HANDLE}")
+            "old outro wording rejected; use the exact standard "
+            "outro")
     positions = [
-        thank_you.start() if thank_you else -1,
+        question.start() if question else -1,
         comment.start() if comment else -1,
-        subscribe.start() if subscribe else -1,
-        text.find(WEBSITE),
-        text.find(INSTAGRAM_HANDLE),
+        outro_at,
     ]
     if all(pos >= 0 for pos in positions) \
             and positions != sorted(positions):
         reasons.append(
-            "outro order must be thank-you, labelled Comment "
-            "1/2/3, Subscribe on YouTube, website, Instagram")
-    tail = text.rsplit(INSTAGRAM_HANDLE, 1)[-1] \
-        if INSTAGRAM_HANDLE in text else ""
-    if tail.strip(" .!?"):
+            "outro order must be comment question, labelled "
+            "Comment 1/2/3, then the exact outro")
+    if outro_at >= 0 and raw[outro_at + len(STANDARD_OUTRO):].strip():
         reasons.append(
-            f"loop padding after Instagram CTA: '{tail.strip()}'")
+            "padding after exact outro: "
+            f"'{raw[outro_at + len(STANDARD_OUTRO):].strip()}'")
     return reasons
 
 
@@ -512,18 +786,23 @@ def label_fragment_reasons(text: str) -> list[str]:
     # empty" / "...keys of another" — adjective/determiner stranded
     # by a word cap is a fragment even though it is a content word.
     if last in ("empty", "another", "other", "each", "whose",
-                "which", "who"):
+                "which", "who", "new", "changed", "latest",
+                "personalised", "personalized", "such", "real",
+                "quick", "tiny", "sent", "phone", "rather",
+                "instead", "actually", "whether", "how",
+                "valid", "other's"):
         reasons.append(f"label ends on stranded '{words[-1]}'")
     if re.search(r"\b(?:with|needs|requires|wants|an|a|the) "
                  r"(?:empty|duplicate|late|unusual|sensible|careful|"
-                 r"relevant|explicit|valid|mutable|partial)$",
+                 r"relevant|explicit|valid|mutable|partial|new|"
+                 r"changed|latest)$",
                  lowered):
         reasons.append("label ends mid-list after 'with'")
     if re.search(r"\b(?:whose|which|who|that) (?:is|are|was|were) "
                  r"(?:safe|fine|ok|okay)\b", lowered):
         reasons.append("label has stranded relative clause")
     if re.search(r"(?:\b(?:a|an|the|with|by)|,)\s+"
-                 r"(?:\w+,\s*)?(?:explicit|deterministic|unique|"
+                 r"(?:\w+,?\s+)?(?:explicit|deterministic|unique|"
                  r"optional|public|private|personal|static|dynamic|"
                  r"careful|relevant|sensible)$", lowered):
         reasons.append("label ends on stranded adjective")
@@ -531,6 +810,91 @@ def label_fragment_reasons(text: str) -> list[str]:
             and last not in ("rival", "signal", "total", "final",
                              "central", "general", "local", "global"):
         reasons.append("label ends on article+adjective with no noun")
+    # Word-cap fragments: "React state should be treated" (missing
+    # complement), "Creating a new array gives React" (missing
+    # object), "...latest state and avoid" (stranded verb).
+    if re.search(r"\b(?:should|must|can|could|will|would) be "
+                 r"\w+(?:ed|en)$", lowered):
+        reasons.append("label ends on modal passive with no complement")
+    if re.search(r"\b(?:gives|give|avoids|receives|returns|creates) "
+                 r"[A-Z][A-Za-z]*$", label):
+        reasons.append("label ends on verb+name with no object")
+    if re.search(r"\band (?:avoid|use|check|keep|watch|test|verify|"
+                 r"measure|choose|name|state)$", lowered):
+        reasons.append("label ends on stranded verb after 'and'")
+    # Comment-label prefixes cut at two words: "debounce for",
+    # "fetching one", "constraints using", "deploy it" — a label
+    # meaning must be a noun/gerund phrase with its object, never
+    # a stranded preposition, quantifier, gerund or pronoun.
+    if last in ("for", "one", "using", "it", "this", "that",
+                "them", "they", "more", "most", "very", "so",
+                "until", "across", "into", "onto", "upon",
+                "toward", "towards", "behind", "beyond",
+                "alongside", "within", "without", "during",
+                "before", "after", "between", "through",
+                "against", "under", "over", "from", "with",
+                "by", "at", "in", "on", "to", "of"):
+        reasons.append(f"label ends on stranded '{words[-1]}'")
+    clean = [w.strip(".,;:!?()[]\"'").lower() for w in words]
+    if last == "all" and not has_finite_verb(clean[:-1]):
+        reasons.append("label ends on stranded 'all'")
+    if last == "itself" and len(clean) >= 2 and \
+            clean[-2] in ("becoming", "being", "turning"):
+        reasons.append("label ends on stranded 'itself'")
+    if clean and clean[0] in ("and", "or", "so", "such", "as",
+                              "whether", "how"):
+        reasons.append(f"label starts on stranded '{words[0]}'")
+    if len(clean) >= 2 and clean[0] in _VERBS \
+            and clean[0].endswith(("s", "es")) \
+            and clean[0] not in _AUX_VERBS \
+            and clean[1] not in ("and", "or", "that") \
+            and not has_finite_verb(clean[1:2]):
+        reasons.append("label starts on verb with no subject")
+    _label_nouns = {
+        "pack", "boxes", "score", "signal", "change", "update",
+        "check", "test", "watch", "state", "form", "light",
+        "junk", "code", "data", "type", "types", "name", "names",
+        "key", "keys", "row", "rows", "page", "pages", "list",
+        "lists", "map", "maps", "set", "sets", "range", "ranges",
+        "value", "values", "result", "results", "input", "inputs",
+        "output", "outputs", "request", "requests", "response",
+        "responses", "event", "events", "stream", "streams",
+        "cache", "caches", "index", "indexes", "model", "models",
+        "folder", "folders", "message", "messages", "sender",
+        "senders", "translation", "translations", "meaning",
+        "meanings", "metadata", "graph", "cursor", "parameters",
+        "parameter", "constraints", "constraint", "generics",
+        "generic", "unknown", "top", "static", "open", "extra",
+        "deterministic", "unique", "sorting", "anchoring",
+        "fetching", "deploying", "forming", "using", "checking",
+        "verifying", "reporting", "meaning", "let", "const", "var",
+        "paint", "render", "verify", "retain", "delay", "delays",
+        "reads", "writes", "calls", "checks", "tests", "runs",
+        "load", "contract", "success", "input", "hotspot", "trap"}
+    # A label with an earlier finite verb ends on its object
+    # noun even when that noun is a verb homograph ("adds
+    # delays", "by distance estimate"); an imperative with a
+    # what/how clause ("Watch what closures retain") is complete.
+    if len(clean) >= 2 and clean[-1] in _VERBS \
+            and clean[-1] not in _label_nouns \
+            and not clean[-1].endswith("ing") \
+            and not has_finite_verb(clean[:-1]) \
+            and not any(w in clean for w in (
+                "what", "how", "whether", "which", "who", "when",
+                "where", "why", "everything", "something",
+                "anything", "nothing")) \
+            and clean[-2] not in (
+                "on", "during", "before", "after", "in", "for",
+                "with", "by", "to", "from", "at", "into", "over",
+                "under", "through", "against", "without"):
+        reasons.append(
+            f"label ends on verb '{words[-1]}' with no object")
+    if len(clean) <= 4 and re.search(
+            r"\b(?:is|are|was|were) \w+$", lowered) and last not in (
+            "explicit", "ready", "safe", "available", "complete",
+            "visible", "hidden", "valid", "stable", "fresh",
+            "stale", "empty", "full", "open", "closed"):
+        reasons.append("label ends on auxiliary plus one word")
     return reasons
 
 
@@ -584,6 +948,7 @@ _GENERIC_COMMENT_LABELS = frozenset({
     "simplicity", "mechanism", "failure",
     "lesson", "concept", "approach", "option", "options", "next",
     "beat", "empty", "another", "other", "test", "keep",
+    "message", "model", "folder", "first", "second", "third",
     "name", "verify", "measure", "choose", "watch", "state"})
 
 
@@ -1066,8 +1431,9 @@ def natural_teaching_reasons(scenes: list, fmt: str = "short") -> list[str]:
     every bit: a concrete example/mechanism scene, complete points
     with causal links, direct address/signposting, breathable
     sentence lengths, and a concrete application before the CTA.
-    Short timing target is 50-75s (hard <80s); completeness wins
-    over squeezing into the old tight 35-45s band.
+    Flagship Short: 30-45s, one idea, exactly three beats, proof,
+    loop/application, exact outro. Concise complete sentences fit;
+    narration is never rushed to fit.
     """
     scene_list = list(scenes or [])
     if fmt == "short" and len(scene_list) < 6:
@@ -1091,11 +1457,10 @@ def natural_teaching_reasons(scenes: list, fmt: str = "short") -> list[str]:
     points = [s for s in scene_list
               if str(_field(s, "kind", "")) == "point"]
     if fmt == "short":
-        if len(scene_list) < 8:
+        if len(scene_list) < 7:
             reasons.append(
-                f"only {len(scene_list)} scenes; natural Short "
-                "needs hook, 3 points, example/mechanism, trap, "
-                "recap and CTA")
+                f"only {len(scene_list)} scenes; flagship Short "
+                "needs hook, 3 beats, proof, loop and CTA")
         if not any(str(_field(s, "kind", "")) in
                    ("diagram", "code", "fact", "demo_output")
                    for s in scene_list):
@@ -1104,23 +1469,23 @@ def natural_teaching_reasons(scenes: list, fmt: str = "short") -> list[str]:
                 "must show the idea happening, not only state it")
         for scene in points[:3]:
             text = str(_field(scene, "narration", "") or "")
-            if len(text.split()) < 11:
+            if len(text.split()) < 7:
                 reasons.append(
-                    "numbered point too compressed for natural "
+                    "numbered beat too compressed for complete "
                     f"teaching ({len(text.split())} words): "
                     f"'{text[:70]}'")
         causal = len(re.findall(
             r"\b(?:because|so|therefore|that means|for example|"
             r"when|before|after|instead|watch|notice|which|while|"
             r"without|until|through)\b", lowered))
-        if causal < 3:
+        if causal < 2:
             reasons.append(
-                "points lack causal/example links; explain why "
+                "beats lack causal/example links; explain why "
                 "each step happens, not only what it is")
     direct = len(re.findall(
         r"\b(?:you|your|let's|ask yourself|notice|watch|try|"
         r"stay with me|here's why|in your own)\b", lowered))
-    if direct < (3 if fmt == "short" else 5):
+    if direct < (2 if fmt == "short" else 5):
         reasons.append(
             "narration is not face-to-face: use direct address, "
             "signposting and a concrete viewer application")
@@ -1129,7 +1494,13 @@ def natural_teaching_reasons(scenes: list, fmt: str = "short") -> list[str]:
                       for s in scene_list
                       if str(_field(s, "kind", "")) == "recap"), "")
         if recap and not re.search(
-                r"\b(?:you|your|check|watch|notice|try|ask|next time|code|coding|software|developer|"
+                # Plural bridge subjects ("Developers call this a
+                # pipeline") are the same concrete coding
+                # application as the singular; the flagship loop
+                # bridges curiosity back to coding by design.
+                # A comparison loop's choose/when decision
+                # criteria are the concrete application.
+                r"\b(?:you|your|check|watch|notice|try|ask|choose|next time|code|coding|software|developers?|programmers?|engineers?|"
                 r"in review|in production|in your editor)\b",
                 recap, re.IGNORECASE):
             reasons.append(
@@ -1208,18 +1579,20 @@ def teaching_density_reasons(scenes: list, fmt: str = "short", *,
     if fmt == "short":
         points = [s for s in scenes
                   if str(_field(s, "kind", "")) == "point"]
-        if len(points) < 3:
-            reasons.append(f"only {len(points)} teaching points")
+        if len(points) != 3:
+            reasons.append(
+                f"flagship Short needs exactly 3 beats, "
+                f"found {len(points)}")
         for scene in scenes:
             if str(_field(scene, "kind", "")) != "recap":
                 continue
             recap = str(_field(scene, "narration", "") or "").strip()
             sentences = [s for s in re.split(
                 r"(?<=[.!?])\s+", recap) if s.strip()]
-            if len(sentences) > 2 or len(recap.split()) > 36:
+            if len(sentences) > 2 or len(recap.split()) > 22:
                 reasons.append(
-                    "short recap must be a brief decision/bridge "
-                    "plus one concrete application, not a repeat "
+                    "short loop/recap must be brief decision/bridge "
+                    "plus concrete application, not a repeat "
                     f"({len(recap.split())} words, "
                     f"{len(sentences)} sentences)")
     return list(dict.fromkeys(reasons))
@@ -1371,26 +1744,50 @@ def checklist_voice_screen_reasons(scenes: list) -> list[str]:
 
 
 def intro_outro_exact_reasons(scenes: list, fmt: str) -> list[str]:
-    """Exact standard intro/outro, both formats, no drift."""
+    """Exact flagship intro/outro, format-specific, no drift.
+
+    Short: "Hi precious viewers." then the hook sentence at once.
+    Long: the full exact daily-tech-insights intro. Both formats:
+    comment question + labelled Comment 1/2/3, then the exact
+    spoken outro; website/Instagram on screen + metadata only.
+    """
     reasons: list[str] = []
     if not scenes:
         return ["missing scenes for intro/outro"]
-    first = str(_field(scenes[0], "narration", "") or "")
-    expected = ("Hi precious viewers, welcome to ScaleWithTech."
-                if fmt == "long" else "Hi precious viewers.")
-    if not first.startswith(expected):
-        reasons.append(f"intro must open exactly '{expected}'")
+    first = " ".join(str(_field(scenes[0], "narration", "") or "")
+                     .split())
+    if fmt == "short":
+        expected = STANDARD_INTRO_SHORT
+        if not first.startswith(expected):
+            reasons.append(
+                f"short intro must open exactly '{expected}' "
+                "with the hook immediately after")
+        else:
+            rest = first[len(expected):].strip()
+            if not rest:
+                reasons.append(
+                    "short hook missing after precious-viewers line")
+            elif re.match(r"welcome to scalewithtech\b", rest,
+                          re.IGNORECASE):
+                reasons.append(
+                    "short intro delays hook with welcome line; "
+                    "precious line then hook only")
+            elif re.match(r"(?:today|in this video|let's|here is|"
+                          r"here's|first)\b", rest, re.IGNORECASE):
+                reasons.append(
+                    "short hook delayed by signpost after "
+                    "precious-viewers line")
+    else:
+        expected = STANDARD_INTRO_LONG
+        if not first.startswith(expected):
+            reasons.append(
+                f"long intro must open exactly '{expected}'")
     last = str(_field(scenes[-1], "narration", "") or "")
     reasons.extend(cta_reasons(last, fmt))
-    if fmt == "long":
-        tail = ("Subscribe on YouTube. scalewithtech.pages.dev. "
-                "Instagram: scalewithtech.daily.")
-        if not last.rstrip().endswith(tail):
-            reasons.append(
-                "long outro must end exactly 'Subscribe on YouTube. "
-                "scalewithtech.pages.dev. Instagram: "
-                "scalewithtech.daily.'")
-    return reasons
+    if not last.rstrip().endswith(STANDARD_OUTRO):
+        reasons.append(
+            f"outro must end exactly '{STANDARD_OUTRO}'")
+    return list(dict.fromkeys(reasons))
 
 
 def code_syntax_reasons(code: str, language: str = "") -> list[str]:
@@ -1504,3 +1901,131 @@ def code_syntax_reasons(code: str, language: str = "") -> list[str]:
                  r"let|var|await|new|typeof|instanceof)\s*$", tail):
         return ["code ends mid-statement (truncated)"]
     return []
+
+
+# ---------------------------------------------------------------------------
+# Flagship gate helpers: repeated labels / caption duplication / recap.
+# Spam Short 5.5/10: the same three labels ("Message features scored /
+# Model predicts junk / Folder decided") sat on screen for 62s, text
+# slides duplicated the captions, and the recap repeated the recap.
+
+def _norm_label(text) -> str:
+    text = re.sub(r"^\d+\s*[·.)]\s*", "", str(text or "").strip())
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def repeated_label_reasons(scenes: list) -> list[str]:
+    """Same bullet/label set on screen in 3+ scenes = template hold.
+
+    Recap + CTA may share the comment meanings (2 scenes); hook +
+    diagram + recap + CTA all carrying the identical three labels
+    for the whole video is the spam-Short defect and rejects.
+    Individual labels repeated as bullets in 4+ scenes also reject.
+    """
+    from collections import Counter
+    set_counts: Counter = Counter()
+    label_counts: Counter = Counter()
+    for scene in scenes or []:
+        labels = [_norm_label(b) for b in
+                  (_field(scene, "bullets", ()) or ())]
+        labels = [label for label in labels
+                  if label and not re.fullmatch(r"\d+ \d+", label)]
+        if len(labels) >= 2:
+            set_counts[tuple(sorted(labels))] += 1
+        for label in set(labels):
+            label_counts[label] += 1
+    reasons = []
+    for label_set, count in set_counts.items():
+        if count >= 3:
+            reasons.append(
+                f"same {len(label_set)} on-screen labels repeated in "
+                f"{count} scenes: {'; '.join(label_set[:3])}")
+    for label, count in label_counts.items():
+        if count >= 4 and len(label.split()) >= 2:
+            reasons.append(
+                f"on-screen label '{label}' repeated in {count} scenes")
+    return reasons
+
+
+_CAPTION_STOPWORDS = frozenset(
+    "the a an and or of to in on for with is are was were be been "
+    "it its this that you your we our they their as at by from "
+    "one two three".split())
+
+
+def caption_body_duplication_reasons(scenes: list) -> list[str]:
+    """Point body panel repeating the narration the captions carry.
+
+    Burned captions always show (Camera review); de-dup therefore
+    shortens the on-screen body to a brief clause when a mechanism
+    mock is present. A body that is (near-)verbatim narration of
+    10+ words, in a scene whose heading also repeats it, crowds the
+    frame with the same sentence three times (spam 5.5/10).
+    """
+    reasons = []
+    for scene in scenes or []:
+        kind = str(_field(scene, "kind", ""))
+        if kind not in ("point", "fact", "pitfall", "chapter"):
+            continue
+        body = str(_field(scene, "body", "") or "").strip()
+        narration = str(_field(scene, "narration", "") or "")
+        narration = re.sub(
+            r"^(?:one|two|three|trap|fix)[.:]\s+", "", narration,
+            flags=re.IGNORECASE)
+        body_words = [w for w in _norm_label(body).split()
+                      if w not in _CAPTION_STOPWORDS]
+        if len(body_words) < 10:
+            continue
+        narr_words = {w for w in _norm_label(narration).split()
+                      if w not in _CAPTION_STOPWORDS}
+        if not narr_words:
+            continue
+        overlap = len(set(body_words) & narr_words) / len(set(body_words))
+        heading = _norm_label(_field(scene, "heading", ""))
+        heading_repeats = bool(heading) and heading in _norm_label(body)
+        if overlap >= 0.9 and heading_repeats:
+            reasons.append(
+                f"{kind} body repeats narration verbatim and heading "
+                f"repeats body (caption duplication/crowding): "
+                f"'{body[:60]}'")
+    return reasons
+
+
+def recap_repeat_reasons(scenes: list) -> list[str]:
+    """Recap must not re-list all three labels / repeat itself.
+
+    Spam Short: 62s recap repeated the recap. Recap narration that
+    enumerates the three diagram/recap labels again, or repeats a
+    sentence already spoken in the recap, rejects. CTA bullets must
+    be comment meanings, not the recap set verbatim when a recap
+    already showed it AND the narration labels differ.
+    """
+    reasons = []
+    scene_list = list(scenes or [])
+    recap = next((s for s in scene_list
+                  if str(_field(s, "kind", "")) == "recap"), None)
+    if recap is None:
+        return reasons
+    narration = str(_field(recap, "narration", "") or "")
+    # Long checklist is a spoken practice list, not a Short recap
+    # repeat, when it carries 4+ items and labels appear nowhere else
+    # (repeated_label_reasons gates that separately).
+    if "checklist" in str(_field(recap, "heading", "")).lower() and \
+            len(_field(recap, "bullets", ()) or ()) >= 4:
+        labels = []
+    else:
+        labels = [_norm_label(b) for b in
+                  (_field(recap, "bullets", ()) or ())]
+    labels = [label for label in labels if len(label.split()) >= 2]
+    spoken = _norm_label(narration)
+    listed = [label for label in labels if label and label in spoken]
+    if len(listed) >= 3:
+        reasons.append(
+            "recap narration re-lists all three labels "
+            f"({'; '.join(listed[:3])})")
+    sentences = [re.sub(r"[^a-z0-9 ]", "", s.lower()).strip()
+                 for s in re.split(r"(?<=[.!?])\s+", narration)
+                 if len(s.split()) >= 5]
+    if len(sentences) != len(set(sentences)):
+        reasons.append("recap repeats its own sentence")
+    return reasons

@@ -95,14 +95,24 @@ flowchart LR
   native 4K (Short 2160x3840, long 3840x2160) over a readability scrim; code/demo/recap scenes keep
   the 2D background; any 3D failure falls back to 2D. `SWT_NO_3D=1`
   disables. See `docs/ENGINE.md` §10.
-- **Scripts**: Shorts are 100–165 words with a two-second hook, three key
-  ideas, code, the common trap, a fact, and a call to action. Long-form is
-  ~1,050–1,750 words: hook, roadmap, why it matters, four deep-dive parts,
-  code walkthrough, pitfalls, context, checklist, exercise, recap.
-- **Quality gates** check script length, banned filler, JS syntax
-  (`node --check`), resolution, duration, codec, black frames, audio level,
-  caption coverage, and freeze detection (no stagnant scenes). A failed
-  gate keeps the artifact and blocks publish.
+- **Scripts (flagship checklist default)**: Short intro is exactly
+  "Hi precious viewers." with the hook immediately after and a bold
+  thumbnail/hook in frame one; Shorts are 30–45s, one idea, three
+  beats, real code/demo, loop. Long intro is the full "Hi precious
+  viewers, welcome to ScaleWithTech."; Longs have 5–8 chapters,
+  roadmap, code typing, before/after, mistake, fix, exercise,
+  mid-video hook, end screen and thumbnail, with a promo Short only
+  after the Long is approved. Both end thank-you → meaningful
+  comment question → labelled Comment 1/2/3 → Subscribe on YouTube
+  → scalewithtech.pages.dev → Instagram → "See you in the next one."
+- **Quality gates** self-review every generated video against the
+  flagship checklist: hook/thumbnail, real code/demo, cinematic
+  motion, zero filler/fake metrics/truncation, exact intro/outro,
+  watermark/4K/SEO/playlist/AI disclosure/not-made-for-kids, exact
+  voice/caption match, Instagram cover/caption, and user approval
+  before YouTube + Instagram publish. Any fail keeps the artifact
+  as needs-improvement, blocks sending it to the user as ready,
+  and blocks publish.
 
 ## Workflows (exactly two)
 

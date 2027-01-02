@@ -8,6 +8,18 @@ Owner email notifications (notify.py, Gmail SMTP): one mail after
 generation completes, a second with the YouTube link (plus Instagram
 status) after publishing. Fail-soft — email can never fail a run.
 
+Flagship gate (flagship_gate.py): every script is finalised and
+self-reviewed pre-render (bounded repair passes; LLM scripts fall
+back to curated), then the rendered artifact is gated post-render
+against the 8 criteria + Short/Long checklist. Only
+ready_for_user_review artifacts are emailed as ready;
+publish_ready additionally requires derived user approval (manual
+publish tick / resumed schedule / local --publish; the
+PAUSE_PUBLISHING pause is never lifted here). Any gate/approval
+fail keeps the artifact in needs_improvement with remediation
+reasons and blocks YouTube + Instagram; an Instagram derivative
+failure alone blocks Instagram only.
+
 Topic selection (never runs out of content): the content mix is
 decided first, deterministically by date+slot (topics.content_kind_for):
 Shorts/Reels exactly 70% JS/frameworks/coding + 30% generic tech
@@ -62,8 +74,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import (catalogue30k, demos, evergreen, instagram, llm, metadata as metadata_mod, music as music_mod,
-               notify, prosody, quality, render, script as script_mod, trending, tts, visuals)
+from . import (catalogue30k, demos, evergreen, flagship_gate, instagram, llm, metadata as metadata_mod, music as music_mod,
+               notify, prosody, quality, render, script as script_mod, storyboard, trending, tts, visuals)
 from .captions import build_captions, to_srt
 from .config import (FORMATS, THUMBNAIL_JPEG_QUALITY,
                      THUMBNAIL_TARGET_MAX_BYTES, scene_gap_seconds,
@@ -227,6 +239,120 @@ def playlist_step(fmt: str, publish: str | None, youtube_status: str,
         return {"status": "failed", "playlists": [],
                 "reason": f"unexpected playlist error "
                           f"({type(exc).__name__}: {exc})"}
+
+
+def _mechanism_kind_for(script, topic) -> str:
+    """Cover/proof mechanism kind the renderer actually draws.
+
+    Storyboard topics (camera OCR, spam filter, physical mechanisms)
+    carry their authored kind; otherwise the proof scene decides:
+    typed code, terminal output or mechanism diagram. Passed into
+    metadata.build_metadata so the IG cover/promo package names the
+    same mechanism the thumbnail draws.
+    """
+    board = storyboard.storyboard_for(topic)
+    if board:
+        return str(board.get("thumbnail_kind") or board.get("kind") or "")
+    kinds = [scene.kind for scene in script.scenes]
+    if any(scene.kind in ("code", "demo_code") and scene.code.strip()
+           for scene in script.scenes):
+        return "typed_code"
+    if "demo_output" in kinds:
+        return "terminal_output"
+    if "diagram" in kinds:
+        return "mechanism_diagram"
+    return ""
+
+
+def _script_qa_bundle(script, topic, fmt: str, content_kind: str):
+    """Script QA + premium content gates merged into one verdict.
+
+    Returns (script_qa, technical, lesson_has_code). Technical =
+    long-form teaching a code topic (facts/career/curiosity episodes
+    legitimately have no code scene).
+    """
+    script_qa = script_mod.qa_script(script, topic)
+    curiosity = content_kind == "curiosity"
+    technical = (fmt == "long" and not curiosity
+                 and topic.category not in ("Tech Facts", "Career"))
+    canonical = None if curiosity else script_mod.canonical_for_text(
+        " ".join([topic.title, topic.slug.replace("-", " "),
+                  *topic.points, *topic.tags]),
+        title_text=topic.title,
+        require_title=topic.origin in {"curated", "evergreen"})
+    lesson_has_code = bool(topic.code.strip()) or bool(
+        canonical is not None and canonical.code.strip())
+    content_qa = quality.qa_script_content(
+        script, fmt=fmt, technical=technical,
+        lesson_has_code=lesson_has_code, topic=topic)
+    merged = {**script_qa,
+              "checks": script_qa["checks"] + content_qa["checks"],
+              "passed": script_qa["passed"] and content_qa["passed"],
+              "warnings": content_qa["warnings"]}
+    return merged, technical, lesson_has_code
+
+
+def _planned_voice(profile, fmt: str) -> dict:
+    return {"choice": profile.choice, "voice": profile.voice,
+            "kokoro_voice": (tts.tts_kokoro.VOICE
+                             if profile.choice == "kokoro" else None),
+            "kokoro_speed": (tts.tts_kokoro.SPEEDS.get(fmt)
+                             if profile.choice == "kokoro" else None)}
+
+
+def _flagship_pre_render(script, topic, fmt: str, on: date, slot: int,
+                         content_kind: str, approval: dict,
+                         profile) -> dict:
+    """One self-review evaluation: script QA + metadata + pre gate.
+
+    Metadata is built with the real mechanism_kind and
+    approved=False always: a Long promo Short stays
+    awaiting_approval until the rendered Long passes the gate, is
+    approved and actually publishes (see run()).
+    """
+    script_qa, technical, lesson_has_code = _script_qa_bundle(
+        script, topic, fmt, content_kind)
+    mechanism_kind = _mechanism_kind_for(script, topic)
+    meta = metadata_mod.build_metadata(
+        script, topic, on, slot=slot, mechanism_kind=mechanism_kind,
+        approved=False)
+    gate = flagship_gate.evaluate_flagship_gate(
+        fmt=fmt, script=script, topic=topic, metadata=meta,
+        script_qa=script_qa, approval_context=approval,
+        voice=_planned_voice(profile, fmt),
+        mechanism_kind=mechanism_kind, stage="pre_render")
+    return {"gate": gate, "metadata": meta, "script_qa": script_qa,
+            "technical": technical, "lesson_has_code": lesson_has_code,
+            "mechanism_kind": mechanism_kind}
+
+
+def _flagship_self_review(initial_script, topic, fmt: str, on: date,
+                          slot: int, content_kind: str,
+                          approval: dict, profile, *,
+                          is_llm: bool, fallback_factory=None,
+                          allow_repair: bool = True) -> dict:
+    """Finalise + bounded self-review/repair, curated fallback for LLM.
+
+    LLM scripts are finalised via script.finalise_flagship_script
+    (when available) before the first pre-render gate, then repaired
+    in bounded deterministic passes; an LLM script that still fails
+    falls back to the curated build_script. Curated scripts get the
+    same bounded repair passes. The result is never silently
+    upgraded: a script that still fails renders as an artifact in
+    needs_improvement state and cannot be sent ready or published.
+    """
+    finalise = getattr(script_mod, "finalise_flagship_script", None)
+    repair = (lambda script: finalise(script, topic)) \
+        if allow_repair and finalise is not None else None
+    return flagship_gate.run_self_review(
+        initial_script,
+        evaluate=lambda script: _flagship_pre_render(
+            script, topic, fmt, on, slot, content_kind, approval,
+            profile),
+        repair=repair,
+        fallback=fallback_factory if is_llm else None,
+        repair_first=is_llm,
+        initial_label="llm" if is_llm else "curated")
 
 
 @dataclass
@@ -510,7 +636,10 @@ def _candidates(fmt: str, on: date, slot: int, topic_slug: str | None,
 def _provisional_metadata(candidate: Candidate, fmt: str, on: date, slot: int):
     script = script_mod.build_script(candidate.topic, fmt,
                                      angle=candidate.angle, cycle=candidate.cycle)
-    meta = metadata_mod.build_metadata(script, candidate.topic, on, slot=slot)
+    meta = metadata_mod.build_metadata(
+        script, candidate.topic, on, slot=slot,
+        mechanism_kind=_mechanism_kind_for(script, candidate.topic),
+        approved=False)
     return script, meta
 
 
@@ -584,6 +713,14 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
              profile.voice, profile.rate, profile.pitch)
     if source not in ("auto", "trending", "backup"):
         raise ValueError(f"Invalid source: {source!r} (auto|trending|backup)")
+    # Approval for this exact run, derived without workflow edits:
+    # manual publish tick / resumed schedule / local --publish.
+    # Publish-off preview generation needs no approval to generate;
+    # publish_ready (flagship_gate) additionally requires it. The
+    # PAUSE_PUBLISHING pause is never lifted here.
+    approval = flagship_gate.derive_approval(publish, env=os.environ)
+    log.info("Approval: %s (%s) — %s", approval["status"],
+             approval["source"], approval["reason"])
 
     # Fetch upload history once, only when publishing is intended.
     uploads: list[dict] | None = None
@@ -641,47 +778,56 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     log.info("Visual variant: palette=%s pattern=%s progress=%s",
              variant.palette.name, variant.pattern, variant.progress_style)
 
-    script = (llm.maybe_llm_script(topic, fmt, angle=angle, cycle=cycle)
-              if use_llm and topic.origin not in ("coding-demo",
-                                                  "curiosity")
-              else None) \
-        or script_mod.build_script(topic, fmt, angle=angle, cycle=cycle)
+    llm_script = (llm.maybe_llm_script(topic, fmt, angle=angle,
+                                       cycle=cycle)
+                  if use_llm and topic.origin not in ("coding-demo",
+                                                      "curiosity")
+                  else None)
+    is_llm = llm_script is not None
+    initial_script = llm_script or script_mod.build_script(
+        topic, fmt, angle=angle, cycle=cycle)
     if max_scenes:
-        script.scenes = script.scenes[:max_scenes]
-    script_qa = script_mod.qa_script(script, topic)
-    # Premium content gates (filler, repeats, truncated bullets, code
-    # presence, hook) merged into script_qa so the publish gate and
-    # qa-report.json see one verdict. Technical = long-form teaching a
-    # code topic (facts/career episodes legitimately have no code scene).
-    curiosity = candidate.content_kind == "curiosity"
-    technical = (fmt == "long" and not curiosity
-                 and topic.category not in ("Tech Facts", "Career"))
-    _canonical = None if curiosity else script_mod.canonical_for_text(
-        " ".join([topic.title, topic.slug.replace("-", " "),
-                  *topic.points, *topic.tags]),
-        title_text=topic.title,
-        require_title=topic.origin in {"curated", "evergreen"})
-    lesson_has_code = bool(topic.code.strip()) or bool(
-        _canonical is not None and _canonical.code.strip())
-    content_qa = quality.qa_script_content(
-        script, fmt=fmt, technical=technical,
-        lesson_has_code=lesson_has_code, topic=topic)
-    script_qa = {**script_qa,
-                 "checks": script_qa["checks"] + content_qa["checks"],
-                 "passed": script_qa["passed"] and content_qa["passed"],
-                 "warnings": content_qa["warnings"]}
-    log.info("Script source=%s words=%d qa_passed=%s",
-             script.source, script.word_count, script_qa["passed"])
+        # Dev truncation: gate honestly records needs_improvement;
+        # repair must not silently un-truncate the requested render.
+        initial_script.scenes = initial_script.scenes[:max_scenes]
+    review = _flagship_self_review(
+        initial_script, topic, fmt, on, slot, candidate.content_kind,
+        approval, profile, is_llm=is_llm,
+        fallback_factory=(lambda: script_mod.build_script(
+            topic, fmt, angle=angle, cycle=cycle)) if is_llm else None,
+        allow_repair=not max_scenes)
+    script = review["script"]
+    payload = review["payload"]
+    script_qa = payload["script_qa"]
+    technical = payload["technical"]
+    mechanism_kind = payload["mechanism_kind"]
+    pre_render_gate = review["gate"]
+    self_review_history = review["history"]
+    log.info("Script source=%s words=%d qa_passed=%s "
+             "flagship_pre_render=%s used_fallback=%s",
+             script.source, script.word_count, script_qa["passed"],
+             pre_render_gate["state"], review["used_fallback"])
+    for entry in self_review_history:
+        log.info("Self-review %s/%s pass %d: pre_render_passed=%s %s",
+                 entry["source"], entry["action"], entry["pass"],
+                 entry["pre_render_passed"],
+                 "; ".join(entry["blocking_reasons"][:2]))
     for check in script_qa["checks"]:
         if not check["ok"]:
             log.warning("Script QA: %s — %s", check["name"], check["detail"])
+    if not pre_render_gate["pre_render_passed"]:
+        log.warning("Flagship pre-render gate needs_improvement: %s",
+                    "; ".join(pre_render_gate["blocking_reasons"][:4]))
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    meta = metadata_mod.build_metadata(script, topic, on, slot=slot)
+    meta = payload["metadata"]
     meta["variant"] = variant.to_dict()
     (out_dir / "script.json").write_text(
         json.dumps({"topic": topic.slug, "script": script.to_dict(),
-                    "qa": script_qa}, indent=2), encoding="utf-8")
+                    "qa": script_qa,
+                    "flagship_gate_pre_render": pre_render_gate,
+                    "self_review": self_review_history}, indent=2),
+        encoding="utf-8")
     (out_dir / "upload-metadata.json").write_text(
         json.dumps(meta, indent=2), encoding="utf-8")
 
@@ -710,6 +856,19 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
                     "uniqueness": uniqueness_report,
                     "title": meta["title"], "script_source": script.source,
                     "word_count": script.word_count, "script_qa": script_qa,
+                    # Flagship gate + approval state: pre-render gate
+                    # here, replaced by the post-render gate after
+                    # rendering. ready_for_user_review requires every
+                    # non-approval item; publish_ready adds approval.
+                    "flagship_gate": pre_render_gate,
+                    "flagship_state": pre_render_gate["state"],
+                    "ready_for_user_review":
+                        pre_render_gate["ready_for_user_review"],
+                    "publish_ready": pre_render_gate["publish_ready"],
+                    "approval": approval,
+                    "self_review": self_review_history,
+                    "mechanism_kind": mechanism_kind,
+                    "promo_short": meta.get("promo_short"),
                     "voice": profile.voice, "voice_choice": profile.choice,
                     "published": None,
                     # Dual-platform status, always present for the summary.
@@ -813,21 +972,36 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
     chapters = render.chapter_markers(script.scenes, durations) \
         if fmt == "long" else None
     if chapters:
-        meta = metadata_mod.build_metadata(script, topic, on,
-                                           chapters=chapters, slot=slot)
+        # Real Long chapters (measured TTS timings) + mechanism kind
+        # into the final metadata; promo stays awaiting approval
+        # until the gate passes, approval holds and YouTube publishes.
+        meta = metadata_mod.build_metadata(
+            script, topic, on, chapters=chapters, slot=slot,
+            mechanism_kind=mechanism_kind, approved=False)
         meta["variant"] = variant.to_dict()
         (out_dir / "upload-metadata.json").write_text(
             json.dumps(meta, indent=2), encoding="utf-8")
         result["title"] = meta["title"]
+        result["chapters"] = [[start, label] for start, label in chapters]
+        result["promo_short"] = meta.get("promo_short")
 
     thumbnail_path = out_dir / "thumbnail.jpg"
     # 4K cover/thumbnail (config.THUMBNAIL_SIZES via visuals), JPEG
     # quality stepped down to the <=2MB mobile-safe target.
-    thumbnail_info = save_thumbnail_jpeg(
-        visuals.render_thumbnail(
-            topic, spec, meta.get("thumbnail_text") or script.title,
-            variant=variant),
-        thumbnail_path)
+    thumbnail_image = visuals.render_thumbnail(
+        topic, spec, meta.get("thumbnail_text") or script.title,
+        variant=variant)
+    thumbnail_info = save_thumbnail_jpeg(thumbnail_image, thumbnail_path)
+    # Cover evidence for the flagship gate: bold hook words, brand
+    # watermark/header element and mechanism actually drawn.
+    for key in ("cover_hook", "cover_words", "cover_font_size",
+                "cover_mechanism"):
+        if thumbnail_image.info.get(key) is not None:
+            thumbnail_info[key] = thumbnail_image.info[key]
+    if thumbnail_image.info.get("cover_elements") is not None:
+        thumbnail_info["cover_elements"] = list(
+            thumbnail_image.info["cover_elements"])
+    thumbnail_info["thumbnail_text"] = meta.get("thumbnail_text")
     thumbnail_qa = quality.qa_thumbnail(thumbnail_path, spec)
     result["thumbnail"] = str(thumbnail_path)
     result["thumbnail_info"] = thumbnail_info
@@ -868,13 +1042,65 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
              result["instagram_derivative"].get("status"),
              result["instagram_derivative"].get("path")
              or result["instagram_derivative"].get("reason", ""))
-    (out_dir / "qa-report.json").write_text(
-        json.dumps({"script": script_qa, "video": video_qa,
-                    "thumbnail": thumbnail_qa,
-                    "instagram_derivative":
-                        result["instagram_derivative"].get("qa")},
-                   indent=2),
-        encoding="utf-8")
+    # Post-render flagship gate: video QA, thumbnail, exact captions,
+    # house voice engine, real chapters, metadata package, IG
+    # derivative/cover/caption and approval. Any applicable fail =
+    # needs_improvement (artifact kept, not sent ready, not published
+    # to YouTube or Instagram). IG derivative failure alone blocks
+    # Instagram only and never fails a gate-passing YouTube publish.
+    gate = flagship_gate.evaluate_flagship_gate(
+        fmt=fmt, script=script, topic=topic, metadata=meta,
+        chapters=chapters, video_qa=video_qa,
+        thumbnail_qa=thumbnail_qa, thumbnail=thumbnail_info,
+        captions=captions, script_qa=script_qa,
+        approval_context=approval,
+        voice={"choice": profile.choice, "voice": profile.voice,
+               "engine": engine,
+               "kokoro_voice": result["audio"].get("kokoro_voice"),
+               "kokoro_blend": result["audio"].get("kokoro_blend"),
+               "kokoro_speed": result["audio"].get("kokoro_speed")},
+        instagram_package={
+            "caption": meta.get("instagram_caption"),
+            "cover": meta.get("instagram_cover"),
+            "cover_path": ("reel-cover.jpg" if fmt == "short"
+                           else None),
+            "captions_path": "captions.srt",
+            "derivative": result["instagram_derivative"]},
+        mechanism_kind=mechanism_kind, stage="post_render",
+        preview=preview, silent=silent)
+    gate["self_review"] = self_review_history
+    gate["pre_render_state"] = pre_render_gate["state"]
+    result["flagship_gate"] = gate
+    result["flagship_state"] = gate["state"]
+    result["ready_for_user_review"] = gate["ready_for_user_review"]
+    result["publish_ready"] = gate["publish_ready"]
+    result["approval"] = gate["approval"]
+    result["promo_short"] = meta.get("promo_short")
+    log.info("Flagship gate: state=%s ready_for_user_review=%s "
+             "publish_ready=%s instagram_publish_ready=%s",
+             gate["state"], gate["ready_for_user_review"],
+             gate["publish_ready"], gate["instagram_publish_ready"])
+    for reason in gate["blocking_reasons"]:
+        log.warning("Flagship gate needs_improvement: %s", reason)
+    if not gate["approval"]["approved"]:
+        log.info("Flagship gate approval pending: %s",
+                 gate["approval"]["reason"])
+
+    def _write_qa_report() -> None:
+        (out_dir / "qa-report.json").write_text(
+            json.dumps({"script": script_qa, "video": video_qa,
+                        "thumbnail": thumbnail_qa,
+                        "instagram_derivative":
+                            result["instagram_derivative"].get("qa"),
+                        "flagship_gate": result["flagship_gate"],
+                        "approval": result["approval"],
+                        "self_review": self_review_history,
+                        "metadata_validation":
+                            gate.get("metadata_validation")},
+                       indent=2, default=str),
+            encoding="utf-8")
+
+    _write_qa_report()
     log.info("Rendered %s (%.1fs, %.1f MB, QA passed=%s)", video_path,
              video_qa.get("duration_seconds", 0), video_qa.get("size_mb", 0),
              video_qa["passed"])
@@ -886,10 +1112,19 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         (out_dir / "result.json").write_text(
             json.dumps(result, indent=2, default=str), encoding="utf-8")
 
-    # Owner email #1: generation complete (render + QA done), sent
-    # before publishing so it arrives even if publishing then defers,
-    # is refused, or the QA gate below stops the run. Fail-soft.
-    result["email_notifications"]["generated"] = notify.notify_generated(result)
+    # Owner email #1: generation complete AND ready for user review.
+    # A needs_improvement artifact is never emailed/previewed as
+    # ready; its remediation reasons live in result.json/qa-report.
+    # Sent before publishing so it arrives even if publishing then
+    # defers or is refused. Fail-soft.
+    if gate["ready_for_user_review"]:
+        result["email_notifications"]["generated"] = notify.notify_generated(result)
+    else:
+        result["email_notifications"]["generated"] = {
+            "event": "generated", "status": "skipped",
+            "reason": "flagship gate needs_improvement; not sent as "
+                      "ready for review: "
+                      + "; ".join(gate["blocking_reasons"][:3])}
     log.info("Email (generated): %s — %s",
              result["email_notifications"]["generated"].get("status"),
              result["email_notifications"]["generated"].get("reason", ""))
@@ -897,10 +1132,47 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
 
     if publish:
         if preview or silent:
+            result["youtube"] = {
+                "status": "blocked_flagship_gate", "visibility": publish,
+                "error": "preview/silent render is never publishable"}
+            result["instagram"] = {
+                "platform": "instagram", "status": "skipped",
+                "reason": "flagship gate blocked publishing "
+                          "(preview/silent render)"}
+            result["playlists"] = {
+                "status": "skipped", "playlists": [],
+                "reason": "flagship gate blocked publishing"}
+            result["email_notifications"]["published"] = {
+                "event": "published", "status": "skipped",
+                "reason": "flagship gate blocked publishing "
+                          "(preview/silent render)"}
+            _write_result()
             raise ValueError("Refusing to publish a preview/silent render")
-        if not script_qa["passed"] or not video_qa["passed"]:
-            raise RuntimeError("Quality gates failed; artifact kept, nothing "
-                               "published. See qa-report.json")
+        if not gate["publish_ready"]:
+            # Any gate/approval fail blocks YouTube AND Instagram;
+            # the artifact and remediation reasons are kept.
+            reasons = gate["publish_blocking_reasons"]
+            result["publish_error"] = (
+                "Flagship gate blocked publishing: "
+                + "; ".join(reasons[:4]))
+            result["youtube"] = {
+                "status": "blocked_flagship_gate", "visibility": publish,
+                "error": result["publish_error"]}
+            result["instagram"] = {
+                "platform": "instagram", "status": "skipped",
+                "reason": "flagship gate/approval blocked publishing; "
+                          "Instagram held with YouTube"}
+            result["playlists"] = {
+                "status": "skipped", "playlists": [],
+                "reason": "flagship gate blocked publishing"}
+            result["email_notifications"]["published"] = {
+                "event": "published", "status": "skipped",
+                "reason": "flagship gate blocked publishing"}
+            _write_result()
+            raise RuntimeError(
+                "Flagship gate failed; artifact kept, nothing "
+                "published to YouTube or Instagram. "
+                "See qa-report.json: " + "; ".join(reasons[:4]))
         from .youtube import (YouTubeDuplicateError, YouTubeError,
                               YouTubeQuotaError, upload_video)
 
@@ -935,6 +1207,30 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
             result["youtube"] = {"status": "auth_failed",
                                  "visibility": publish, "error": str(exc)}
             log.error("YouTube publishing failed: %s", exc)
+
+    # Promo Short unlock: only after the Long passed the flagship
+    # gate, approval held and YouTube actually published. Until this
+    # moment the stored plan is awaiting_approval/eligible=False.
+    if fmt == "long" and result["youtube"]["status"] == "published" \
+            and gate["publish_ready"]:
+        try:
+            meta = metadata_mod.with_promo_short_approval(meta, True)
+            meta["variant"] = variant.to_dict()
+            (out_dir / "upload-metadata.json").write_text(
+                json.dumps(meta, indent=2), encoding="utf-8")
+            result["promo_short"] = meta.get("promo_short")
+            result["flagship_gate"]["promo_short"] = {
+                "applicable": True, "status": "eligible",
+                "eligible": True, "awaiting_approval": False,
+                "unlocked_after_publish": True}
+            for item in result["flagship_gate"].get("checklist", []):
+                if item.get("id") == "promo_short_after_approval":
+                    item["detail"] = ("promo Short eligible after "
+                                      "approved Long publish")
+            _write_qa_report()
+            log.info("Promo Short unlocked after approved Long publish")
+        except ValueError as exc:
+            log.warning("Promo Short unlock skipped: %s", exc)
 
     # Automatic playlists: file the published video by category so
     # the channel is never scattered (JavaScript in one list, React

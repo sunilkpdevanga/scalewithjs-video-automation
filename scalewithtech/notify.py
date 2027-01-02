@@ -155,6 +155,18 @@ def _common_lines(result: dict, env: dict) -> list[str]:
         f"Voice: {result.get('voice_engine')}",
         f"Date/slot: {result.get('date')} slot {result.get('slot')}",
     ]
+    flagship = result.get("flagship_gate") or result.get("flagship") or {}
+    if flagship:
+        state = (flagship.get("state") or flagship.get("status") or
+                 ("ready_for_user_review"
+                  if flagship.get("ready_for_user_review")
+                  else "needs_improvement"))
+        lines.append(f"Flagship checklist: {state}")
+        reasons = (flagship.get("blocking_reasons") or
+                   flagship.get("remediation_reasons") or
+                   flagship.get("reasons") or [])
+        for reason in list(reasons)[:8]:
+            lines.append(f"  - {reason}")
     lines += _run_lines(result, env)
     return lines
 
@@ -163,7 +175,11 @@ def build_generated_email(result: dict, env: dict | None = None) -> tuple[str, s
     """(subject, body) for the generation-complete notification."""
     env = os.environ if env is None else env
     fmt = "Short" if result.get("format") == "short" else "Long-form"
-    subject = _one_line(f"[ScaleWithTech] {fmt} generated: "
+    flagship = result.get("flagship_gate") or result.get("flagship") or {}
+    ready = flagship.get("ready_for_user_review")
+    label = ("ready for review" if ready else
+             "generated (needs improvement)" if flagship else "generated")
+    subject = _one_line(f"[ScaleWithTech] {fmt} {label}: "
                         f"{result.get('title')}")
     youtube = result.get("youtube") or {}
     visibility = youtube.get("visibility")
@@ -174,7 +190,12 @@ def build_generated_email(result: dict, env: dict | None = None) -> tuple[str, s
         publish_line = ("Publishing: not requested for this run "
                         "(artifact/preview only).")
     body = "\n".join(
-        ["Your ScaleWithTech video has been generated.", ""]
+        [("Your ScaleWithTech video passed every flagship checklist "
+          "item and is ready for your review." if ready else
+          "Your ScaleWithTech video was generated but did not pass "
+          "every flagship checklist item; it is needs-improvement, "
+          "not ready for review and not publishable." if flagship else
+          "Your ScaleWithTech video has been generated."), ""]
         + _common_lines(result, env)
         + ["", publish_line, "",
            "— ScaleWithTech automation"]) + "\n"

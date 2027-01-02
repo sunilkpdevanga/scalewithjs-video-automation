@@ -105,7 +105,7 @@ class Script:
         # at speed 1.0 synthesised 55.4s locally; run 17: 116
         # words at 1.06 rendered 48.67s). Sample22 recalibration:
         # Natural teaching speeds: Short 0.92 (~137 speech-wpm,
-        # 115-170 words, 50-75s target, hard <80s); Long 0.95
+        # flagship Short 30-45s, one idea/3 beats/loop); Long 0.95
         # (~140 speech-wpm), calm and unrushed.
         # calm + pauses, standard lessons ~11-12 min.
         if words_per_minute is None:

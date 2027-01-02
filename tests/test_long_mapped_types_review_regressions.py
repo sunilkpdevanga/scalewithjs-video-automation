@@ -51,8 +51,8 @@ class MappedTypesLongTests(unittest.TestCase):
         self.assertTrue(self.script.scenes[0].narration.startswith(
             "Hi precious viewers"))
         outro = self.script.scenes[-1].narration
-        self.assertIn("Thank you, precious viewers.", outro)
-        self.assertIn("Subscribe on YouTube.", outro)
+        self.assertIn("Thank you precious viewers for watching.", outro)
+        self.assertIn("Subscribe to ScaleWithTech for daily tech insights and interesting real-time facts.", outro)
         self.assertEqual(cta_reasons(outro, "long"), [])
 
     def test_denser_standard_long_and_qa(self):
@@ -88,9 +88,10 @@ class GateTests(unittest.TestCase):
         self.assertTrue(narration_fragment_reasons(scenes))
 
     def test_cta_requires_standard_subscribe(self):
-        bad = ("Thank you, precious viewers. Comment 1 for a, 2 for b, "
-               "or 3 for c. Subscribe to ScaleWithTech. "
-               "scalewithtech.pages.dev. Instagram: scalewithtech.daily.")
+        bad = ("Which first? Comment 1 for a, 2 for b, or 3 for c. "
+               "Subscribe on YouTube. scalewithtech.pages.dev. "
+               "Instagram: scalewithtech.daily. "
+               "See you in the next one.")
         self.assertTrue(cta_reasons(bad, "long"))
 
     def test_duration_bands(self):
@@ -105,7 +106,7 @@ class VisualTests(unittest.TestCase):
     def test_greeting_chip_standard(self):
         self.assertEqual(visuals.GREETING_HOOK, "Hi precious viewers")
         self.assertEqual(visuals.GREETING_OUTRO,
-                         "Thank you, precious viewers")
+                         "Thank you precious viewers")
 
     def test_no_fake_chart_for_generic_speed_scene(self):
         scene = Scene(kind="point", heading="Performance and speed",
@@ -141,12 +142,13 @@ class PoolTests(unittest.TestCase):
         from datetime import date as _date
         topic, angle = resolve_manual_topic(SLUG)
         script = build_short(topic, angle=angle)
-        self.assertTrue(50 <= script.estimated_seconds() < 80,
+        self.assertTrue(30 <= script.estimated_seconds() <= 45,
                         script.estimated_seconds())
         self.assertTrue(any(s.code for s in script.scenes))
         cta = script.scenes[-1].narration
-        self.assertLessEqual(len(cta.split()), 24, cta)
-        self.assertTrue(cta.rstrip(".").endswith("Subscribe on YouTube"))
+        self.assertIn("Subscribe to ScaleWithTech", cta)
+        self.assertTrue(cta.rstrip().endswith(
+            "See you in the next video."), cta)
         meta = build_metadata(script, topic, _date(2027, 1, 1))
         self.assertLessEqual(meta["description"].count("#"), 5)
         self.assertLessEqual(len(meta["instagram_hashtags"]), 5)

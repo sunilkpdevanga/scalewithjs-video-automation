@@ -26,7 +26,7 @@ def check_named(report, name):
 def good_long_scenes():
     return [
         Scene(kind="hook", heading="Closures",
-              narration="Hi precious viewers, welcome to ScaleWithTech. "
+              narration="Hi precious viewers, welcome to ScaleWithTech, where you will get daily tech insights, JavaScript, frameworks, AI tools, and interesting real-time facts to help you grow faster. "
                         "Stop. This one closure bug breaks 3 production "
                         "features, and most developers write it weekly."),
         Scene(kind="point", heading="Capture",
@@ -44,10 +44,12 @@ def good_long_scenes():
         Scene(kind="cta", heading="Recap",
               narration="Try rebuilding the counter from memory today, "
                         "then break it on purpose and observe the result. "
-                        "Thank you, precious viewers. Comment 1 for "
-                        "capture, 2 for latest value, or 3 for the trap. "
-                        "Subscribe on YouTube. scalewithtech.pages.dev. "
-                        "Instagram: scalewithtech.daily."),
+                        "Which first? Comment 1 for capture, "
+                        "2 for latest value, or 3 for the trap. "
+                        "Thank you precious viewers for watching. "
+                        "Subscribe to ScaleWithTech for daily tech "
+                        "insights and interesting real-time facts. "
+                        "See you in the next video."),
     ]
 
 
@@ -296,17 +298,13 @@ class TestContentQaGates(unittest.TestCase):
 
 class TestDurationAndVoiceGates(unittest.TestCase):
     def test_short_duration_targets(self):
-        # Natural teaching: target 50-75s, warn 45-50/75-80,
-        # hard fail <45 or >=80. Completeness over rushing.
-        self.assertFalse(quality.duration_check(44.9, SHORT)["ok"])
-        warn = quality.duration_check(47, SHORT)
-        self.assertTrue(warn["ok"]); self.assertEqual(warn.get("level"), "warn")
-        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(65, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(75, SHORT)["ok"])
-        warn = quality.duration_check(78, SHORT)
-        self.assertTrue(warn["ok"]); self.assertEqual(warn.get("level"), "warn")
-        self.assertFalse(quality.duration_check(80, SHORT)["ok"])
+        # Flagship checklist: Short 30-45s hard band, one idea,
+        # three beats, loop. Concise scripting, never rushed voice.
+        self.assertFalse(quality.duration_check(29.9, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(30, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(38, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(45, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(45.1, SHORT)["ok"])
 
     def test_long_duration_targets(self):
         self.assertTrue(quality.duration_check(360, LONG)["ok"])
@@ -332,7 +330,7 @@ class TestDurationAndVoiceGates(unittest.TestCase):
 
 
 class TestVideoQaIntegration(unittest.TestCase):
-    def _qa(self, duration="54", stderr="mean_volume: -16.0 dB\n"
+    def _qa(self, duration="40", stderr="mean_volume: -16.0 dB\n"
                                         "max_volume: -1.0 dB\n", **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "video.mp4"

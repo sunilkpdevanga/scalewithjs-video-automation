@@ -44,8 +44,8 @@ class TestEchoDurationCalibration(unittest.TestCase):
     def test_cdn_short_estimate_in_band(self):
         short = script.build_short(
             topics.get_topic("system-design-cdn-edge-caching"))
-        self.assertTrue(115 <= short.word_count <= 170)
-        self.assertTrue(50 <= short.estimated_seconds() < 80,
+        self.assertTrue(62 <= short.word_count <= 98)
+        self.assertTrue(30 <= short.estimated_seconds() <= 45,
                         short.estimated_seconds())
 
     def test_run17_script_predicted_at_sample22_speed(self):
@@ -54,15 +54,17 @@ class TestEchoDurationCalibration(unittest.TestCase):
         # that old script predicts ~54.9s, inside 42-55s target.
         predicted = 48.67 * 1.06 / tts_kokoro.SPEEDS["short"]
         self.assertTrue(55 <= predicted <= 57, predicted)
-        # New 100-112 word band scales inside the tight target.
-        for words in (115, 150):
+        # Historical density check only: flagship Shorts are now
+        # 62-98 words / 30-45s (asserted against generated scripts
+        # above), so the old 116-word script is intentionally longer.
+        for words in (62, 98):
             scaled = predicted * words / 116
-            self.assertTrue(50 <= scaled < 80, (words, scaled))
+            self.assertTrue(29 <= scaled <= 48, (words, scaled))
 
     def test_catalogue_short_estimates_in_band(self):
         for topic in topics.all_topics():
             short = script.build_short(topic)
-            self.assertTrue(50 <= short.estimated_seconds() < 80,
+            self.assertTrue(30 <= short.estimated_seconds() <= 45,
                             (topic.slug, short.estimated_seconds()))
 
     def test_long_estimate_in_tier(self):

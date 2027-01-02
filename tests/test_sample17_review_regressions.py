@@ -35,9 +35,9 @@ class TestSample17Script(unittest.TestCase):
         script = build_short(topic, "performance")
         hook = script.scenes[0]
         self.assertIn(
-            "Your Next.js data looks fresh, but the cache is "
+            "Your data looks fresh, but the cache keeps "
             "serving stale responses", hook.narration)
-        self.assertIn("looks fresh, but", hook.body)
+        self.assertIn("stale", hook.body.lower())
         self.assertEqual(generic_filler_hits(script.narration), [])
         self.assertEqual(hook_grammar_reasons(
             hook.narration + " " + hook.body), [])

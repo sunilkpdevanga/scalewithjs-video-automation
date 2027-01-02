@@ -92,10 +92,10 @@ class FormatSpec:
 # smaller renders are (a) half-size previews, which pipeline refuses
 # to publish, and (b) the Instagram derivative below, which is made
 # FROM the finished 4K Short master and never replaces it.
-# Shorts: natural face-to-face teaching at Echo 0.92 (~137
-# speech-wpm + expressive pauses), target 50-75s, hard <80s.
-# Timing never forces rushed trimming or filler.
-SHORT = FormatSpec("short", 2160, 3840, 30, 115, 170, (50, 75))
+# Shorts: flagship checklist, one idea / three beats / proof / loop
+# at Echo 0.92. Target 30-45s by concise complete scripting; timing
+# never forces rushed narration or filler.
+SHORT = FormatSpec("short", 2160, 3840, 30, 62, 98, (30, 45))
 # Long-form envelope across lesson formats/tiers (script QA owns
 # per-band gates): natural complete teaching, no filler padding to
 # an arbitrary runtime. Standard ~430-1000 words, deep longer.

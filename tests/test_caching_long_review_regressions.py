@@ -141,10 +141,13 @@ class TestChecklistAndIntroOutro(unittest.TestCase):
     def test_exact_standard_intro_outro(self):
         topic, long = caching_long()
         self.assertTrue(long.scenes[0].narration.startswith(
-            "Hi precious viewers, welcome to ScaleWithTech."))
+            "Hi precious viewers, welcome to ScaleWithTech, where you will get daily tech insights, JavaScript, frameworks, AI tools, and interesting real-time facts to help you grow faster."))
         self.assertTrue(long.scenes[-1].narration.rstrip().endswith(
-            "Subscribe on YouTube. scalewithtech.pages.dev. "
-            "Instagram: scalewithtech.daily."))
+            "Thank you precious viewers for watching. Subscribe to ScaleWithTech for daily tech insights and interesting real-time facts. See you in the next video."))
+        self.assertIn("scalewithtech.pages.dev",
+                      long.scenes[-1].body)
+        self.assertIn("scalewithtech.daily",
+                      long.scenes[-1].body)
         self.assertEqual(
             intro_outro_exact_reasons(long.scenes, "long"), [])
         qa = script.qa_script(long, topic)

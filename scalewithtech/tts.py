@@ -16,7 +16,7 @@ limit: that exact Muse preview voice has no GitHub Actions API. The
 user then auditioned BrainBite-style Kokoro previews A-D and chose
 preview C — pure am_echo, exactly the same voice for BOTH formats:
 Shorts speed 0.92 (~137 speech-wpm; natural face-to-face
-teaching, 115-170 words, 50-75s target, hard <80s;
+teaching, flagship Short 30-45s one idea/3 beats/loop;
 BrainBite numbered-list narration,
 facebook.com/share/r/1ReK26ajKY; preview C auditioned at 0.88),
 long-form 0.95 calm and pleasant, same voice. Manual edge-tts auditions (eric/andrew/brian/guy/
@@ -125,7 +125,7 @@ VOICE_AUDITION_PROFILES: dict[str, dict[str, VoiceProfile]] = {
 }
 
 # House/default profiles: Kokoro am_echo. rate carries Kokoro speed
-# as a percent (short 0.94 -> "-6%", long 0.96 -> "-4%") so duration
+# as a percent (short 0.92 -> "-8%", long 0.95 -> "-5%") so duration
 # estimates and result.json stay meaningful; pitch/volume are the
 # edge-tts fallback tuning if Kokoro fails.
 VOICE_PROFILES: dict[str, VoiceProfile] = {

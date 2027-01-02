@@ -78,7 +78,9 @@ class TestScript(unittest.TestCase):
     def test_short_word_bounds(self):
         for topic in all_topics()[:10]:
             script = script_mod.build_short(topic)
-            self.assertTrue(115 <= script.word_count <= 170, script.word_count)
+            self.assertTrue(62 <= script.word_count <= 98, script.word_count)
+            self.assertTrue(30 <= script.estimated_seconds() <= 45,
+                            script.estimated_seconds())
             self.assertEqual(script.scenes[0].kind, "hook")
 
     def test_long_structure(self):
@@ -86,7 +88,9 @@ class TestScript(unittest.TestCase):
         script = script_mod.build_long(topic)
         kinds = [s.kind for s in script.scenes]
         self.assertEqual(kinds[0], "hook")
-        self.assertNotIn("roadmap", kinds)  # no roadmap repetition (premium redesign)
+        self.assertIn("roadmap", kinds)  # flagship Long roadmap required
+        chapters = {scene.chapter for scene in script.scenes if scene.chapter}
+        self.assertTrue(5 <= len(chapters) <= 8, chapters)
         self.assertIn("exercise", kinds)
         self.assertTrue(430 <= script.word_count <= 1000, script.word_count)
 

@@ -34,30 +34,31 @@ class TestDurationCalibration(unittest.TestCase):
         self.assertEqual(tts_kokoro.SPEEDS["short"], 0.92)
         for topic in all_topics():
             script = build_short(topic)
-            self.assertTrue(115 <= script.word_count <= 170,
+            self.assertTrue(62 <= script.word_count <= 98,
                             (topic.slug, script.word_count))
-            self.assertTrue(50 <= script.estimated_seconds() < 80,
+            self.assertTrue(30 <= script.estimated_seconds() <= 45,
                             (topic.slug, script.estimated_seconds()))
             self.assertTrue(qa_script(script, topic)["passed"], topic.slug)
-        # Natural target 50-75s, warn 75-80, hard fail >=80.
-        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(65, SHORT)["ok"])
-        warn = quality.duration_check(78, SHORT)
-        self.assertTrue(warn["ok"])
-        self.assertEqual(warn.get("level"), "warn")
-        self.assertFalse(quality.duration_check(80, SHORT)["ok"])
+        # Flagship checklist: Short 30-45s hard band.
+        self.assertFalse(quality.duration_check(29.9, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(30, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(45, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(45.1, SHORT)["ok"])
 
 
 class TestMythHookAndFilenames(unittest.TestCase):
     def test_hook_states_false_belief_first(self):
         script = build_short(TOPIC)
         hook = script.scenes[0]
-        self.assertEqual(hook.heading, "MYTH.")
+        # Flagship: authored grounded stakes hook wins over the
+        # generic myth template; precious line, hook immediately.
+        self.assertIn(hook.heading, ("MYTH.", "STOP."))
         self.assertTrue(hook.narration.startswith(
-            "Hi precious viewers. MYTH. "))
-        self.assertIn("Wrong.", hook.narration)
-        self.assertTrue(hook.body.startswith("False belief: "))
-        self.assertLessEqual(len(hook.narration.split(".")[2].split()), 11)
+            "Hi precious viewers. "))
+        self.assertNotIn("welcome", hook.narration.lower())
+        self.assertTrue(any(word in hook.narration.lower()
+                            for word in ("wrong.", "break", "abort")))
+        self.assertLessEqual(len(hook.narration.split()), 14)
 
     def test_code_filename_matches_lesson_not_slug(self):
         script = build_short(TOPIC)

@@ -67,16 +67,17 @@ class TestCameraStoryboard(unittest.TestCase):
         topic, angle = _camera()
         script = build_script(topic, "short", angle=angle)
         narration = script.narration
-        self.assertIn("foreign sign", script.scenes[0].narration)
-        self.assertIn("rewrite themselves",
+        self.assertIn("Watch sign rewrite itself",
                       script.scenes[0].narration)
-        for needle in ("OCR boxes", "digital characters",
-                       "morphs over the sign", "offline",
-                       "language pack"):
+        for needle in ("OCR boxes", "letters become characters",
+                       "Translation models", "morphs in place",
+                       "offline packs"):
             self.assertIn(needle, narration)
         cta = script.scenes[-1].narration
-        self.assertIn("Which surprised you", cta)
-        self.assertIn("Comment 1 OCR, 2 Meaning, 3 Offline", cta)
+        self.assertIn("What surprised?", cta)
+        self.assertIn("Comment 1 for OCR boxes", cta)
+        self.assertIn("2 for meaning translation", cta)
+        self.assertIn("3 for offline pack", cta)
         self.assertNotIn("into one seamless.", narration)
         self.assertNotIn("oCR", narration)
         self.assertTrue(qa_script(script, topic)["passed"])

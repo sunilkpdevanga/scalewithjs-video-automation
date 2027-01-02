@@ -532,12 +532,13 @@ kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses; large bold captions with the current word highlighted.
-Short scripts target 115-170 words at Kokoro am_echo 0.92 for
-natural face-to-face teaching: 50-75s target, warn 45-50/75-80s,
-hard fail <45s or >=80s. Completeness wins over rushing; no
-filler padding and no rushed clause trimming. Hook states the false
-belief/myth in the first 2s; burned captions are suppressed when they
-duplicate the on-screen card text.
+Short scripts target the flagship 30-45s band at Kokoro am_echo
+0.92: one idea, three complete beats, proof/demo and loop, concise
+scripting with no filler and no rushed voice. Spoken intro is
+exactly "Hi precious viewers." and the hook follows immediately,
+with the bold hook/thumbnail already in frame one. Burned captions
+always show; de-duplication shortens on-screen body text instead of
+suppressing captions.
 Long-form remains calm and pleasant — do not make it brisk.
 
 Teaching-quality invariants (UDxoj0Q9toQ 3/10 review — do not revert):
@@ -552,16 +553,16 @@ teach a cause. Code is relevant or absent (QA `relevant_code_only` +
 `relevant_code_or_visual`): no generic category/placeholder code —
 without topic/canonical code, a diagram/fact scene teaches instead.
 Canonical lessons match on title (curated/evergreen) so a body phrase
-cannot hijack an unrelated lesson. Outro is YouTube Subscribe primary
-+ scalewithtech.pages.dev, Instagram @scalewithtech.daily secondary,
-with Comment 1, 2 or 3 on Shorts (QA `outro_subscribe_website` +
-`clean_cta_ending`): nothing follows the Instagram handle — loop
-slogans ("Myth checked.", "Case closed.", "Stop guessing. Start
-checking.") are banned filler; word count comes from teaching.
-Shorts teach naturally: 115-170 words, 50-75s estimated
-(hard <80s), three complete causal points plus example/mechanism,
-bad/fix or fact, concrete trap, recap application, CTA
-(QA `teaching_density` + `natural_teaching_flow`). Performance-test-types
+cannot hijack an unrelated lesson. Comment question + labelled Comment 1/2/3 come before the exact
+spoken outro in both formats (QA `outro_subscribe_website` +
+`clean_cta_ending`): "Thank you precious viewers for watching. Subscribe to ScaleWithTech for daily tech insights and interesting real-time facts. See you in the next video." Website scalewithtech.pages.dev and
+Instagram @scalewithtech.daily are on screen + metadata only,
+nothing after the exact outro — loop slogans ("Myth checked.", "Case closed.",
+"Stop guessing. Start checking.") are banned filler; word count
+comes from teaching. Shorts teach one idea in 30-45s estimated
+(hard band), three complete beats plus proof/example/mechanism,
+loop application and CTA (QA `teaching_density` +
+`natural_teaching_flow` + flagship structure gate). Performance-test-types
 specifically teaches load = expected peak, stress = beyond capacity,
 soak = sustained hours. Regression tests:
 tests/test_review_3of10_regressions.py.
@@ -693,11 +694,19 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   are domain-pooled. No fake "Live results" % bars — charts only
   from explicit measured percentages; type topics show the animated
   transform mock (name -> userName, Partial ?, Readonly lock).
-  Standard greeting "Hi precious viewers", outro "Thank you,
-  precious viewers" + labelled Comment 1/2/3 + "Subscribe on
-  YouTube" + website + Instagram (Short spoken tail compact <=6s,
-  links on screen). Shorts target 50-75s (hard <80s), hashtags max 5, selectable
-  English captions uploaded, thumbnail = big <=5-word hook.
+  Flagship checklist is the default gate: Long intro is exactly
+  "Hi precious viewers, welcome to ScaleWithTech, where you will get daily tech insights, JavaScript, frameworks, AI tools, and interesting real-time facts to help you grow faster." Short intro is exactly "Hi precious viewers." with no
+  hook delay. Comment question + labelled Comment 1/2/3 precede
+  the exact spoken outro "Thank you precious viewers for watching. Subscribe to ScaleWithTech for daily tech insights and interesting real-time facts. See you in the next video." Website/Instagram on screen +
+  metadata only. Shorts are 30-45s, one
+  idea, three beats, loop. Longs have 5-8 chapters, roadmap, code
+  typing, before/after, mistake, fix, exercise, mid-video hook,
+  end screen and thumbnail; promo Short only after Long approval.
+  Hashtags max 5, selectable English captions uploaded, thumbnail
+  = big <=5-word hook, SEO/playlist/AI-disclosure/not-made-for-kids
+  and Instagram cover/caption gated. A generated video is only
+  sent to the user when every checklist item passes; otherwise it
+  is needs-improvement and neither ready nor publishable.
 
 ## 10. Procedural 3D tech scenes (invariant — both formats, every video)
 

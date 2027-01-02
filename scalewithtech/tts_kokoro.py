@@ -13,8 +13,8 @@ the same CDN script synthesised locally at speed 1.0 = 55.4s total.
 Run 17 then measured 116 words at speed 1.06 = 48.67s, so
 Shorts first slowed to 0.98 (~146 speech-wpm). Sample22 then
 asked for slightly slower still, both formats: Short 0.92
-(~137 speech-wpm; 115-170 words, natural 50-75s target,
-hard <80s) and Long 0.95 (~140 speech-wpm),
+(~137 speech-wpm; flagship Short 30-45s one idea/3 beats/
+loop) and Long 0.95 (~140 speech-wpm),
 same voice. Delivery is expressive, never one flat
 scene-long call: prosody.plan_narration segments each scene into
 breath groups voiced at scene-type speeds (hook deliberate, points

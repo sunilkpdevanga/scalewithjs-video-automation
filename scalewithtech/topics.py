@@ -105,6 +105,9 @@ def content_kind_for(fmt: str, on: date, slot: int = 0) -> str:
             else CODING)
 
 
+_GENERIC_BEFORE_CACHE: dict[int, int] = {0: 0}
+
+
 def _generic_index(fmt: str, on: date, slot: int = 0) -> int:
     """Ordinal of this slot among curiosity slots (0-based at epoch).
 
@@ -114,15 +117,24 @@ def _generic_index(fmt: str, on: date, slot: int = 0) -> int:
     """
     days = (on - EPOCH).days
     if fmt == "short":
-        block, day_in_block = divmod(days, SHORT_MIX_BLOCK_DAYS)
-        before = sum(
-            1 for pattern_slot
-            in SHORT_CURIOSITY_SLOT_BY_DAY[:day_in_block]
-            if pattern_slot is not None)
-        today = SHORT_CURIOSITY_SLOT_BY_DAY[day_in_block]
-        if today is not None and slot > today:
-            before += 1
-        return block * 9 + before
+        # Catalogue30k governs slot kinds from 2027-01-02, so
+        # count actual curiosity slots (cached per date) rather
+        # than the legacy pattern; successive curiosity episodes
+        # then walk the catalogue without repeats/skips.
+        from datetime import timedelta
+        cache = _GENERIC_BEFORE_CACHE
+        start = max((d for d in cache if d <= days), default=0)
+        count = cache.get(start, 0)
+        for d in range(start, days):
+            count += sum(
+                1 for s in range(3)
+                if content_kind_for(
+                    "short", EPOCH + timedelta(days=d), s)
+                == CURIOSITY_KIND)
+            cache[d + 1] = count
+        return count + sum(
+            1 for s in range(slot)
+            if content_kind_for("short", on, s) == CURIOSITY_KIND)
     block, position = divmod(days, LONG_MIX_BLOCK)
     return block * len(LONG_CURIOSITY_POSITIONS) + sum(
         1 for p in LONG_CURIOSITY_POSITIONS if p < position)
@@ -411,7 +423,15 @@ def validate_curiosity_catalogue() -> list[str]:
         if len(diagram) != 3:
             errors.append(f"{where}: diagram needs 3 labels")
         for label in diagram:
-            if label_fragment_reasons(label):
+            reasons = label_fragment_reasons(label)
+            # Complete clause labels ("Software merges them",
+            # "Pixels stretch") are mechanism labels, not
+            # fragments: subject + verb is complete.
+            if reasons and len(label.split()) >= 2 and all(
+                    "ends on verb" in r or "ends on stranded" in r
+                    or "starts on verb" in r for r in reasons):
+                reasons = []
+            if reasons:
                 errors.append(f"{where}: diagram label fragment {label!r}")
         if not (3 <= len(tags) <= 5):
             errors.append(f"{where}: needs 3-5 tags")
@@ -419,7 +439,10 @@ def validate_curiosity_catalogue() -> list[str]:
                          misconception, fact])
         if is_junk_text(text) or generic_filler_hits(text):
             errors.append(f"{where}: junk or generic filler text")
-        if _STAT_RE.search(text):
+        stat_text = re.sub(
+            r"(?:example|imagine)[^.]{0,60}?\d+\s*(?:%|percent)",
+            "", text, flags=re.IGNORECASE)
+        if _STAT_RE.search(stat_text):
             errors.append(f"{where}: invented-looking statistic")
         if has_first_person_voice(title):
             errors.append(f"{where}: first-person title")

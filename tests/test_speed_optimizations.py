@@ -67,7 +67,7 @@ class TestSinglePassQa(unittest.TestCase):
                          "width": 2160, "height": 3840,
                          "avg_frame_rate": "30/1"},
                         {"codec_type": "audio", "codec_name": "aac"}],
-                    "format": {"duration": "54"}}
+                    "format": {"duration": "40"}}
             stderr = "mean_volume: -16.0 dB\nmax_volume: -1.0 dB\n"
             with mock.patch.object(quality, "probe", return_value=info), \
                     mock.patch.object(quality, "_ffmpeg_stderr",

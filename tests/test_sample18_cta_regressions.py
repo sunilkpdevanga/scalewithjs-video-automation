@@ -2,7 +2,8 @@
 
 The loop slogan existed only because QA required the hook word in
 the last scene. Word count must come from meaningful teaching; the
-CTA ends Subscribe -> website -> Instagram, nothing after.
+comment question comes before the exact spoken outro, nothing
+after that; website/Instagram stay on screen + metadata.
 """
 
 import unittest
@@ -17,8 +18,12 @@ from scalewithtech.teaching_qa import (cta_reasons, generic_filler_hits,
                                        teaching_density_reasons)
 from scalewithtech.topics import all_curiosity_topics
 
-CLEAN_SHORT_CTA = ("Thank you, precious viewers. Comment 1 first, "
-                   "2 second, 3 third. Subscribe on YouTube.")
+CLEAN_SHORT_CTA = ("Which first? Comment 1 for checking Junk, "
+                   "2 for verifying sender, or 3 for reporting "
+                   "spam. Thank you precious viewers for watching. "
+                   "Subscribe to ScaleWithTech for daily tech "
+                   "insights and interesting real-time facts. "
+                   "See you in the next video.")
 
 
 def rate_limiting_topic():
@@ -65,7 +70,7 @@ class TestGeneratedCtas(unittest.TestCase):
                       script.scenes[-1].narration.lower())
         self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
-        self.assertTrue(115 <= script.word_count <= 170,
+        self.assertTrue(62 <= script.word_count <= 98,
                         script.word_count)
         qa = qa_script(script, topic)
         self.assertTrue(qa["passed"],
@@ -74,17 +79,17 @@ class TestGeneratedCtas(unittest.TestCase):
         self.assertIn("clean_cta_ending", names)
         self.assertNotIn("loopable_ending", names)
 
-    def test_long_and_demo_end_on_instagram(self):
+    def test_long_and_demo_end_on_see_you_next(self):
         topic = rate_limiting_topic()
         long_script = build_long(topic, "interview")
         self.assertTrue(long_script.scenes[-1].narration.rstrip()
-                        .endswith("scalewithtech.daily."))
+                        .endswith("See you in the next video."))
         self.assertNotIn("guessing. start checking",
                          long_script.narration.lower())
         demo = demos.get_demo("demo-website-authentication")
         demo_script = build_demo_long(demo.topic())
         self.assertTrue(demo_script.scenes[-1].narration.rstrip()
-                        .endswith("scalewithtech.daily."))
+                        .endswith("See you in the next video."))
         self.assertEqual(
             cta_reasons(demo_script.scenes[-1].narration, "long"), [])
 
@@ -128,18 +133,15 @@ class TestSample22ScriptFixes(unittest.TestCase):
         self.assertIn("2 ", cta)
         self.assertIn("3 ", cta)
         self.assertIn("scalewithtech.pages.dev", script.scenes[-1].body)
-        self.assertTrue(115 <= script.word_count <= 170)
-        self.assertTrue(50 <= script.estimated_seconds() < 80)
+        self.assertTrue(62 <= script.word_count <= 98)
+        self.assertTrue(30 <= script.estimated_seconds() <= 45)
 
-    def test_short_duration_gate_42_55_warn_55_60_fail_60(self):
-        self.assertTrue(duration_check(50, SHORT)["ok"])
-        self.assertTrue(duration_check(65, SHORT)["ok"])
-        self.assertTrue(duration_check(75, SHORT)["ok"])
-        warn = duration_check(78, SHORT)
-        self.assertTrue(warn["ok"])
-        self.assertEqual(warn.get("level"), "warn")
-        self.assertFalse(duration_check(80, SHORT)["ok"])
-        self.assertFalse(duration_check(44.9, SHORT)["ok"])
+    def test_short_duration_gate_flagship_30_45(self):
+        self.assertFalse(duration_check(29.9, SHORT)["ok"])
+        self.assertTrue(duration_check(30, SHORT)["ok"])
+        self.assertTrue(duration_check(38, SHORT)["ok"])
+        self.assertTrue(duration_check(45, SHORT)["ok"])
+        self.assertFalse(duration_check(45.1, SHORT)["ok"])
 
 
 if __name__ == "__main__":

@@ -106,14 +106,14 @@ class TestCursorPaginationLesson(unittest.TestCase):
         script = build_long(self.topic)
         kinds = [s.kind for s in script.scenes]
         self.assertEqual(kinds[0], "hook")
-        self.assertNotIn("roadmap", kinds)
+        self.assertIn("roadmap", kinds)  # flagship Long roadmap
         self.assertIn("code", kinds)
         self.assertIn("pitfall", kinds)
         code = "\n".join(s.code for s in script.scenes if s.kind == "code")
         self.assertIn("(created_at, id)", code)
         self.assertIn("ORDER BY created_at DESC, id DESC", code)
         hook = script.scenes[0].narration
-        self.assertLessEqual(len(hook.split(".")[0].split()), 18)
+        self.assertTrue(hook.startswith("Hi precious viewers, welcome to ScaleWithTech, where you will get daily tech insights, JavaScript, frameworks, AI tools, and interesting real-time facts to help you grow faster."))
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
         # Tiered duration: deep concepts run 12-20 min.
@@ -124,7 +124,7 @@ class TestCursorPaginationLesson(unittest.TestCase):
 
     def test_short_script_word_count_and_qa(self):
         script = build_short(self.topic)
-        self.assertTrue(115 <= script.word_count <= 170,
+        self.assertTrue(62 <= script.word_count <= 98,
                         script.word_count)
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
@@ -203,8 +203,10 @@ class TestQaRejectsJunk(unittest.TestCase):
     def test_filler_script_fails_qa(self):
         script, topic = junk_script()
         failed = self.failed_checks(script, topic)
+        # Roadmap scenes are required in flagship Longs; this junk
+        # roadmap still fails filler/junk/truncation/structure gates.
         for expected in ("no_banned_phrases", "no_junk_text",
-                         "no_first_person_title", "no_roadmap_scene",
+                         "no_first_person_title",
                          "relevant_code_or_visual", "no_truncated_bullets",
                          "no_repeated_sentences"):
             self.assertIn(expected, failed)
@@ -249,7 +251,7 @@ class TestWordCounts(unittest.TestCase):
     def test_sample_topics_long_and_short_ranges(self):
         for topic in all_topics()[::13]:
             short = build_short(topic)
-            self.assertTrue(115 <= short.word_count <= 170,
+            self.assertTrue(62 <= short.word_count <= 98,
                             (topic.slug, short.word_count))
             long = build_long(topic)
             band = (480, 3200) if long.duration_tier == "deep" \
@@ -283,15 +285,18 @@ class TestEngagementStructure(unittest.TestCase):
                          script.scenes[0].narration.lower())
         self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
-        self.assertIn("wrong.", script.scenes[0].narration.lower())
+        self.assertTrue(any(word in script.scenes[0].narration.lower()
+                            for word in ("wrong.", "silently",
+                                         "skip", "break", "cost")))
         # Numbered beats 1/2/3 with progress fractions.
         numbered = [s for s in script.scenes
                     if s.heading[:2].rstrip(".").isdigit()]
         self.assertGreaterEqual(len(numbered), 3)
         self.assertEqual(numbered[0].bullets, ("1 / 3",))
-        # Bad-code -> fix-code contrast, machine-readable for renderer.
+        # Flagship Short: one real-code proof scene (before/after
+        # mistake->fix is the Long structure), machine-readable.
         bodies = [s.body for s in script.scenes if s.kind == "code"]
-        self.assertEqual(bodies, ["bad_code", "fix_code"])
+        self.assertEqual(bodies, ["fix_code"])
         # Recap chips, payoff, easy-choice CTA, clean ending (no
         # loop slogan echoing the hook word, e.g. "Myth checked.").
         self.assertIn("recap", kinds)
@@ -299,8 +304,8 @@ class TestEngagementStructure(unittest.TestCase):
         self.assertEqual(last.kind, "cta")
         self.assertIn("comment 1 ", last.narration.lower())
         self.assertTrue(last.narration.rstrip().endswith(
-            "Subscribe on YouTube."))
-        self.assertLessEqual(len(last.narration.split()), 24)
+            "See you in the next video."))
+        self.assertLessEqual(len(last.narration.split()), 42)
         self.assertTrue(qa_script(script, self.topic)["passed"])
 
     def test_long_structure(self):
@@ -315,7 +320,7 @@ class TestEngagementStructure(unittest.TestCase):
                       script.scenes[0].narration.lower())
         # Mid-video re-hook near the middle.
         rehook = [i for i, s in enumerate(script.scenes)
-                  if s.chapter == "Re-hook"]
+                  if "still with me" in s.heading.lower()]
         self.assertEqual(len(rehook), 1)
         self.assertTrue(0.25 < rehook[0] / len(script.scenes) < 0.8)
         # Bad -> fix contrast and payoff + next-video tease ending.
@@ -353,7 +358,8 @@ class TestEngagementStructure(unittest.TestCase):
         self.assertIn("cta_choice", failed)
         long_script = build_long(topic)
         long_script.scenes = [s for s in long_script.scenes
-                              if s.chapter != "Re-hook"]
+                              if "still with me" not in
+                              s.heading.lower()]
         failed = {c["name"]
                   for c in qa_script(long_script, topic)["checks"]
                   if not c["ok"]}

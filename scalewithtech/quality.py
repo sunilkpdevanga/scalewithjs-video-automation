@@ -38,12 +38,15 @@ from .teaching_qa import (checklist_voice_screen_reasons,
                           generic_filler_hits,
                           hook_grammar_reasons,
                           hook_preview_reasons,
+                          caption_body_duplication_reasons,
                           intro_outro_exact_reasons,
                           label_fragment_reasons,
                           narration_fragment_reasons,
                           natural_teaching_reasons,
                           point_fragment_reasons,
                           points_order_reasons,
+                          recap_repeat_reasons,
+                          repeated_label_reasons,
                           teaching_density_reasons,
                           title_promise_reasons,
                           wrong_domain_reasons)
@@ -114,14 +117,17 @@ _STAKES_WORDS = (
     "bug", "crash", "danger", "risk", "before you", "test", "surpris",
     "actually", "nobody tells", "quietly", "silently", "expensive",
     "waste", "painful", "hard way", "backwards", "myth", "lie",
+    "stale", "staleness", "traps", "leak", "leaks", "duplicate",
+    "corrupt", "vulnerable", "attack", "stolen", "breach",
+    "downtime", "outage", "race", "deadlock", "abuse",
 )
 
-# Duration targets (seconds). Natural teaching supersedes the
-# tight 35-45s era: Shorts target 50-75s, warn 45-50/75-80,
-# hard-fail <45s (rushed/incomplete) or >=80s.
-SHORT_TARGET = (50.0, 75.0)
-SHORT_HARD_MAX = 80.0
-SHORT_HARD_MIN = 45.0
+# Flagship checklist duration: Short 30-45s, one idea, 3 beats,
+# loop. Outside the band rejects; fit by concise scripting, never
+# by rushing narration.
+SHORT_TARGET = (30.0, 45.0)
+SHORT_HARD_MAX = 45.0
+SHORT_HARD_MIN = 30.0
 # Long-form bands by lesson format x duration tier. Natural
 # no-rush teaching with NO filler padding (user direction): a
 # complete standard lesson lands from its own grounded
@@ -229,7 +235,7 @@ def _topic_info(script, topic, title, category, tags):
 
 
 def qa_script_content(script=None, *, script_text: str | None = None,
-                      scenes: list | None = None, fmt: str = "short",
+                      scenes: list | None = None, fmt: str | None = None,
                       technical: bool = False,
                       lesson_has_code: bool = False,
                       lesson_format: str | None = None,
@@ -246,6 +252,9 @@ def qa_script_content(script=None, *, script_text: str | None = None,
     on script/topic) feed the wrong-domain gate; lesson_format is
     accepted for pipeline wiring symmetry with qa_video.
     """
+    if fmt is None:
+        fmt = (script.get("format") if isinstance(script, dict)
+               else getattr(script, "format", None)) or "short"
     title, category, tags = _topic_info(
         script, topic, title, category, tags)
     if lesson_format is None:
@@ -463,6 +472,21 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         checks.append(_check(
             "teaching_density", not density,
             "; ".join(density) or "dense concrete teaching"))
+        repeated_labels = repeated_label_reasons(scene_list)
+        checks.append(_check(
+            "no_repeated_labels", not repeated_labels,
+            "; ".join(repeated_labels[:3])
+            or "labels not held across scenes"))
+        caption_dup = caption_body_duplication_reasons(scene_list)
+        checks.append(_check(
+            "no_caption_body_duplication", not caption_dup,
+            "; ".join(caption_dup[:3])
+            or "body panel does not repeat captions"))
+        recap_repeat = recap_repeat_reasons(scene_list)
+        checks.append(_check(
+            "no_recap_repeat", not recap_repeat,
+            "; ".join(recap_repeat[:3])
+            or "recap does not re-list labels"))
         natural = natural_teaching_reasons(scene_list, fmt)
         checks.append(_check(
             "natural_teaching_flow", not natural,
@@ -534,24 +558,15 @@ def duration_check(duration: float, spec: FormatSpec,
     "coding-demo") and LONG_TARGET (200-480s) otherwise."""
     if spec.is_short:
         low, high = SHORT_TARGET
-        if duration >= SHORT_HARD_MAX:
-            return _check("duration", False,
-                          f"{duration:.1f}s reaches {SHORT_HARD_MAX:.0f}s "
-                          f"Short hard limit (target {low:.0f}-{high:.0f}s)")
-        if duration > high:
-            return _check("duration", True,
-                          f"{duration:.1f}s above {high:.0f}s target, "
-                          f"under {SHORT_HARD_MAX:.0f}s hard limit",
-                          warn=True)
-        if duration < SHORT_HARD_MIN:
-            return _check("duration", False,
-                          f"{duration:.1f}s below {SHORT_HARD_MIN:.0f}s "
-                          f"natural-teaching floor (target "
-                          f"{low:.0f}-{high:.0f}s); do not rush or trim "
-                          "the lesson to fit")
+        if not (SHORT_HARD_MIN <= duration <= SHORT_HARD_MAX):
+            return _check(
+                "duration", False,
+                f"{duration:.1f}s outside flagship Short "
+                f"{low:.0f}-{high:.0f}s band (one idea, 3 beats, "
+                "loop; do not rush narration to fit)")
         return _check("duration", True,
-                      f"{duration:.1f}s (target {low:.0f}-{high:.0f}s)",
-                      warn=duration < low)
+                      f"{duration:.1f}s (flagship target "
+                      f"{low:.0f}-{high:.0f}s)")
     tier = str(duration_tier or "standard").lower()
     fmt_name = str(lesson_format or "standard").lower()
     is_demo = "demo" in fmt_name

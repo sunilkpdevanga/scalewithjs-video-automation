@@ -47,16 +47,18 @@ def clean_scenes():
               bullets=("Millions registered first",
                        "Names stay reserved",
                        "New names collide")),
-        Scene("pitfall", "The trap",
-              "Trap. Adding numbers still collides because the "
-              "reserved name remains locked.",
-              body="Adding numbers still collides"),
         Scene("recap", "Recap",
               "Choose a distinct username, then check "
               "availability before building your profile."),
-        Scene("cta", "Subscribe",
-              "Thank you, precious viewers. Comment 1 millions, "
-              "2 reserved, 3 collisions. Subscribe on YouTube."),
+        Scene("cta", "Subscribe to ScaleWithTech",
+              "What surprised? Comment 1 for millions registered, "
+              "2 for reserved names, or 3 for name collisions. "
+              "Thank you precious viewers for watching. Subscribe "
+              "to ScaleWithTech for daily tech insights and "
+              "interesting real-time facts. See you in the next "
+              "video.",
+              body="scalewithtech.pages.dev · Instagram: "
+                   "scalewithtech.daily"),
     ]
 
 

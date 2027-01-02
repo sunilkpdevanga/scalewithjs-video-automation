@@ -60,7 +60,7 @@ class TestHookStakesGeneration(unittest.TestCase):
     def test_coding_short_and_long_hooks(self):
         topic = all_topics()[0]
         short = build_script(topic, "short")
-        self.assertTrue(115 <= short.word_count <= 170,
+        self.assertTrue(62 <= short.word_count <= 98,
                         short.word_count)
         self.assertIn("wrong.", short.scenes[0].narration.lower())
         self.assert_hook_clean(short, topic)
@@ -69,7 +69,7 @@ class TestHookStakesGeneration(unittest.TestCase):
     def test_curiosity_short_and_long_hooks(self):
         topic = all_curiosity_topics()[0]
         short = build_script(topic, "short")
-        self.assertTrue(115 <= short.word_count <= 170,
+        self.assertTrue(62 <= short.word_count <= 98,
                         short.word_count)
         self.assertIn("?", short.scenes[0].narration)
         self.assert_hook_clean(short, topic)
@@ -81,12 +81,12 @@ class TestHookStakesGeneration(unittest.TestCase):
         for fmt in ("short", "long"):
             script = build_script(topic, fmt)
             if fmt == "short":
-                self.assertTrue(115 <= script.word_count <= 170)
+                self.assertTrue(62 <= script.word_count <= 98)
             self.assert_hook_clean(script, topic)
         pick = evergreen_pick("short", date(2027, 1, 1), slot=0)
         script = build_script(pick.topic, "short",
                               angle=pick.angle, cycle=pick.cycle)
-        self.assertTrue(115 <= script.word_count <= 170,
+        self.assertTrue(62 <= script.word_count <= 98,
                         script.word_count)
         self.assert_hook_clean(script, pick.topic)
 
@@ -113,7 +113,7 @@ class TestHookStakesGeneration(unittest.TestCase):
         for script in (core, interview):
             self.assertNotIn("third", script.scenes[0].narration
                              .lower().split("wrong.")[-1])
-            self.assertTrue(115 <= script.word_count <= 170)
+            self.assertTrue(62 <= script.word_count <= 98)
 
 
 if __name__ == "__main__":

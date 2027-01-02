@@ -55,12 +55,12 @@ class TestPerformanceLessonCorrected(unittest.TestCase):
         self.assertIn("beyond capacity", text)
         self.assertIn("sustained hours", text)
         self.assertIn("comment 1 ", text)
-        self.assertIn("subscribe on youtube", text)
+        self.assertIn("subscribe to scalewithtech", text)
         self.assertIn("scalewithtech.pages.dev", script.scenes[-1].body)
         self.assertIn("scalewithtech.daily", script.scenes[-1].body)
-        self.assertTrue(115 <= script.word_count <= 170,
+        self.assertTrue(62 <= script.word_count <= 98,
                         script.word_count)
-        self.assertTrue(50 <= script.estimated_seconds() < 80)
+        self.assertTrue(30 <= script.estimated_seconds() <= 45)
         self.assertTrue(qa_script(script, topic)["passed"],
                         qa_script(script, topic)["checks"])
         code = "\n".join(s.code for s in script.scenes if s.code)
@@ -76,10 +76,12 @@ class TestPerformanceLessonCorrected(unittest.TestCase):
         script = build_long(topic, "comparison")
         text = script.narration.lower()
         for phrase in ("expected peak", "beyond capacity",
-                       "sustained hours", "subscribe",
-                       "scalewithtech.pages.dev",
-                       "instagram: scalewithtech.daily"):
+                       "sustained hours", "subscribe to scalewithtech"):
             self.assertIn(phrase, text)
+        self.assertIn("scalewithtech.pages.dev",
+                      script.scenes[-1].body)
+        self.assertIn("scalewithtech.daily",
+                      script.scenes[-1].body)
         self.assertTrue(qa_script(script, topic)["passed"],
                         [c for c in qa_script(script, topic)["checks"]
                          if not c["ok"]])
@@ -102,8 +104,11 @@ class TestTitlePromiseAndCode(unittest.TestCase):
         self.assertTrue(cta_reasons(
             "Comment 1, 2 or 3. Follow ScaleWithTech Daily."))
         self.assertEqual(cta_reasons(
-            "Thank you, precious viewers. Comment 1 load, 2 stress, "
-            "3 soak. Subscribe on YouTube."),
+            "Which first? Comment 1 for load, 2 for stress, or "
+            "3 for soak. Thank you precious viewers for watching. "
+            "Subscribe to ScaleWithTech for daily tech insights "
+            "and interesting real-time facts. See you in the "
+            "next video."),
             [])
 
 

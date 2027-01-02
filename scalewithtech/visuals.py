@@ -65,7 +65,7 @@ DISPLAY_WEBSITE = "scalewithtech.pages.dev"
 # Standard house greeting chip on hook + outro (visible even when the
 # narration does not say it; wording mirrors the narration when it does).
 GREETING_HOOK = "Hi precious viewers"
-GREETING_OUTRO = "Thank you, precious viewers"
+GREETING_OUTRO = "Thank you precious viewers"
 
 
 def set_active_variant(variant: Variant) -> Variant:
@@ -2019,7 +2019,7 @@ def text_duplicates(a: str, b: str) -> bool:
 def greeting_text(scene, outro: bool = False) -> str:
     """Precious-viewers greeting for the hook/outro chip. Mirrors the
     narration wording when the script says it (standard hook is
-    "Hi precious viewers", outro "Thank you, precious viewers");
+    "Hi precious viewers", outro "Thank you precious viewers");
     otherwise the house chip still shows (sample22 review)."""
     narration = getattr(scene, "narration", "") or ""
     # Prefer the phrase that belongs to this end of the video, so a
@@ -2175,7 +2175,8 @@ _UI_MOCK_KEYWORDS = (
                "instagram", "photo", "video")),
 )
 
-UI_MOCK_KINDS = ("camera_ocr", "physical", "autoscale", "cache",
+UI_MOCK_KINDS = ("camera_ocr", "spam_filter", "physical",
+                 "autoscale", "cache",
                  "diagram", "transform", "timer",
                  "debounce", "test", "signup", "database", "browser",
                  "chart", "chat", "settings", "phone")
@@ -2300,8 +2301,12 @@ def ui_mock_kind(scene, topic=None) -> str:
     board = storyboard.storyboard_for(topic) if topic is not None \
         else None
     if board is not None and board["kind"] in ("camera_ocr",
+                                               "spam_filter",
                                                "physical"):
         return board["kind"]
+    if topic is None and storyboard.is_spam_filter(
+            {"title": scene_text, "tags": (), "diagram": ()}):
+        return "spam_filter"
     if topic is None and storyboard.is_camera_ocr(
             {"title": scene_text, "tags": (), "diagram": ()}):
         return "camera_ocr"
@@ -4323,8 +4328,754 @@ def _mock_physical(draw, box, p, t, scale, colors, labels, stage,
 
 
 
+def _spam_group_weights(q):
+    """Visibility weight (0..1) of each spam-mechanism label group
+    at story position q. Single source of truth for the renderer
+    and its tests: a group is on screen only while its beat needs
+    it — no persistent header, chip row, folders, buttons or
+    numbered strip repeating at full strength in every stage
+    (flagship review: repeated labels / crowded dashboard)."""
+    def fade(start, end):
+        return clamp01((q - start) / max(end - start, 1e-6))
+    return {
+        # The email itself is the hero from the first frame.
+        "email": 1.0,
+        # Signal chips exist only while they light / drive the score.
+        "signals": fade(0.09, 0.16) * (1.0 - fade(0.46, 0.54)),
+        # EXAMPLE meter arrives with the score beat and stays as
+        # the reason the mail is in Junk (dimmed at rescue, below).
+        "score": fade(0.345, 0.40),
+        # Inbox/Junk split appears just before the flight.
+        "folders": fade(0.44, 0.51),
+        "otp": fade(0.66, 0.70),
+        # Not spam / retrain only at the rescue beat.
+        "rescue": fade(0.845, 0.885),
+    }
+
+
+def _spam_visible_groups(q):
+    """Label groups actually readable at story position q."""
+    return tuple(name for name, w in _spam_group_weights(q).items()
+                 if w > 0.05)
+
+
+def _spam_text(draw, xy, text, max_w, size, scale, color,
+               alpha=255, anchor="lm", kind="bold"):
+    fit = fit_single_line(str(text), max(max_w, 20), int(size),
+                          int(16 * scale), kind=kind)
+    draw.text(xy, str(text), font=fit["font"],
+              fill=_rgba(color, alpha), anchor=anchor)
+    return fit
+
+
+def _spam_email_card(draw, card, scale, colors, otp=False, stamp="",
+                     alpha=255, scan=False, t=0.0):
+    """One real email/envelope card. Hero size shows sender +
+    subject + link/OTP detail; bin size shows a readable mini
+    card. `alpha` fades flight ghosts (fill/text blend)."""
+    ex0, ey0, ex1, ey1 = (float(v) for v in card)
+    ew, eh = ex1 - ex0, ey1 - ey0
+    if ew < 36 * scale or eh < 18 * scale or alpha <= 4:
+        return
+    accent = colors["green"] if otp else colors["red"]
+    if alpha > 200:  # solid card casts a shadow; ghosts do not
+        _rounded(draw, [ex0 + int(8 * scale), ey0 + int(10 * scale),
+                        ex1, ey1], int(20 * scale),
+                 fill=(0, 0, 0, 130))
+    _rounded(draw, [ex0, ey0, ex1 - int(8 * scale),
+                    ey1 - int(10 * scale)], int(20 * scale),
+             fill=(248, 245, 238, alpha),
+             outline=_rgba(accent, alpha),
+             width=max(int(4 * scale), 2))
+    ex1 -= int(8 * scale)
+    ey1 -= int(10 * scale)
+    ew, eh = ex1 - ex0, ey1 - ey0
+    flap_h = min(eh * 0.30, int(64 * scale))
+    draw.line([(ex0 + int(12 * scale), ey0 + int(10 * scale)),
+               ((ex0 + ex1) / 2, ey0 + flap_h),
+               (ex1 - int(12 * scale), ey0 + int(10 * scale))],
+              fill=_rgba(accent, int(alpha * 0.85)),
+              width=max(int(4 * scale), 2))
+    ink = (24, 24, 30)
+    if eh < 118 * scale or ew < 300 * scale:
+        # Mini card inside a folder tray: name first, sender second.
+        tall = eh > 92 * scale and ew > 200 * scale
+        page = eh > ew * 0.9
+        draw.text(((ex0 + ex1) / 2,
+                   ey0 + eh * (0.44 if page else
+                               0.50 if tall else 0.60)),
+                  "OTP mail" if otp else "Spam mail",
+                  font=font("bold", int(max(
+                      17 * scale, min(32 * scale, eh * 0.40)))),
+                  fill=_rgba(ink, alpha), anchor="mm")
+        if tall:
+            draw.text(((ex0 + ex1) / 2,
+                       ey0 + eh * (0.60 if page else 0.72)),
+                      "Account alerts" if otp else "Unknown sender",
+                      font=font("regular", int(max(
+                          15 * scale, min(24 * scale, eh * 0.26)))),
+                      fill=_rgba((100, 100, 108), alpha),
+                      anchor="mm")
+            for frac in ((0.74, 0.84, 0.93) if page
+                         else (0.86, 0.94)):
+                ly = ey0 + eh * frac
+                draw.line([(ex0 + ew * 0.24, ly),
+                           (ex1 - ew * 0.24, ly)],
+                          fill=(182, 178, 168, alpha),
+                          width=max(int(6 * scale), 3))
+        return
+    avatar_r = min(int(34 * scale), eh * 0.16)
+    acx = ex0 + int(30 * scale) + avatar_r
+    lift = max(0.0, (eh - 330 * scale) / 2)
+    acy = ey0 + flap_h + avatar_r + int(14 * scale) + lift
+    draw.ellipse([acx - avatar_r, acy - avatar_r,
+                  acx + avatar_r, acy + avatar_r],
+                 fill=_rgba(accent, alpha))
+    draw.text((acx, acy), "✓" if otp else "!",
+              font=font("bold", int(avatar_r * 1.1)),
+              fill=(255, 255, 255, alpha), anchor="mm")
+    text_x = acx + avatar_r + int(22 * scale)
+    text_w = ex1 - text_x - int(24 * scale)
+    _spam_text(draw, (text_x, acy - eh * 0.075),
+               "Account alerts" if otp else "Unknown sender",
+               text_w, int(min(34 * scale, eh * 0.15)), scale,
+               (52, 52, 60), alpha=alpha)
+    _spam_text(draw, (text_x, acy + eh * 0.11),
+               "Your OTP code" if otp else "You won!! Claim now",
+               text_w, int(min(42 * scale, eh * 0.19)), scale,
+               ink, alpha=alpha)
+    detail_y = min(ey1 - eh * 0.16, acy + eh * 0.36)
+    if otp:
+        _spam_text(draw, (text_x, detail_y), "482 913",
+                   ew * 0.52, int(min(54 * scale, eh * 0.24)),
+                   scale, ink, alpha=alpha, kind="mono")
+        if ew > 540 * scale:
+            _spam_text(draw, (ex1 - int(26 * scale), detail_y),
+                       "expires soon", ew * 0.30,
+                       int(min(28 * scale, eh * 0.13)), scale,
+                       (100, 100, 108), alpha=alpha, anchor="rm",
+                       kind="regular")
+    else:
+        pill_w = min(ew * 0.56, int(380 * scale))
+        pill_h = min(int(54 * scale), eh * 0.22)
+        _rounded(draw, [text_x, detail_y - pill_h / 2,
+                        text_x + pill_w, detail_y + pill_h / 2],
+                 int(pill_h / 2), outline=_rgba(accent, alpha),
+                 width=max(int(3 * scale), 2))
+        _spam_text(draw, (text_x + pill_w / 2, detail_y),
+                   "claim-prize.example", pill_w - int(24 * scale),
+                   int(min(30 * scale, pill_h * 0.58)), scale,
+                   accent, alpha=alpha, anchor="mm", kind="mono")
+        for row in range(4):  # body skeleton, stops before the edge
+            ly = detail_y + pill_h * (0.95 + row * 0.62)
+            if ly > ey1 - int(20 * scale):
+                break
+            draw.line([(text_x, ly),
+                       (ex1 - int((80 + row * 70) * scale), ly)],
+                      fill=(182, 178, 168, alpha),
+                      width=max(int(8 * scale), 3))
+    if stamp:
+        stamp_w = min(ew * 0.42, int(210 * scale))
+        # Stamp sits bottom-right, clear of the envelope flap line.
+        _rounded(draw, [ex1 - stamp_w - int(18 * scale),
+                        ey1 - int(68 * scale),
+                        ex1 - int(18 * scale),
+                        ey1 - int(16 * scale)],
+                 int(12 * scale), outline=_rgba(accent, alpha),
+                 width=max(int(4 * scale), 2))
+        _spam_text(draw, (ex1 - stamp_w / 2 - int(18 * scale),
+                          ey1 - int(42 * scale)), stamp,
+                   stamp_w - int(20 * scale), int(34 * scale),
+                   scale, accent, alpha=alpha, anchor="mm")
+    if scan:  # signal scan sweeping the hero mail
+        scan_x = ex0 + ew * ((t * 0.32) % 1.0)
+        draw.line([(scan_x, ey0 + int(10 * scale)),
+                   (scan_x, ey1 - int(10 * scale))],
+                  fill=_rgba(colors["amber"], int(alpha * 0.75)),
+                  width=max(int(6 * scale), 2))
+
+
+def _mock_spam_filter(draw, box, p, t, scale, colors, labels, stage,
+                      scene_text=""):
+    """Spam filter as staged cinema, not a dashboard.
+
+    One hero email fills the stage; each beat brings in ONLY the
+    labels that beat needs and lets the rest leave: signal chips
+    light under the mail -> EXAMPLE score meter climbs to 92%
+    past the threshold tick -> Inbox/Junk trays appear and the
+    mail flies into Junk -> a hero OTP mail is misclassified into
+    Junk -> Not spam / retrain appear and rescue it to Inbox.
+    Stage 0 plays the whole chain; point stages 1/2/3 hold their
+    pair of beats. Settled holds keep subtle continuous motion
+    (scan sweep, meter shimmer, folder pulse, drifting particles,
+    rotating retrain loop) without freezing or jitter. No header,
+    no numbered beat strip, no repeated label set."""
+    del labels, scene_text  # concise authored labels, never repeats
+    x0, y0, x1, y1 = (float(v) for v in box)
+    pad = int(10 * scale)
+    ix0, iy0, ix1, iy1 = x0 + pad, y0 + pad, x1 - pad, y1 - pad
+    width, height = ix1 - ix0, iy1 - iy0
+    lo, hi = {1: (0.0, 0.335), 2: (0.33, 0.66),
+              3: (0.66, 1.0)}.get(stage, (0.0, 1.0))
+    q = lo + (hi - lo) * clamp01(p)
+    weights = _spam_group_weights(q)
+    compact = height < 270 * scale
+    wide = width > 2.2 * height
+    gap = int(26 * scale)
+
+    # --- beat progress (storyboard sequence, unchanged) ---------------
+    fly = ease_in_out_cubic(clamp01((q - 0.52) / 0.14))
+    otp_in = ease_out_cubic(clamp01((q - 0.67) / 0.07))
+    otp_fly = ease_in_out_cubic(clamp01((q - 0.76) / 0.08))
+    rescue = ease_in_out_cubic(clamp01((q - 0.885) / 0.09))
+    score_p = ease_out_cubic(clamp01((q - 0.34) / 0.16))
+    pct = int(round(92 * score_p))
+
+    def lerp(a, b, f):
+        return a + (b - a) * clamp01(f)
+
+    def lerp_box(a, b, f, arc=0.0):
+        """Flight: centre travels the arc, card keeps most of its
+        aspect until landing (never a pancake over the tray)."""
+        f = clamp01(f)
+        cx = lerp((a[0] + a[2]) / 2, (b[0] + b[2]) / 2, f ** 1.5)
+        cy = lerp((a[1] + a[3]) / 2, (b[1] + b[3]) / 2, f ** 0.75)
+        cy -= math.sin(math.pi * f) * arc
+        # Shrink front-loaded: the card is near tray size well
+        # before landing, so it never blankets folder labels.
+        w = lerp(a[2] - a[0], b[2] - b[0], 1 - (1 - f) ** 1.6)
+        h = lerp(a[3] - a[1], b[3] - b[1], 1 - (1 - f) ** 1.4)
+        if f < 1:
+            aspect_h = w * (a[3] - a[1]) / max(a[2] - a[0], 1) \
+                * (1 - 0.72 * f)
+            h = max(h, aspect_h)
+        return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+    def centre(b):
+        return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+
+    # --- geometry: hero stage left, mechanism column right ------------
+    # `shift` morphs the hero from centre-stage to the left as the
+    # score/folders column arrives; nothing jumps.
+    shift = ease_in_out_cubic(clamp01((q - 0.30) / 0.10))
+    # Camera push-in: once the mail has landed (and again once
+    # the OTP is in Junk) the meter/folders/actions column
+    # expands to fill the stage instead of leaving an empty
+    # ghost panel; it contracts as the OTP hero arrives.
+    expand = ease_in_out_cubic(max(
+        clamp01((q - 0.62) / 0.05) * (1.0 - otp_in),
+        clamp01((q - 0.84) / 0.045)))
+    right_w = width * lerp(0.36 if wide else 0.40,
+                           0.64 if wide else 0.74, expand)
+    right_x = ix1 - right_w
+    stage_w = right_x - gap - ix0
+    hero_w = lerp(min(width * 0.88, height * 1.9),
+                  stage_w, shift)
+    hero_h = lerp(height * (0.66 if compact else 0.62),
+                  min(height * (0.74 if compact else 0.68),
+                      stage_w * 0.74,
+                      height - int(140 * scale)
+                      if not compact else height), shift)
+    hero_x = lerp(ix0 + (width - hero_w) / 2, ix0, shift)
+    hero_y = iy0 + height * (0.04 if compact else 0.05)
+    home = (hero_x, hero_y, hero_x + hero_w, hero_y + hero_h)
+
+    meter_h = max(int(72 * scale), height * 0.20)
+    meter_box = (right_x, iy0, ix1, iy0 + meter_h)
+    action_h = int(58 * scale) * weights["rescue"] \
+        if not compact else int(44 * scale) * weights["rescue"]
+    bins_y0 = meter_box[3] + gap * 0.7
+    bins_y1 = iy1 - (action_h + gap * 0.6 if action_h > 4 else 0)
+    bin_h = max((bins_y1 - bins_y0 - gap * 0.6) / 2, 40 * scale)
+    inbox_box = (right_x, bins_y0, ix1, bins_y0 + bin_h)
+    junk_box = (right_x, bins_y0 + bin_h + gap * 0.6,
+                ix1, bins_y0 + bin_h * 2 + gap * 0.6)
+
+    def slot(bin_box, frac0=0.0, frac1=1.0):
+        """Mini-mail slot filling a tray under its folder tab."""
+        bx0, by0, bx1, by1 = bin_box
+        tab_h = min(int(52 * scale), (by1 - by0) * 0.34)
+        sy0 = by0 + tab_h * 0.58 + int(6 * scale)
+        sy1 = by1 - int(10 * scale)
+        return (bx0 + int(16 * scale),
+                sy0 + (sy1 - sy0) * frac0,
+                bx1 - int(16 * scale),
+                sy0 + (sy1 - sy0) * frac1)
+
+    # Spam shares Junk with the OTP once it lands: both stay readable.
+    share = ease_in_out_cubic(clamp01((q - 0.76) / 0.08)) \
+        * (1.0 - rescue)
+    junk_slot = slot(junk_box, 0.0, lerp(1.0, 0.47, share))
+    junk_otp_slot = slot(junk_box, lerp(0.0, 0.53, share), 1.0)
+    inbox_slot = slot(inbox_box)
+
+    # --- ambient stage: glow, particles, ghost envelope ---------------
+    hero_present = fly < 0.9 or (0.66 < q and otp_fly < 0.9)
+    glow_c = centre(home)
+    glow_col = colors["green"] if (q > 0.66 and otp_fly < 0.9) \
+        else colors["red"]
+    pulse = 0.5 + 0.5 * math.sin(t * 2.1)
+    glow_a = 1.0 if hero_present else 0.35
+    for i in range(3, 0, -1):
+        r = hero_w * (0.30 + 0.10 * i) * (1 + 0.02 * pulse)
+        draw.ellipse([glow_c[0] - r, glow_c[1] - r * 0.62,
+                      glow_c[0] + r, glow_c[1] + r * 0.62],
+                     fill=_rgba(glow_col,
+                                int((5 + 4 * (3 - i)) * glow_a)))
+    for i in range(26):  # slow deterministic drift, never jitter
+        fx = ((i * 0.618) % 1.0)
+        fy = ((i * 0.381 + t * 0.018 * (1 + i % 3)) % 1.0)
+        px = ix0 + fx * width + math.sin(t * 0.7 + i) * 6 * scale
+        py = iy1 - fy * height
+        r = max(int((2 + i % 3) * scale), 1)
+        draw.ellipse([px - r, py - r, px + r, py + r],
+                     fill=_rgba(colors["ink"], 26 + 10 * (i % 3)))
+    if not hero_present and expand < 0.6:
+        # The mail has left: a faint ghost envelope + scan rings
+        # hold the stage (no "incoming" label, no empty panel).
+        gx0, gy0, gx1, gy1 = home
+        ring = (t * 0.22) % 1.0
+        for f in (ring, (ring + 0.5) % 1.0):
+            rr = hero_w * (0.18 + 0.34 * f)
+            draw.ellipse([glow_c[0] - rr, glow_c[1] - rr * 0.6,
+                          glow_c[0] + rr, glow_c[1] + rr * 0.6],
+                         outline=_rgba(glow_col,
+                                       int(46 * (1 - f)
+                                           * (1 - expand))),
+                         width=max(int(3 * scale), 1))
+        _rounded(draw, [gx0, gy0, gx1, gy1], int(22 * scale),
+                 outline=_rgba(colors["muted"],
+                               int(70 * (1 - expand))),
+                 width=max(int(3 * scale), 1))
+        draw.line([(gx0 + int(14 * scale), gy0 + int(12 * scale)),
+                   (glow_c[0], gy0 + hero_h * 0.34),
+                   (gx1 - int(14 * scale), gy0 + int(12 * scale))],
+                  fill=_rgba(colors["muted"],
+                             int(56 * (1 - expand))),
+                  width=max(int(3 * scale), 1))
+
+    # --- Inbox / Junk trays (appear for the flight, then stay) --------
+    folders_w = weights["folders"]
+    folder_tabs = []
+    if folders_w > 0.02:
+        slide = (1 - ease_out_cubic(folders_w)) * int(70 * scale)
+        for bin_box, title, color, active, occupied in (
+                (inbox_box, "Inbox", colors["green"],
+                 rescue > 0.05, rescue > 0.85),
+                (junk_box, "Junk", colors["red"],
+                 0.48 < q < 0.90, fly > 0.85)):
+            bx0, by0, bx1, by1 = bin_box
+            bx0, bx1 = bx0 + slide, bx1 + slide
+            # Inactive folder is present but quiet: the split reads
+            # without both labels shouting in every frame.
+            strength = 1.0 if active else 0.45
+            a = int(255 * folders_w * strength)
+            glow_p = 0.5 + 0.5 * math.sin(t * 4.2) if active else 0
+            _rounded(draw, [bx0, by0, bx1, by1], int(22 * scale),
+                     fill=(20, 21, 30, int(235 * folders_w)),
+                     outline=_rgba(color, int(
+                         a * (0.75 + 0.25 * glow_p))),
+                     width=max(int(4 * scale), 2))
+            tab_w = min((bx1 - bx0) * 0.52, int(190 * scale))
+            tab_h = min(int(52 * scale), (by1 - by0) * 0.34)
+            tab_a = int(255 * folders_w * max(strength, 0.72))
+            folder_tabs.append((bx0, by0, tab_w, tab_h, title,
+                                color, tab_a))
+            if not occupied:
+                # Empty destination reads as a waiting tray.
+                ex0, ey0, ex1, ey1 = slot(bin_box)
+                _rounded(draw, [ex0 + slide, ey0, ex1 + slide, ey1],
+                         int(14 * scale),
+                         outline=_rgba(colors["muted"],
+                                       int(64 * folders_w)),
+                         width=max(int(2 * scale), 1))
+
+    # --- EXAMPLE score meter (arrives with the score beat) ------------
+    score_w = weights["score"]
+    if score_w > 0.02:
+        mx0, my0, mx1, my1 = meter_box
+        slide = (1 - ease_out_cubic(score_w)) * int(70 * scale)
+        mx0, mx1 = mx0 + slide, mx1 + slide
+        # Dim once the decision is made and rescue takes focus,
+        # but 92% stays readable as the reason for Junk.
+        dim = 1.0 - 0.35 * weights["rescue"]
+        a = int(255 * score_w * dim)
+        score_color = colors["green"] if pct < 40 else (
+            colors["amber"] if pct < 70 else colors["red"])
+        crossed = pct >= 70
+        ring_p = 0.5 + 0.5 * math.sin(t * 4.6) if crossed else 0
+        _rounded(draw, [mx0, my0, mx1, my1], int(22 * scale),
+                 fill=(20, 21, 30, int(235 * score_w)),
+                 outline=_rgba(score_color, a),
+                 width=max(int((4 + 2 * ring_p) * scale), 2))
+        _spam_text(draw, (mx0 + int(24 * scale),
+                          my0 + meter_h * 0.27),
+                   "EXAMPLE", (mx1 - mx0) * 0.40,
+                   int(min(25 * scale, meter_h * 0.26)), scale,
+                   colors["muted"], alpha=a)
+        _spam_text(draw, (mx1 - int(24 * scale),
+                          my0 + meter_h * 0.30),
+                   f"{pct}%", (mx1 - mx0) * 0.52,
+                   int(min(56 * scale, meter_h * 0.52)), scale,
+                   score_color, alpha=a, anchor="rm")
+        bar_y0 = my0 + meter_h * 0.62
+        bar_h = max(int(22 * scale), meter_h * 0.20)
+        bar_x0, bar_x1 = mx0 + int(24 * scale), mx1 - int(24 * scale)
+        _rounded(draw, [bar_x0, bar_y0, bar_x1, bar_y0 + bar_h],
+                 int(bar_h / 2), fill=(52, 54, 66, a))
+        if pct > 1:
+            fill_x1 = bar_x0 + (bar_x1 - bar_x0) * pct / 100
+            _rounded(draw, [bar_x0, bar_y0, fill_x1, bar_y0 + bar_h],
+                     int(bar_h / 2), fill=_rgba(score_color, a))
+            shimmer = bar_x0 + (fill_x1 - bar_x0) * ((t * 0.45) % 1.0)
+            r = max(int(8 * scale), 3)
+            draw.ellipse([shimmer - r, bar_y0 + bar_h / 2 - r,
+                          shimmer + r, bar_y0 + bar_h / 2 + r],
+                         fill=(255, 255, 255, int(a * 0.9)))
+        tick_x = bar_x0 + (bar_x1 - bar_x0) * 0.70
+        draw.line([(tick_x, bar_y0 - int(10 * scale)),
+                   (tick_x, bar_y0 + bar_h + int(10 * scale))],
+                  fill=_rgba(colors["ink"], a),
+                  width=max(int(5 * scale), 2))
+        # The word "threshold" teaches only while the score climbs;
+        # afterwards the tick alone carries it (no repeated label).
+        word_a = int(a * clamp01((0.56 - q) / 0.06))
+        if word_a > 8 and meter_h > 96 * scale:
+            _spam_text(draw, (tick_x - int(14 * scale),
+                              my1 - meter_h * 0.10),
+                       "threshold", int(170 * scale),
+                       int(min(24 * scale, meter_h * 0.24)), scale,
+                       colors["muted"], alpha=word_a, anchor="rm",
+                       kind="regular")
+
+    # --- signal chips: only while they light / drive the score --------
+    signals_w = weights["signals"]
+    if signals_w > 0.02:
+        signals = (("Sender", "!", colors["amber"]),
+                   ("Authentication", "✗", colors["red"]),
+                   ("Links", "!", colors["red"]),
+                   ("Wording", "!", colors["amber"]))
+        chip_h = int((44 if compact else 58) * scale)
+        chip_y1 = iy1 - int(6 * scale)
+        chip_y0 = chip_y1 - chip_h
+        # Chips span the hero stage, shrinking with it as the
+        # mechanism column arrives; 2x2 when the stage is narrow.
+        cols = 4 if hero_w > 880 * scale else 2
+        rows = 1 if cols == 4 else 2
+        if rows == 2:
+            chip_h = int((46 if height < 430 * scale else 52)
+                         * scale)
+            chip_y0 = chip_y1 - chip_h * 2 - int(14 * scale)
+        chip_gap = int(16 * scale)
+        chips_total_w = hero_w + shift * width * 0.30 \
+            * (1.0 - weights["folders"])
+        chip_w = (chips_total_w - chip_gap * (cols - 1)) / cols
+        for i, (name, mark, color) in enumerate(signals):
+            cx0 = hero_x + (i % cols) * (chip_w + chip_gap)
+            cy0 = chip_y0 + (i // cols) * (chip_h + chip_gap)
+            enter = ease_out_cubic(clamp01(
+                (q - 0.09 - i * 0.03) / 0.07))
+            lit = clamp01((q - 0.15 - i * 0.045) / 0.05)
+            if enter <= 0.02:
+                continue
+            rise = (1 - enter) * int(34 * scale)
+            cy0 += rise
+            lighting = 0 < lit < 1
+            chip_pulse = 0.5 + 0.5 * math.sin(t * 5.2 + i) \
+                if (lighting or (lit >= 1 and q < 0.42)) else 0
+            a = int(255 * signals_w * enter
+                    * (1.0 if lit else 0.55))
+            _rounded(draw, [cx0, cy0, cx0 + chip_w, cy0 + chip_h],
+                     int(chip_h / 2),
+                     fill=(30, 27, 20, int(a * 0.95)) if lit
+                     else (22, 23, 32, int(a * 0.9)),
+                     outline=_rgba(color if lit else colors["muted"],
+                                   int(a * (0.65 + 0.35
+                                            * max(lit, chip_pulse)))),
+                     width=max(int(3 * scale), 2))
+            label = "Auth" if (name == "Authentication"
+                               and chip_w < 170 * scale) else name
+            _spam_text(draw, (cx0 + int(20 * scale),
+                              cy0 + chip_h / 2),
+                       label, chip_w - int(68 * scale),
+                       int(min(32 * scale, chip_h * 0.56)), scale,
+                       colors["ink"] if lit else colors["muted"],
+                       alpha=a)
+            r = min(int(19 * scale), chip_h * 0.36)
+            bcx = cx0 + chip_w - int(32 * scale)
+            bcy = cy0 + chip_h / 2
+            draw.ellipse([bcx - r, bcy - r, bcx + r, bcy + r],
+                         fill=_rgba(color, a) if lit
+                         else (52, 54, 66, a))
+            if lit:
+                draw.text((bcx, bcy), mark,
+                          font=font("bold", int(r * 1.15)),
+                          fill=(12, 12, 14, a), anchor="mm")
+
+    # --- email cards + flights -----------------------------------------
+    arrive = ease_out_back(clamp01(q / 0.13))
+    bob = math.sin(t * 1.7) * 3 * scale
+    inset = (1 - clamp01(arrive)) * int(52 * scale)
+    main_home = (home[0] + inset, home[1] + bob + inset * 0.4,
+                 home[2] - inset * 0.4, home[3] + bob)
+    # Flights to Junk dip low, passing under the Inbox tray
+    # instead of covering its label; rescue rises Junk -> Inbox.
+    arc = height * 0.17
+    main_card = lerp_box(main_home, junk_slot, fly, -arc) \
+        if fly > 0 else main_home
+    otp_home = (home[0] + int(14 * scale), home[1] + bob,
+                home[2] - int(14 * scale), home[3] + bob)
+    if rescue > 0:
+        otp_card = lerp_box(junk_otp_slot, inbox_slot, rescue,
+                            arc * 0.35)
+    elif otp_fly > 0:
+        otp_card = lerp_box(otp_home, junk_otp_slot, otp_fly, -arc)
+    else:
+        slide = (1 - otp_in) * int(46 * scale)
+        otp_card = (otp_home[0] - slide, otp_home[1],
+                    otp_home[2] - slide, otp_home[3])
+
+    def flight_trail(a, b, f, color, arc):
+        """Dashed path + fading ghost cards behind a flying mail."""
+        if not 0.02 < f < 0.98:
+            return
+        ax, ay = centre(a)
+        bx, by = centre(b)
+        for i in range(15):
+            ff = i / 14
+            px = lerp(ax, bx, ff ** 1.5)
+            py = lerp(ay, by, ff ** 0.75) \
+                - math.sin(math.pi * ff) * arc
+            r = max(int(4 * scale), 2)
+            draw.ellipse([px - r, py - r, px + r, py + r],
+                         fill=_rgba(color, 110))
+        # Outline-only ghosts: motion trail without colliding text.
+        for back, alpha in ((0.16, 52), (0.08, 92)):
+            if f - back > 0:
+                gx0, gy0, gx1, gy1 = lerp_box(a, b, f - back, arc)
+                _rounded(draw, [gx0, gy0, gx1, gy1],
+                         int(20 * scale),
+                         outline=_rgba(color, alpha),
+                         width=max(int(3 * scale), 2))
+
+    flight_trail(main_home, junk_slot, fly, colors["red"], -arc)
+    if rescue > 0:
+        flight_trail(junk_otp_slot, inbox_slot, rescue,
+                     colors["green"], arc * 0.35)
+    elif otp_fly > 0:
+        flight_trail(otp_home, junk_otp_slot, otp_fly,
+                     colors["green"], -arc)
+    _spam_email_card(
+        draw, main_card, scale, colors,
+        stamp="JUNK" if fly > 0.55 else "",
+        scan=(0.13 < q < 0.40 and fly == 0), t=t)
+    if q > 0.66:
+        stamp = "INBOX ✓" if rescue > 0.8 else (
+            "JUNK?" if otp_fly > 0.55 and rescue <= 0.05 else "")
+        _spam_email_card(
+            draw, otp_card, scale, colors, otp=True, stamp=stamp,
+            alpha=int(255 * clamp01(otp_in * 1.5))
+            if otp_fly == 0 and rescue == 0 else 255,
+            scan=(otp_in > 0.5 and otp_fly == 0), t=t)
+
+    for bx0, by0, tab_w, tab_h, title, color, tab_a in folder_tabs:
+        _rounded(draw, [bx0 + int(12 * scale),
+                        by0 + int(10 * scale),
+                        bx0 + int(12 * scale) + tab_w,
+                        by0 + int(10 * scale) + tab_h],
+                 int(12 * scale), fill=_rgba(color, tab_a))
+        _spam_text(draw, (bx0 + int(30 * scale),
+                          by0 + int(10 * scale) + tab_h / 2),
+                   title, tab_w - int(36 * scale),
+                   int(min(36 * scale, tab_h * 0.72)), scale,
+                   (10, 12, 14), alpha=tab_a)
+
+    # --- Not spam rescue + retrain: only at the rescue beat -----------
+    rescue_w = weights["rescue"]
+    if rescue_w > 0.02:
+        # Retrain feedback: dotted path from the rescue pills back
+        # up to the score meter, dot travelling it continuously.
+        fx = right_x - gap * 0.85
+        fy0, fy1 = iy1 - action_h / 2, iy0 + meter_h / 2
+        steps = 26
+        for i in range(steps + 1):
+            ff = i / steps
+            px = fx + math.sin(ff * math.pi) * gap * 0.18
+            py = fy0 + (fy1 - fy0) * ff
+            r = max(int(4 * scale), 2)
+            draw.ellipse([px - r, py - r, px + r, py + r],
+                         fill=_rgba(colors["cyan"],
+                                    int(120 * rescue_w)))
+        ff = (t * 0.30) % 1.0
+        px = fx + math.sin(ff * math.pi) * gap * 0.18
+        py = fy0 + (fy1 - fy0) * ff
+        r = max(int(9 * scale), 3)
+        draw.ellipse([px - r, py - r, px + r, py + r],
+                     fill=_rgba(colors["green"],
+                                int(245 * rescue_w)))
+        draw.line([(fx, fy1), (right_x - int(6 * scale), fy1)],
+                  fill=_rgba(colors["cyan"], int(170 * rescue_w)),
+                  width=max(int(5 * scale), 2))
+    if rescue_w > 0.02 and action_h > 6:
+        ay1 = iy1
+        ay0 = ay1 - action_h
+        rise = (1 - ease_out_cubic(rescue_w)) * int(36 * scale)
+        ay0, ay1 = ay0 + rise, ay1 + rise
+        pill_gap = int(16 * scale)
+        pill_w = (right_w - pill_gap) / 2
+        retrain_p = clamp01((q - 0.92) / 0.05)
+        for px0, text, color, shown in (
+                (right_x, "Not spam ✓", colors["green"], rescue_w),
+                (right_x + pill_w + pill_gap, "retrain",
+                 colors["cyan"], retrain_p)):
+            if shown <= 0.02:
+                continue
+            a = int(255 * shown)
+            pill_pulse = 0.5 + 0.5 * math.sin(t * 5.0)
+            _rounded(draw, [px0, ay0, px0 + pill_w, ay1],
+                     int((ay1 - ay0) / 2),
+                     fill=_rgba(color, a),
+                     outline=_rgba(color, int(
+                         a * (0.75 + 0.25 * pill_pulse))),
+                     width=max(int(3 * scale), 2))
+            label_x = px0 + pill_w / 2
+            if text == "retrain":
+                r = int(15 * scale)
+                ccx = px0 + int(34 * scale)
+                ccy = (ay0 + ay1) / 2
+                start = (t * 170) % 360
+                draw.arc([ccx - r, ccy - r, ccx + r, ccy + r],
+                         start=start, end=start + 270,
+                         fill=(10, 12, 14, a),
+                         width=max(int(6 * scale), 2))
+                label_x += int(18 * scale)
+            _spam_text(draw, (label_x, (ay0 + ay1) / 2), text,
+                       pill_w - int((84 if text == "retrain"
+                                     else 30) * scale),
+                       int(min(32 * scale, (ay1 - ay0) * 0.55)),
+                       scale, (10, 14, 12), alpha=a, anchor="mm")
+
+
+def _spam_cover_mechanism(draw, box, scale, colors):
+    """Cover/thumbnail spam mechanism, readable at grid size.
+
+    Three big things only: the hero envelope, the EXAMPLE 92%
+    meter under it, and the Inbox/Junk split it flies into
+    (Junk glowing, Inbox quiet). No chips, buttons, header or
+    numbered strip — the dashboard that made the old thumbnail
+    mechanism unreadable at small size."""
+    x0, y0, x1, y1 = (float(v) for v in box)
+    width, height = x1 - x0, y1 - y0
+    gap = int(30 * scale)
+    left_w = width * 0.58
+    right_x = x0 + left_w + gap
+    right_w = x1 - right_x
+    # Hero envelope + meter, left column.
+    env_h = height * 0.50
+    envelope = (x0, y0, x0 + left_w, y0 + env_h)
+    glow_c = ((envelope[0] + envelope[2]) / 2,
+              (envelope[1] + envelope[3]) / 2)
+    for i in range(3, 0, -1):
+        r = left_w * (0.36 + 0.12 * i)
+        draw.ellipse([glow_c[0] - r, glow_c[1] - r * 0.62,
+                      glow_c[0] + r, glow_c[1] + r * 0.62],
+                     fill=_rgba(colors["red"], 12 + 8 * (3 - i)))
+    _spam_email_card(draw, envelope, scale, colors)
+    meter_y0 = y0 + env_h + gap * 0.7
+    meter_box = (x0, meter_y0, x0 + left_w, y1)
+    mx0, my0, mx1, my1 = meter_box
+    meter_h = my1 - my0
+    _rounded(draw, [mx0, my0, mx1, my1], int(24 * scale),
+             fill=(20, 21, 30, 240),
+             outline=_rgba(colors["red"], 255),
+             width=max(int(5 * scale), 2))
+    _spam_text(draw, (mx0 + int(28 * scale), my0 + meter_h * 0.30),
+               "EXAMPLE", (mx1 - mx0) * 0.40,
+               int(min(30 * scale, meter_h * 0.28)), scale,
+               colors["muted"])
+    _spam_text(draw, (mx1 - int(28 * scale), my0 + meter_h * 0.32),
+               "92%", (mx1 - mx0) * 0.54,
+               int(min(84 * scale, meter_h * 0.56)), scale,
+               colors["red"], anchor="rm")
+    bar_y0 = my0 + meter_h * 0.66
+    bar_h = max(int(28 * scale), meter_h * 0.20)
+    bar_x0, bar_x1 = mx0 + int(28 * scale), mx1 - int(28 * scale)
+    _rounded(draw, [bar_x0, bar_y0, bar_x1, bar_y0 + bar_h],
+             int(bar_h / 2), fill=(52, 54, 66, 255))
+    _rounded(draw, [bar_x0, bar_y0,
+                    bar_x0 + (bar_x1 - bar_x0) * 0.92,
+                    bar_y0 + bar_h],
+             int(bar_h / 2), fill=_rgba(colors["red"], 255))
+    tick_x = bar_x0 + (bar_x1 - bar_x0) * 0.70
+    draw.line([(tick_x, bar_y0 - int(12 * scale)),
+               (tick_x, bar_y0 + bar_h + int(12 * scale))],
+              fill=_rgba(colors["ink"], 255),
+              width=max(int(6 * scale), 2))
+    # Inbox (quiet) over Junk (glowing, mail inside), right column.
+    inbox_h = height * 0.24
+    trays = ((y0, y0 + inbox_h, "Inbox", colors["green"], 0.45,
+              None),
+             (y0 + inbox_h + gap * 0.7, y1, "Junk",
+              colors["red"], 1.0, "Spam mail"))
+    junk_c = None
+    for ty0, ty1, title, color, strength, inside in trays:
+        a = int(255 * strength)
+        _rounded(draw, [right_x, ty0, x1, ty1], int(24 * scale),
+                 fill=(20, 21, 30, 240),
+                 outline=_rgba(color, a),
+                 width=max(int(5 * scale), 2))
+        tab_h = min(int(64 * scale), (ty1 - ty0) * 0.36)
+        tab_w = min(right_w * 0.62, int(240 * scale))
+        _rounded(draw, [right_x + int(14 * scale),
+                        ty0 + int(12 * scale),
+                        right_x + int(14 * scale) + tab_w,
+                        ty0 + int(12 * scale) + tab_h],
+                 int(14 * scale), fill=_rgba(color, a))
+        _spam_text(draw, (right_x + int(36 * scale),
+                          ty0 + int(12 * scale) + tab_h / 2),
+                   title, tab_w - int(44 * scale),
+                   int(min(44 * scale, tab_h * 0.72)), scale,
+                   (10, 12, 14), alpha=a)
+        if inside:
+            slot_w = right_w - int(40 * scale)
+            slot_h = min(ty1 - ty0 - tab_h - int(48 * scale),
+                         slot_w * 1.12)
+            slot_y0 = ty0 + tab_h + int(24 * scale) + max(
+                (ty1 - ty0 - tab_h - int(44 * scale) - slot_h) / 2,
+                0)
+            slot_box = (right_x + int(20 * scale), slot_y0,
+                        x1 - int(20 * scale), slot_y0 + slot_h)
+            _spam_email_card(draw, slot_box, scale, colors)
+            # Arrow lands on the card's left edge, not its text.
+            junk_c = (slot_box[0] + int(6 * scale),
+                      (slot_box[1] + slot_box[3]) / 2)
+    # Swooping arrow: envelope -> Junk, bypassing Inbox.
+    ax, ay = envelope[2] - int(10 * scale), envelope[1] + env_h * 0.72
+    bx, by = junk_c
+    pts = []
+    for i in range(25):
+        f = i / 24
+        pts.append((ax + (bx - ax) * f,
+                    ay + (by - ay) * f
+                    - math.sin(math.pi * f) * height * 0.10))
+    draw.line(pts, fill=_rgba(colors["red"], 235),
+              width=max(int(9 * scale), 3))
+    # Arrowhead at the Junk end, pointing along the final segment.
+    (px, py), (qx, qy) = pts[-4], pts[-1]
+    ang = math.atan2(qy - py, qx - px)
+    head = int(42 * scale)
+    for spread in (2.65, -2.65):
+        draw.line([(qx, qy),
+                   (qx + head * math.cos(ang + spread),
+                    qy + head * math.sin(ang + spread))],
+                  fill=_rgba(colors["red"], 235),
+                  width=max(int(9 * scale), 3))
+
+
+
 _MOCK_DRAWERS = {
-    "camera_ocr": _mock_camera_ocr, "physical": _mock_physical,
+    "camera_ocr": _mock_camera_ocr, "spam_filter": _mock_spam_filter,
+    "physical": _mock_physical,
     "autoscale": _mock_autoscale, "cache": _mock_cache,
     "diagram": _mock_diagram,
     "transform": _mock_transform, "timer": _mock_timer,
@@ -4354,7 +5105,8 @@ def draw_ui_mock(img, box, kind, t, duration, scale, variant,
     bob = math.sin(t * 1.5) * 3 * scale
     drawer = _MOCK_DRAWERS.get(kind, _mock_diagram)
     draw = ImageDraw.Draw(img, "RGBA")
-    if kind in ("camera_ocr", "physical", "autoscale", "cache",
+    if kind in ("camera_ocr", "spam_filter", "physical",
+                "autoscale", "cache",
                 "database", "diagram", "chart",
                 "transform", "timer", "debounce", "test"):
         drawer(draw, (x0, y0 + bob, x1, y1 + bob), p, t, scale, colors,
@@ -5805,8 +6557,8 @@ class SceneAnimator:
     def _handle_chip(self, y, start=1.0, label=None):
         scale = self.scale
         x0, _, x1, _ = self.content
-        # Outro hierarchy (2027-01-01 review): Subscribe on YouTube +
-        # website primary; Instagram follow secondary on the chip.
+        # Outro on screen: Subscribe to ScaleWithTech + website;
+        # Instagram follow secondary on the chip (not spoken).
         if label is None:
             label = (f"IG {INSTAGRAM_HANDLE}" if self.spec.is_short
                      else BRAND_HANDLE)
@@ -5928,8 +6680,8 @@ class SceneAnimator:
                     "y": y, "start": budget * (0.18 + i * 0.12),
                     "dur": dur, "mode": "pop", "dist": int(26 * scale)})
             y += rows_h + int(26 * scale)
-        # Subscribe -> website -> Instagram last, nothing after it.
-        fit = self._add_words("Subscribe on YouTube",
+        # On screen: Subscribe -> website -> Instagram (not spoken).
+        fit = self._add_words("Subscribe to ScaleWithTech",
                               (x0, y, x1, y + subscribe_h),
                               int(56 * scale), int(36 * scale),
                               budget * 0.55, budget * 0.16,
@@ -5948,7 +6700,7 @@ class SceneAnimator:
         self.cta_layout = {"labels": labels, "rows": rows,
                            "website": DISPLAY_WEBSITE,
                            "instagram": INSTAGRAM_HANDLE,
-                           "subscribe": "Subscribe on YouTube",
+                           "subscribe": "Subscribe to ScaleWithTech",
                            "greeting": self.greeting,
                            "handle_y": handle_y,
                            "comment_start": comment_start,
@@ -6008,7 +6760,7 @@ class SceneAnimator:
             int(26 * scale), 0.7, 0.55, align="center",
             color=self.colors["muted"], accent=False)
         y += fit["height"] + int(18 * scale)
-        fit = self._add_words("Subscribe on YouTube",
+        fit = self._add_words("Subscribe to ScaleWithTech",
                               (x0, y, x1, y + int(76 * scale)),
                               int(54 * scale), int(36 * scale), 0.9, 0.55,
                               align="center", accent=True)
@@ -6247,18 +6999,24 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     hook = cover_title(title, max_words=5)
     board = storyboard.storyboard_for(topic)
     mech_kind = board["kind"] if board and board["kind"] in (
-        "camera_ocr", "physical") else ""
+        "camera_ocr", "spam_filter", "physical") else ""
 
     # Measure the stack first, then centre it in the key box.
     logo_h = int(64 * scale)
     gap_logo = int(40 * scale)
     bar_h = int(12 * scale)
     gap_bar = int(36 * scale)
-    title_max_h = int((ky1 - ky0) * (0.34 if mech_kind else 0.66))
-    mech_h = int((ky1 - ky0) * 0.46) if mech_kind else 0
+    # Spam mechanism is the cover's second hero (envelope + 92%
+    # meter + Junk split must read at grid size), so it takes
+    # over half the key box; the hook stays huge above it.
+    spam_cover = mech_kind == "spam_filter"
+    title_max_h = int((ky1 - ky0) * (
+        0.29 if spam_cover else 0.34 if mech_kind else 0.66))
+    mech_h = int((ky1 - ky0) * (0.52 if spam_cover else 0.46)) \
+        if mech_kind else 0
     fit = _fit_hook(hook, key_w, title_max_h, int(216 * scale),
                     int(54 * scale), max_lines=5)
-    gap_chip = int(44 * scale)
+    gap_chip = int((30 if spam_cover else 44) * scale)
     chip_h = int(74 * scale)
     stack_h = (logo_h + gap_logo + bar_h + gap_bar + fit["height"]
                + (gap_chip + mech_h if mech_kind else 0)
@@ -6300,14 +7058,23 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
             x += _text_w(word, fit["font"]) + space
             word_no += 1
         y += fit["line_h"]
+    mech_box = ()
     if mech_kind:
         # Thumbnail shows the mechanism itself (phone scanning the
-        # sign, OCR boxes, morph), never a dashboard (4/10 review).
+        # sign, OCR boxes, morph; scored email landing in Junk),
+        # never a dashboard (4/10 / 5.5/10 reviews). Spam gets its
+        # dedicated three-element cover mechanism (hero envelope,
+        # EXAMPLE 92% meter, Inbox/Junk split) instead of a frozen
+        # mid-animation dashboard frame.
         y += gap_chip
-        draw_ui_mock(img, (kx0, y, kx1, y + mech_h), mech_kind,
-                     5.6, 8.0, scale, v,
-                     labels=tuple(topic.diagram or ()),
-                     scene_text=topic.title)
+        mech_box = (kx0, y, kx1, y + mech_h)
+        if spam_cover:
+            _spam_cover_mechanism(
+                ImageDraw.Draw(img, "RGBA"), mech_box, scale, colors)
+        else:
+            draw_ui_mock(img, mech_box, mech_kind, 5.6, 8.0, scale, v,
+                         labels=tuple(topic.diagram or ()),
+                         scene_text=topic.title)
         y += mech_h
     y += gap_chip
 
@@ -6321,6 +7088,9 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
                                   "category_chip") + (
         ("mechanism:" + mech_kind,) if mech_kind else ())
     img.info["cover_mechanism"] = mech_kind
+    img.info["cover_mechanism_box"] = mech_box
+    img.info["cover_mechanism_labels"] = (
+        ("EXAMPLE 92%", "Inbox", "Junk") if spam_cover else ())
     return img
 
 
@@ -6352,10 +7122,15 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
     hook = cover_title(title, max_words=5)
     board = storyboard.storyboard_for(topic)
     mech_kind = board["kind"] if board and board["kind"] in (
-        "camera_ocr", "physical") else ""
-    box_top = int(height * 0.22)
-    box_bottom = int(height * 0.86)
-    hook_w = int(width * 0.50) if mech_kind else width - margin * 2
+        "camera_ocr", "spam_filter", "physical") else ""
+    # Spam mechanism takes the larger right half so the envelope,
+    # 92% meter and Junk split read at thumbnail size; the hook
+    # stays bold in the remaining left column.
+    spam_cover = mech_kind == "spam_filter"
+    box_top = int(height * (0.18 if spam_cover else 0.22))
+    box_bottom = int(height * (0.89 if spam_cover else 0.86))
+    hook_w = int(width * (0.42 if spam_cover else 0.50)) \
+        if mech_kind else width - margin * 2
     fit = _fit_hook(hook, hook_w, box_bottom - box_top,
                     int(196 * scale), int(54 * scale), max_lines=4)
     y = box_top + max((box_bottom - box_top - fit["height"]) // 2, 0)
@@ -6377,16 +7152,24 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
             x += _text_w(word, fit["font"]) + space
             word_no += 1
         y += fit["line_h"]
+    mech_box = ()
     if mech_kind:
-        draw_ui_mock(
-            img, (int(width * 0.56), box_top, width - margin,
-                  box_bottom), mech_kind, 5.6, 8.0, scale, v,
-            labels=tuple(topic.diagram or ()),
-            scene_text=topic.title)
+        mech_box = (int(width * (0.485 if spam_cover else 0.56)),
+                    box_top, width - margin, box_bottom)
+        if spam_cover:
+            _spam_cover_mechanism(
+                ImageDraw.Draw(img, "RGBA"), mech_box, scale, colors)
+        else:
+            draw_ui_mock(img, mech_box, mech_kind, 5.6, 8.0, scale, v,
+                         labels=tuple(topic.diagram or ()),
+                         scene_text=topic.title)
     img.info["cover_hook"] = hook
     img.info["cover_words"] = len(hook.split())
     img.info["cover_font_size"] = fit["size"]
     img.info["cover_elements"] = ("header", "accent_bar", "hook") + (
         ("mechanism:" + mech_kind,) if mech_kind else ())
     img.info["cover_mechanism"] = mech_kind
+    img.info["cover_mechanism_box"] = mech_box
+    img.info["cover_mechanism_labels"] = (
+        ("EXAMPLE 92%", "Inbox", "Junk") if spam_cover else ())
     return img

@@ -48,11 +48,13 @@ class TestDeterministicRatio(unittest.TestCase):
             kinds = [content_kind_for("short", day, slot)
                      for slot in range(3)]
             per_day.append(kinds)
+        # Catalogue30k governs from 2027-01-02: still at most one
+        # curiosity Short per day, one all-coding day in ten.
         self.assertEqual([k.count("curiosity") for k in per_day],
-                         [1, 1, 1, 0, 1, 1, 1, 1, 1, 1])
+                         [1, 1, 1, 1, 0, 1, 1, 1, 1, 1])
         curiosity_slots = [k.index("curiosity") for k in per_day
                            if "curiosity" in k]
-        self.assertEqual(curiosity_slots, [2, 1, 0, 2, 1, 0, 2, 1, 0])
+        self.assertEqual(curiosity_slots, [2, 1, 2, 2, 0, 0, 0, 1, 1])
 
     def test_long_mostly_coding_occasional_curiosity(self):
         # 3 curiosity per 24 days = 12.5% (inside 10-15%).
@@ -265,7 +267,7 @@ class TestCuriosityScripts(unittest.TestCase):
         self.assertEqual(kinds.count("point"), 3)
         self.assertIn("diagram", kinds)
         self.assertNotIn("code", kinds)
-        self.assertTrue(115 <= script.word_count <= 170)
+        self.assertTrue(62 <= script.word_count <= 98)
         narration = script.narration.lower()
         self.assertGreaterEqual(narration.count("choose "), 2)
         self.assertIn("code", narration)  # bridge to coding

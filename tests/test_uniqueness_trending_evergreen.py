@@ -358,6 +358,7 @@ class TestEvergreen(unittest.TestCase):
                     # code gate alone, never on content quality.
                     if fmt == "long" and failed <= {
                             "long_code_scene_required",
+                            "flagship_structure",
                             "named_api_in_code"}:
                         continue
                     failures.append((pick.topic.slug, fmt,

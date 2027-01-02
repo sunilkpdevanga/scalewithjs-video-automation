@@ -77,13 +77,43 @@ CAMERA_OCR_STEPS = (
      ("offline", "language pack", "downloaded")),
 )
 
-CAMERA_OCR_HOOK = (
-    "Point your phone at a foreign sign, and watch the words "
-    "rewrite themselves in your language.")
+CAMERA_OCR_HOOK = "Watch sign rewrite itself in your language — offline?"
 CAMERA_OCR_THUMBNAIL = "SIGN REWRITES ITSELF"
-CAMERA_OCR_COMMENT = (
-    "Which surprised you: OCR boxes, translation, or offline "
-    "pack?")
+CAMERA_OCR_COMMENT = "What surprised?"
+CAMERA_OCR_COMMENT_LABELS = (
+    "OCR boxes", "meaning translation", "offline pack")
+CAMERA_OCR_APPLICATION = (
+    "Next trip, point camera; watch sign rewrite.")
+
+# Spam filter: flagship review 5.5/10 (2027-01-02). Same three
+# labels repeated for 62s, no email ever shown. Authored real-time
+# storyboard: email arrives -> signals light -> example score meter
+# climbs to 92 -> flies to Junk -> OTP misclassified -> rescue.
+_SPAM_SIGNALS = (
+    "spam filter", "spam folder", "junk mail", "junk folder",
+    "email spam", "spam score", "not spam",
+)
+SPAM_FILTER_STEPS = (
+    ("email_arrives", "A real email arrives in the inbox",
+     ("email", "arrives", "inbox")),
+    ("signals_light", "Sender, authentication, links and wording "
+     "signals light up",
+     ("signal", "sender", "authentication", "link", "wording")),
+    ("score_meter", "Example spam score climbs to 92 percent",
+     ("score", "92", "percent", "probability", "threshold")),
+    ("flies_to_junk", "The message flies into Junk, not Inbox",
+     ("junk", "folder", "flies", "lands")),
+    ("otp_misclassified", "A real OTP mail can be misclassified",
+     ("otp", "misclassif", "borderline", "false positive")),
+    ("rescue_retrain", "Mark Not spam to rescue it and retrain",
+     ("not spam", "rescue", "retrain", "marking", "reported")),
+)
+SPAM_FILTER_HOOK = "Why did email land in Junk? Rescue follows."
+SPAM_FILTER_THUMBNAIL = "92% SPAM? JUNK!"
+SPAM_FILTER_COMMENT = "What first?"
+SPAM_FILTER_COMMENT_LABELS = (
+    "checking Junk", "verifying sender", "reporting spam")
+SPAM_FILTER_APPLICATION = "Check Junk before resending expected mail."
 
 
 def _field(obj, name, default=""):
@@ -112,6 +142,16 @@ def _hits(signals, text) -> int:
                if re.search(r"\b" + re.escape(s) + r"\b", text))
 
 
+def is_spam_filter(topic) -> bool:
+    slug = str(_field(topic, "slug", "") or "")
+    if "spam-filter" in slug or "spam_filter" in slug:
+        return True
+    text = _topic_text(topic)
+    return _hits(_SPAM_SIGNALS, text) >= 2 or (
+        "spam" in text and ("email" in text or "inbox" in text
+                            or "junk" in text))
+
+
 def is_camera_ocr(topic) -> bool:
     slug = str(_field(topic, "slug", "") or "")
     if "translate-camera" in slug or "camera-translat" in slug:
@@ -130,6 +170,8 @@ def physical_family(topic) -> str:
     passing must not hijack the storyboard)."""
     if topic is None:
         return ""
+    if is_spam_filter(topic):
+        return "email"
     if is_camera_ocr(topic):
         return "camera"
     text = _topic_text(topic)
@@ -158,6 +200,20 @@ def storyboard_for(topic) -> dict | None:
     own mechanism instead of a dashboard."""
     if topic is None:
         return None
+    if is_spam_filter(topic):
+        return {
+            "kind": "spam_filter",
+            "family": "email",
+            "steps": [
+                {"id": sid, "label": label, "keywords": list(kw)}
+                for sid, label, kw in SPAM_FILTER_STEPS],
+            "hook_line": SPAM_FILTER_HOOK,
+            "thumbnail_text": SPAM_FILTER_THUMBNAIL,
+            "comment_question": SPAM_FILTER_COMMENT,
+            "comment_labels": list(SPAM_FILTER_COMMENT_LABELS),
+            "application_line": SPAM_FILTER_APPLICATION,
+            "thumbnail_kind": "spam_filter",
+        }
     if is_camera_ocr(topic):
         return {
             "kind": "camera_ocr",
@@ -168,6 +224,8 @@ def storyboard_for(topic) -> dict | None:
             "hook_line": CAMERA_OCR_HOOK,
             "thumbnail_text": CAMERA_OCR_THUMBNAIL,
             "comment_question": CAMERA_OCR_COMMENT,
+            "comment_labels": list(CAMERA_OCR_COMMENT_LABELS),
+            "application_line": CAMERA_OCR_APPLICATION,
             "thumbnail_kind": "camera_ocr",
         }
     family = physical_family(topic)
@@ -204,6 +262,8 @@ def storyboard_for(topic) -> dict | None:
         "hook_line": "",
         "thumbnail_text": "",
         "comment_question": "",
+        "comment_labels": [],
+        "application_line": "",
         "thumbnail_kind": "physical" if family != "everyday"
         else "diagram",
     }
@@ -252,7 +312,8 @@ def storyboard_reasons(topic, scenes, mock_kinds=None) -> list[str]:
             reasons.append(
                 f"storyboard step '{step['id']}' "
                 f"({step['label']}) is never narrated or shown")
-    if mock_kinds and board["kind"] in ("camera_ocr", "physical"):
+    if mock_kinds and board["kind"] in ("camera_ocr", "physical",
+                                         "spam_filter"):
         for i, kind in enumerate(mock_kinds):
             if kind in GENERIC_MOCK_KINDS:
                 reasons.append(
