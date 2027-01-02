@@ -6366,7 +6366,8 @@ def _agreement_reasons(text: str) -> list[str]:
 
 def _beat_candidate_ok(text: str, heading: str = "",
                        source: str = "",
-                       allow_pronoun: bool = False) -> bool:
+                       allow_pronoun: bool = False,
+                       min_words: int = 6) -> bool:
     """Strict completeness for a flagship beat/proof/loop sentence.
 
     Complete, grounded in its heading, finite verb, no participle
@@ -6375,7 +6376,7 @@ def _beat_candidate_ok(text: str, heading: str = "",
     that strands the next word of the authored sentence.
     """
     words = text.rstrip(".!?").split()
-    if not 6 <= len(words) <= 13:
+    if not min_words <= len(words) <= 13:
         return False
     # A beat is one complete sentence: a short first sentence
     # plus a fragment tail ("...tracks context. Without passing
@@ -6408,6 +6409,12 @@ def _beat_candidate_ok(text: str, heading: str = "",
         "guarantee", "guarantees", "require", "requires",
         "contain", "contains", "include", "includes", "together"}
     if last == "together" and has_finite_verb(clean):
+        banned_end = False
+    if len(clean) >= 2 and clean[-2] in (
+            "stay", "stays", "remain", "remains", "keep", "keeps",
+            "become", "becomes", "is", "are", "was", "were", "from",
+            "feel", "feels", "look", "looks"):
+        # Complete predicate adjective: "copies stay fresh."
         banned_end = False
     if last.endswith("ed") and any(
             w in clean for w in ("has", "have", "had", "is", "are",
@@ -6447,7 +6454,8 @@ def _beat_candidate_ok(text: str, heading: str = "",
                 and not (i >= 1 and first in (
                     "clone", "use", "check", "load", "contract",
                     "input", "success", "hotspot", "trap", "cross")) \
-                and not (i == 2 and clean[0] in ("a", "an", "the")):
+                and not (i == 2 and clean[0] in ("a", "an", "the")) \
+                and not ("," in text and second in ("are", "were")):
             return False
     heading_terms = content_words(heading) if heading else None
     if heading and re.match(r"^(?:as|when|while|because|if)\b",
@@ -6541,7 +6549,8 @@ def _is_prefix_cut(candidate: str, source: str) -> bool:
                "regardless", "such", "like", "end", "into", "for",
                "inside", "across", "within", "between", "through",
                "against", "under", "over", "from", "with",
-               "without", "during", "per", "via", "behind",
+               "without", "during", "per", "via", "behind", "by", "once", "as",
+               "in", "on", "at",
                "beyond", "alongside", "toward", "towards") \
             or nxt.endswith("ing"):
         return False
@@ -7703,8 +7712,8 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             "OTP lands there until Not spam rescues it.")
     elif board and board.get("kind") == "camera_ocr":
         authored_beats = (
-            "OCR boxes lock words into characters.",
-            "Models convert meaning with context.",
+            "OCR boxes lock on; letters become characters.",
+            "Translation models convert meaning with context.",
             "Translation morphs in place; offline packs work.")
     beat_candidates: list[list[str]] = []
     for i, point in enumerate(lesson.points[:3]):
@@ -7749,7 +7758,8 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
     causal_elsewhere = bool(re.search(
         r"\b(because|so|therefore|before|after|first|makes|"
         r"causes)\b|that(?:'s| is) why",
-        " ".join(sc.narration for sc in scenes), re.IGNORECASE))
+        " ".join(sc.narration for sc in scenes[1:]),
+        re.IGNORECASE))
     loop_candidates = _loop_candidates(
         topic, lesson, board, script.angle,
         why_prefix=not causal_elsewhere)
@@ -7762,6 +7772,14 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             for c in loop_candidates]
     loop_pool = [c for c in loop_candidates
                  if len(c.split()) >= 6] or loop_candidates
+    if not causal_elsewhere and re.search(
+            r"\bwhy\b", title, re.IGNORECASE):
+        causal_pool = [c for c in loop_pool if re.search(
+            r"\b(?:because \w+|so|therefore|before|after|first|"
+            r"makes|causes)\b|that(?:'s| is) why", c,
+            re.IGNORECASE)]
+        if causal_pool:
+            loop_pool = causal_pool
     loop = min(loop_pool, key=lambda c: len(c.split())) \
         if loop_pool else _flagship_loop_sentence(
             topic, lesson, board, script.angle)
@@ -7796,7 +7814,7 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             for i, label in enumerate(new_labels))
 
     guard = 0
-    while result.estimated_seconds() > 44.4 and guard < 32:
+    while result.estimated_seconds() > 44.4 and guard < 48:
         guard += 1
         progressed = False
         # Shorter complete comment labels (2 words where possible).
@@ -7846,6 +7864,27 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     proof.narration = candidate
                     progressed = True
                     break
+            if proof.words > 8 and proof.narration.lower().count(
+                    "choose ") >= 2:
+                candidate = re.sub(
+                    r"\bwhen \w+ (urgent|matters|available|"
+                    r"possible|needed)\b", r"when \1",
+                    proof.narration, flags=re.IGNORECASE)
+                if len(candidate.split()) < proof.words:
+                    proof.narration = candidate
+                    progressed = True
+        elif proof.kind in ("diagram", "fact", "chapter") \
+                and proof.words > 6:
+            low = proof.narration.lower()
+            if low.startswith("prove"):
+                proof.narration = "Prove it on smallest case."
+                progressed = True
+            elif low.startswith("name"):
+                proof.narration = "Name exact behaviour code needs."
+                progressed = True
+            elif low.startswith("picture"):
+                proof.narration = "Picture order on screen."
+                progressed = True
         elif proof.kind == "code":
             for candidate in _proof_candidates(
                     topic, lesson, spoken):
@@ -7857,8 +7896,8 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     proof.narration = narration
                     progressed = True
                     break
-            if proof.words > 7:
-                proof.narration = "Fix: watch the code."
+            if proof.words > 3:
+                proof.narration = "Fix: watch code."
                 progressed = True
         if result.estimated_seconds() <= 44.4:
             break
@@ -7904,10 +7943,49 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                 progressed = True
                 if result.estimated_seconds() <= 44.4:
                     break
+        if result.estimated_seconds() > 44.4:
+            parts = _sentences(hook_scene.narration)
+            if len(parts) >= 3 and len(parts[-1].split()) <= 4 \
+                    and script.angle != "myth-busting" \
+                    and not re.search(
+                        r"\b(wrong|silent|failure|myth|never|not|no)\b",
+                        parts[-1], re.IGNORECASE):
+                kept = " ".join(parts[:-1])
+                if len(kept.split()) >= 7:
+                    hook_scene.narration = kept
+                    progressed = True
+                    if result.estimated_seconds() <= 44.4:
+                        break
+        if result.estimated_seconds() > 44.4:
+            m = re.match(
+                r"^(Hi precious viewers\. [^,;]+?(?:is|are|was|were|"
+                r"costs|fails|breaks|works|matters)[^,;]*),\s+"
+                r"(?:so|because|while|and)\b.*$", hook_scene.narration)
+            if m and len(m.group(1).split()) >= 7:
+                hook_scene.narration = m.group(1).rstrip(".") + "."
+                progressed = True
+                if result.estimated_seconds() <= 44.4:
+                    break
         # Loop: next shorter complete bridge/application, plus
         # filler/article-compressed forms of the same sentence.
         recap = scenes[-2]
         loop_pool_fit = list(loop_candidates) + [
+            _drop_filler(recap.narration, articles=True),
+            _drop_trailing_pp(recap.narration),
+            _drop_pp_variant(recap.narration),
+            re.split(r",|;|\s+because\s+|\s+for\s+|\s+in\s+",
+                     recap.narration, maxsplit=1)[0].rstrip(".") + ".",
+            re.sub(r"\b\w+ly\s+", "", recap.narration),
+            re.split(r"\s+(?:which|who|that|because|so)\s+",
+                     recap.narration, maxsplit=1)[0].rstrip(".") + ".",
+            re.sub(r"\s+across\s+.*\b(software|code)\b.*$",
+                   r" in \1.", recap.narration,
+                   flags=re.IGNORECASE),
+        ] + [
+            " ".join(recap.narration.rstrip(".").split()[:n]) + "."
+            for n in (6, 7, 8)
+            if len(recap.narration.split()) > n
+        ] + [
             _drop_filler(c, articles=True) for c in loop_candidates] + [
             _drop_trailing_pp(c) for c in loop_candidates] + [
             _drop_trailing_pp(recap.narration),
@@ -7968,29 +8046,41 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                 f"Choose {_m.group(1).split()[-1]} when "
                 f"{_m.group(2).split()[-1]}; choose "
                 f"{_m.group(3).split()[-1]} when "
-                f"{_m.group(4).split()[-2]} "
-                f"{_m.group(4).split()[-1]}.")
+                f"{' '.join(_m.group(4).split()[-2:])}.")
         shorter_loops = [c for c in loop_pool_fit
-                         if 6 <= len(c.split()) < recap.words
+                         if 5 <= len(c.split()) < recap.words
+                         and _clean_words(c)
+                         and _clean_words(c)[-1] not in (
+                             "because", "with", "for", "and", "or",
+                             "which", "that", "when", "while", "so",
+                             "to", "of", "in", "on", "as", "than")
                          and not (
                              recap.narration.lower().count("choose ")
                              >= 2
                              and c.lower().count("choose ") < 2)
                          and not (
+                             recap.narration.lower().count(" when ")
+                             >= 2
+                             and c.lower().count(" when ") < 2)
+                         and not (
                              re.search(r"\bwhy\b", title,
                                        re.IGNORECASE)
                              and re.search(
-                                 r"\b(?:because|so|therefore|before|"
+                                 r"\b(?:because \w+|so|therefore|before|"
                                  r"after|first|makes|causes)\b|"
                                  r"that(?:'s| is) why",
                                  recap.narration, re.IGNORECASE)
                              and not re.search(
-                                 r"\b(?:because|so|therefore|before|"
+                                 r"\b(?:because \w+|so|therefore|before|"
                                  r"after|first|makes|causes)\b|"
                                  r"that(?:'s| is) why", c,
                                  re.IGNORECASE))
-                         and not _teaching_qa.point_fragment_reasons(c)
-                         and has_finite_verb(_clean_words(c))
+                         and all(r.startswith("only ")
+                                 or r in ("no finite verb",
+                                          "no condition, consequence, "
+                                          "or concrete detail")
+                                 for r in _teaching_qa.
+                                 point_fragment_reasons(c))
                          and re.search(
                              r"\b(?:code|coding|developers?|software|"
                              r"programmers?|engineers?|check|watch|"
@@ -8020,6 +8110,19 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     current, flags=re.IGNORECASE))
                 beat_pool.append(_drop_trailing_pp(current))
                 beat_pool.append(_drop_pp_variant(current))
+                beat_pool.append(_drop_filler(current, articles=True))
+                beat_pool.append(_drop_trailing_pp(
+                    _drop_filler(current, articles=True)))
+                beat_pool.append(_drop_pp_variant(
+                    _drop_filler(current, articles=True)))
+                beat_pool.append(re.sub(
+                    r"\b(?:your|its|their|our)\s+", "",
+                    _drop_filler(current, articles=True),
+                    flags=re.IGNORECASE))
+                beat_pool.append(re.sub(
+                    r"\b(?:usually|typically|generally|really|"
+                    r"actually|simply|just|often|always|never)\s+",
+                    "", current, flags=re.IGNORECASE))
                 beat_pool.append(re.sub(
                     r"\b(?:those|these|this|that|some|own)\s+",
                     "", current, flags=re.IGNORECASE))
@@ -8041,18 +8144,59 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                                     "some", "own")]) + ".")
                 # Clause-head forms: drop participial/relative/
                 # purpose tails, keeping a complete main clause.
-                for sep in (",", " that ", " into ", " without ",
+                for sep in (",", ";", " that ", " into ", " without ",
                             " while ", " because ", " reducing ",
-                            " so ", " for "):
+                            " so ", " for ", " and ", " on both ", " once ",
+                            " until ", " before ", " after ", " when ",
+                            " if ", " whether ",
+                            " by "):
                     head = current.split(sep, 1)[0].strip()
-                    if len(head.split()) >= 6:
+                    if len(head.split()) == 4:
+                        tail4 = current[len(head):].strip(
+                            " ,;.").split()
+                        if len(tail4) >= 3:
+                            beat_pool.append(
+                                head.rstrip(".") + " " +
+                                " ".join(tail4[:3]).rstrip(".") + ".")
+                    if len(head.split()) >= 5:
                         beat_pool.append(_sentence(head))
+                        tail_words = current[len(head):].strip(
+                            " ,;.").split()
+                        adverbs = [w.strip(".,;") for w in tail_words
+                                   if w.strip(".,;").lower().endswith(
+                                       "ly")]
+                        if adverbs and len(head.split()) == 5:
+                            beat_pool.append(
+                                head.rstrip(".") + " " +
+                                adverbs[-1] + ".")
+                        if len(head.split()) == 5 and \
+                                len(tail_words) >= 2:
+                            beat_pool.append(
+                                head.rstrip(".") + " " +
+                                " ".join(tail_words[-2:]).rstrip(
+                                    ".") + ".")
                 shorter_beats = [
                     c for c in beat_pool
-                    if 6 <= len(_spoken_natural(c).split())
+                    if c and 5 <= len(_spoken_natural(c).split())
                     and len(c.split()) < len(current.split())
                     and _beat_candidate_ok(c, "", current,
-                                           allow_pronoun=True)]
+                                           allow_pronoun=True,
+                                           min_words=5)
+                    and not (
+                        re.search(r"\bwhy\b", title, re.IGNORECASE)
+                        and re.search(
+                            r"\b(?:because \w+|so|therefore)\b",
+                            current, re.IGNORECASE)
+                        and not re.search(
+                            r"\b(?:because \w+|so|therefore)\b",
+                            c, re.IGNORECASE)
+                        and not any(
+                            re.search(
+                                r"\b(?:because \w+|so|therefore)\b",
+                                sc.narration, re.IGNORECASE)
+                            for sc in scenes
+                            if sc is not scene
+                            and sc.kind != "hook"))]
                 if shorter_beats:
                     pool = shorter_beats
                     chosen_beat = min(

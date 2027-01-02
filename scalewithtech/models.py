@@ -122,8 +122,8 @@ class Script:
                 seconds += (words / words_per_minute * 60
                             / max(seg.speed_factor, 0.5))
             seconds += sum(seg.pause_after for seg in plan[:-1])
-        return seconds + len(self.scenes) * (
-            0.35 if self.format == "short" else 0.65)
+        return seconds + max(0, len(self.scenes) - 1) * (
+            0.20 if self.format == "short" else 0.65)
 
     def to_dict(self) -> dict:
         data = asdict(self)

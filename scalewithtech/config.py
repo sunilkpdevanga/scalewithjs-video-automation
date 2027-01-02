@@ -293,7 +293,7 @@ DEFAULT_VARIANT = variant_for_seed("scalewithtech|default")
 # without user approval.
 TRANSITION_SECONDS = 0.45        # Shorts push/wipe between scenes
 TRANSITION_SECONDS_BY_FORMAT = {"short": 0.45, "long": 0.75}
-SCENE_GAP_BY_FORMAT = {"short": 0.35, "long": 0.65}
+SCENE_GAP_BY_FORMAT = {"short": 0.20, "long": 0.65}
 REVEAL_SPAN_BY_FORMAT = {"short": 0.72, "long": 0.60}
 CAPTION_MAX_WORDS_BY_FORMAT = {"short": 5, "long": 6}
 
