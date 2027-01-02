@@ -31,13 +31,17 @@ from .config import (INSTAGRAM_MAX_FILE_MB,
                      INSTAGRAM_MAX_WIDTH, INSTAGRAM_REEL_SIZE,
                      THUMBNAIL_HARD_MAX_BYTES, THUMBNAIL_SIZES,
                      THUMBNAIL_TARGET_MAX_BYTES, FormatSpec)
-from .teaching_qa import (code_relevance_reasons, content_words,
-                          cta_reasons, fake_metric_reasons,
+from . import visual_plan
+from .teaching_qa import (checklist_voice_screen_reasons,
+                          code_relevance_reasons, code_syntax_reasons,
+                          content_words, cta_reasons, fake_metric_reasons,
                           generic_filler_hits,
                           hook_grammar_reasons,
                           hook_preview_reasons,
+                          intro_outro_exact_reasons,
                           label_fragment_reasons,
                           narration_fragment_reasons,
+                          natural_teaching_reasons,
                           point_fragment_reasons,
                           points_order_reasons,
                           teaching_density_reasons,
@@ -112,18 +116,24 @@ _STAKES_WORDS = (
     "waste", "painful", "hard way", "backwards", "myth", "lie",
 )
 
-# Duration targets (seconds). Sample22: Shorts aim tight
-# 42-55s at Echo 0.94, denser not filler; 55-60s warns,
-# >=60s is a hard fail. The old 50s floor is gone.
-SHORT_TARGET = (35.0, 45.0)
-SHORT_HARD_MAX = 60.0
-# Long-form bands by lesson format x duration tier: a standard
-# lesson is a tight 5-7.5 min, a coding demo (Build It Live) gets
-# 8-15 min to show code from scratch plus real output, and the
-# deep tier runs 10-20 min regardless of format.
-LONG_TARGET = (300.0, 450.0)        # standard lesson 5-7.5 min
+# Duration targets (seconds). Natural teaching supersedes the
+# tight 35-45s era: Shorts target 50-75s, warn 45-50/75-80,
+# hard-fail <45s (rushed/incomplete) or >=80s.
+SHORT_TARGET = (50.0, 75.0)
+SHORT_HARD_MAX = 80.0
+SHORT_HARD_MIN = 45.0
+# Long-form bands by lesson format x duration tier. Natural
+# no-rush teaching with NO filler padding (user direction): a
+# complete standard lesson lands from its own grounded
+# material; forcing thin lessons to an arbitrary runtime floor
+# reintroduced generic elaboration templates. Deep lessons add
+# worked trace/trade-off/failure scenes; coding
+# demos show code from scratch plus real output (8-15 min,
+# deep demos 10-20 min).
+LONG_TARGET = (200.0, 480.0)        # standard lesson, grounded
 LONG_DEMO_TARGET = (480.0, 900.0)   # coding-demo, standard tier
-LONG_DEEP_TARGET = (600.0, 1200.0)  # deep tier 10-20 min
+LONG_DEEP_TARGET = (225.0, 900.0)   # deep lesson, grounded depth
+LONG_DEEP_DEMO_TARGET = (600.0, 1200.0)  # deep coding demo
 LONG_DEEP = LONG_DEEP_TARGET
 LONG_DEMO = LONG_DEMO_TARGET
 
@@ -346,9 +356,9 @@ def qa_script_content(script=None, *, script_text: str | None = None,
     if scene_list and hook_kind and hook_kind != "hook":
         hook_ok = False
     if scene_list:
-        grammar = hook_grammar_reasons(
-            hook_text + " " + str(_scene_field(scene_list[0],
-                                               "body", "") or ""))
+        grammar = hook_grammar_reasons(hook_text) + \
+            hook_grammar_reasons(str(_scene_field(
+                scene_list[0], "body", "") or ""))
         checks.append(_check(
             "hook_grammar_clear", not grammar,
             "; ".join(grammar) or "hook reads clearly"))
@@ -412,6 +422,33 @@ def qa_script_content(script=None, *, script_text: str | None = None,
             code = str(_scene_field(scene, "code", "") or "")
             if code:
                 relevance += code_relevance_reasons(code, topic_terms)
+        syntax = []
+        demo_code = [scene for scene in scene_list
+                     if str(_scene_field(scene, "kind", ""))
+                     == "demo_code"
+                     and str(_scene_field(scene, "code", "") or "").strip()]
+        for scene in scene_list:
+            if str(_scene_field(scene, "kind", "")) == "demo_code" \
+                    and scene is not (demo_code[-1] if demo_code else None):
+                continue  # cumulative typing, final file is gated
+            code = str(_scene_field(scene, "code", "") or "")
+            if code.strip():
+                syntax += code_syntax_reasons(
+                    code, str(_scene_field(scene, "language", "") or ""))
+        checks.append(_check(
+            "code_syntax_complete", not syntax,
+            "; ".join(sorted(set(syntax)))
+            or "code braces/parens balanced and complete"))
+        checklist = checklist_voice_screen_reasons(scene_list)
+        checks.append(_check(
+            "checklist_voice_screen_match", not checklist,
+            "; ".join(checklist)
+            or "checklist voice count matches screen"))
+        intro_outro = intro_outro_exact_reasons(scene_list, fmt)
+        checks.append(_check(
+            "intro_outro_exact_standard", not intro_outro,
+            "; ".join(intro_outro)
+            or "exact standard intro/outro"))
         checks.append(_check(
             "relevant_code_only", not relevance,
             "; ".join(sorted(set(relevance)))
@@ -426,6 +463,22 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         checks.append(_check(
             "teaching_density", not density,
             "; ".join(density) or "dense concrete teaching"))
+        natural = natural_teaching_reasons(scene_list, fmt)
+        checks.append(_check(
+            "natural_teaching_flow", not natural,
+            "; ".join(natural[:3])
+            or "face-to-face example, causal points, application"))
+        # Flagship cinematic default: mechanism animation in every
+        # scene, beat cadence + motion density, no text slides.
+        flagship = visual_plan.flagship_visual_reasons(scene_list, fmt)
+        summary = visual_plan.flagship_visual_summary(scene_list, fmt)
+        checks.append(_check(
+            "flagship_visual_motion", not flagship,
+            "; ".join(flagship[:3]) or
+            f"{summary['scenes']} scenes, beat "
+            f"{summary['beat_interval']}s, min density "
+            f"{summary['min_events_per_second']}/s, "
+            f"{summary['text_slides']} text slides"))
 
     # (k) Wrong-domain / fragment / fake-metric gates. Explicit
     # checks here (teaching_density_reasons enforces the same set
@@ -463,10 +516,11 @@ def duration_check(duration: float, spec: FormatSpec,
                    lesson_format: str = "standard") -> dict:
     """(f) Duration gate for the format (non-preview renders).
 
-    Long-form band by tier x lesson format: deep tier always
-    LONG_DEEP_TARGET (600-1200s, demo or not); standard tier is
+    Long-form band by tier x lesson format: deep demo
+    LONG_DEEP_DEMO_TARGET (600-1200s), deep lesson
+    LONG_DEEP_TARGET (225-900s); standard tier is
     LONG_DEMO_TARGET (480-900s) for coding demos ("demo" /
-    "coding-demo") and LONG_TARGET (300-450s) otherwise."""
+    "coding-demo") and LONG_TARGET (200-480s) otherwise."""
     if spec.is_short:
         low, high = SHORT_TARGET
         if duration >= SHORT_HARD_MAX:
@@ -478,14 +532,24 @@ def duration_check(duration: float, spec: FormatSpec,
                           f"{duration:.1f}s above {high:.0f}s target, "
                           f"under {SHORT_HARD_MAX:.0f}s hard limit",
                           warn=True)
-        return _check("duration", duration >= low,
-                      f"{duration:.1f}s (target {low:.0f}-{high:.0f}s)")
+        if duration < SHORT_HARD_MIN:
+            return _check("duration", False,
+                          f"{duration:.1f}s below {SHORT_HARD_MIN:.0f}s "
+                          f"natural-teaching floor (target "
+                          f"{low:.0f}-{high:.0f}s); do not rush or trim "
+                          "the lesson to fit")
+        return _check("duration", True,
+                      f"{duration:.1f}s (target {low:.0f}-{high:.0f}s)",
+                      warn=duration < low)
     tier = str(duration_tier or "standard").lower()
     fmt_name = str(lesson_format or "standard").lower()
     is_demo = "demo" in fmt_name
-    if tier == "deep":
+    if tier == "deep" and is_demo:
+        low, high = LONG_DEEP_DEMO_TARGET
+        band = "deep demo"
+    elif tier == "deep":
         low, high = LONG_DEEP_TARGET
-        band = "deep demo" if is_demo else "deep"
+        band = "deep"
     elif is_demo:
         low, high = LONG_DEMO_TARGET
         band = "coding-demo"
@@ -756,14 +820,22 @@ def qa_video(path: Path, spec: FormatSpec, captions: list[Caption],
     freezes = parse_freeze_durations(qa_stderr, total_duration=duration)
     longest_freeze = max(freezes, default=0.0)
     total_freeze = sum(freezes)
-    # Premium motion bar: no scene may sit still. freezedetect runs
-    # at d=2s; anything beyond a 4s freeze (or >10% of runtime) fails.
-    freeze_ok = (longest_freeze <= 4.0
-                 and (duration <= 0 or total_freeze <= duration * 0.10))
+    # Flagship motion-density bar: ambient parallax + foreground +
+    # beat (2.8s Short / 3.6s long) + mechanism animation means no
+    # scene may sit still. freezedetect runs at d=2s; a freeze
+    # beyond 3.0s (or >5% of runtime) is a text-slide hold and fails.
+    freeze_ok = (longest_freeze <= 3.0
+                 and (duration <= 0 or total_freeze <= duration * 0.05))
     add("no_frozen_sections", freeze_ok,
         f"longest freeze {longest_freeze:.1f}s, total {total_freeze:.1f}s "
-        f"of {duration:.1f}s (max allowed 4.0s / 10%)",
-        warn=freeze_ok and longest_freeze > 2.5)
+        f"of {duration:.1f}s (max allowed 3.0s / 5%)",
+        warn=freeze_ok and longest_freeze > 2.0)
+    add("flagship_motion_density", freeze_ok,
+        f"beat {visual_plan.beat_interval(spec.name)}s, longest "
+        f"freeze {longest_freeze:.1f}s, frozen "
+        f"{(100 * total_freeze / duration if duration else 0):.1f}% "
+        f"of runtime (flagship max 3.0s / 5%)",
+        warn=freeze_ok and longest_freeze > 2.0)
 
     mean_db, peak_db = parse_volume(qa_stderr)
     if silent:

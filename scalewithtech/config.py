@@ -92,14 +92,14 @@ class FormatSpec:
 # smaller renders are (a) half-size previews, which pipeline refuses
 # to publish, and (b) the Instagram derivative below, which is made
 # FROM the finished 4K Short master and never replaces it.
-# Shorts: tight 42-55s at Echo 0.94 (~140 speech-wpm + pauses);
-# 55-60s warns in QA, >=60s hard-fails. No 50s floor, no filler.
-SHORT = FormatSpec("short", 2160, 3840, 30, 82, 100, (35, 45))
-# Long-form envelope across lesson formats/tiers (quality.py owns
-# the per-band gates): standard 300-450s, coding-demo 480-900s,
-# deep 600-1200s. min_words follows the standard band (~700 words
-# at calm long-form pace); max_words covers the deep band.
-LONG = FormatSpec("long", 3840, 2160, 24, 700, 3200, (300, 1200))
+# Shorts: natural face-to-face teaching at Echo 0.92 (~137
+# speech-wpm + expressive pauses), target 50-75s, hard <80s.
+# Timing never forces rushed trimming or filler.
+SHORT = FormatSpec("short", 2160, 3840, 30, 115, 170, (50, 75))
+# Long-form envelope across lesson formats/tiers (script QA owns
+# per-band gates): natural complete teaching, no filler padding to
+# an arbitrary runtime. Standard ~430-1000 words, deep longer.
+LONG = FormatSpec("long", 3840, 2160, 24, 430, 3200, (200, 1200))
 FORMATS = {"short": SHORT, "long": LONG}
 
 # Thumbnail / cover sizes match the 4K masters (YouTube now recommends
@@ -293,7 +293,7 @@ DEFAULT_VARIANT = variant_for_seed("scalewithtech|default")
 # without user approval.
 TRANSITION_SECONDS = 0.45        # Shorts push/wipe between scenes
 TRANSITION_SECONDS_BY_FORMAT = {"short": 0.45, "long": 0.75}
-SCENE_GAP_BY_FORMAT = {"short": 0.25, "long": 0.65}
+SCENE_GAP_BY_FORMAT = {"short": 0.35, "long": 0.65}
 REVEAL_SPAN_BY_FORMAT = {"short": 0.72, "long": 0.60}
 CAPTION_MAX_WORDS_BY_FORMAT = {"short": 5, "long": 6}
 

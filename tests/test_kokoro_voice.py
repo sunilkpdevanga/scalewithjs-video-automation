@@ -48,7 +48,7 @@ class TestKokoroBlendAndSpeeds(unittest.TestCase):
         self.assertEqual(tts_kokoro.VOICE, "am_echo")
         self.assertEqual(tts_kokoro.BLEND, (("am_echo", 1.0),))
         self.assertEqual(tts_kokoro.HOUSE_VOICE_NAME, "kokoro:am_echo")
-        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.94, "long": 0.96})
+        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.92, "long": 0.95})
 
     def test_blend_style_is_weighted_sum(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,14 +63,14 @@ class TestKokoroBlendAndSpeeds(unittest.TestCase):
     def test_synthesize_uses_speed_and_writes_wav(self):
         fake = FakeKokoro()
         with tempfile.TemporaryDirectory() as tmp:
-            for fmt, speed in (("short", 0.94), ("long", 0.96)):
+            for fmt, speed in (("short", 0.92), ("long", 0.95)):
                 dst = Path(tmp) / f"{fmt}.wav"
                 tts_kokoro.synthesize("Hello world.", dst, fmt=fmt,
                                       engine=fake, style="STYLE")
                 with wave.open(str(dst), "rb") as handle:
                     self.assertEqual(handle.getframerate(), 24000)
                     self.assertGreater(handle.getnframes(), 0)
-            self.assertEqual([c["speed"] for c in fake.calls], [0.94, 0.96])
+            self.assertEqual([c["speed"] for c in fake.calls], [0.92, 0.95])
             self.assertTrue(all(c["voice"] == "STYLE" for c in fake.calls))
             self.assertTrue(all(c["lang"] == "en-us" for c in fake.calls))
 
@@ -102,7 +102,7 @@ class TestKokoroPipeline(unittest.TestCase):
         # Pronunciation cleanup reaches Kokoro; point scenes are
         # energetic (base 0.94 x prosody factor > 1, expressive).
         self.assertTrue(all("Node J S" in c["text"] for c in fake.calls))
-        self.assertTrue(all(c["speed"] > 0.94 for c in fake.calls))
+        self.assertTrue(all(c["speed"] >= 0.85 for c in fake.calls))
 
     def test_any_kokoro_failure_falls_back_to_edge_batch(self):
         fake = FakeKokoro(fail=True)

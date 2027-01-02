@@ -37,6 +37,7 @@ from datetime import date
 from .config import ANGLE_IDS
 from .concepts_data import CONCEPTS
 from .models import Topic
+from .teaching_qa import consequence_clause
 from .topics import CODING_CATEGORIES, EPOCH, rotation_pick
 
 LEVELS = ("beginner", "intermediate", "advanced")
@@ -84,7 +85,7 @@ _ANGLE_POINT = {
     "common-mistake": "The mistake survives code review because it looks reasonable, so name it explicitly and test against it",
     "interview": "A strong answer adds the trade-off and an example; that is what separates memorisation from understanding",
     "real-world": "Real projects add messy data, deadlines and legacy code, so the robust version matters more than the clever one",
-    "comparison": "Compare options on correctness, cost and operational burden, then choose for your constraints, not fashion",
+    "comparison": "Compare the named options on the failure each one prevents, then choose for your constraints, not fashion",
     "checklist": "Turn it into a checklist you run before shipping, so quality does not depend on memory or mood",
     "myth-busting": "Check the claim against documentation and a tiny experiment; folklore is not evidence",
     "performance": "Profile first, optimise the measured bottleneck, and re-measure; intuition about speed is often wrong",
@@ -203,36 +204,45 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
     # definition -> consequence -> failure to avoid -> decision rule.
     avoid = f"Avoid {pitfall[:1].lower() + pitfall[1:]}"
     domain = _concept_domain(concept)
+    # Decision/boundary grounded in THIS concept's fact/pitfall.
+    # The old templates ("correctness under real traffic... simpler
+    # path when measured cost buys nothing", "test with empty,
+    # duplicate, and late inputs") were spoken as point 3 / chips
+    # and rejected 4.5/10 (autoscaling): they fit every concept and
+    # teach none. Short points are definition -> fact -> avoid;
+    # decision/boundary only serve comparison/long, still concrete.
+    fact_clause = re.split(r",|;|\\s+—\\s+", fact, maxsplit=1)[0]
+    fact_clause = fact_clause[:1].lower() + fact_clause[1:]
+    pitfall_clause = re.split(r",|;|\\s+—\\s+", pitfall,
+                              maxsplit=1)[0]
+    pitfall_clause = pitfall_clause[:1].lower() + pitfall_clause[1:]
     if domain == "compile-time":
         decision = (
-            f"Choose {concept.name} when the compiler should reject "
-            f"invalid shapes early; choose a simpler explicit type "
-            f"when the rule hides the resulting shape")
+            f"Choose {concept.name} when {fact_clause}; "
+            f"avoid {pitfall_clause}")
         boundary = (
-            f"Test {concept.name} with one valid assignment and one "
-            f"invalid assignment, then confirm the compiler accepts "
-            f"only the valid shape")
+            f"Prove {concept.name} with one valid assignment, then "
+            f"one invalid assignment the compiler must reject")
     elif domain == "runtime":
         decision = (
-            f"Choose {concept.name} when correctness under real traffic "
-            f"matters more than simplicity; choose the simpler path "
-            f"when measured cost buys nothing")
+            f"Choose {concept.name} when {fact_clause}; "
+            f"avoid {pitfall_clause}")
         boundary = (
-            f"Test {concept.name} with empty, duplicate, and late "
-            f"inputs, then predict the output before you run it")
+            f"Prove {concept.name} under the failure it prevents, "
+            f"starting with {pitfall_clause}")
     else:
         decision = (
-            f"Choose {concept.name} when the extra mechanism earns its complexity in "
-            f"real code; choose the simpler path when the extra "
-            f"mechanism buys nothing")
+            f"Choose {concept.name} when {fact_clause}; "
+            f"avoid {pitfall_clause}")
         boundary = (
-            f"Test {concept.name} with empty, duplicate, and unusual "
-            f"inputs, then predict the output before you run it")
-    points = [definition, fact, avoid, decision, boundary]
-    if angle == "comparison":
-        # A comparison title promises a choice: the decision rule is
-        # point 2, inside the Short's three numbered beats.
-        points = [definition, decision, avoid, fact, boundary]
+            f"Prove {concept.name} on the smallest case, starting "
+            f"with {pitfall_clause}")
+    consequence = consequence_clause(pitfall).rstrip(".")
+    third = consequence if len(consequence.split()) >= 8 else avoid
+    points = [definition, fact, third, decision, boundary]
+    # Comparison uses the same distinct order; the recap carries
+    # both choose/when rules. Putting decision+avoid in points 2/3
+    # repeated fact/pitfall and emptied point 3 on dedupe.
     return Topic(
         slug=slug[:90],
         category=concept.category,

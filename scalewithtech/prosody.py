@@ -37,10 +37,10 @@ from dataclasses import dataclass
 # a little longer (calm pacing invariant); Shorts stay punchy but
 # still pause like a person, not a metronome.
 PAUSES: dict[str, dict[str, float]] = {
-    "short": {"comma": 0.10, "semicolon": 0.16, "colon": 0.18,
-              "period": 0.26, "question": 0.32, "exclamation": 0.28,
-              "ellipsis": 0.48, "dash": 0.16, "breath": 0.14,
-              "emphasis": 0.18, "beat": 0.45, "none": 0.08},
+    "short": {"comma": 0.12, "semicolon": 0.19, "colon": 0.21,
+              "period": 0.32, "question": 0.38, "exclamation": 0.33,
+              "ellipsis": 0.55, "dash": 0.19, "breath": 0.17,
+              "emphasis": 0.21, "beat": 0.50, "none": 0.10},
     "long": {"comma": 0.12, "semicolon": 0.20, "colon": 0.22,
              "period": 0.34, "question": 0.40, "exclamation": 0.34,
              "ellipsis": 0.60, "dash": 0.22, "breath": 0.20,
@@ -51,11 +51,11 @@ PAUSES: dict[str, dict[str, float]] = {
 # (Kokoro am_echo short 0.98 / long 1.0 — same voice both). Hook deliberate,
 # points energetic, trap serious, payoff warm; long-form gentler.
 SCENE_SPEED: dict[str, dict[str, float]] = {
-    "short": {"hook": 0.94, "point": 1.04, "code": 0.97,
-              "diagram": 1.01, "fact": 1.02, "pitfall": 0.92,
-              "chapter": 0.97, "recap": 0.99, "cta": 0.95,
-              "exercise": 0.98, "roadmap": 1.00, "demo_code": 0.95,
-              "demo_output": 1.01},
+    "short": {"hook": 0.92, "point": 1.00, "code": 0.95,
+              "diagram": 0.99, "fact": 1.00, "pitfall": 0.91,
+              "chapter": 0.96, "recap": 0.97, "cta": 0.94,
+              "exercise": 0.97, "roadmap": 0.98, "demo_code": 0.94,
+              "demo_output": 0.99},
     "long": {"hook": 1.0, "point": 1.02, "code": 0.98,
              "diagram": 1.00, "fact": 1.01, "pitfall": 0.94,
              "chapter": 0.97, "recap": 0.99, "cta": 1.0,

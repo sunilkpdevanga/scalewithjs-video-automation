@@ -24,7 +24,7 @@ from scalewithtech import prosody, script, topics, tts_kokoro
 class TestEchoDurationCalibration(unittest.TestCase):
     def test_speeds_recalibrated_same_voice(self):
         self.assertEqual(tts_kokoro.VOICE, "am_echo")
-        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.94, "long": 0.96})
+        self.assertEqual(tts_kokoro.SPEEDS, {"short": 0.92, "long": 0.95})
 
     def test_tiny_segments_merged(self):
         plan = prosody.plan_narration(
@@ -44,8 +44,8 @@ class TestEchoDurationCalibration(unittest.TestCase):
     def test_cdn_short_estimate_in_band(self):
         short = script.build_short(
             topics.get_topic("system-design-cdn-edge-caching"))
-        self.assertTrue(82 <= short.word_count <= 100)
-        self.assertTrue(35 <= short.estimated_seconds() <= 45,
+        self.assertTrue(115 <= short.word_count <= 170)
+        self.assertTrue(50 <= short.estimated_seconds() < 80,
                         short.estimated_seconds())
 
     def test_run17_script_predicted_at_sample22_speed(self):
@@ -53,16 +53,16 @@ class TestEchoDurationCalibration(unittest.TestCase):
         # Speech time scales inversely with Kokoro speed; at 0.94
         # that old script predicts ~54.9s, inside 42-55s target.
         predicted = 48.67 * 1.06 / tts_kokoro.SPEEDS["short"]
-        self.assertTrue(54 <= predicted <= 55, predicted)
+        self.assertTrue(55 <= predicted <= 57, predicted)
         # New 100-112 word band scales inside the tight target.
-        for words in (100, 112):
+        for words in (115, 150):
             scaled = predicted * words / 116
-            self.assertTrue(42 <= scaled <= 55, (words, scaled))
+            self.assertTrue(50 <= scaled < 80, (words, scaled))
 
     def test_catalogue_short_estimates_in_band(self):
         for topic in topics.all_topics():
             short = script.build_short(topic)
-            self.assertTrue(35 <= short.estimated_seconds() < 60,
+            self.assertTrue(50 <= short.estimated_seconds() < 80,
                             (topic.slug, short.estimated_seconds()))
 
     def test_long_estimate_in_tier(self):

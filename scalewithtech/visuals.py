@@ -53,7 +53,7 @@ from .config import (BRAND_HANDLE, BRAND_NAME, CAPTION_BOTTOM_FRACTIONS,
                      REVEAL_SPAN_BY_FORMAT, THUMBNAIL_SIZES,
                      INSTAGRAM_HANDLE, REVEAL_SPAN_FRACTION, FormatSpec,
                      Variant, cover_key_box, transition_direction)
-from . import scene3d
+from . import scene3d, visual_plan
 from .models import Scene, Topic
 
 _ACTIVE_VARIANT: Variant = DEFAULT_VARIANT
@@ -125,8 +125,9 @@ def ease_out_back(p: float, overshoot: float = 1.35) -> float:
 # beats fire at 0.15s (syncs with the hook slam / first reveal) and
 # then every interval. Long-form beats slower (calm pacing invariant).
 
-BEAT_INTERVAL = {"short": 2.8, "long": 3.6}
-BEAT_OFFSET = 0.15
+# Shared flagship contract: renderer + QA read the same cadence.
+BEAT_INTERVAL = dict(visual_plan.FLAGSHIP_BEAT_INTERVAL)
+BEAT_OFFSET = visual_plan.FLAGSHIP_BEAT_OFFSET
 
 
 def beat_interval(is_short: bool) -> float:
@@ -1025,7 +1026,9 @@ def layout_bullets(bullets, box: tuple, scale: float, check: bool = False,
         laid = []
         for item in items:
             lines = wrap(None, item, fnt, text_w)
-            card_h = max(int(84 * scale), len(lines) * line_h + int(40 * scale))
+            card_h = max(int(52 * scale),
+                         min(int(84 * scale),
+                             len(lines) * line_h + int(40 * scale)))
             laid.append({"text": item, "lines": lines, "font_size": size,
                          "text_w": text_w, "text_x": int(108 * scale),
                          "line_h": line_h, "h": card_h})
@@ -1034,7 +1037,11 @@ def layout_bullets(bullets, box: tuple, scale: float, check: bool = False,
             break
         size -= 3 if size > 30 * scale else 2
         size = max(size, 14)
-    if fill and total < box_h and laid:
+    if total > box_h and laid:
+        shrink = box_h / total
+        for card in laid:
+            card["h"] = max(int(44 * scale), card["h"] * shrink)
+    elif fill and total < box_h and laid:
         extra = (box_h - total) / len(laid)
         for card in laid:
             card["h"] += extra
@@ -2078,7 +2085,7 @@ def recap_takeaway(scene) -> str:
             return text[:1].upper() + text[1:]
     if sentences:
         return complete_label(sentences[0])
-    labels = cta_choice_labels(scene)
+    labels = cta_choice_labels(scene)[:3]
     return labels[0] if labels else "The key idea"
 
 
@@ -2118,9 +2125,20 @@ _TRANSFORM_KEYWORDS = (
 # passing/failing. Strong terms decide outright (a debounce scene
 # that mentions its internal timer is still a debounce story);
 # medium terms compete on score below.
+_AUTOSCALE_STRONG = (
+    "autoscaling", "autoscaler", "auto scaling", "scale-out",
+    "scale out", "scale-in", "scale in", "queue depth",
+    "desired capacity", "scaling policy", "scaling signal",
+    "backlog per instance", "cooldown delays")
+_CACHE_STRONG = (
+    "cache", "caching", "cached", "cache-aside", "cache aside",
+    "cdn", "cdns", "edge cache", "edge caching", "invalidation",
+    "invalidate", "invalidates", "invalidating", "ttl", "etags",
+    "etag", "stale-while-revalidate", "cache-control",
+    "cache stampede", "stampede", "hit rate", "cache hit",
+    "cache miss")
 _MECHANISM_STRONG = (
-    ("debounce", ("debounce", "debounced", "debouncing", "coalesce",
-                  "coalesces", "coalescing")),
+    ("debounce", ("debounce", "debounced", "debouncing")),
     ("timer", ("settimeout", "set timeout", "setinterval",
                "set interval", "countdown", "timer", "timers")),
     ("test", ("assert", "asserts", "assertion", "assertions",
@@ -2131,16 +2149,16 @@ _MECHANISM_STRONG = (
 _UI_MOCK_KEYWORDS = (
     ("transform", _TRANSFORM_KEYWORDS),
     ("debounce", ("keystroke", "keystrokes", "typing pause",
-                  "wait for typing", "one call")),
+                  "wait for typing")),
     ("timer", ("timeout", "interval", "delay", "delayed", "clock",
                "deadline", "callback later", "milliseconds")),
-    ("test", ("test", "tests", "testing", "tested", "pass or fail",
-              "tests pass", "test case", "test cases")),
+    ("test", ("pass or fail", "tests pass", "test case",
+              "test cases", "assert", "expect(")),
     ("signup", ("username", "sign up", "signup", "log in", "login",
                 "password", "register", "already taken", "account")),
     ("database", ("database", "sql", "table", "query", "index",
                   "transaction", "record", "storage", "unique",
-                  "constraint", "rows", "cache", "identity",
+                  "constraint", "rows", "identity",
                   "identities", "reserved")),
     ("browser", ("browser", "search", "google", "website", "url",
                  "http", "dns", "captcha", "loading", "web page",
@@ -2153,13 +2171,13 @@ _UI_MOCK_KEYWORDS = (
     # No "chart" keyword entry: generic speed/performance/data/traffic
     # words must never invent a chart. Chart is gated separately on
     # explicit measured percentages plus metric context (below).
-    ("phone", ("phone", "app", "camera", "screen", "mobile",
+    ("phone", ("phone", "camera", "screen", "mobile",
                "instagram", "photo", "video")),
 )
 
-UI_MOCK_KINDS = ("transform", "timer", "debounce", "test", "signup",
-                 "database", "browser", "chart", "chat", "settings",
-                 "phone")
+UI_MOCK_KINDS = ("autoscale", "cache", "diagram", "transform", "timer",
+                 "debounce", "test", "signup", "database", "browser",
+                 "chart", "chat", "settings", "phone")
 
 _PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent\b)",
                          re.IGNORECASE)
@@ -2274,8 +2292,40 @@ def ui_mock_kind(scene, topic=None) -> str:
     full_text = " ".join([
         scene_text, getattr(scene, "narration", "") or "", topic_text,
     ]).lower()
+    # Autoscaling mechanism wins over timer/chart/phone: a cooldown
+    # scene mentions delay, CPU % satisfies chart eligibility, and
+    # queue/instances matched nothing (fake Tests/App, 4.5/10).
+    # Scene+topic only: narration-only mentions (pooling lesson)
+    # must not hijack another mechanism.
+    scene_primary = " ".join([
+        getattr(scene, "heading", "") or "",
+        getattr(scene, "body", "") or "",
+        getattr(scene, "chapter", "") or ""]).lower()
+    topic_title = (getattr(topic, "title", "") or "").lower() \
+        if topic is not None else ""
+    topic_tags = " ".join(getattr(topic, "tags", ()) or ()).lower() \
+        if topic is not None else ""
+    scene_kind = getattr(scene, "kind", "") or ""
+    if _keyword_hits(_AUTOSCALE_STRONG, scene_primary) or (
+            _keyword_hits(_AUTOSCALE_STRONG, topic_title + " " + topic_tags)
+            and _keyword_hits(_AUTOSCALE_STRONG, scene_text)):
+        return "autoscale"
+    # Caching mechanism wins over database/timer/debounce/app: the
+    # opening frame must show hit/miss/TTL/invalidation, never a
+    # UNIQUE table, a debounce funnel, or a phone (7/10 review).
+    # Primary-topic gate: a secondary cache checklist item inside a
+    # GraphQL/URL-shortener/DNS lesson must not hijack its opening;
+    # a later scene whose own heading/body is caching still can.
+    if _keyword_hits(_CACHE_STRONG, topic_title) or (
+            scene_kind != "hook"
+            and _keyword_hits(_CACHE_STRONG, scene_primary)):
+        return "cache"
     for kind, keywords in _MECHANISM_STRONG:
-        if _keyword_hits(keywords, full_text):
+        # Mechanism identity from scene/topic, not a passing word in
+        # long narration (cache stampede "coalescing", generic test
+        # advice) — irrelevant debounce/app mocks are a named defect.
+        if _keyword_hits(keywords, scene_primary + " " + topic_title
+                         + " " + topic_tags):
             return kind
     if _keyword_hits(_TRANSFORM_STRONG, full_text):
         return "transform"
@@ -2287,7 +2337,9 @@ def ui_mock_kind(scene, topic=None) -> str:
         return "transform"
     if _chart_eligible(full_text):
         return "chart"
-    best_kind, best_score = "phone", 0
+    # No keyword match: animated mechanism diagram, never a fake
+    # App/phone mock under a coding lesson.
+    best_kind, best_score = "diagram", 0
     for kind, keywords in _UI_MOCK_KEYWORDS:
         score = 3 * _keyword_hits(keywords, scene_text) \
             + _keyword_hits(keywords, topic_text)
@@ -2520,13 +2572,157 @@ def _mock_signup(draw, box, p, t, scale, colors, labels, stage):
                    (12, 10, 8))
 
 
-def _mock_database(draw, box, p, t, scale, colors, labels, stage):
-    """Identity/table cards: rows land, one highlighted, duplicate X."""
+def _mock_cache(draw, box, p, t, scale, colors, labels, stage,
+                scene_text=""):
+    """Cache mechanism: request -> cache/edge -> origin.
+
+    Stage story: fresh hit returns fast; miss reaches origin and
+    fills the cache; TTL drains, then invalidation/stale is shown
+    explicitly. Continuous request dots, TTL pulse and status LED
+    keep settled holds cinematic. Labels stay lesson-specific.
+    """
+    text = (scene_text + " " + " ".join(labels or ())).lower()
+    edge = bool(re.search(r"\b(cdn|edge|origin|cache-control|etag)\b", text))
+    inner = _mock_panel(
+        draw, box, scale, colors,
+        "CDN edge · hit / miss / revalidate" if edge
+        else "Cache · hit / miss / invalidate",
+        accent=colors["cyan"])
+    ix0, iy0, ix1, iy1 = inner
+    width, height = ix1 - ix0, iy1 - iy0
+    # Three mechanism nodes.
+    node_h = min(int(150 * scale), height * 0.34)
+    node_y0 = iy0 + int(18 * scale)
+    node_y1 = node_y0 + node_h
+    gap = width * 0.055
+    node_w = (width - gap * 2) / 3
+    nodes = [
+        ("USER", "request", colors["violet"]),
+        ("EDGE" if edge else "CACHE",
+         "fresh copy" if edge else "key + TTL", colors["cyan"]),
+        ("ORIGIN" if edge else "DATABASE",
+         "source of truth", colors["amber"]),
+    ]
+    centres = []
+    phase = (t * 0.42) % 3.0
+    active = int(phase)
+    for i, (title, sub, color) in enumerate(nodes):
+        x0 = ix0 + i * (node_w + gap)
+        x1 = x0 + node_w
+        reveal = ease_out_back(clamp01((p - i * 0.10) / 0.22))
+        if reveal <= 0:
+            centres.append(((x0 + x1) / 2, (node_y0 + node_y1) / 2))
+            continue
+        bob = math.sin(t * 2.0 + i * 1.4) * 3 * scale
+        pulse = 0.5 + 0.5 * math.sin(t * 4.2) if i == active else 0
+        _rounded(draw, [x0, node_y0 + bob, x1, node_y1 + bob],
+                 int(24 * scale), fill=(24, 25, 34, 245),
+                 outline=_rgba(color, int((150 + 105 * pulse) * reveal)),
+                 width=max(int(3 * scale), 2))
+        cx, cy = (x0 + x1) / 2, (node_y0 + node_y1) / 2 + bob
+        centres.append((cx, cy))
+        _mock_text(draw, (cx, cy - int(28 * scale)), title,
+                   node_w - int(28 * scale), int(36 * scale), scale,
+                   color, anchor="mm")
+        _mock_text(draw, (cx, cy + int(24 * scale)), sub,
+                   node_w - int(28 * scale), int(27 * scale), scale,
+                   colors["muted"], anchor="mm", kind="regular")
+        led_r = max(int(8 * scale), 3)
+        draw.ellipse([x1 - int(28 * scale) - led_r,
+                      node_y0 + bob + int(24 * scale) - led_r,
+                      x1 - int(28 * scale) + led_r,
+                      node_y0 + bob + int(24 * scale) + led_r],
+                     fill=_rgba(colors["green"] if i == active
+                                else colors["muted"], 255))
+    # Arrows + travelling request/response dots.
+    for i in range(2):
+        ax0 = ix0 + (i + 1) * node_w + i * gap + int(4 * scale)
+        ax1 = ax0 + gap - int(8 * scale)
+        ay = (node_y0 + node_y1) / 2
+        draw.line([(ax0, ay), (ax1, ay)], fill=_rgba(colors["muted"], 210),
+                  width=max(int(5 * scale), 2))
+        draw.polygon([(ax1, ay), (ax1 - int(15 * scale), ay - int(10 * scale)),
+                      (ax1 - int(15 * scale), ay + int(10 * scale))],
+                     fill=_rgba(colors["amber"] if i else colors["cyan"], 255))
+        travel = (t * 0.55 + i * 0.45) % 1.0
+        dx = ax0 + (ax1 - ax0) * travel
+        r = max(int(8 * scale), 3)
+        draw.ellipse([dx - r, ay - r, dx + r, ay + r],
+                     fill=_rgba(colors["cyan"] if i == 0
+                                else colors["amber"], 240))
+    # Status strip: HIT -> MISS -> INVALIDATE/STALE cycle.
+    status_top = node_y1 + int(24 * scale)
+    status_h = min(int(76 * scale), height * 0.18)
+    states = [("HIT · fresh copy returns", colors["green"]),
+              ("MISS · origin fills cache", colors["amber"]),
+              ("INVALIDATE · stale copy removed", colors["red"])]
+    state_i = int((p * 2.999) if p < 0.98 else phase) % 3
+    if stage in (1, 2, 3):
+        state_i = stage - 1
+    label, color = states[state_i]
+    _rounded(draw, [ix0, status_top, ix1, status_top + status_h],
+             int(20 * scale), fill=(22, 23, 32, 245),
+             outline=_rgba(color, 235), width=max(int(3 * scale), 2))
+    _mock_text(draw, ((ix0 + ix1) / 2, status_top + status_h / 2),
+               label, width - int(48 * scale), int(32 * scale), scale,
+               color, anchor="mm")
+    # TTL bar drains continuously and refills on invalidation.
+    ttl_top = status_top + status_h + int(22 * scale)
+    ttl_h = max(int(22 * scale), 8)
+    _mock_text(draw, (ix0, ttl_top + ttl_h / 2), "TTL",
+               int(76 * scale), int(26 * scale), scale,
+               colors["muted"])
+    bar_x0 = ix0 + int(86 * scale)
+    _rounded(draw, [bar_x0, ttl_top, ix1, ttl_top + ttl_h],
+             int(ttl_h / 2), fill=(52, 54, 66, 255))
+    ttl_frac = 1.0 - ((t * 0.16 + p * 0.55) % 1.0)
+    if ttl_frac > 0.02:
+        _rounded(draw, [bar_x0, ttl_top,
+                        bar_x0 + (ix1 - bar_x0) * ttl_frac,
+                        ttl_top + ttl_h], int(ttl_h / 2),
+                 fill=_rgba(colors["green"] if ttl_frac > 0.35
+                            else colors["amber"], 255))
+    # Lesson labels as compact mechanism chips (never UNIQUE etc.).
+    label_top = ttl_top + ttl_h + int(24 * scale)
+    chips = _mock_labels(labels, ("Check cache first",
+                                  "Fill on miss",
+                                  "Invalidate on write"), 3)
+    avail = iy1 - label_top
+    if avail > int(54 * scale):
+        row_h = min(int(64 * scale), avail / max(len(chips), 1))
+        for i, chip in enumerate(chips):
+            if row_h < int(38 * scale):
+                break
+            ry0 = label_top + i * row_h
+            alpha, slide = _row_reveal(p, i, len(chips))
+            if alpha <= 0:
+                continue
+            _rounded(draw, [ix0 + slide * 30 * scale, ry0,
+                            ix1, ry0 + row_h - int(10 * scale)],
+                     int(18 * scale), fill=(26, 26, 34, int(245 * alpha)),
+                     outline=_rgba(colors["panel_edge"], int(255 * alpha)),
+                     width=max(int(2 * scale), 1))
+            _mock_label(draw, (ix0 + int(28 * scale), ry0 + row_h / 2),
+                        chip, width - int(56 * scale), row_h,
+                        int(min(30 * scale, row_h * 0.44)), scale,
+                        colors["ink"])
+
+
+def _mock_database(draw, box, p, t, scale, colors, labels, stage,
+                   scene_text=""):
+    """Table cards: rows land, one highlighted. UNIQUE/duplicate
+    language appears ONLY for a unique/constraint/identity scene —
+    a generic database visual must not invent that lesson."""
     inner = _mock_panel(draw, box, scale, colors, "users · database")
     ix0, iy0, ix1, iy1 = inner
+    unique_story = bool(re.search(
+        r"\b(unique|constraint|duplicate|duplicates|username|"
+        r"identity|identities|already taken|reserved)\b",
+        (scene_text + " " + " ".join(labels or ())).lower()))
     rows = _mock_labels(labels, ("First record saved",
                                  "Second record saved",
-                                 "Duplicate rejected"), 3)
+                                 "Duplicate rejected" if unique_story
+                                 else "Third record saved"), 3)
     chip_h = int(62 * scale)
     rows_h = (iy1 - iy0) - chip_h - int(28 * scale)
     row_h = rows_h / max(len(rows), 1)
@@ -2553,18 +2749,21 @@ def _mock_database(draw, box, p, t, scale, colors, labels, stage):
         badge_w = int(170 * scale)
         _mock_pill(draw, (ix1 - badge_w, cy - int(24 * scale), ix1,
                           cy + int(24 * scale)),
-                   "Saved" if i < 2 else "Unique", scale,
-                   colors["green"] if i < 2 else colors["amber"],
+                   "Saved" if i < 2 or not unique_story else "Unique",
+                   scale,
+                   colors["green"] if i < 2 or not unique_story
+                   else colors["amber"],
                    (10, 14, 10))
     chip_y = iy1 - chip_h
     _rounded(draw, [ix0, chip_y, ix1, iy1], int(18 * scale),
              fill=(30, 24, 8, 255), outline=_rgba(colors["amber"], 255),
              width=max(int(3 * scale), 2))
     _mock_text(draw, (ix0 + int(28 * scale), (chip_y + iy1) / 2),
-               "UNIQUE constraint · duplicates rejected",
+               "UNIQUE constraint · duplicates rejected"
+               if unique_story else "Rows written · reads stay consistent",
                (ix1 - ix0) - int(120 * scale), int(30 * scale), scale,
                colors["amber"], kind="mono")
-    if p > 0.72:  # duplicate attempt bounces off the constraint
+    if unique_story and p > 0.72:  # duplicate bounces off constraint
         cx = ix1 - int(48 * scale)
         cy = (chip_y + iy1) / 2
         r = int(24 * scale) * ease_out_back(clamp01((p - 0.72) / 0.16))
@@ -3308,7 +3507,8 @@ def _mock_chart(draw, box, p, t, scale, colors, labels, stage,
                 _keyword_hits(_TRANSFORM_KEYWORDS, text) >= 2:
             _mock_transform(draw, box, p, t, scale, colors, labels, stage)
         else:
-            _mock_phone(draw, box, p, t, scale, colors, labels, stage)
+            _mock_diagram(draw, box, p, t, scale, colors, labels,
+                          stage, scene_text=scene_text)
         return
     inner = _mock_panel(draw, box, scale, colors, "Measured results")
     ix0, iy0, ix1, iy1 = inner
@@ -3496,7 +3696,382 @@ def _mock_phone(draw, box, p, t, scale, colors, labels, stage):
                     int(31 * scale), scale, colors["ink"])
 
 
+def _dashed_line(draw, a, b, color, scale, dash=14, gap=10):
+    ax, ay = a
+    bx, by = b
+    length = math.hypot(bx - ax, by - ay)
+    if length <= 0:
+        return
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    pos = 0.0
+    while pos < length:
+        end = min(pos + dash * scale, length)
+        draw.line([(ax + ux * pos, ay + uy * pos),
+                   (ax + ux * end, ay + uy * end)],
+                  fill=color, width=max(int(3 * scale), 2))
+        pos = end + gap * scale
+
+
+def _mock_server_chip(draw, box, state, boot_p, t, scale, colors,
+                      index):
+    x0, y0, x1, y1 = box
+    if x1 - x0 < 24 * scale or y1 - y0 < 24 * scale:
+        return
+    bob = math.sin(t * 2.0 + index * 1.3) * 2 * scale
+    y0, y1 = y0 + bob, y1 + bob
+    ready = state == "ready"
+    held = state == "held"
+    ghost = state == "ghost"
+    outline = (colors["green"] if ready else colors["violet"]
+               if held else colors["amber"] if state == "booting"
+               else colors["muted"])
+    fill = (18, 30, 22, 255) if ready else (24, 20, 38, 255) \
+        if held else (22, 22, 30, 255)
+    if ghost:
+        _dashed_line(draw, (x0, y0), (x1, y0),
+                     _rgba(colors["muted"], 170), scale)
+        _dashed_line(draw, (x0, y1), (x1, y1),
+                     _rgba(colors["muted"], 170), scale)
+        _dashed_line(draw, (x0, y0), (x0, y1),
+                     _rgba(colors["muted"], 170), scale)
+        _dashed_line(draw, (x1, y0), (x1, y1),
+                     _rgba(colors["muted"], 170), scale)
+        _mock_text(draw, ((x0 + x1) / 2, (y0 + y1) / 2), "+",
+                   x1 - x0, int(min(44 * scale, (y1 - y0) * 0.5)),
+                   scale, colors["muted"], anchor="mm")
+        return
+    pop = ease_out_back(clamp01(boot_p)) if state == "booting" else 1.0
+    inset = (1 - min(pop, 1.0)) * (x1 - x0) * 0.12
+    _rounded(draw, [x0 + inset, y0 + inset * 0.5, x1 - inset,
+                    y1 - inset * 0.5], int(18 * scale), fill=fill,
+             outline=_rgba(outline, 255),
+             width=max(int(3 * scale), 2))
+    led_r = max(min(int(11 * scale), (y1 - y0) * 0.14), 1)
+    pulse = 0.55 + 0.45 * math.sin(t * 4.0 + index * 1.7)
+    led = colors["green"] if ready else colors["violet"] if held \
+        else colors["amber"]
+    draw.ellipse([x0 + int(22 * scale) - led_r,
+                  (y0 + y1) / 2 - led_r,
+                  x0 + int(22 * scale) + led_r,
+                  (y0 + y1) / 2 + led_r],
+                 fill=_rgba(led, int(160 + 95 * pulse)))
+    if state == "booting":
+        start = (t * 260 + index * 60) % 360
+        r = led_r * 2.1
+        draw.arc([x0 + int(22 * scale) - r, (y0 + y1) / 2 - r,
+                  x0 + int(22 * scale) + r, (y0 + y1) / 2 + r],
+                 start=start, end=start + 240,
+                 fill=_rgba(colors["amber"], 255),
+                 width=max(int(5 * scale), 2))
+    if (y1 - y0) > 64 * scale:
+        _mock_text(draw, (x0 + int(48 * scale), (y0 + y1) / 2),
+                   f"i-{index + 1}", (x1 - x0) - int(90 * scale),
+                   int(min(30 * scale, (y1 - y0) * 0.36)), scale,
+                   colors["ink"], kind="mono")
+        for slot in range(2):
+            sy = y0 + (y1 - y0) * (0.30 + slot * 0.34)
+            draw.line([(x1 - int(58 * scale), sy),
+                       (x1 - int(22 * scale), sy)],
+                      fill=_rgba(colors["muted"], 150),
+                      width=max(int(5 * scale), 2))
+    if ready:
+        _mock_check(draw, x1 - int(34 * scale), y0 + int(24 * scale),
+                    int(13 * scale), colors["green"], scale)
+
+
+def _autoscale_mode(labels, stage, scene_text):
+    text = " ".join([str(label or "") for label in labels or ()]
+                    + [scene_text or ""]).lower()
+    if any(k in text for k in ("cooldown", "scale-in", "scale in",
+                                "flapping", "flap")) and stage >= 3:
+        return "cooldown"
+    if stage == 1:
+        return "signals"
+    if stage == 2:
+        return "scaleout"
+    if stage >= 3:
+        return "cooldown"
+    return "arc"
+
+
+def _mock_autoscale(draw, box, p, t, scale, colors, labels, stage,
+                    scene_text=""):
+    """Autoscaling mechanism simulation (4.5/10 review): CPU flat
+    at 20%, queue climbing to 5,000, instances scaling 2 -> 6 on
+    backlog, scale-in held by cooldown. Fixed simulation labels —
+    illustrative scenario, not invented measured data. Stage 1
+    signals, 2 scale-out, 3 cooldown, 0/9 full arc."""
+    mode = _autoscale_mode(labels, stage, scene_text)
+    inner = _mock_panel(draw, box, scale, colors,
+                        "Autoscaler · simulation",
+                        accent=colors["amber"])
+    ix0, iy0, ix1, iy1 = inner
+    width, height = ix1 - ix0, iy1 - iy0
+    status_h = max(min(height * 0.18, 64 * scale), 38 * scale)
+    main_y1 = iy1 - status_h - int(14 * scale)
+    wide = width / max(height, 1) >= 2.6
+    if wide:
+        cpu_box = (ix0, iy0, ix0 + width * 0.23, main_y1)
+        queue_box = (ix0 + width * 0.25, iy0,
+                     ix0 + width * 0.52, main_y1)
+        fleet_box = (ix0 + width * 0.54, iy0, ix1, main_y1)
+    else:
+        left_w = width * 0.38
+        mid = iy0 + (main_y1 - iy0) * 0.48
+        cpu_box = (ix0, iy0, ix0 + left_w, mid - int(8 * scale))
+        queue_box = (ix0, mid + int(8 * scale), ix0 + left_w,
+                     main_y1)
+        fleet_box = (ix0 + left_w + int(20 * scale), iy0, ix1,
+                     main_y1)
+    # Timeline values by mode.
+    if mode == "signals":
+        queue = 200 + 4800 * ease_out_cubic(clamp01(p / 0.8))
+        instances = 2
+        boot = [1.0, 1.0, 0, 0, 0, 0]
+        status = "CPU calm · queue says scale"
+    elif mode == "scaleout":
+        queue = 5000 - 4400 * ease_in_out_cubic(
+            clamp01((p - 0.25) / 0.65))
+        instances = 2 + int(clamp01((p - 0.15) / 0.6) * 4.999)
+        boot = [1.0, 1.0] + [clamp01((p - 0.18 - i * 0.13) / 0.18)
+                             for i in range(4)]
+        status = "backlog per instance → scale-out"
+    elif mode == "cooldown":
+        queue = 600 - 350 * ease_out_cubic(clamp01(p / 0.4)) \
+            + 500 * ease_out_cubic(clamp01((p - 0.72) / 0.28))
+        instances = 6
+        boot = [1.0] * 6
+        status = "scale-in delayed — cooldown holds capacity"
+    else:  # full arc
+        if p < 0.42:
+            queue = 200 + 4800 * ease_out_cubic(clamp01(p / 0.42))
+            instances, boot = 2, [1.0, 1.0, 0, 0, 0, 0]
+            status = "CPU calm · queue says scale"
+        elif p < 0.72:
+            queue = 5000 - 4400 * ease_in_out_cubic(
+                clamp01((p - 0.42) / 0.30))
+            instances = 2 + int(clamp01((p - 0.42) / 0.28) * 4.999)
+            boot = [1.0, 1.0] + [
+                clamp01((p - 0.44 - i * 0.06) / 0.12)
+                for i in range(4)]
+            status = "backlog per instance → scale-out 2 → 6"
+        else:
+            queue = 600 - 300 * ease_out_cubic(
+                clamp01((p - 0.72) / 0.14)) + 450 * ease_out_cubic(
+                clamp01((p - 0.88) / 0.12))
+            instances, boot = 6, [1.0] * 6
+            status = "cooldown prevents flapping"
+    # CPU card: flat line at 20%, dashed 70% target far above.
+    for card, title, value, accent in (
+            (cpu_box, "CPU", "20%", colors["cyan"]),
+            (queue_box, "QUEUE", f"{int(round(queue)):,}",
+             colors["red"] if queue > 1000 else colors["amber"])):
+        x0, y0, x1, y1 = card
+        _rounded(draw, [x0, y0, x1, y1], int(20 * scale),
+                 fill=(22, 22, 30, 255),
+                 outline=_rgba(accent, 220),
+                 width=max(int(3 * scale), 2))
+        narrow = (x1 - x0) < int(340 * scale)
+        _mock_text(draw, (x0 + int(24 * scale), y0 + int(28 * scale)),
+                   title, (x1 - x0) * (0.42 if narrow else 0.5),
+                   int(min(26 * scale, (y1 - y0) * 0.16)), scale,
+                   colors["muted"])
+        _mock_text(draw, (x1 - int(24 * scale),
+                          y0 + int((58 if narrow else 30) * scale)),
+                   value, (x1 - x0) * 0.58,
+                   int(min(38 * scale, (y1 - y0) * 0.22)), scale,
+                   accent, anchor="rm", kind="mono")
+    x0, y0, x1, y1 = cpu_box
+    plot = (x0 + int(24 * scale), y0 + (y1 - y0) * 0.42,
+            x1 - int(24 * scale), y1 - int(22 * scale))
+    target_y = plot[3] - (plot[3] - plot[1]) * 0.70
+    _dashed_line(draw, (plot[0], target_y), (plot[2], target_y),
+                 _rgba(colors["muted"], 170), scale)
+    _mock_text(draw, (plot[0], target_y - int(16 * scale)),
+               "target 70%", int(180 * scale), int(22 * scale),
+               scale, colors["muted"], kind="mono")
+    flat_y = plot[3] - (plot[3] - plot[1]) * 0.20
+    points = [(plot[0] + (plot[2] - plot[0]) * i / 24,
+               flat_y + math.sin(i * 1.7) * 2 * scale)
+              for i in range(25)]
+    draw.line(points, fill=_rgba(colors["cyan"], 255),
+              width=max(int(5 * scale), 2))
+    travel = (t * 0.22) % 1.0
+    px = plot[0] + (plot[2] - plot[0]) * travel
+    draw.ellipse([px - 8 * scale, flat_y - 8 * scale,
+                  px + 8 * scale, flat_y + 8 * scale],
+                 fill=_rgba(colors["amber"], 230))
+    _mock_pill(draw, (x0 + int(20 * scale),
+                      y1 - int(52 * scale),
+                      x0 + int(190 * scale), y1 - int(14 * scale)),
+               "no signal", scale, colors["panel_edge"],
+               colors["muted"])
+    # Queue card: climbing area to 5,000, threshold at 1,000.
+    x0, y0, x1, y1 = queue_box
+    plot = (x0 + int(24 * scale), y0 + (y1 - y0) * 0.42,
+            x1 - int(24 * scale), y1 - int(22 * scale))
+    thresh_y = plot[3] - (plot[3] - plot[1]) * 0.20
+    _dashed_line(draw, (plot[0], thresh_y), (plot[2], thresh_y),
+                 _rgba(colors["amber"], 200), scale)
+    _mock_text(draw, (plot[0], thresh_y - int(16 * scale)),
+               "scale-out > 1,000", (plot[2] - plot[0]) * 0.8,
+               int(22 * scale), scale, colors["amber"], kind="mono")
+    frac = clamp01(queue / 5000)
+    curve = []
+    for i in range(25):
+        fx = i / 24
+        fy = frac * ease_out_cubic(clamp01(fx / max(p, 0.15))) \
+            if mode in ("signals", "arc") and p < 0.72 else frac
+        curve.append((plot[0] + (plot[2] - plot[0]) * fx,
+                      plot[3] - (plot[3] - plot[1]) * clamp01(fy)))
+    fill_color = _lerp(colors["amber"], colors["red"], frac)
+    draw.polygon(curve + [(plot[2], plot[3]), (plot[0], plot[3])],
+                 fill=_rgba(fill_color, 70))
+    draw.line(curve, fill=_rgba(fill_color, 255),
+              width=max(int(5 * scale), 2))
+    for i in range(5):  # job dots streaming in
+        travel = (t * 0.35 + i * 0.2) % 1.0
+        dx = plot[0] + (plot[2] - plot[0]) * travel
+        dy = plot[1] + (plot[3] - plot[1]) * (
+            0.15 + 0.12 * math.sin(t * 3 + i * 2.1))
+        draw.ellipse([dx - 7 * scale, dy - 7 * scale,
+                      dx + 7 * scale, dy + 7 * scale],
+                     fill=_rgba(colors["amber"], 200))
+    # Fleet: 3x2 server chips, ghost slots, held scale-in.
+    fx0, fy0, fx1, fy1 = fleet_box
+    _rounded(draw, [fx0, fy0, fx1, fy1], int(20 * scale),
+             fill=(20, 20, 28, 255),
+             outline=_rgba(colors["green"], 200),
+             width=max(int(3 * scale), 2))
+    _mock_text(draw, (fx0 + int(24 * scale), fy0 + int(30 * scale)),
+               "INSTANCES", (fx1 - fx0) * 0.42,
+               int(min(28 * scale, (fy1 - fy0) * 0.16)), scale,
+               colors["muted"])
+    _mock_pill(draw, (fx1 - int(210 * scale), fy0 + int(12 * scale),
+                      fx1 - int(20 * scale), fy0 + int(52 * scale)),
+               f"{instances} ready" if mode != "signals"
+               else "2 → 6", scale, colors["green"], (10, 18, 12))
+    grid_y0 = fy0 + int(66 * scale)
+    cols, rows = 3, 2
+    gap = int(16 * scale)
+    chip_w = (fx1 - fx0 - int(48 * scale) - gap * (cols - 1)) / cols
+    chip_h = (fy1 - grid_y0 - int(24 * scale)
+              - gap * (rows - 1)) / rows
+    for i in range(6):
+        cx = fx0 + int(24 * scale) + (i % cols) * (chip_w + gap)
+        cy = grid_y0 + (i // cols) * (chip_h + gap)
+        if i < instances and boot[i] >= 1:
+            state = "held" if (mode == "cooldown" and i == 5
+                               and p > 0.45) else "ready"
+        elif i < instances or boot[i] > 0:
+            state = "booting"
+        else:
+            state = "ghost"
+        _mock_server_chip(draw, (cx, cy, cx + chip_w, cy + chip_h),
+                          state, boot[i], t, scale, colors, i)
+    if mode == "cooldown" and p > 0.45:
+        _mock_text(draw, (fx1 - int(24 * scale), fy1 - int(34 * scale)),
+                   "remove? held", int(240 * scale),
+                   int(24 * scale), scale, colors["violet"],
+                   anchor="rm", kind="mono")
+    # Status / cooldown bar.
+    sy0 = iy1 - status_h
+    _rounded(draw, [ix0, sy0, ix1, iy1], int(18 * scale),
+             fill=(18, 20, 28, 255),
+             outline=_rgba(colors["panel_edge"], 255),
+             width=max(int(2 * scale), 1))
+    bar_frac = clamp01(p) if mode == "cooldown" else clamp01(
+        queue / 5000)
+    bar_color = colors["violet"] if mode == "cooldown" \
+        else colors["amber"]
+    _rounded(draw, [ix0 + int(16 * scale), iy1 - int(16 * scale),
+                    ix0 + int(16 * scale)
+                    + (width - int(32 * scale)) * bar_frac,
+                    iy1 - int(7 * scale)], int(5 * scale),
+             fill=_rgba(bar_color, 230))
+    _mock_text(draw, (ix0 + int(28 * scale),
+                      sy0 + status_h * 0.38), status,
+               width - int(120 * scale),
+               int(min(32 * scale, status_h * 0.44)), scale,
+               colors["ink"])
+    if p > 0.85:
+        _mock_check(draw, ix1 - int(44 * scale),
+                    sy0 + status_h * 0.38, int(20 * scale),
+                    colors["green"], scale)
+
+
+def _mock_diagram(draw, box, p, t, scale, colors, labels, stage,
+                  scene_text=""):
+    """Generic mechanism diagram: input -> mechanism -> result glass
+    nodes with travelling flow dots. The no-keyword default — never
+    a fake App/phone mock under a coding lesson (4.5/10 review)."""
+    inner = _mock_panel(draw, box, scale, colors, "Mechanism",
+                        accent=colors["cyan"])
+    ix0, iy0, ix1, iy1 = inner
+    width, height = ix1 - ix0, iy1 - iy0
+    rows = _mock_labels(labels, ("Input arrives", "Mechanism runs",
+                                 "Result lands"), 3)
+    cols = 3
+    gap = int(56 * scale)
+    node_w = (width - gap * (cols - 1)) / cols
+    node_h = min(height * 0.62, 300 * scale)
+    ny0 = iy0 + (height - node_h) / 2
+    accents = (colors["cyan"], colors["violet"], colors["green"])
+    centres = []
+    for i, label in enumerate(rows):
+        alpha, slide = _row_reveal(p, i, cols)
+        if alpha <= 0:
+            continue
+        nx0 = ix0 + i * (node_w + gap)
+        bob = math.sin(t * 1.8 + i * 1.4) * 4 * scale
+        ny = ny0 + bob + slide * 24 * scale
+        _rounded(draw, [nx0, ny, nx0 + node_w, ny + node_h],
+                 int(24 * scale), fill=(24, 24, 34, int(255 * alpha)),
+                 outline=_rgba(accents[i], int(255 * alpha)),
+                 width=max(int(3 * scale), 2))
+        badge_r = min(int(30 * scale), node_h * 0.16)
+        bcx, bcy = nx0 + node_w / 2, ny + node_h * 0.26
+        pulse = 0.5 + 0.5 * math.sin(t * 4 + i * 1.6)
+        draw.ellipse([bcx - badge_r, bcy - badge_r, bcx + badge_r,
+                      bcy + badge_r],
+                     fill=_rgba(accents[i],
+                                int((170 + 85 * pulse) * alpha)))
+        draw.text((bcx, bcy), str(i + 1),
+                  font=font("bold", int(badge_r * 1.05)),
+                  fill=(10, 12, 14, 255), anchor="mm")
+        _mock_label(draw, (nx0 + int(24 * scale), ny + node_h * 0.62),
+                    label, node_w - int(48 * scale), node_h * 0.5,
+                    int(min(32 * scale, node_h * 0.16)), scale,
+                    colors["ink"])
+        centres.append((nx0 + node_w, ny + node_h / 2))
+        if i < cols - 1:
+            ax0 = nx0 + node_w + int(8 * scale)
+            ax1 = nx0 + node_w + gap - int(8 * scale)
+            ay = ny + node_h / 2
+            draw.line([(ax0, ay), (ax1, ay)],
+                      fill=_rgba(colors["muted"], 200),
+                      width=max(int(5 * scale), 2))
+            draw.polygon([(ax1, ay), (ax1 - int(16 * scale),
+                                       ay - int(10 * scale)),
+                          (ax1 - int(16 * scale),
+                           ay + int(10 * scale))],
+                         fill=_rgba(colors["amber"], 255))
+            travel = (t * 0.45 + i * 0.33) % 1.0
+            dx = ax0 + (ax1 - ax0) * travel
+            draw.ellipse([dx - 8 * scale, ay - 8 * scale,
+                          dx + 8 * scale, ay + 8 * scale],
+                         fill=_rgba(colors["amber"], 235))
+    # Scanline sweep keeps settled holds cinematic.
+    sx = ix0 + ((t * 0.14) % 1.0) * width
+    draw.line([(sx, iy0 + int(10 * scale)),
+               (sx, iy1 - int(10 * scale))],
+              fill=_rgba(colors["cyan"], 36),
+              width=max(int(7 * scale), 3))
+
+
 _MOCK_DRAWERS = {
+    "autoscale": _mock_autoscale, "cache": _mock_cache,
+    "diagram": _mock_diagram,
     "transform": _mock_transform, "timer": _mock_timer,
     "debounce": _mock_debounce, "test": _mock_test,
     "signup": _mock_signup,
@@ -3522,9 +4097,10 @@ def draw_ui_mock(img, box, kind, t, duration, scale, variant,
     span = max(min(duration * 0.72, duration - 0.35), 0.8)
     p = clamp01((t - 0.2) / span)
     bob = math.sin(t * 1.5) * 3 * scale
-    drawer = _MOCK_DRAWERS.get(kind, _mock_phone)
+    drawer = _MOCK_DRAWERS.get(kind, _mock_diagram)
     draw = ImageDraw.Draw(img, "RGBA")
-    if kind in ("chart", "transform", "timer", "debounce", "test"):
+    if kind in ("autoscale", "cache", "database", "diagram", "chart",
+                "transform", "timer", "debounce", "test"):
         drawer(draw, (x0, y0 + bob, x1, y1 + bob), p, t, scale, colors,
                labels, stage, scene_text=scene_text)
     else:
@@ -3720,6 +4296,12 @@ class SceneAnimator:
         self.over: list = []                 # dynamic draws above elements
         self.word_elements: list[dict] = []  # for accent sweeps
         self.ui_mock: dict | None = None     # {kind, box, stage}
+        # Flagship mechanism actually rendered for this scene
+        # (visual_plan contract: every scene, no text slides).
+        self.mechanism_kind: str = ""
+        self.visual_plan = visual_plan.scene_visual_plan(
+            scene, "short" if spec.is_short else "long",
+            duration=self.duration)
         self.greeting: str = ""
         self.cta_layout: dict = {}
         self.recap_layout: dict = {}
@@ -3945,7 +4527,47 @@ class SceneAnimator:
                          scale, variant, labels=_labels, stage=_stage,
                          scene_text=_scene_text)
         self.over.append(draw_mock)
+        self.mechanism_kind = f"ui_mock:{kind}"
         return kind
+
+    def _mechanism_strip(self, box, labels=(), stage=0):
+        """Compact mechanism animation strip for card/recap scenes.
+
+        Bullet/recap/roadmap scenes used to be animated text cards
+        only; flagship default reserves a strip for the topic UI
+        mock/diagram so the mechanism moves in every scene.
+        """
+        if box[3] - box[1] < int(120 * self.scale) or \
+                box[2] - box[0] < int(180 * self.scale):
+            return None
+        return self._add_ui_mock(box, labels=labels, stage=stage)
+
+    def _comment_choice_motion(self, rows):
+        """Travelling pulse over Comment 1/2/3 rows (CTA mechanism)."""
+        self.mechanism_kind = "comment_choice_story"
+        if not rows:
+            return
+        scale = self.scale
+
+        def draw_pulse(img, t, _rows=tuple(rows)):
+            draw = ImageDraw.Draw(img, "RGBA")
+            cycle = 2.2
+            idx = int(max(t - 0.8, 0) / cycle) % len(_rows)
+            x0, ry, x1, ry1 = _rows[idx]
+            pulse = 0.5 + 0.5 * math.sin(t * 4.6)
+            _rounded(draw, [x0 - 3, ry - 3, x1 + 3, ry1 + 3],
+                     int(24 * scale),
+                     outline=_rgba(self.colors["cyan"],
+                                   int(80 + 140 * pulse)),
+                     width=max(int(3 * scale), 2))
+            # Dot travels the active row: choice story, not a slide.
+            p = (max(t - 0.8, 0) % cycle) / cycle
+            cx = x0 + (x1 - x0) * p
+            cy = (ry + ry1) / 2
+            r = int(9 * scale)
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                         fill=_rgba(self.colors["cyan"], 230))
+        self.over.append(draw_pulse)
 
     def _visible_extra(self) -> str:
         """On-screen text not in scene fields, for caption de-dup."""
@@ -3982,8 +4604,12 @@ class SceneAnimator:
             while len(sentences) > 4:
                 sentences[-2] = sentences[-2] + " " + sentences[-1]
                 sentences.pop()
-            self._bullet_cards(sentences, (x0, top, x1, y1),
+            strip_h = int(min((360 if self.spec.is_short else 230) * scale, max((300 if self.spec.is_short else 200) * scale, (y1 - top) * (0.42 if self.spec.is_short else 0.34))))
+            self._bullet_cards(sentences,
+                               (x0, top, x1, y1 - strip_h - int(18 * scale)),
                                pitfall=True)
+            self._mechanism_strip(
+                (x0, y1 - strip_h, x1, y1), labels=sentences, stage=0)
         elif kind in ("chapter", "pitfall") and scene.bullets:
             top = self._heading_block(scene.heading, y0)
             if kind == "chapter" and scene.body:
@@ -3993,26 +4619,53 @@ class SceneAnimator:
                     int(42 * scale), int(28 * scale), 0.7, 1.0,
                     color=self.colors["muted"])
                 top += fit["height"] + int(34 * scale)
-            self._bullet_cards(scene.bullets, (x0, top, x1, y1),
-                               check=False, numbered=(kind == "chapter"),
-                               pitfall=(kind == "pitfall"))
+            strip_h = int(min((360 if self.spec.is_short else 230) * scale, max((300 if self.spec.is_short else 200) * scale, (y1 - top) * (0.42 if self.spec.is_short else 0.34))))
+            self._bullet_cards(
+                scene.bullets,
+                (x0, top, x1, y1 - strip_h - int(18 * scale)),
+                check=False, numbered=(kind == "chapter"),
+                pitfall=(kind == "pitfall"))
+            self._mechanism_strip(
+                (x0, y1 - strip_h, x1, y1),
+                labels=list(scene.bullets), stage=0)
         elif kind == "recap":
             self._build_recap(x0, y0, x1, y1)
         elif kind == "roadmap":
             top = self._heading_block(scene.heading, y0)
-            self._bullet_cards(scene.bullets, (x0, top, x1, y1),
-                               numbered=True)
+            strip_h = int(min((360 if self.spec.is_short else 230) * scale, max((300 if self.spec.is_short else 200) * scale, (y1 - top) * (0.42 if self.spec.is_short else 0.34))))
+            self._bullet_cards(
+                scene.bullets,
+                (x0, top, x1, y1 - strip_h - int(18 * scale)),
+                numbered=True)
+            self._mechanism_strip(
+                (x0, y1 - strip_h, x1, y1),
+                labels=list(scene.bullets), stage=0)
         elif kind == "diagram":
             top = self._heading_block(scene.heading, y0)
             self._build_diagram((x0, top, x1, y1))
         elif kind == "cta" and scene.bullets and not self.spec.is_short:
             top = self._heading_block(scene.heading or "Recap", y0)
-            cards_bottom = y1 - int(96 * scale)
+            strip_h = int(min(320 * scale, max(280 * scale, (y1 - top) * 0.36)))
+            if y1 - top - strip_h - int(112 * scale) < int(180 * scale):
+                # Compact long CTA: numbered cards + active pulse are
+                # the comment-choice mechanism; no room for a strip.
+                strip_h = 0
+                self.mechanism_kind = "comment_choice_story"
+            cards_bottom = y1 - int(96 * scale) - strip_h - int(16 * scale)
             # Numbered so Comment 1/2/3 meanings read beside numbers
             # on long-form too; website is pages.dev on screen.
             self.greeting = greeting_text(scene, outro=True)
-            self._bullet_cards(scene.bullets, (x0, top, x1, cards_bottom),
-                               numbered=True)
+            cards = self._bullet_cards(
+                scene.bullets, (x0, top, x1, cards_bottom),
+                numbered=True)
+            self._comment_choice_motion(
+                [(c["x"], c["y"], c["x"] + c["w"], c["y"] + c["h"])
+                 for c in cards])
+            if strip_h:
+                self._mechanism_strip(
+                    (x0, cards_bottom + int(16 * scale), x1,
+                     cards_bottom + int(16 * scale) + strip_h),
+                    labels=list(scene.bullets), stage=0)
             self._handle_chip(
                 y1 - int(78 * scale),
                 start=min(max(self.duration * 0.6, 2.4), 4.0),
@@ -4264,6 +4917,7 @@ class SceneAnimator:
                          fill=_rgba(self.colors["cyan"], int(150 * pulse)))
             self.over.append(draw_word_cycle)
         if stat:
+            self.mechanism_kind = "count_up_stat"
             stat_box = (x0, y1 - int(200 * scale), x1, y1 - int(8 * scale))
             stat_start = min(self.duration * 0.45, 2.4)
 
@@ -4272,6 +4926,7 @@ class SceneAnimator:
                 draw_stat(img, _stat, _box, scale, self.variant, p)
             self.over.append(draw_counter)
         elif kind == "exercise":
+            self.mechanism_kind = "streak_calendar"
             cal_h = min(int(400 * scale), bottom_reserve - int(16 * scale))
             self._streak_calendar((x0, y1 - cal_h, x1, y1))
         elif mock_h:
@@ -4280,7 +4935,13 @@ class SceneAnimator:
             self._add_ui_mock((x0, y1 - mock_h, x1, y1), labels=labels,
                               stage=point_no or 1)
         else:
-            self._equalizer(x0, y1 - int(120 * scale))
+            # Flagship default: mechanism diagram, never an
+            # equalizer filler hold under a text card.
+            labels = list(scene.bullets) + list(
+                getattr(self.topic, "diagram", ()) or ())
+            self._mechanism_strip(
+                (x0, y1 - int(220 * scale), x1, y1),
+                labels=labels, stage=point_no or 1)
         if kind == "pitfall":
             # Red X badge draws on beside the label (bad-pattern motif).
             badge_cx, badge_cy = x1 - int(70 * scale), y0 + int(70 * scale)
@@ -4444,7 +5105,7 @@ class SceneAnimator:
         kind = ui_mock_kind(self.scene, self.topic)
         if kind == "signup":
             kind = "database"  # mechanism = identity cards / constraint
-        self._add_ui_mock(mock_box, labels=labels, stage=9, kind=kind)
+        self._add_ui_mock(mock_box, labels=labels, stage=0, kind=kind)
 
     def _build_recap(self, x0, y0, x1, y1):
         """Brief recap (42-55s Short pacing): ONE compact takeaway
@@ -4452,7 +5113,14 @@ class SceneAnimator:
         repeated; reveals land fast, then the scene ends — no
         equalizer filler hold."""
         scene, scale = self.scene, self.scale
-        labels = cta_choice_labels(scene)
+        # Checklist voice/screen count must match: recap shows EVERY
+        # bullet the narration enumerates (4-item Long checklist was
+        # capped to 3 on screen by the CTA label helper).
+        labels = [complete_label(re.sub(r"^\d+\s*[·.)]\s*", "",
+                                        str(b).strip()))
+                  for b in (scene.bullets or ()) if str(b).strip()]
+        labels = [label for label in labels
+                  if label and not re.fullmatch(r"\d+\s*/\s*\d+", label)]
         takeaway = recap_takeaway(scene)
         self._label(scene.heading or "Recap", self.colors["cyan"],
                     x0, y0 + int(10 * scale), start=0.05)
@@ -4464,10 +5132,12 @@ class SceneAnimator:
                          int(32 * scale), line_spacing=1.16)
         take_h = int(min(max(probe["height"] + int(72 * scale),
                              int(150 * scale)), int(320 * scale)))
+        strip_h = int(min(320 * scale,
+                          max(240 * scale, (y1 - y0) * 0.30)))
         stack_h = int(118 * scale) + take_h + int(36 * scale) + \
-            len(labels) * int(112 * scale)
+            len(labels) * int(92 * scale) + strip_h + int(18 * scale)
         take_top = y0 + int(118 * scale) + max(
-            int(((y1 - y0) - stack_h) * 0.45), 0)
+            int(((y1 - y0) - stack_h) * 0.35), 0)
         panel = glass_panel_sprite(int(x1 - x0), take_h, scale,
                                    self.variant, accent=self.colors["cyan"],
                                    radius=int(30 * scale), fill_alpha=238)
@@ -4487,9 +5157,14 @@ class SceneAnimator:
                         min(self.duration * 0.3, 1.4))
         # Small numbered labels: one compact row each, staggered fast.
         label_top = take_top + take_h + int(36 * scale)
-        avail = y1 - label_top
+        # Strip yields before numbered labels overlap it.
+        needed = len(labels) * int(72 * scale)
+        strip_h = int(max(120 * scale, min(
+            strip_h, y1 - int(18 * scale) - label_top - needed)))
+        avail = y1 - strip_h - int(18 * scale) - label_top
         n = max(len(labels), 1)
-        row_h = int(min(92 * scale, (avail - int(20 * scale) * (n - 1)) / n)) \
+        row_h = int(max(54 * scale, min(
+            92 * scale, (avail - int(20 * scale) * (n - 1)) / n))) \
             if labels else 0
         rows = []
         for i, label in enumerate(labels):
@@ -4526,8 +5201,11 @@ class SceneAnimator:
                 _mock_check(draw, x1 - int(58 * scale), _ry + _row_h / 2,
                             int(24 * scale), self.colors["green"], scale, p)
             self.over.append(draw_check)
+        self._mechanism_strip(
+            (x0, y1 - strip_h, x1, y1), labels=labels, stage=0)
         self.recap_layout = {"takeaway": takeaway, "labels": labels,
-                             "rows": rows, "compact": True}
+                             "rows": rows, "compact": True,
+                             "mechanism": self.mechanism_kind}
 
     def code_visible_count(self, t: float) -> int:
         if not hasattr(self, "_code"):
@@ -4535,6 +5213,7 @@ class SceneAnimator:
         return sum(1 for ln in self._code["lines"] if t >= ln["start"])
 
     def _build_code(self, box):
+        self.mechanism_kind = "typed_code"
         scale = self.scale
         code_text = self.scene.code or self.topic.code or "// code"
         ext = {"javascript": "js", "typescript": "ts", "python": "py",
@@ -4745,12 +5424,14 @@ class SceneAnimator:
         scale = self.scale
         scene = self.scene
         x0, y0, x1, y1 = box
+        self.mechanism_kind = "terminal_output"
         browser = scene.output_kind == "browser"
         # Optional snippet (edge cases) occupies the top third.
         out_box = box
         if scene.code:
             split = y0 + int((y1 - y0) * 0.42)
             self._build_code((x0, y0, x1, split))
+            self.mechanism_kind = "terminal_output"
             out_box = (x0, split + int(24 * scale), x1, y1)
         ox0, oy0, ox1, oy1 = out_box
         w, h = int(ox1 - ox0), int(oy1 - oy0)
@@ -5017,6 +5698,7 @@ class SceneAnimator:
                            "comment_start": comment_start,
                            "reveal_end": budget,
                            "compact": self.duration <= 6.0}
+        self._comment_choice_motion(rows)
 
     def _build_cta(self, x0, y0, x1, y1):
         """Outro: greeting chip, brand, Subscribe + pages.dev website,
@@ -5168,6 +5850,7 @@ class SceneAnimator:
                            "greeting": self.greeting,
                            "handle_y": handle_y,
                            "comment_start": comment_start}
+        self._comment_choice_motion(rows)
 
     # -- frame --------------------------------------------------------------
     def frame(self, t: float, global_t: float | None = None,

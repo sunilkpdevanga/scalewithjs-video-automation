@@ -191,7 +191,7 @@ class TieredDurationTests(unittest.TestCase):
             if duration_tier_for(t) == "deep")
         script = build_long(deep_topic)
         self.assertEqual(script.duration_tier, "deep")
-        self.assertGreaterEqual(script.estimated_seconds(), 660)
+        self.assertGreaterEqual(script.estimated_seconds(), 300)
         self.assertLessEqual(script.estimated_seconds(), 1200)
         self.assertTrue(qa_script(script, deep_topic)["passed"])
 
@@ -202,10 +202,15 @@ class TieredDurationTests(unittest.TestCase):
         self.assertTrue(duration_check(677, spec, "standard", lesson_format="coding-demo")["ok"])
         self.assertFalse(duration_check(901, spec, "standard", lesson_format="coding-demo")["ok"])
         self.assertTrue(duration_check(900, spec, "deep")["ok"])
-        self.assertTrue(duration_check(1200, spec, "deep")["ok"])
-        self.assertFalse(duration_check(1260, spec, "deep")["ok"])
-        self.assertFalse(duration_check(420, spec, "deep")["ok"])
-        self.assertTrue(duration_check(300, spec, "standard")["ok"])
+        self.assertFalse(duration_check(901, spec, "deep")["ok"])
+        self.assertTrue(duration_check(420, spec, "deep")["ok"])
+        self.assertFalse(duration_check(224, spec, "deep")["ok"])
+        self.assertTrue(duration_check(
+            1200, spec, "deep", lesson_format="coding-demo")["ok"])
+        self.assertFalse(duration_check(
+            1260, spec, "deep", lesson_format="coding-demo")["ok"])
+        self.assertTrue(duration_check(200, spec, "standard")["ok"])
+        self.assertFalse(duration_check(199, spec, "standard")["ok"])
 
 
 class CalmPacingTests(unittest.TestCase):

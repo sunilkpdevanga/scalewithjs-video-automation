@@ -26,7 +26,8 @@ def check_named(report, name):
 def good_long_scenes():
     return [
         Scene(kind="hook", heading="Closures",
-              narration="Stop. This one closure bug breaks 3 production "
+              narration="Hi precious viewers, welcome to ScaleWithTech. "
+                        "Stop. This one closure bug breaks 3 production "
                         "features, and most developers write it weekly."),
         Scene(kind="point", heading="Capture",
               narration="A closure captures the variable itself, not a "
@@ -67,9 +68,9 @@ class TestVoiceProfiles(unittest.TestCase):
         self.assertEqual(short.voice, DEFAULT_VOICE)
         self.assertEqual(long.voice, DEFAULT_VOICE)
         self.assertEqual((short.rate, short.pitch, short.volume),
-                         ("-6%", "-4Hz", "+3%"))  # Kokoro speed 0.94
+                         ("-8%", "-4Hz", "+3%"))  # Kokoro speed 0.92
         self.assertEqual((long.rate, long.pitch, long.volume),
-                         ("-4%", "-4Hz", "+2%"))  # Kokoro speed 0.96
+                         ("-5%", "-4Hz", "+2%"))  # Kokoro speed 0.95
         self.assertEqual(short.choice, "kokoro")
         self.assertEqual(long.choice, "kokoro")
 
@@ -295,26 +296,24 @@ class TestContentQaGates(unittest.TestCase):
 
 class TestDurationAndVoiceGates(unittest.TestCase):
     def test_short_duration_targets(self):
-        # Tight 42-55 target, 55-60 warns, >=60 hard-fails, no 50 floor.
-        self.assertTrue(quality.duration_check(42, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(44.27, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(49.9, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(54, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(55, SHORT)["ok"])
-        warn = quality.duration_check(58, SHORT)
-        self.assertTrue(warn["ok"])
-        self.assertEqual(warn.get("level"), "warn")
-        self.assertTrue(quality.duration_check(59, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(60, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(60.5, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(41.9, SHORT)["ok"])
-        self.assertFalse(quality.duration_check(34.9, SHORT)["ok"])
+        # Natural teaching: target 50-75s, warn 45-50/75-80,
+        # hard fail <45 or >=80. Completeness over rushing.
+        self.assertFalse(quality.duration_check(44.9, SHORT)["ok"])
+        warn = quality.duration_check(47, SHORT)
+        self.assertTrue(warn["ok"]); self.assertEqual(warn.get("level"), "warn")
+        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(65, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(75, SHORT)["ok"])
+        warn = quality.duration_check(78, SHORT)
+        self.assertTrue(warn["ok"]); self.assertEqual(warn.get("level"), "warn")
+        self.assertFalse(quality.duration_check(80, SHORT)["ok"])
 
     def test_long_duration_targets(self):
         self.assertTrue(quality.duration_check(360, LONG)["ok"])
-        self.assertFalse(quality.duration_check(299, LONG)["ok"])
-        self.assertTrue(quality.duration_check(450, LONG)["ok"])
-        self.assertFalse(quality.duration_check(451, LONG)["ok"])
+        self.assertFalse(quality.duration_check(199, LONG)["ok"])
+        self.assertTrue(quality.duration_check(200, LONG)["ok"])
+        self.assertTrue(quality.duration_check(480, LONG)["ok"])
+        self.assertFalse(quality.duration_check(481, LONG)["ok"])
 
     def test_voice_engine_publish_gate(self):
         self.assertTrue(quality.voice_engine_check(
@@ -372,7 +371,7 @@ class TestVideoQaIntegration(unittest.TestCase):
         self.assertFalse(report["passed"])
 
     def test_short_over_60_fails_and_espeak_publish_fails(self):
-        report, _ = self._qa(duration="65", voice_engine="espeak-ng",
+        report, _ = self._qa(duration="85", voice_engine="espeak-ng",
                              publishing=True)
         self.assertFalse(check_named(report, "duration")["ok"])
         self.assertFalse(check_named(report, "voice_engine")["ok"])

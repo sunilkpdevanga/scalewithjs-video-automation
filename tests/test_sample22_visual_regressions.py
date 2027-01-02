@@ -87,11 +87,11 @@ class TestUiMocks(unittest.TestCase):
             ("username already taken on signup", "signup"),
             ("database index query rows", "database"),
             ("browser search results", "browser"),
-            ("streaming quality speed chart", "phone"),
+            ("streaming quality speed chart", "diagram"),
             ("chat message notification", "chat"),
             ("settings toggle permission", "settings"),
-            ("phone camera app", "phone"),
-            ("something entirely neutral", "phone"),
+            ("phone camera screen", "phone"),
+            ("something entirely neutral", "diagram"),
         ]
         for text, kind in cases:
             scene = Scene("point", "1. Idea", text, body=text)

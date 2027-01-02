@@ -255,7 +255,7 @@ coding in every episode, and the same Subscribe + website outro.
 Every Short and Long must teach, not merely define: complete numbered
 points, title-promise delivery (comparison topics teach choose/when
 decision criteria), relevant code or no code, dense Short teaching
-inside tight 42-55s (hard <60s, no filler), and a Subscribe-on-YouTube + scalewithtech.pages.dev
+inside natural 50-75s (hard <80s, no filler, no rushing), and a Subscribe-on-YouTube + scalewithtech.pages.dev
 outro with Instagram follow secondary. See docs/ENGINE.md
 "Teaching-quality invariants" and
 tests/test_review_3of10_regressions.py. Sample17 (6.5/10) adds:

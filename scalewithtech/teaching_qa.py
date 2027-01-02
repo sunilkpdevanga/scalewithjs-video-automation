@@ -196,6 +196,20 @@ def point_fragment_reasons(text: str,
     if words and words[-1].strip(".,;:!?()[]").lower() \
             in _POINT_DANGLING:
         reasons.append(f"dangling ending '{words[-1]}'")
+    colon = sentence.rfind(":")
+    if colon > len(sentence) * 0.45 and re.search(
+            r":\s*[a-z]+\s*[.!?]?$", sentence.strip()):
+        reasons.append("one-word colon tail")
+    if re.search(r"\b(?:a|an|the) \w+(?:ed|ous|ive|al)"
+                 r"\s*[.!?]?$", lowered) and not re.search(
+            r"\b(?:a|an|the) (?:rival|signal|total|final|central|"
+            r"general|local|global|original|seed)\s*[.!?]?$", lowered):
+        reasons.append("article+adjective with no noun")
+    if len(words) <= 8 and re.match(
+            r"^(?:prove|choose|verify|test)\b", lowered) and not re.search(
+            r"\b(?:when|where|with|under|on|because|before|after|against)\b",
+            lowered):
+        reasons.append("imperative naming the lesson, no criterion")
     word_set = {w.strip(".,;:!?()[]").lower() for w in words}
     if not (word_set & _VERBS) and not any(
             w.endswith(("ed", "es", "s")) and len(w) > 3
@@ -268,7 +282,7 @@ def title_promise_reasons(title: str, narration: str,
                          r"\bcomment 1\b", text):
             reasons.append("'how to' title without steps")
     if re.search(r"\bwhy\b", title_l):
-        if not re.search(r"\bbecause\b|\bso\b|\btherefore\b|that is why|"
+        if not re.search(r"\bbecause\b|\bso\b|\btherefore\b|that(?:'s| is) why|"
                          r"\bbefore\b|\bafter\b|\bfirst\b|\bmakes\b|"
                          r"\bcauses\b", text):
             reasons.append("'why' title without a cause")
@@ -319,9 +333,10 @@ def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
     text = " ".join((narration or "").lower().split())
     reasons: list[str] = []
     if fmt == "short":
-        # Short CTA tail max ~6s spoken (5/10 review): thank-you,
+        # Natural Short outro: thank-you, a face-to-face question,
         # one-word labelled meanings, exact subscribe. Website and
         # Instagram are on-screen + description, not spoken tail.
+        # Timing is no longer a reason to rush the goodbye.
         if not re.search(r"\bthank you,?\s+precious viewers\b", text):
             reasons.append("outro missing standard thank-you "
                            "'Thank you, precious viewers'")
@@ -335,9 +350,9 @@ def cta_reasons(narration: str, fmt: str = "short") -> list[str]:
             reasons.append("outro says 'Subscribe to ...'; standard "
                            "is 'Subscribe on YouTube'")
         words = len(text.split())
-        if words > 15:
+        if words > 24:
             reasons.append(f"short CTA tail {words} words exceeds "
-                           "~6s spoken cap (15 words)")
+                           "natural outro cap (24 words)")
         if text and not text.rstrip(".!?").endswith("subscribe on youtube"):
             reasons.append("short CTA must end on 'Subscribe on YouTube.'")
         return reasons
@@ -415,6 +430,51 @@ GENERIC_FILLER_PATTERNS = (
     r"\bstop (?:\w+ )?guessing\b",
     r"\bstart checking\b",
     r"\bthat(?:'s| is) the whole trick\b",
+    # Autoscaling review 4.5/10: evergreen decision/boundary/
+    # checklist templates spoken as teaching. Concept-name
+    # interpolation must not evade the gate.
+    r"\bchoose .{0,80} when correctness under real traffic\b",
+    r"\bchoose .{0,80} when correctness matters\b",
+    r"\bsimpler path (?:otherwise|when)\b",
+    r"\bmeasured cost buys nothing\b",
+    r"\bextra mechanism (?:earns its complexity|buys nothing)\b",
+    r"\bname the failure this design must prevent\b",
+    r"\btest the boundary case before shipping\b",
+    r"\btest .{0,80} with empty, duplicate, and (?:late|unusual) inputs\b",
+    r"\bpredict the output before you run it\b",
+    r"\bverify .{0,80} behaviour users see, then keep the proving test\b",
+    r"\bkeep the (?:smallest )?proving test\b",
+    r"\bcompare options on correctness, cost and operational burden\b",
+    # Caching Long 7/10: generic elaboration/reserve padding that
+    # fits every lesson teaches none. Length must come from the
+    # lesson's example, code, pitfalls and checklist.
+    r"\bsurvives handover\b",
+    r"\bsecond year, not the second week\b",
+    r"\bmissing feedback loop\b",
+    r"\bfollow the cost\. every mechanism moves work\b",
+    r"\bordering is usually the hidden requirement\b",
+    r"\bcompare it with the naive version honestly\b",
+    r"\bblast radius is usually larger than the diff\b",
+    r"\bverify with evidence, not vibes\b",
+    r"\bdocument the why in one sentence where the next engineer\b",
+    r"\bhealthy use of .{0,60} reports back\b",
+    r"\bmaintenance tail of\b",
+    r"\bteam dimension\b.{0,80}\boperational risk\b",
+    r"\binterface you expose decides how hard correct use feels\b",
+    r"\bconnect .{0,60} back to the (?:user|reader)\b",
+    r"\bprobe .{0,60} at its limits: zero items\b",
+    r"\bwrite the rollback before the rollout\b",
+    r"\bdocumentation earns its keep\b",
+    r"\bsecurity review for .{0,60} asks who can trigger it\b",
+    r"\bmigration is the hidden cost\b",
+    r"\buseful review question for\b",
+    r"\bnotice the pattern underneath\b",
+    r"\bscale changes the verdict\b",
+    r"\bone more angle on\b",
+    r"\bwatch the interaction with caching and retries around\b",
+    r"\bkeep the blast radius small\b",
+    r"\bobservability is part of .{0,60} not an afterthought\b",
+    r"\bperformance work on .{0,60} starts with a profile\b",
 )
 
 
@@ -438,12 +498,39 @@ def label_fragment_reasons(text: str) -> list[str]:
         return ["empty label"]
     if label.endswith(("...", "…")):
         reasons.append("ellipsis truncation")
+    if re.search(r":\s*[a-z]+$", label):
+        reasons.append("label ends on one-word colon tail")
     words = label.rstrip(".!?").split()
     if words and words[-1].strip(".,;:!?()[]").lower() \
             in (DANGLING_ENDINGS - {"it", "this", "that", "all"}):
         reasons.append(f"label ends on '{words[-1]}'")
     if len(words) < 2:
         reasons.append("label under two words")
+    lowered = label.lower().rstrip(".!?")
+    last = words[-1].strip(".,;:!?()[]").lower() if words else ""
+    # Autoscaling chips: "Test Autoscaling Signal Choices with
+    # empty" / "...keys of another" — adjective/determiner stranded
+    # by a word cap is a fragment even though it is a content word.
+    if last in ("empty", "another", "other", "each", "whose",
+                "which", "who"):
+        reasons.append(f"label ends on stranded '{words[-1]}'")
+    if re.search(r"\b(?:with|needs|requires|wants|an|a|the) "
+                 r"(?:empty|duplicate|late|unusual|sensible|careful|"
+                 r"relevant|explicit|valid|mutable|partial)$",
+                 lowered):
+        reasons.append("label ends mid-list after 'with'")
+    if re.search(r"\b(?:whose|which|who|that) (?:is|are|was|were) "
+                 r"(?:safe|fine|ok|okay)\b", lowered):
+        reasons.append("label has stranded relative clause")
+    if re.search(r"(?:\b(?:a|an|the|with|by)|,)\s+"
+                 r"(?:\w+,\s*)?(?:explicit|deterministic|unique|"
+                 r"optional|public|private|personal|static|dynamic|"
+                 r"careful|relevant|sensible)$", lowered):
+        reasons.append("label ends on stranded adjective")
+    if re.search(r"\b(?:a|an|the) \w+(?:ed|ous|ive|al)$", lowered) \
+            and last not in ("rival", "signal", "total", "final",
+                             "central", "general", "local", "global"):
+        reasons.append("label ends on article+adjective with no noun")
     return reasons
 
 
@@ -458,6 +545,10 @@ def hook_grammar_reasons(text: str) -> list[str]:
     asserts X *while* not-X reads as a contradiction, not a myth;
     it must be framed as appearance vs reality ("looks fresh, but
     the cache is serving stale responses")."""
+    if (text or "").strip().upper() in (
+            "WHO?", "WHY?", "HOW?", "WHAT?", "WHICH?", "REALLY?",
+            "CAN YOU?", "MYTH.", "STOP.", "WAIT."):
+        return []
     lowered = (text or "").lower()
     reasons: list[str] = []
     for good, bad in _CONTRAST_PAIRS:
@@ -468,6 +559,74 @@ def hook_grammar_reasons(text: str) -> list[str]:
     if re.search(r"\bfalse belief:\s*(?:data|it|this) is \w+ while\b",
                  lowered):
         reasons.append("false-belief clause joined by 'while'")
+    # Autoscaling first frame: "services whose is safe" — a word cap
+    # cut the relative clause ("whose bottleneck is ...") and the
+    # gerund suffix "is safe" landed after the stranded pronoun.
+    if re.search(r"\bwhose (?:is|are|was|were)\b", lowered):
+        reasons.append(
+            "stranded relative clause 'whose is/are' — cut before "
+            "'whose' or keep the full clause")
+    if re.search(r"\b(?:which|who|that) (?:is|are|was|were) "
+                 r"(?:safe|fine|ok|okay)\b", lowered):
+        reasons.append("stranded relative clause before 'is safe'")
+    if re.search(r"\b(?:whose|who)\s*(?:[.!?]|$)", lowered):
+        reasons.append("hook ends on a relative pronoun")
+    if re.search(r"(?:^|[.!?]\s+)(?:services|users|requests|"
+                 r"instances|workers|jobs|rows|keys) is safe\b",
+                 lowered):
+        reasons.append("plural subject with singular 'is safe'")
+    return reasons
+
+
+_GENERIC_COMMENT_LABELS = frozenset({
+    "choices", "choice", "signal", "signals", "autoscaling",
+    "scaling", "flapping", "correctness",
+    "simplicity", "mechanism", "failure",
+    "lesson", "concept", "approach", "option", "options", "next",
+    "beat", "empty", "another", "other", "test", "keep",
+    "name", "verify", "measure", "choose", "watch", "state"})
+
+
+def comment_choice_reasons(scenes: list) -> list[str]:
+    """Comment 1/2/3 must be concrete viewer choices.
+
+    Autoscaling CTA: "Comment 1 flapping, 2 Autoscaling, 3
+    Choices" — title fragments, not options a viewer can pick.
+    One-word Short labels and labelled Long choices are both
+    checked: distinct, non-generic, and not a stranded fragment.
+    """
+    reasons: list[str] = []
+    for scene in scenes:
+        if str(_field(scene, "kind", "")) != "cta":
+            continue
+        narration = str(_field(scene, "narration", "") or "")
+        match = re.search(
+            r"comment 1 ([^,.]+), 2 ([^,.]+), (?:or )?3 ([^.]+)\.",
+            narration, re.IGNORECASE)
+        if not match:
+            continue
+        raw_labels = [g.strip() for g in match.groups()]
+        raw_labels = [re.sub(r"^for\s+", "", label, flags=re.I)
+                      for label in raw_labels]
+        labels = [label.lower() for label in raw_labels]
+        if len(set(labels)) < 3:
+            reasons.append(f"comment choices not distinct: {labels}")
+        for label in labels:
+            words = label.split()
+            if not words or all(w in _GENERIC_COMMENT_LABELS
+                                 for w in words):
+                reasons.append(
+                    f"comment choice '{label}' is a generic/title "
+                    "fragment, not a concrete viewer option")
+            if words and words[-1] in ("empty", "another", "whose",
+                                        "which", "who"):
+                reasons.append(
+                    f"comment choice '{label}' is truncated")
+            elif len(words) > 1 and label_fragment_reasons(
+                    raw_labels[labels.index(label)]):
+                reasons.append(
+                    f"comment choice '{label}' is a fragment: "
+                    f"{label_fragment_reasons(raw_labels[labels.index(label)])[0]}")
     return reasons
 
 
@@ -483,7 +642,7 @@ _STRETCHED_CONSEQUENCE_RE = re.compile(
 _SECURITY_CONTEXT_RE = re.compile(
     r"\b(?:security|password|phishing|scam|fraud|breach|stolen|"
     r"attack|hack|credential|malware|spam|spoof\w*|privacy|"
-    r"tracking|surveillance|strangers?|encrypt\w*|weak|expos\w*|risk|danger|fake|hotspot)\b", re.IGNORECASE)
+    r"tracking|surveillance|encrypt\w*|weak|expos\w*|risk|danger|fake|hotspot|leak\w*|stack trace|internal detail)\b", re.IGNORECASE)
 
 
 def stretched_point_reasons(scenes: list) -> list[str]:
@@ -499,8 +658,7 @@ def stretched_point_reasons(scenes: list) -> list[str]:
     for scene in points:
         narration = _strip_lead(
             str(_field(scene, "narration", "") or ""))
-        opening = re.split(r"(?<=[.!?])\s+", narration.strip())[0] \
-            if narration.strip() else ""
+        opening = narration.strip()
         if not _STRETCHED_CONSEQUENCE_RE.search(opening):
             continue
         context = " ".join(
@@ -823,6 +981,25 @@ def narration_fragment_reasons(scenes) -> list[str]:
         for sentence in _sentences(narration):
             words = sentence.rstrip(".!?").split()
             if len(words) > 5 and words:
+                # "into a saturated." / "not CPU: backlog." — caps
+                # stranding article+adjective or a one-word colon
+                # tail are fragments, not complete trap/recap lines.
+                if re.search(r"\b(?:a|an|the) \w+(?:ed|ous|ive|al)"
+                             r"\s*[.!?]?$", sentence.strip(),
+                             re.IGNORECASE) and not re.search(
+                        r"\b(?:a|an|the) (?:rival|drive|signal|total|"
+                        r"final|central|general|local|global|original|seed)"
+                        r"\s*[.!?]?$", sentence.strip(),
+                        re.IGNORECASE):
+                    reasons.append(
+                        "narration ends on article+adjective with "
+                        f"no noun: '{sentence.strip()[:80]}'")
+                colon = sentence.rfind(":")
+                if colon > len(sentence) * 0.45 and re.search(
+                        r":\s*[a-z]+\s*[.!?]?$", sentence.strip()):
+                    reasons.append(
+                        "narration ends on one-word colon tail: "
+                        f"'{sentence.strip()[:80]}'")
                 last = words[-1].strip(
                     ".,;:!?()[]\"'").lower()
                 if (last in _SENTENCE_DANGLING
@@ -881,6 +1058,86 @@ def narration_fragment_reasons(scenes) -> list[str]:
     return list(dict.fromkeys(reasons))
 
 
+
+def natural_teaching_reasons(scenes: list, fmt: str = "short") -> list[str]:
+    """Face-to-face teaching flow, not rushed fragments.
+
+    Natural narration (user direction 2027-01-01) thinks through
+    every bit: a concrete example/mechanism scene, complete points
+    with causal links, direct address/signposting, breathable
+    sentence lengths, and a concrete application before the CTA.
+    Short timing target is 50-75s (hard <80s); completeness wins
+    over squeezing into the old tight 35-45s band.
+    """
+    scene_list = list(scenes or [])
+    if fmt == "short" and len(scene_list) < 6:
+        return []
+    if fmt != "short" and len(scene_list) < 10:
+        return []
+    reasons: list[str] = []
+    narration = " ".join(
+        str(_field(s, "narration", "") or "") for s in scene_list)
+    lowered = narration.lower()
+    sentences = [s.strip() for s in re.split(
+        r"(?<=[.!?])\s+", narration) if s.strip()]
+    max_sentence = 30 if fmt == "short" else 34
+    long_sentences = [s for s in sentences
+                      if len(s.split()) > max_sentence]
+    if long_sentences:
+        reasons.append(
+            f"narration sentence over {max_sentence} words is not "
+            f"breathable face-to-face teaching: "
+            f"'{long_sentences[0][:70]}'")
+    points = [s for s in scene_list
+              if str(_field(s, "kind", "")) == "point"]
+    if fmt == "short":
+        if len(scene_list) < 8:
+            reasons.append(
+                f"only {len(scene_list)} scenes; natural Short "
+                "needs hook, 3 points, example/mechanism, trap, "
+                "recap and CTA")
+        if not any(str(_field(s, "kind", "")) in
+                   ("diagram", "code", "fact", "demo_output")
+                   for s in scene_list):
+            reasons.append(
+                "no concrete example/mechanism scene; narration "
+                "must show the idea happening, not only state it")
+        for scene in points[:3]:
+            text = str(_field(scene, "narration", "") or "")
+            if len(text.split()) < 11:
+                reasons.append(
+                    "numbered point too compressed for natural "
+                    f"teaching ({len(text.split())} words): "
+                    f"'{text[:70]}'")
+        causal = len(re.findall(
+            r"\b(?:because|so|therefore|that means|for example|"
+            r"when|before|after|instead|watch|notice|which|while|"
+            r"without|until|through)\b", lowered))
+        if causal < 3:
+            reasons.append(
+                "points lack causal/example links; explain why "
+                "each step happens, not only what it is")
+    direct = len(re.findall(
+        r"\b(?:you|your|let's|ask yourself|notice|watch|try|"
+        r"stay with me|here's why|in your own)\b", lowered))
+    if direct < (3 if fmt == "short" else 5):
+        reasons.append(
+            "narration is not face-to-face: use direct address, "
+            "signposting and a concrete viewer application")
+    if fmt == "short":
+        recap = next((str(_field(s, "narration", "") or "")
+                      for s in scene_list
+                      if str(_field(s, "kind", "")) == "recap"), "")
+        if recap and not re.search(
+                r"\b(?:you|your|check|watch|notice|try|ask|next time|code|coding|software|developer|"
+                r"in review|in production|in your editor)\b",
+                recap, re.IGNORECASE):
+            reasons.append(
+                "recap lacks a concrete viewer application; end "
+                "with what to check, watch or try")
+    return list(dict.fromkeys(reasons))
+
+
 def teaching_density_reasons(scenes: list, fmt: str = "short", *,
                              title: str | None = None,
                              category: str | None = None,
@@ -905,11 +1162,21 @@ def teaching_density_reasons(scenes: list, fmt: str = "short", *,
             reasons.append(f"meta filler: '{phrase}'")
     for pattern in generic_filler_hits(narration):
         reasons.append(f"generic filler: /{pattern}/")
+    on_screen = " ".join(
+        str(_field(scene, field, "") or "")
+        for scene in scenes for field in ("body", "heading"))
+    on_screen += " " + " ".join(
+        str(bullet) for scene in scenes
+        for bullet in (_field(scene, "bullets", ()) or ()))
+    for pattern in generic_filler_hits(on_screen):
+        reasons.append(f"generic filler on screen: /{pattern}/")
     if scenes:
         hook = scenes[0]
-        hook_text = " ".join(str(_field(hook, f, "") or "")
-                             for f in ("narration", "body", "heading"))
-        reasons += hook_grammar_reasons(hook_text)
+        for field in ("narration", "body", "heading"):
+            reasons += hook_grammar_reasons(
+                str(_field(hook, field, "") or ""))
+        for bullet in (_field(hook, "bullets", ()) or ()):
+            reasons += hook_grammar_reasons(str(bullet))
     for scene in scenes:
         if str(_field(scene, "kind", "")) in ("recap", "hook", "cta"):
             for bullet in (_field(scene, "bullets", ()) or ()):
@@ -918,6 +1185,18 @@ def teaching_density_reasons(scenes: list, fmt: str = "short", *,
                         reasons.append(
                             f"truncated recap label '{bullet}': {reason}")
     reasons += stretched_point_reasons(scenes)
+    reasons += comment_choice_reasons(scenes)
+    # Trap/recap must teach, not restate a checklist template.
+    for scene in scenes:
+        kind = str(_field(scene, "kind", ""))
+        if kind not in ("pitfall", "recap"):
+            continue
+        text = " ".join(str(_field(scene, f, "") or "")
+                        for f in ("narration", "body"))
+        if generic_filler_hits(text):
+            reasons.append(
+                f"{kind} scene is generic template filler: "
+                f"'{text.strip()[:70]}'")
     # Sample23: no later-point preview in the hook, points in
     # order. Here (not only in quality.py) so script QA, which
     # calls teaching_density_reasons, enforces the same ban.
@@ -937,9 +1216,291 @@ def teaching_density_reasons(scenes: list, fmt: str = "short", *,
             recap = str(_field(scene, "narration", "") or "").strip()
             sentences = [s for s in re.split(
                 r"(?<=[.!?])\s+", recap) if s.strip()]
-            if len(sentences) > 1 or len(recap.split()) > 16:
+            if len(sentences) > 2 or len(recap.split()) > 36:
                 reasons.append(
-                    "short recap must be one brief decision/bridge "
-                    f"sentence, not a repeat ({len(recap.split())} "
-                    f"words, {len(sentences)} sentences)")
+                    "short recap must be a brief decision/bridge "
+                    "plus one concrete application, not a repeat "
+                    f"({len(recap.split())} words, "
+                    f"{len(sentences)} sentences)")
     return list(dict.fromkeys(reasons))
+
+
+_ING_TO_THIRD = {
+    "moving": "moves",
+    "including": "includes",
+    "trading": "trades",
+    "changing": "changes", "hitting": "hits", "losing": "loses",
+    "getting": "gets", "hiding": "hides", "assuming": "assumes",
+    "being": "is", "letting": "lets", "making": "makes",
+    "causing": "causes", "resulting": "results",
+    "weakening": "weakens", "allowing": "allows",
+    "drowning": "drowns", "slowing": "slows", "breaking": "breaks",
+    "leaving": "leaves", "keeping": "keeps", "turning": "turns",
+    "multiplying": "multiplies", "exceeding": "exceeds",
+    "removing": "removes", "creating": "creates",
+    "producing": "produces", "forcing": "forces",
+    "inviting": "invites", "leaking": "leaks",
+    "blocking": "blocks", "starving": "starves",
+    "flooding": "floods", "corrupting": "corrupts",
+    "letting": "lets", "aiding": "aids", "racing": "races",
+    "overloading": "overloads", "watching": "watches",
+    "exposing": "exposes", "hiding": "hides", "wasting": "wastes",
+    "paying": "pays", "sending": "sends", "reading": "reads",
+    "writing": "writes", "holding": "holds", "keeping": "keeps",
+    "wrapping": "wraps", "giving": "gives", "cutting": "cuts",
+    "reducing": "reduces", "accepting": "accepts",
+    "obscuring": "obscures", "ensuring": "ensures",
+    "requiring": "requires", "using": "uses", "securing": "secures",
+    "featuring": "features", "measuring": "measures",
+    "capturing": "captures", "configuring": "configures",
+    "taking": "takes", "coming": "comes", "becoming": "becomes",
+    "serving": "serves", "storing": "stores", "sharing": "shares",
+    "forcing": "forces", "racing": "races", "caching": "caches",
+    "limiting": "limits", "preventing": "prevents",
+    "invalidating": "invalidates", "eroding": "erodes",
+    "coupling": "couples", "delaying": "delays",
+    "corrupting": "corrupts", "breaking": "breaks",
+    "making": "makes", "leaking": "leaks", "wasting": "wastes",
+    "creating": "creates", "paying": "pays",
+    "cascading": "cascades", "pushing": "pushes",
+}
+
+
+def consequence_clause(pitfall: str) -> str:
+    """Concrete consequence tail of a pitfall, as a sentence.
+
+    Evergreen pitfalls are gerund mistakes with a consequence
+    clause ("...whose bottleneck is downstream capacity",
+    "..., which lets later handlers run early", "...and hitting a
+    ReferenceError"). Point 3 / trap teach that consequence instead
+    of repeating "Avoid <same gerund>" after the hook belief.
+    Returns "" when no complete consequence can be extracted.
+    """
+    text = " ".join((pitfall or "").split()).rstrip(".")
+    if not text:
+        return ""
+    # Relative / subordinate consequence clause.
+    match = re.search(
+        r",\s+(?:which|when|causing|resulting in|allowing|"
+        r"weakening|losing)\s+(.+)$", text, re.IGNORECASE)
+    if match:
+        tail = match.group(1).strip()
+        first = tail.split()[0].lower() if tail.split() else ""
+        if first in _ING_TO_THIRD:
+            tail = "That " + _ING_TO_THIRD[first] + tail[len(first):]
+        elif first.endswith("ing"):
+            stem = first[:-3]
+            if len(stem) >= 2 and stem[-1] == stem[-2] and stem[-1] not in "aeiou":
+                stem = stem[:-1]
+            tail = "That " + stem + "s" + tail[len(first):]
+        if len(tail.split()) >= 5:
+            return tail[:1].upper() + tail[1:] + "."
+    match = re.search(
+        r",\s+(?:where|when)\s+(.+)$", text, re.IGNORECASE)
+    if match and len(match.group(1).split()) >= 5:
+        tail = match.group(1).strip()
+        return tail[:1].upper() + tail[1:] + "."
+    match = re.search(
+        r",\s+(?:\w+ly\s+)?(\w+ing)\b\s*(.+)$", text,
+        re.IGNORECASE)
+    if match:
+        verb = _ING_TO_THIRD.get(match.group(1).lower())
+        if verb is None and match.group(1).lower().endswith("ing"):
+            stem = match.group(1).lower()[:-3]
+            if len(stem) >= 2 and stem[-1] == stem[-2] and stem[-1] not in "aeiou":
+                stem = stem[:-1]
+            verb = stem + ("es" if stem.endswith(("s", "x", "ch"))
+                           else "s")
+        rest = re.sub(r"\s+(?:then|accidentally|instead)$", "",
+                      match.group(2).strip(), flags=re.IGNORECASE)
+        if verb and len(rest.split()) >= 3:
+            return f"That {verb} {rest}."
+    match = re.search(r"\s+whose\s+(.+)$", text, re.IGNORECASE)
+    if match and len(match.group(1).split()) >= 4:
+        tail = match.group(1).strip()
+        return "The " + tail + "."
+    match = re.search(
+        r"\s+and\s+(?:accidentally\s+)?(\w+ing)\b\s*(.+)$",
+        text, re.IGNORECASE)
+    if match:
+        verb = _ING_TO_THIRD.get(match.group(1).lower())
+        rest = re.sub(r"\s+(?:then|accidentally|instead)$", "",
+                      match.group(2).strip(), flags=re.IGNORECASE)
+        if verb and len(rest.split()) >= 3:
+            return f"That {verb} {rest}."
+    match = re.search(r"\s+so\s+(.+)$", text, re.IGNORECASE)
+    if match and len(match.group(1).split()) >= 5:
+        tail = match.group(1).strip()
+        return tail[:1].upper() + tail[1:] + "."
+    return ""
+
+
+def checklist_voice_screen_reasons(scenes: list) -> list[str]:
+    """Recap/checklist: spoken numbered count == on-screen bullets,
+    and every on-screen item is spoken (caching Long review: voice
+    counted 4 while the screen capped labels at 3)."""
+    reasons: list[str] = []
+    for scene in scenes:
+        if str(_field(scene, "kind", "")) not in ("recap", "checklist"):
+            continue
+        bullets = [str(b).strip() for b in
+                   (_field(scene, "bullets", ()) or ()) if str(b).strip()]
+        bullets = [re.sub(r"^\d+\s*[·.)]\s*", "", b) for b in bullets]
+        narration = str(_field(scene, "narration", "") or "")
+        heading = str(_field(scene, "heading", "") or "").lower()
+        numbered = re.findall(r"(?:^|\s)(\d+)\s*:\s*", narration)
+        if "checklist" not in heading and not numbered:
+            continue  # Short brief recap: labels visual, bridge spoken
+        if bullets and numbered and len(numbered) != len(bullets):
+            reasons.append(
+                f"checklist voice/screen count mismatch: voice "
+                f"{len(numbered)} vs screen {len(bullets)}")
+        spoken = re.sub(r"[^a-z0-9]+", " ",
+                        narration.lower().replace("n't", " not")
+                        .replace("'re", " are").replace("'s", " is"))
+        for bullet in bullets:
+            words = [w for w in re.sub(r"[^a-z0-9]+", " ",
+                                       bullet.lower()).split()
+                     if len(w) > 2]
+            if words and sum(w in spoken.split() for w in words) \
+                    < max(1, len(words) - 1):
+                reasons.append(
+                    f"checklist item on screen but not spoken: "
+                    f"'{bullet[:60]}'")
+    return reasons
+
+
+def intro_outro_exact_reasons(scenes: list, fmt: str) -> list[str]:
+    """Exact standard intro/outro, both formats, no drift."""
+    reasons: list[str] = []
+    if not scenes:
+        return ["missing scenes for intro/outro"]
+    first = str(_field(scenes[0], "narration", "") or "")
+    expected = ("Hi precious viewers, welcome to ScaleWithTech."
+                if fmt == "long" else "Hi precious viewers.")
+    if not first.startswith(expected):
+        reasons.append(f"intro must open exactly '{expected}'")
+    last = str(_field(scenes[-1], "narration", "") or "")
+    reasons.extend(cta_reasons(last, fmt))
+    if fmt == "long":
+        tail = ("Subscribe on YouTube. scalewithtech.pages.dev. "
+                "Instagram: scalewithtech.daily.")
+        if not last.rstrip().endswith(tail):
+            reasons.append(
+                "long outro must end exactly 'Subscribe on YouTube. "
+                "scalewithtech.pages.dev. Instagram: "
+                "scalewithtech.daily.'")
+    return reasons
+
+
+def code_syntax_reasons(code: str, language: str = "") -> list[str]:
+    """Complete-code gate: balanced braces/parens/brackets, closed
+    strings/comments, no truncated trailing operator/comma.
+
+    Caching Long review: a code scene must be complete valid syntax,
+    never a fragment with missing braces/parens. Language parsers
+    (node --check, ast, json) run in script.check_code_syntax; this
+    pure scanner covers every language including TypeScript/SQL.
+    """
+    text = str(code or "")
+    if not text.strip():
+        return ["empty code scene"]
+    lang = (language or "").lower()
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    closers = {v: k for k, v in pairs.items()}
+    stack: list[str] = []
+    i, n = 0, len(text)
+    state = None  # ', ", `, //, /*, #
+    template_depth: list[int] = []
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if state == "//":
+            if ch == "\n":
+                state = None
+            i += 1
+            continue
+        if state == "/*":
+            if ch == "*" and nxt == "/":
+                state = None
+                i += 2
+            else:
+                i += 1
+            continue
+        if state == "#":
+            if ch == "\n":
+                state = None
+            i += 1
+            continue
+        if state in ("'", '"'):
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == state:
+                state = None
+            elif ch == "\n" and lang not in ("python", "sql"):
+                return [f"unterminated {state} string in code"]
+            i += 1
+            continue
+        if state == "`":
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "$" and nxt == "{":
+                template_depth.append(len(stack))
+                stack.append("{")
+                state = None
+                i += 2
+                continue
+            if ch == "`":
+                state = None
+            i += 1
+            continue
+        # Normal state.
+        if ch == "/" and nxt == "/":
+            state = "//"
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            state = "/*"
+            i += 2
+            continue
+        if ch == "#" and lang in ("python", "sql", "bash", "shell"):
+            state = "#"
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            # SQL '' escaped quote.
+            if lang == "sql" and ch == "'" and nxt == "'":
+                i += 2
+                continue
+            state = ch
+            i += 1
+            continue
+        if ch in pairs:
+            stack.append(ch)
+        elif ch in closers:
+            if not stack or stack[-1] != closers[ch]:
+                return [f"unbalanced '{ch}' in code "
+                        f"(no matching '{closers[ch]}')"]
+            stack.pop()
+            if template_depth and len(stack) == template_depth[-1]:
+                template_depth.pop()
+                state = "`"
+        i += 1
+    if state in ("'", '"', "`"):
+        return [f"unterminated {state} string in code"]
+    if state == "/*":
+        return ["unterminated block comment in code"]
+    if stack:
+        return [f"unclosed '{stack[-1]}' in code "
+                f"({len(stack)} delimiter(s) never closed)"]
+    # Truncated tail: strip comments/strings crudely for last token.
+    tail = re.sub(r"(?m)^\s*//[^\n]*$", "", text)
+    tail = re.sub(r"/\*.*?\*/", "", tail, flags=re.DOTALL).strip()
+    if tail and tail[-1] in ",+-*/%=<>!&|?:.\\":
+        return [f"code ends truncated on '{tail[-1]}'"]
+    if re.search(r"\b(?:function|if|for|while|class|return|const|"
+                 r"let|var|await|new|typeof|instanceof)\s*$", tail):
+        return ["code ends mid-statement (truncated)"]
+    return []

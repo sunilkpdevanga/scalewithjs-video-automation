@@ -495,8 +495,8 @@ BrainBite-style Kokoro auditions A-D, "exactly same" for both):
 **Kokoro-82M pure am_echo, no blend** for BOTH Short and Long
 (`tts_kokoro.py`, Apache-2.0, ONNX int8, offline CPU,
 scene-parallel; preview C auditioned at speed 0.88 = 167 wpm,
-F0 ~111Hz). Speeds: Short **0.94** (~140 speech-wpm), long **0.96** calm
-(~142 speech-wpm), same exact voice (user: speed a little less,
+F0 ~111Hz). Speeds: Short **0.92** (~137 speech-wpm), long **0.95** calm
+(~140 speech-wpm), same exact voice (user: speed a little less,
 2027-01-01). Workflows cache model+voices (~116MB,
 actions/cache) and download the pinned release with sha256 checks
 (continue-on-error). ANY Kokoro failure (download/model/synth) falls
@@ -532,9 +532,10 @@ kokoro; scheduled runs always kokoro) and bypass Kokoro.
 Short narration follows the user-approved BrainBite reference
 (facebook.com/share/r/1ReK26ajKY): brisk punchy numbered-list delivery,
 short clauses; large bold captions with the current word highlighted.
-Short scripts target 100-112 words at Kokoro am_echo 0.94 to
-land tight 42-55s (55-60s QA warn, >=60s hard fail; no 50s
-floor, no filler padding). Hook states the false
+Short scripts target 115-170 words at Kokoro am_echo 0.92 for
+natural face-to-face teaching: 50-75s target, warn 45-50/75-80s,
+hard fail <45s or >=80s. Completeness wins over rushing; no
+filler padding and no rushed clause trimming. Hook states the false
 belief/myth in the first 2s; burned captions are suppressed when they
 duplicate the on-screen card text.
 Long-form remains calm and pleasant — do not make it brisk.
@@ -557,9 +558,10 @@ with Comment 1, 2 or 3 on Shorts (QA `outro_subscribe_website` +
 `clean_cta_ending`): nothing follows the Instagram handle — loop
 slogans ("Myth checked.", "Case closed.", "Stop guessing. Start
 checking.") are banned filler; word count comes from teaching.
-Shorts stay dense and tight: 100-112 words,
-42-55s estimated, three complete points plus bad/fix or fact, trap,
-recap decision, CTA (QA `teaching_density`). Performance-test-types
+Shorts teach naturally: 115-170 words, 50-75s estimated
+(hard <80s), three complete causal points plus example/mechanism,
+bad/fix or fact, concrete trap, recap application, CTA
+(QA `teaching_density` + `natural_teaching_flow`). Performance-test-types
 specifically teaches load = expected peak, stress = beyond capacity,
 soak = sustained hours. Regression tests:
 tests/test_review_3of10_regressions.py.
@@ -673,14 +675,16 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   `TRANSITION_SECONDS_BY_FORMAT`, `REVEAL_SPAN_BY_FORMAT`,
   `CAPTION_MAX_WORDS_BY_FORMAT`.
 - **Tiered long duration** by concept complexity, never padded
-  (Mapped Types 4/10 review): standard lessons are a dense 5-7 min
-  (780-900 words, QA 300-450s); deep tier 10-20 min for lengthy
-  concepts (extra worked-example / trade-offs / failure-mode scenes)
-  and meatier coding demos (`script.DEEP_DEMO_SLUGS`); standard
-  demos 8-15 min. `script.duration_tier_for` decides
+  (Mapped Types 4/10 review; natural-teaching update): standard
+  lessons land from grounded lesson material only —
+  never filler padding to an arbitrary runtime; deep tier adds
+  worked-example / trade-offs / failure-mode scenes; standard
+  demos 8-15 min, deep demos 10-20 min
+  (`script.DEEP_DEMO_SLUGS`). `script.duration_tier_for` decides
   deterministically; QA bounds are tier/format-aware
-  (`quality.LONG_TARGET` 300-450s standard, `LONG_DEMO_TARGET`
-  480-900s demo, `LONG_DEEP_TARGET` 600-1200s deep).
+  (`quality.LONG_TARGET` 200-480s standard, `LONG_DEMO_TARGET`
+  480-900s demo, `LONG_DEEP_TARGET` 225-900s deep lesson,
+  `LONG_DEEP_DEMO_TARGET` 600-1200s deep demo).
 - **Long coding = real code, domain-true** (same review): automatic
   long pool draws only code-backed topics (topic/canonical code or
   demos); script QA fails a technical long with no code scene.
@@ -692,7 +696,7 @@ subscriptions. Lengthy concepts may run 15-20 minutes.
   Standard greeting "Hi precious viewers", outro "Thank you,
   precious viewers" + labelled Comment 1/2/3 + "Subscribe on
   YouTube" + website + Instagram (Short spoken tail compact <=6s,
-  links on screen). Shorts target 35-45s, hashtags max 5, selectable
+  links on screen). Shorts target 50-75s (hard <80s), hashtags max 5, selectable
   English captions uploaded, thumbnail = big <=5-word hook.
 
 ## 10. Procedural 3D tech scenes (invariant — both formats, every video)
@@ -826,3 +830,40 @@ and long-form inherits it; never re-implement per video.
   transition endpoints, 3D panels/ring/camera, UHD specs,
   quarter-second settled-hold motion). Sample frames/clip:
   `animation-preview/` beside the repo.
+
+
+## Flagship cinematic motion (invariant — both formats)
+
+Flagship cinematic animation is the default, enforced by QA
+(`flagship_visual_motion` in script QA and `flagship_motion_density`
+in video QA), not an optional style. Every scene kind must carry a
+mechanism animation (`visual_plan.py`): UI-mock story, mechanism
+diagram/recap/path, typed code, terminal output, streak calendar, or
+comment-choice story. Unknown or text-only scenes fail as text
+slides. Cinematic beats run every 2.8s (Short) / 3.6s (Long), motion
+density floors are 0.30 events/s (Short) and 0.22 events/s (Long),
+and video freeze QA hard-fails longest freeze >3.0s or total freeze
+>5% of runtime. Topic-specific mechanism visuals are required when
+the lesson is a mechanism: autoscaling shows CPU flat at 20% against
+a 70% target, queue climbing to 5,000, instances scaling 2 -> 6, and
+cooldown delaying scale-in. Generic words such as "test" or "app"
+never route to a fake Tests/App mock; the default is an animated
+mechanism diagram. Template filler ("choose when correctness",
+"simpler path", "measured cost buys nothing") is banned in narration
+and on-screen text, hook grammar rejects stranded relative clauses
+("services whose is safe"), and Comment 1/2/3 must be concrete
+viewer choices (autoscaling: Queue / Latency / Cooldown).
+Caching/CDN lessons open on the cache mechanism (user -> cache/edge
+-> origin/database, hit/miss, TTL drain, invalidation) — never a
+UNIQUE database table, debounce funnel, or phone/App mock; UNIQUE
+language appears only in unique/constraint/identity scenes, and
+debounce only for debounce lessons (cache-stampede coalescing is a
+cache story). Long depth comes from the lesson's own example, code
+walkthrough, pitfall consequences and checklist; generic
+handover/second-year/feedback-loop elaboration templates are banned
+filler, and Long length is never padded to an arbitrary runtime.
+Every code scene must be complete valid syntax (balanced
+braces/parens/brackets, closed strings/comments, parser-checked
+where available), checklist voice count must match the on-screen
+checklist count, and intro/outro are the exact standard in both
+formats.

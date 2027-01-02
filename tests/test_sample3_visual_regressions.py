@@ -44,9 +44,9 @@ def _animator(scene, spec, duration=8.0, index=0, total=9):
 class TestChipLabelsComplete(unittest.TestCase):
     def test_chip_label_never_cut_mid_phrase(self):
         labels = [script_mod._chip_label(p) for p in TOPIC.points]
-        self.assertEqual(labels, ["useMemo caches a computed value",
+        self.assertEqual(labels, ["useMemo caches a computed value between renders",
                                   "React.memo skips re-rendering a component",
-                                  "The React Compiler automates"])
+                                  "The React Compiler automates much of this memoization"])
 
     def test_bullet_never_ends_on_dangling_word(self):
         cases = [

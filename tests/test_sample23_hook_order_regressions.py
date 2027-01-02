@@ -23,7 +23,7 @@ from scalewithtech.teaching_qa import (hook_point_order_reasons,
 def clean_scenes():
     return [
         Scene("hook", "WHY?",
-              "Hello precious viewers. Why is every username "
+              "Hi precious viewers. Why is every username "
               "already taken?",
               bullets=("1 · Millions registered first",
                        "2 · Names stay reserved",
@@ -40,6 +40,17 @@ def clean_scenes():
               "Three. Adding numbers to a taken username still "
               "collides with existing reserved names.",
               bullets=("3 / 3",)),
+        Scene("diagram", "See it happen",
+              "Watch the order because millions registered first, "
+              "then names stay reserved for you.",
+              body="Millions registered first then names reserved",
+              bullets=("Millions registered first",
+                       "Names stay reserved",
+                       "New names collide")),
+        Scene("pitfall", "The trap",
+              "Trap. Adding numbers still collides because the "
+              "reserved name remains locked.",
+              body="Adding numbers still collides"),
         Scene("recap", "Recap",
               "Choose a distinct username, then check "
               "availability before building your profile."),
@@ -62,7 +73,7 @@ def check_named(report, name):
 class TestSample23HookPreviewBan(unittest.TestCase):
     def test_sample23_hook_rejected_by_both_qa_gates(self):
         scenes = with_hook(
-            "Hello precious viewers. Why is every username "
+            "Hi precious viewers. Why is every username "
             "already taken? Third: new names collide.")
         self.assertTrue(hook_preview_reasons(scenes))
         # Script QA path: teaching_density carries the ban.

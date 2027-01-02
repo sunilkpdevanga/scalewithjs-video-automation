@@ -58,9 +58,9 @@ class TestPerformanceLessonCorrected(unittest.TestCase):
         self.assertIn("subscribe on youtube", text)
         self.assertIn("scalewithtech.pages.dev", script.scenes[-1].body)
         self.assertIn("scalewithtech.daily", script.scenes[-1].body)
-        self.assertTrue(82 <= script.word_count <= 100,
+        self.assertTrue(115 <= script.word_count <= 170,
                         script.word_count)
-        self.assertTrue(35 <= script.estimated_seconds() <= 45)
+        self.assertTrue(50 <= script.estimated_seconds() < 80)
         self.assertTrue(qa_script(script, topic)["passed"],
                         qa_script(script, topic)["checks"])
         code = "\n".join(s.code for s in script.scenes if s.code)

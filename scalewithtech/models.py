@@ -104,14 +104,12 @@ class Script:
         # 118 words at 0.82 rendered 78.53s; merged breath groups
         # at speed 1.0 synthesised 55.4s locally; run 17: 116
         # words at 1.06 rendered 48.67s). Sample22 recalibration:
-        # Short speed 0.98 -> 0.94 scales 146 speech-wpm to
-        # 146*0.94/0.98 = ~140; the 100-112 word band then
-        # estimates ~46-52s, inside the tight 42-55s target
-        # (55-60 warns, >=60 hard-fails, no 50s floor).
-        # Long speed 1.0 -> 0.96 scales 148 to ~142 speech-wpm
+        # Natural teaching speeds: Short 0.92 (~137 speech-wpm,
+        # 115-170 words, 50-75s target, hard <80s); Long 0.95
+        # (~140 speech-wpm), calm and unrushed.
         # calm + pauses, standard lessons ~11-12 min.
         if words_per_minute is None:
-            words_per_minute = 140.0 if self.format == "short" else 142.0
+            words_per_minute = 137.0 if self.format == "short" else 140.0
         # Expressive prosody: scene-type speed factors scale speech
         # time and planned pauses are real silence in the scene.
         from .prosody import plan_narration
@@ -124,7 +122,8 @@ class Script:
                 seconds += (words / words_per_minute * 60
                             / max(seg.speed_factor, 0.5))
             seconds += sum(seg.pause_after for seg in plan[:-1])
-        return seconds + len(self.scenes) * 0.25
+        return seconds + len(self.scenes) * (
+            0.35 if self.format == "short" else 0.65)
 
     def to_dict(self) -> dict:
         data = asdict(self)

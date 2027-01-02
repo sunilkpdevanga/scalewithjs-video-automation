@@ -141,11 +141,11 @@ class PoolTests(unittest.TestCase):
         from datetime import date as _date
         topic, angle = resolve_manual_topic(SLUG)
         script = build_short(topic, angle=angle)
-        self.assertTrue(35 <= script.estimated_seconds() <= 45,
+        self.assertTrue(50 <= script.estimated_seconds() < 80,
                         script.estimated_seconds())
         self.assertTrue(any(s.code for s in script.scenes))
         cta = script.scenes[-1].narration
-        self.assertLessEqual(len(cta.split()), 15, cta)
+        self.assertLessEqual(len(cta.split()), 24, cta)
         self.assertTrue(cta.rstrip(".").endswith("Subscribe on YouTube"))
         meta = build_metadata(script, topic, _date(2027, 1, 1))
         self.assertLessEqual(meta["description"].count("#"), 5)

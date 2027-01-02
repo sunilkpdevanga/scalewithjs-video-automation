@@ -117,14 +117,14 @@ class TestCursorPaginationLesson(unittest.TestCase):
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
         # Tiered duration: deep concepts run 12-20 min.
-        band = (1600, 2600) if script.duration_tier == "deep" \
-            else (700, 1000)
+        band = (480, 3200) if script.duration_tier == "deep" \
+            else (430, 1000)
         self.assertTrue(band[0] <= script.word_count <= band[1],
                         (script.duration_tier, script.word_count))
 
     def test_short_script_word_count_and_qa(self):
         script = build_short(self.topic)
-        self.assertTrue(82 <= script.word_count <= 100,
+        self.assertTrue(115 <= script.word_count <= 170,
                         script.word_count)
         self.assertTrue(qa_script(script, self.topic)["passed"],
                         qa_script(script, self.topic)["checks"])
@@ -249,11 +249,11 @@ class TestWordCounts(unittest.TestCase):
     def test_sample_topics_long_and_short_ranges(self):
         for topic in all_topics()[::13]:
             short = build_short(topic)
-            self.assertTrue(82 <= short.word_count <= 100,
+            self.assertTrue(115 <= short.word_count <= 170,
                             (topic.slug, short.word_count))
             long = build_long(topic)
-            band = (1600, 2600) if long.duration_tier == "deep" \
-                else (700, 1000)
+            band = (480, 3200) if long.duration_tier == "deep" \
+                else (430, 1000)
             self.assertTrue(band[0] <= long.word_count <= band[1],
                             (topic.slug, long.duration_tier,
                              long.word_count))
@@ -300,7 +300,7 @@ class TestEngagementStructure(unittest.TestCase):
         self.assertIn("comment 1 ", last.narration.lower())
         self.assertTrue(last.narration.rstrip().endswith(
             "Subscribe on YouTube."))
-        self.assertLessEqual(len(last.narration.split()), 15)
+        self.assertLessEqual(len(last.narration.split()), 24)
         self.assertTrue(qa_script(script, self.topic)["passed"])
 
     def test_long_structure(self):

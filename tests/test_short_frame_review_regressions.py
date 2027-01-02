@@ -31,22 +31,21 @@ TOPIC = Topic(
 
 class TestDurationCalibration(unittest.TestCase):
     def test_kokoro_speed_and_word_band_land_42_to_55(self):
-        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.94)
+        self.assertEqual(tts_kokoro.SPEEDS["short"], 0.92)
         for topic in all_topics():
             script = build_short(topic)
-            self.assertTrue(82 <= script.word_count <= 100,
+            self.assertTrue(115 <= script.word_count <= 170,
                             (topic.slug, script.word_count))
-            self.assertTrue(35 <= script.estimated_seconds() <= 45,
+            self.assertTrue(50 <= script.estimated_seconds() < 80,
                             (topic.slug, script.estimated_seconds()))
             self.assertTrue(qa_script(script, topic)["passed"], topic.slug)
-        # Tight 35-45 target, >45 warns, >=60 hard-fails.
-        self.assertTrue(quality.duration_check(35, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(42, SHORT)["ok"])
-        self.assertTrue(quality.duration_check(45, SHORT)["ok"])
-        warn = quality.duration_check(58, SHORT)
+        # Natural target 50-75s, warn 75-80, hard fail >=80.
+        self.assertTrue(quality.duration_check(50, SHORT)["ok"])
+        self.assertTrue(quality.duration_check(65, SHORT)["ok"])
+        warn = quality.duration_check(78, SHORT)
         self.assertTrue(warn["ok"])
         self.assertEqual(warn.get("level"), "warn")
-        self.assertFalse(quality.duration_check(60, SHORT)["ok"])
+        self.assertFalse(quality.duration_check(80, SHORT)["ok"])
 
 
 class TestMythHookAndFilenames(unittest.TestCase):

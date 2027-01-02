@@ -65,7 +65,7 @@ class TestGeneratedCtas(unittest.TestCase):
                       script.scenes[-1].narration.lower())
         self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
-        self.assertTrue(82 <= script.word_count <= 100,
+        self.assertTrue(115 <= script.word_count <= 170,
                         script.word_count)
         qa = qa_script(script, topic)
         self.assertTrue(qa["passed"],
@@ -118,8 +118,8 @@ class TestSample22ScriptFixes(unittest.TestCase):
                      if "username" in t.slug)
         script = build_short(topic)
         recap = next(s for s in script.scenes if s.kind == "recap")
-        self.assertLessEqual(len(recap.narration.split()), 16)
-        self.assertEqual(recap.narration.count("."), 1)
+        self.assertLessEqual(len(recap.narration.split()), 36)
+        self.assertLessEqual(recap.narration.count("."), 2)
         self.assertIn("hi precious viewers",
                       script.scenes[0].narration.lower())
         cta = script.scenes[-1].narration.lower()
@@ -128,18 +128,18 @@ class TestSample22ScriptFixes(unittest.TestCase):
         self.assertIn("2 ", cta)
         self.assertIn("3 ", cta)
         self.assertIn("scalewithtech.pages.dev", script.scenes[-1].body)
-        self.assertTrue(82 <= script.word_count <= 100)
-        self.assertTrue(35 <= script.estimated_seconds() <= 45)
+        self.assertTrue(115 <= script.word_count <= 170)
+        self.assertTrue(50 <= script.estimated_seconds() < 80)
 
     def test_short_duration_gate_42_55_warn_55_60_fail_60(self):
-        self.assertTrue(duration_check(42, SHORT)["ok"])
-        self.assertTrue(duration_check(44.27, SHORT)["ok"])
-        self.assertTrue(duration_check(55, SHORT)["ok"])
-        warn = duration_check(58, SHORT)
+        self.assertTrue(duration_check(50, SHORT)["ok"])
+        self.assertTrue(duration_check(65, SHORT)["ok"])
+        self.assertTrue(duration_check(75, SHORT)["ok"])
+        warn = duration_check(78, SHORT)
         self.assertTrue(warn["ok"])
         self.assertEqual(warn.get("level"), "warn")
-        self.assertFalse(duration_check(60, SHORT)["ok"])
-        self.assertFalse(duration_check(34.9, SHORT)["ok"])
+        self.assertFalse(duration_check(80, SHORT)["ok"])
+        self.assertFalse(duration_check(44.9, SHORT)["ok"])
 
 
 if __name__ == "__main__":
