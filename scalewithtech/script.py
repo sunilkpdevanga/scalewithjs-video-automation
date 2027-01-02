@@ -8104,6 +8104,13 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             "OCR boxes lock on; letters become characters.",
             "Translation models convert meaning with context.",
             "Translation morphs in place; offline packs work.")
+    elif board and board.get("kind") == "deleted_files":
+        # Sample39: narrate the mechanism the storyboard animates
+        # (pointer removed, blocks remain, scan, overwrite).
+        authored_beats = (
+            "Delete removes the index pointer, not blocks.",
+            "Blocks remain free until a recovery scan finds them.",
+            "New files overwrite blocks; recovery is gone.")
     beat_candidates: list[list[str]] = []
     for i, point in enumerate(lesson.points[:3]):
         heading = _point_heading(point)

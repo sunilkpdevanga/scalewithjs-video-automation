@@ -147,6 +147,69 @@ NOTIFICATION_COMMENT_LABELS = (
 NOTIFICATION_APPLICATION = (
     "Check your queue before providers slow checkout.")
 
+# Deleted files: sample39 self-review FAIL. The word "index" in
+# "index entry pointing to data" routed every scene to the generic
+# users-database "Saved" mock — text slides, no file ever shown.
+# Authored mechanism: file blocks + index pointer -> delete removes
+# the pointer -> blocks remain, marked free -> recovery scan finds
+# them -> a new file overwrites the blocks -> recovery is gone.
+_DELETED_FILE_SIGNALS = (
+    "deleted file", "deleted files", "delete a file",
+    "file recovery", "recover deleted", "data recovery",
+    "recycle bin", "emptying the trash", "secure erasure",
+    "overwrite destroys recovery", "undelete",
+)
+DELETED_FILE_STEPS = (
+    ("file_blocks", "File lives as blocks on the drive",
+     ("block", "blocks", "drive", "file")),
+    ("index_pointer", "Index entry points to those blocks",
+     ("index", "pointer", "points", "entry")),
+    ("delete_pointer", "Delete removes the pointer, not blocks",
+     ("delete", "deletion", "removes", "removed")),
+    ("blocks_remain", "Blocks remain, space marked free",
+     ("remain", "remains", "marked free", "reusable",
+      "lingers", "survive")),
+    ("recovery_scan", "Recovery scan finds the orphan blocks",
+     ("recovery scan", "scan", "recover", "recovered",
+      "recovery")),
+    ("overwrite_gone", "New file overwrites blocks; recovery gone",
+     ("overwrite", "overwrites", "overwritten", "new file",
+      "new files", "gone")),
+)
+DELETED_FILE_HOOK = "Deleted that file? Its blocks may still be there."
+DELETED_FILE_THUMBNAIL = "DELETED ≠ GONE"
+DELETED_FILE_COMMENT = "What surprised?"
+DELETED_FILE_COMMENT_LABELS = (
+    "pointer removed", "blocks remain", "overwrite destroys")
+DELETED_FILE_APPLICATION = (
+    "Stop using the drive; scan before overwriting.")
+
+# Authored mechanism storyboards stage ONE mechanism across scenes
+# (each point stage emphasises its own beat), so repeating their
+# kind is the design. Generic mocks have no stages: the same
+# generic mock in (nearly) every scene is the sample39 defect.
+AUTHORED_MECHANISM_KINDS = frozenset({
+    "camera_ocr", "spam_filter", "notification_system",
+    "deleted_files", "physical", "autoscale", "cache"})
+# Dashboard/App stock pictures. Diagram/transform/timer/debounce/
+# test are staged mechanism mocks whose labels and stages change
+# per beat, so repeating those kinds is not the sample39 defect.
+GENERIC_VISUAL_KINDS = frozenset({
+    "phone", "chart", "settings", "chat", "browser", "signup",
+    "database"})
+
+# The users-database "Saved" mock is only honest for a database
+# lesson. A bare "index" (file-system index entry), "storage",
+# "record" or "identity" mention must never summon it (sample39).
+_DATABASE_TOPIC_SIGNALS = (
+    "database", "sql", "postgres", "postgresql", "mysql",
+    "sqlite", "mongodb", "primary key", "foreign key",
+    "unique constraint", "database index", "database table",
+    "database query", "database transaction", "table scan",
+    "index scan", "query planner", "normalisation",
+    "normalization", "acid transaction",
+)
+
 
 def _field(obj, name, default=""):
     if obj is None:
@@ -194,6 +257,35 @@ def is_notification_system(topic) -> bool:
         "notification" in text)
 
 
+def is_deleted_files(topic) -> bool:
+    slug = str(_field(topic, "slug", "") or "")
+    if "deleted-file" in slug or "deleted_file" in slug or \
+            "file-recovery" in slug or "recover-deleted" in slug:
+        return True
+    text = _topic_text(topic)
+    return _hits(_DELETED_FILE_SIGNALS, text) >= 1 and (
+        "delet" in text or "recover" in text)
+
+
+def is_database_topic(topic) -> bool:
+    """True only for a genuine database lesson (sample39 gate).
+
+    Title/tags/slug decide: a file-system "index entry" or a
+    username "identity" mention inside another lesson is not a
+    database topic and must not render the users-database mock."""
+    if topic is None:
+        return False
+    if is_deleted_files(topic):
+        return False
+    title_tags = " ".join([
+        str(_field(topic, "title", "") or ""),
+        " ".join(str(t) for t in (_field(topic, "tags", ()) or ())),
+        str(_field(topic, "slug", "") or "").replace("-", " "),
+        str(_field(topic, "category", "") or ""),
+    ]).lower()
+    return _hits(_DATABASE_TOPIC_SIGNALS, title_tags) >= 1
+
+
 def is_camera_ocr(topic) -> bool:
     slug = str(_field(topic, "slug", "") or "")
     if "translate-camera" in slug or "camera-translat" in slug:
@@ -218,6 +310,8 @@ def physical_family(topic) -> str:
         return "camera"
     if is_notification_system(topic):
         return "notification"
+    if is_deleted_files(topic):
+        return "files"
     text = _topic_text(topic)
     curiosity = str(_field(topic, "content_kind", "") or "") == \
         "curiosity"
@@ -271,6 +365,20 @@ def storyboard_for(topic) -> dict | None:
             "comment_labels": list(NOTIFICATION_COMMENT_LABELS),
             "application_line": NOTIFICATION_APPLICATION,
             "thumbnail_kind": "notification_system",
+        }
+    if is_deleted_files(topic):
+        return {
+            "kind": "deleted_files",
+            "family": "files",
+            "steps": [
+                {"id": sid, "label": label, "keywords": list(kw)}
+                for sid, label, kw in DELETED_FILE_STEPS],
+            "hook_line": DELETED_FILE_HOOK,
+            "thumbnail_text": DELETED_FILE_THUMBNAIL,
+            "comment_question": DELETED_FILE_COMMENT,
+            "comment_labels": list(DELETED_FILE_COMMENT_LABELS),
+            "application_line": DELETED_FILE_APPLICATION,
+            "thumbnail_kind": "deleted_files",
         }
     if is_camera_ocr(topic):
         return {
@@ -372,7 +480,8 @@ def storyboard_reasons(topic, scenes, mock_kinds=None) -> list[str]:
                 f"({step['label']}) is never narrated or shown")
     if mock_kinds and board["kind"] in ("camera_ocr", "physical",
                                          "spam_filter",
-                                         "notification_system"):
+                                         "notification_system",
+                                         "deleted_files"):
         for i, kind in enumerate(mock_kinds):
             if kind in GENERIC_MOCK_KINDS:
                 reasons.append(
@@ -380,3 +489,94 @@ def storyboard_reasons(topic, scenes, mock_kinds=None) -> list[str]:
                     f"mock '{kind}' for a physical mechanism "
                     f"(needs '{board['kind']}')")
     return list(dict.fromkeys(reasons))
+
+
+def visual_variety_reasons(topic, scenes, mock_kinds) -> list[str]:
+    """QA reasons the rendered visuals lack variety (sample39).
+
+    ``mock_kinds`` is the renderer's per-scene mock kind, aligned
+    with ``scenes`` (code/demo/CTA scenes may carry "" or their
+    own kind and are ignored). Two defects fail:
+
+    - the users-database mock appears for a topic that is not a
+      database lesson (a file "index entry" is not a database);
+    - one GENERIC mock kind fills (nearly) every visual scene —
+      text slides over the same stock picture. Authored mechanism
+      storyboards (spam/camera/deleted-files/...) stage one
+      mechanism beat by beat, so their repetition is exempt.
+    """
+    kinds = [str(k or "") for k in (mock_kinds or [])]
+    scene_list = list(scenes or [])
+    visual = []
+    for i, kind in enumerate(kinds):
+        scene_kind = str(_field(
+            scene_list[i], "kind", "") or "") if i < len(scene_list) \
+            else ""
+        if scene_kind in ("code", "demo_code", "demo_output",
+                          "cta", "roadmap"):
+            continue
+        if kind:
+            visual.append(kind)
+    reasons: list[str] = []
+    counts: dict[str, int] = {}
+    for kind in visual:
+        counts[kind] = counts.get(kind, 0) + 1
+    # A single database scene inside another lesson can be honest
+    # (identity registry, pagination rows); the users/Saved table
+    # DOMINATING a non-database lesson is the sample39 defect.
+    if counts.get("database", 0) >= 3 and visual and \
+            counts["database"] / len(visual) >= 0.5 and \
+            not is_database_topic(topic):
+        reasons.append(
+            "database mock dominates a non-database topic "
+            "(users/Saved table is not this lesson's mechanism)")
+    if len(visual) >= 4:
+        kind, count = max(counts.items(), key=lambda kv: kv[1])
+        # A topic-relevant mock staging its own mechanism beat by
+        # beat (browser lesson in a browser, signup lesson on the
+        # signup form) is variety of stages, not a stock picture.
+        if kind in GENERIC_VISUAL_KINDS and count >= 4 and \
+                count / len(visual) >= 0.8 and \
+                not _mock_kind_relevant(kind, topic):
+            reasons.append(
+                f"generic mock '{kind}' fills {count}/"
+                f"{len(visual)} visual scenes and is not this "
+                "topic's mechanism — same stock picture behind "
+                "every beat, no visual variety")
+    return list(dict.fromkeys(reasons))
+
+
+_MOCK_KIND_TOPIC_SIGNALS = {
+    "browser": ("browser", "http", "https", "dns", "website",
+                "web page", "webpage", "url", "internet", "web",
+                "api", "server", "captcha", "cookie", "cookies",
+                "search"),
+    "signup": ("username", "password", "account", "login",
+               "log in", "sign up", "signup", "register",
+               "authentication", "two-factor", "phishing",
+               "credential", "identity"),
+    "phone": ("phone", "camera", "video", "photo", "mobile",
+              "screen", "subtitle", "deepfake", "app"),
+    "chat": ("message", "messages", "email", "chat", "inbox",
+             "social", "recommendation", "recommendations",
+             "notification", "spam"),
+    "settings": ("settings", "permission", "privacy", "toggle",
+                 "dark mode", "preference"),
+    "chart": ("percent", "percentage", "benchmark", "measured"),
+    "database": _DATABASE_TOPIC_SIGNALS,
+}
+
+
+def _mock_kind_relevant(kind, topic) -> bool:
+    if topic is None:
+        return False
+    if kind == "database":
+        return is_database_topic(topic)
+    signals = _MOCK_KIND_TOPIC_SIGNALS.get(kind, ())
+    text = " ".join([
+        str(_field(topic, "title", "") or ""),
+        " ".join(str(t) for t in (_field(topic, "tags", ()) or ())),
+        str(_field(topic, "slug", "") or "").replace("-", " "),
+        str(_field(topic, "category", "") or ""),
+    ]).lower()
+    return _hits(signals, text) >= 1

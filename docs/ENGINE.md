@@ -901,7 +901,14 @@ comment question naming those steps. Named physical families
 device, home, vehicle, body) storyboard from their authored diagram
 chain; generic dashboard/App mocks ("Today 99%") are QA-rejected for
 them. Thumbnails/first frames show the mechanism itself, never a
-dashboard. Burned captions always show — de-duplication applies to
+dashboard. Deleted files (sample39) storyboard likewise: file
+blocks + index pointer -> delete removes the pointer -> blocks
+remain marked free -> recovery scan finds them -> a new file
+overwrites them. The users-database "Saved" mock renders only for
+a database topic/scene — a file "index entry" never summons it —
+and visual-variety QA (`visual_variety`) rejects one unrelated
+generic dashboard mock filling (nearly) every visual scene.
+Burned captions always show — de-duplication applies to
 on-screen body text, never to the caption pill. Description/recap
 sentences are never cap-trimmed into fragments ("...into one
 seamless."); the complete authored sentence wins over a word cap.

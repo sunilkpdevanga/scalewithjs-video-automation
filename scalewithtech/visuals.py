@@ -2176,7 +2176,8 @@ _UI_MOCK_KEYWORDS = (
 )
 
 UI_MOCK_KINDS = ("camera_ocr", "spam_filter",
-                 "notification_system", "physical",
+                 "notification_system", "deleted_files",
+                 "physical",
                  "autoscale", "cache",
                  "diagram", "transform", "timer",
                  "debounce", "test", "signup", "database", "browser",
@@ -2303,7 +2304,7 @@ def ui_mock_kind(scene, topic=None) -> str:
         else None
     if board is not None and board["kind"] in (
             "camera_ocr", "spam_filter", "notification_system",
-            "physical"):
+            "deleted_files", "physical"):
         return board["kind"]
     if topic is None and storyboard.is_spam_filter(
             {"title": scene_text, "tags": (), "diagram": ()}):
@@ -2314,6 +2315,9 @@ def ui_mock_kind(scene, topic=None) -> str:
     if topic is None and storyboard.is_notification_system(
             {"title": scene_text, "tags": (), "diagram": ()}):
         return "notification_system"
+    if topic is None and storyboard.is_deleted_files(
+            {"title": scene_text, "tags": (), "diagram": ()}):
+        return "deleted_files"
     # Autoscaling mechanism wins over timer/chart/phone: a cooldown
     # scene mentions delay, CPU % satisfies chart eligibility, and
     # queue/instances matched nothing (fake Tests/App, 4.5/10).
@@ -2361,8 +2365,17 @@ def ui_mock_kind(scene, topic=None) -> str:
         return "chart"
     # No keyword match: animated mechanism diagram, never a fake
     # App/phone mock under a coding lesson.
+    # Database mock only for a database lesson (sample39): a file
+    # "index entry", "storage" or "identity" mention in another
+    # lesson must not summon the users/Saved table. A scene whose
+    # own heading is a database/unique-constraint story still can.
+    database_ok = storyboard.is_database_topic(topic) or \
+        _keyword_hits(storyboard._DATABASE_TOPIC_SIGNALS,
+                      scene_primary) > 0
     best_kind, best_score = "diagram", 0
     for kind, keywords in _UI_MOCK_KEYWORDS:
+        if kind == "database" and not database_ok:
+            continue
         score = 3 * _keyword_hits(keywords, scene_text) \
             + _keyword_hits(keywords, topic_text)
         if score > best_score:
@@ -5161,9 +5174,250 @@ def _mock_notification_system(draw, box, p, t, scale, colors, labels,
 
 
 
+
+def _deleted_visible_groups(q):
+    """Stage-specific label groups for the deleted-files mock.
+
+    Flagship declutter (spam precedent): each beat shows only its
+    own labels — index/pointer, then FREE blocks, then the
+    recovery scan, then the overwriting new file."""
+    groups = ["blocks"]
+    if q < 0.42:
+        groups.append("index")
+    if 0.16 <= q < 0.72:
+        groups.append("deleted")
+    if 0.34 <= q < 0.86:
+        groups.append("free")
+    if 0.50 <= q < 0.88:
+        groups.append("scan")
+    if q >= 0.70:
+        groups.append("new_file")
+    if q >= 0.90:
+        groups.append("gone")
+    return tuple(groups)
+
+
+def _mock_deleted_files(draw, box, p, t, scale, colors, labels,
+                        stage, scene_text=""):
+    """File blocks + index pointer -> delete -> scan -> overwrite.
+
+    Sample39 mechanism: photo.jpg lives as blocks on the drive;
+    the index entry points to them. Delete removes only the
+    pointer — blocks remain, marked FREE. A recovery scan finds
+    the orphan blocks; a new file overwriting them makes
+    recovery gone. Never a users-database table.
+    """
+    del labels, scene_text
+    x0, y0, x1, y1 = (float(v) for v in box)
+    pad = int(14 * scale)
+    ix0, iy0, ix1, iy1 = x0 + pad, y0 + pad, x1 - pad, y1 - pad
+    width, height = ix1 - ix0, iy1 - iy0
+    lo, hi = {1: (0.0, 0.38), 2: (0.34, 0.68),
+              3: (0.66, 1.0)}.get(stage, (0.0, 1.0))
+    q = lo + (hi - lo) * clamp01(p)
+    groups = _deleted_visible_groups(q)
+    pulse = 0.5 + 0.5 * math.sin(t * 3.2)
+
+    # Layout: index card left, drive blocks right, status pill
+    # along the bottom. Shallow boxes shrink the card, not text.
+    status_h = max(int(54 * scale), int(height * 0.13))
+    main_y1 = iy1 - status_h - int(14 * scale)
+    card_w = width * (0.30 if width > height else 0.34)
+    card = (ix0, iy0 + height * 0.10, ix0 + card_w,
+            iy0 + height * 0.52)
+    grid_x0 = ix0 + card_w + width * 0.14
+    grid = (grid_x0, iy0, ix1, main_y1)
+    cols, rows = 4, 3
+    gap = int(12 * scale)
+    cell_w = ((grid[2] - grid[0]) - gap * (cols - 1)) / cols
+    cell_h = ((grid[3] - grid[1]) - gap * (rows - 1)) / rows
+    file_cells = {1, 2, 5, 6, 9}  # photo.jpg blocks
+    delete_p = clamp01((q - 0.18) / 0.14)
+    free_p = clamp01((q - 0.34) / 0.14)
+    scan_p = clamp01((q - 0.50) / 0.16)
+    over_p = clamp01((q - 0.72) / 0.20)
+    ordered_file = sorted(file_cells)
+    overwritten = set(ordered_file[:int(
+        round(over_p * len(ordered_file)))])
+
+    # Drive blocks.
+    for i in range(cols * rows):
+        row, col = divmod(i, cols)
+        bx = grid[0] + col * (cell_w + gap)
+        by = grid[1] + row * (cell_h + gap)
+        appear = ease_out_back(clamp01((q - i * 0.012) / 0.10))
+        if appear <= 0:
+            continue
+        bw, bh = cell_w * appear, cell_h * appear
+        cx, cy = bx + cell_w / 2, by + cell_h / 2
+        is_file = i in file_cells
+        if i in overwritten:
+            fill, edge, tag = (52, 36, 84, 255), colors["violet"], "NEW"
+        elif is_file and scan_p > 0:
+            glow = int(200 + 55 * pulse)
+            fill = (14, 44, 34, 255)
+            edge, tag = colors["green"], "FOUND"
+            draw.rounded_rectangle(
+                [cx - bw / 2 - 4, cy - bh / 2 - 4,
+                 cx + bw / 2 + 4, cy + bh / 2 + 4],
+                radius=int(16 * scale),
+                outline=_rgba(colors["green"], glow),
+                width=max(int(3 * scale), 2))
+        elif is_file and free_p > 0:
+            fill, edge, tag = (34, 32, 22, 255), colors["amber"], "FREE"
+        elif is_file:
+            fill, edge, tag = (16, 40, 56, 255), colors["cyan"], "DATA"
+        else:
+            fill, edge, tag = (22, 24, 34, 255), \
+                colors["panel_edge"], ""
+        _rounded(draw, [cx - bw / 2, cy - bh / 2,
+                        cx + bw / 2, cy + bh / 2],
+                 int(14 * scale), fill=fill,
+                 outline=_rgba(edge, 255),
+                 width=max(int(3 * scale), 2))
+        if is_file and free_p > 0 and i not in overwritten:
+            # Hatch = space reusable, contents still ghost-visible.
+            for k in range(-2, 3):
+                hx = cx + k * bw * 0.22
+                draw.line([(hx - bh * 0.28, cy + bh * 0.34),
+                           (hx + bh * 0.28, cy - bh * 0.34)],
+                          fill=_rgba(colors["amber"], 90),
+                          width=max(int(2 * scale), 1))
+        if tag:
+            _mock_text(draw, (cx, cy), tag, bw - int(10 * scale),
+                       int(26 * scale), scale, edge, anchor="mm",
+                       kind="mono")
+    # Recovery scan sweep across the grid.
+    if "scan" in groups:
+        sweep = (scan_p * 0.7 + (t * 0.35) % 0.3)
+        sx = grid[0] + (grid[2] - grid[0]) * clamp01(sweep)
+        draw.line([(sx, grid[1]), (sx, grid[3])],
+                  fill=_rgba(colors["green"],
+                             int(140 + 100 * pulse)),
+                  width=max(int(5 * scale), 2))
+        _mock_text(draw, (grid[0], grid[1] - int(6 * scale)),
+                   "RECOVERY SCAN", grid[2] - grid[0],
+                   int(28 * scale), scale, colors["green"],
+                   anchor="lb", kind="mono")
+
+    # Index card + pointer arrow to the file blocks.
+    if "index" in groups:
+        fade = 1.0 - 0.75 * delete_p
+        cx0, cy0, cx1, cy1 = card
+        _rounded(draw, [cx0, cy0, cx1, cy1], int(20 * scale),
+                 fill=(18, 20, 32, int(240 * fade)),
+                 outline=_rgba(colors["cyan"],
+                               int((170 + 70 * pulse) * fade)),
+                 width=max(int(4 * scale), 2))
+        _mock_text(draw, ((cx0 + cx1) / 2, cy0 + (cy1 - cy0) * 0.24),
+                   "INDEX", (cx1 - cx0) - int(20 * scale),
+                   int(30 * scale), scale, colors["cyan"],
+                   anchor="mm", kind="mono")
+        _mock_text(draw, ((cx0 + cx1) / 2, cy0 + (cy1 - cy0) * 0.55),
+                   "photo.jpg", (cx1 - cx0) - int(20 * scale),
+                   int(34 * scale), scale, colors["ink"],
+                   anchor="mm")
+        _mock_text(draw, ((cx0 + cx1) / 2, cy0 + (cy1 - cy0) * 0.82),
+                   "pointer → blocks",
+                   (cx1 - cx0) - int(20 * scale),
+                   int(25 * scale), scale, colors["muted"],
+                   anchor="mm")
+        ax, ay = cx1 + int(8 * scale), (cy0 + cy1) / 2
+        bx, by = grid[0] - int(10 * scale), grid[1] + cell_h * 1.5
+        if delete_p < 1:
+            # Solid pointer, travelling dot; breaks as delete lands.
+            ex = ax + (bx - ax) * (1 - delete_p * 0.45)
+            ey = ay + (by - ay) * (1 - delete_p * 0.45)
+            draw.line([(ax, ay), (ex, ey)],
+                      fill=_rgba(colors["amber"],
+                                 int(255 * (1 - delete_p))),
+                      width=max(int(6 * scale), 2))
+            dot = (t * 0.6) % 1.0
+            dx, dy = ax + (bx - ax) * dot, ay + (by - ay) * dot
+            r = max(int(8 * scale), 3)
+            draw.ellipse([dx - r, dy - r, dx + r, dy + r],
+                         fill=_rgba(colors["amber"],
+                                    int(255 * (1 - delete_p))))
+        if delete_p > 0:
+            mx, my = (ax + bx) / 2, (ay + by) / 2
+            r = int(26 * scale) * ease_out_back(delete_p)
+            draw.ellipse([mx - r, my - r, mx + r, my + r],
+                         fill=_rgba(colors["red"], 255))
+            _mock_x(draw, mx, my, r * 0.52, (255, 255, 255),
+                    scale, delete_p)
+            _mock_text(draw, ((cx0 + cx1) / 2, cy0 - int(10 * scale)),
+                       "DELETED", (cx1 - cx0),
+                       int(30 * scale), scale, colors["red"],
+                       anchor="mb", kind="mono")
+
+    # Recovery-scan card fills the index card's space once the
+    # pointer is gone (no empty left half in the scan beat).
+    if "scan" in groups and "index" not in groups:
+        cx0, cy0, cx1, cy1 = card
+        _rounded(draw, [cx0, cy0, cx1, cy1], int(20 * scale),
+                 fill=(12, 34, 26, 255),
+                 outline=_rgba(colors["green"],
+                               int(170 + 70 * pulse)),
+                 width=max(int(4 * scale), 2))
+        _mock_text(draw, ((cx0 + cx1) / 2, cy0 + (cy1 - cy0) * 0.24),
+                   "RECOVERY", (cx1 - cx0) - int(20 * scale),
+                   int(30 * scale), scale, colors["green"],
+                   anchor="mm", kind="mono")
+        _mock_text(draw, ((cx0 + cx1) / 2, cy0 + (cy1 - cy0) * 0.55),
+                   "scan finds", (cx1 - cx0) - int(20 * scale),
+                   int(34 * scale), scale, colors["ink"],
+                   anchor="mm")
+        _mock_text(draw, ((cx0 + cx1) / 2, cy0 + (cy1 - cy0) * 0.82),
+                   "orphan blocks", (cx1 - cx0) - int(20 * scale),
+                   int(25 * scale), scale, colors["muted"],
+                   anchor="mm")
+
+    # New file arriving to overwrite.
+    if "new_file" in groups:
+        slide = ease_out_cubic(clamp01((q - 0.70) / 0.12))
+        nw, nh = card_w, (card[3] - card[1]) * 0.72
+        nx = ix0 + (1 - slide) * -width * 0.1
+        ny = main_y1 - nh
+        _rounded(draw, [nx, ny, nx + nw, ny + nh],
+                 int(20 * scale), fill=(30, 22, 52, 255),
+                 outline=_rgba(colors["violet"],
+                               int(180 + 70 * pulse)),
+                 width=max(int(4 * scale), 2))
+        _mock_text(draw, (nx + nw / 2, ny + nh * 0.32), "NEW FILE",
+                   nw - int(20 * scale), int(30 * scale), scale,
+                   colors["violet"], anchor="mm", kind="mono")
+        _mock_text(draw, (nx + nw / 2, ny + nh * 0.68),
+                   "video.mp4", nw - int(20 * scale),
+                   int(32 * scale), scale, colors["ink"],
+                   anchor="mm")
+
+    # Status pill: the one line that names the current beat.
+    if "gone" in groups:
+        status, color = "OVERWRITTEN — RECOVERY GONE", colors["red"]
+    elif "new_file" in groups:
+        status, color = "NEW FILE OVERWRITES THE BLOCKS", \
+            colors["violet"]
+    elif "scan" in groups:
+        status, color = "SCAN FINDS ORPHAN BLOCKS", colors["green"]
+    elif "deleted" in groups and "index" in groups:
+        status, color = "POINTER REMOVED · DATA STILL THERE", \
+            colors["red"]
+    elif "free" in groups:
+        status, color = "BLOCKS REMAIN · SPACE MARKED FREE", \
+            colors["amber"]
+    elif "deleted" in groups:
+        status, color = "POINTER REMOVED · DATA STILL THERE", \
+            colors["red"]
+    else:
+        status, color = "INDEX POINTS TO FILE BLOCKS", colors["cyan"]
+    _mock_pill(draw, (ix0, iy1 - status_h, ix1, iy1), status,
+               scale, (16, 18, 28), color)
+
+
 _MOCK_DRAWERS = {
     "camera_ocr": _mock_camera_ocr, "spam_filter": _mock_spam_filter,
     "notification_system": _mock_notification_system,
+    "deleted_files": _mock_deleted_files,
     "physical": _mock_physical,
     "autoscale": _mock_autoscale, "cache": _mock_cache,
     "diagram": _mock_diagram,
@@ -5195,7 +5449,7 @@ def draw_ui_mock(img, box, kind, t, duration, scale, variant,
     drawer = _MOCK_DRAWERS.get(kind, _mock_diagram)
     draw = ImageDraw.Draw(img, "RGBA")
     if kind in ("camera_ocr", "spam_filter", "notification_system",
-                "physical",
+                "deleted_files", "physical",
                 "autoscale", "cache",
                 "database", "diagram", "chart",
                 "transform", "timer", "debounce", "test"):
@@ -7090,7 +7344,8 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     board = storyboard.storyboard_for(topic)
     mech_kind = board["kind"] if board and board["kind"] in (
         "camera_ocr", "spam_filter",
-        "notification_system", "physical") else ""
+        "notification_system", "deleted_files",
+        "physical") else ""
 
     # Measure the stack first, then centre it in the key box.
     logo_h = int(64 * scale)
@@ -7163,7 +7418,9 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
             _spam_cover_mechanism(
                 ImageDraw.Draw(img, "RGBA"), mech_box, scale, colors)
         else:
-            draw_ui_mock(img, mech_box, mech_kind, 5.6, 8.0, scale, v,
+            draw_ui_mock(img, mech_box, mech_kind,
+                         3.6 if mech_kind == "deleted_files"
+                         else 5.6, 8.0, scale, v,
                          labels=tuple(topic.diagram or ()),
                          scene_text=topic.title)
         y += mech_h
@@ -7214,7 +7471,8 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
     board = storyboard.storyboard_for(topic)
     mech_kind = board["kind"] if board and board["kind"] in (
         "camera_ocr", "spam_filter",
-        "notification_system", "physical") else ""
+        "notification_system", "deleted_files",
+        "physical") else ""
     # Spam mechanism takes the larger right half so the envelope,
     # 92% meter and Junk split read at thumbnail size; the hook
     # stays bold in the remaining left column.
@@ -7252,7 +7510,9 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
             _spam_cover_mechanism(
                 ImageDraw.Draw(img, "RGBA"), mech_box, scale, colors)
         else:
-            draw_ui_mock(img, mech_box, mech_kind, 5.6, 8.0, scale, v,
+            draw_ui_mock(img, mech_box, mech_kind,
+                         3.6 if mech_kind == "deleted_files"
+                         else 5.6, 8.0, scale, v,
                          labels=tuple(topic.diagram or ()),
                          scene_text=topic.title)
     img.info["cover_hook"] = hook

@@ -556,6 +556,10 @@ def evaluate_flagship_gate(*, fmt: str | None = None, script=None,
     if mock_kinds and board:
         generic_reasons += storyboard.storyboard_reasons(
             topic, scenes, mock_kinds=mock_kinds)
+    if mock_kinds:
+        generic_reasons += storyboard.visual_variety_reasons(
+            topic, scenes, mock_kinds)
+    generic_reasons += _failed(qa_checks, ["visual_variety"])
     gate.reasons(
         "no_text_slides_generic_mock", 2,
         "No text slides, no generic mock",

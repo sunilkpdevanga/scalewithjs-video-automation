@@ -511,6 +511,34 @@ def qa_script_content(script=None, *, script_text: str | None = None,
              f"{len(board['steps'])} step-by-step beats"
              if board else
              "no physical mechanism storyboard needed")))
+        # Visual variety (sample39): the renderer's own per-scene
+        # mock kinds must not be one unrelated generic dashboard
+        # (users-database "Saved") behind every beat.
+        variety = []
+        if topic is not None and scene_list:
+            from types import SimpleNamespace
+
+            from . import visuals as _visuals
+            mock_kinds = []
+            for scene in scene_list:
+                probe = scene if not isinstance(scene, dict) else \
+                    SimpleNamespace(
+                        kind=_scene_field(scene, "kind", ""),
+                        heading=_scene_field(scene, "heading", ""),
+                        body=_scene_field(scene, "body", ""),
+                        chapter=_scene_field(scene, "chapter", ""),
+                        bullets=tuple(
+                            _scene_field(scene, "bullets", ()) or ()),
+                        narration=_scene_field(
+                            scene, "narration", ""))
+                mock_kinds.append(
+                    _visuals.ui_mock_kind(probe, topic))
+            variety = storyboard.visual_variety_reasons(
+                topic, scene_list, mock_kinds)
+        checks.append(_check(
+            "visual_variety", not variety,
+            "; ".join(variety[:3]) or
+            "mechanism visuals vary / stage the topic mechanism"))
         flagship = visual_plan.flagship_visual_reasons(scene_list, fmt)
         summary = visual_plan.flagship_visual_summary(scene_list, fmt)
         checks.append(_check(
