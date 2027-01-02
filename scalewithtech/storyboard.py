@@ -115,6 +115,38 @@ SPAM_FILTER_COMMENT_LABELS = (
     "checking Junk", "verifying sender", "reporting spam")
 SPAM_FILTER_APPLICATION = "Check Junk before resending expected mail."
 
+# Notification system design: sample37 self-review FAIL. The
+# evergreen compression spoke noun piles ("systems events",
+# "that couples") over a generic chat mock. Authored mechanism:
+# event -> queue -> channel choice -> dedupe/rate cap -> retry
+# with backoff -> dead-letter queue, with real proof code.
+_NOTIFICATION_SIGNALS = (
+    "notification system", "notification systems",
+    "notification service", "notification design",
+    "push email sms", "dead-letter queue", "dead letter queue")
+NOTIFICATION_STEPS = (
+    ("event_queued", "Checkout queues one notification event",
+     ("queue", "queued", "event")),
+    ("channel_choice", "Workers choose push, email, or SMS",
+     ("push", "email", "sms", "channel")),
+    ("dedupe_event", "Event ID deduplication drops duplicates",
+     ("dedupe", "deduplication", "duplicate", "event id")),
+    ("rate_cap", "Per-user rate cap prevents notification storms",
+     ("rate cap", "per user", "cap")),
+    ("retry_backoff", "Provider failures retry with backoff",
+     ("retry", "retries", "backoff")),
+    ("dead_letter", "Poison jobs park in the dead-letter queue",
+     ("dead-letter", "dead letter", "dlq", "poison")),
+)
+NOTIFICATION_HOOK = "One slow email provider can stall checkout."
+NOTIFICATION_THUMBNAIL = "QUEUE IT. DON'T WAIT"
+NOTIFICATION_COMMENT = "Which safeguard first?"
+NOTIFICATION_COMMENT_LABELS = (
+    "queueing events", "deduping duplicates",
+    "capping notifications")
+NOTIFICATION_APPLICATION = (
+    "Check your queue before providers slow checkout.")
+
 
 def _field(obj, name, default=""):
     if obj is None:
@@ -152,6 +184,16 @@ def is_spam_filter(topic) -> bool:
                             or "junk" in text))
 
 
+def is_notification_system(topic) -> bool:
+    slug = str(_field(topic, "slug", "") or "")
+    if "notification-system" in slug or \
+            "notification_system" in slug:
+        return True
+    text = _topic_text(topic)
+    return _hits(_NOTIFICATION_SIGNALS, text) >= 1 and (
+        "notification" in text)
+
+
 def is_camera_ocr(topic) -> bool:
     slug = str(_field(topic, "slug", "") or "")
     if "translate-camera" in slug or "camera-translat" in slug:
@@ -174,6 +216,8 @@ def physical_family(topic) -> str:
         return "email"
     if is_camera_ocr(topic):
         return "camera"
+    if is_notification_system(topic):
+        return "notification"
     text = _topic_text(topic)
     curiosity = str(_field(topic, "content_kind", "") or "") == \
         "curiosity"
@@ -213,6 +257,20 @@ def storyboard_for(topic) -> dict | None:
             "comment_labels": list(SPAM_FILTER_COMMENT_LABELS),
             "application_line": SPAM_FILTER_APPLICATION,
             "thumbnail_kind": "spam_filter",
+        }
+    if is_notification_system(topic):
+        return {
+            "kind": "notification_system",
+            "family": "notification",
+            "steps": [
+                {"id": sid, "label": label, "keywords": list(kw)}
+                for sid, label, kw in NOTIFICATION_STEPS],
+            "hook_line": NOTIFICATION_HOOK,
+            "thumbnail_text": NOTIFICATION_THUMBNAIL,
+            "comment_question": NOTIFICATION_COMMENT,
+            "comment_labels": list(NOTIFICATION_COMMENT_LABELS),
+            "application_line": NOTIFICATION_APPLICATION,
+            "thumbnail_kind": "notification_system",
         }
     if is_camera_ocr(topic):
         return {
@@ -313,7 +371,8 @@ def storyboard_reasons(topic, scenes, mock_kinds=None) -> list[str]:
                 f"storyboard step '{step['id']}' "
                 f"({step['label']}) is never narrated or shown")
     if mock_kinds and board["kind"] in ("camera_ocr", "physical",
-                                         "spam_filter"):
+                                         "spam_filter",
+                                         "notification_system"):
         for i, kind in enumerate(mock_kinds):
             if kind in GENERIC_MOCK_KINDS:
                 reasons.append(

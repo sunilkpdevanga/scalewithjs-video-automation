@@ -37,7 +37,7 @@ from datetime import date
 from .config import ANGLE_IDS
 from .concepts_data import CONCEPTS
 from .models import Topic
-from .teaching_qa import consequence_clause
+from .teaching_qa import consequence_clause, point_fragment_reasons
 from .topics import CODING_CATEGORIES, EPOCH, rotation_pick
 
 LEVELS = ("beginner", "intermediate", "advanced")
@@ -221,24 +221,25 @@ def _topic_for(concept: Concept, angle: str, level: str, focus: str) -> Topic:
             f"Choose {concept.name} when {fact_clause}; "
             f"avoid {pitfall_clause}")
         boundary = (
-            f"Prove {concept.name} with one valid assignment, then "
-            f"one invalid assignment the compiler must reject")
+            f"Test one valid {concept.name} assignment, then one "
+            f"invalid assignment the compiler must reject")
     elif domain == "runtime":
         decision = (
             f"Choose {concept.name} when {fact_clause}; "
             f"avoid {pitfall_clause}")
         boundary = (
-            f"Prove {concept.name} under the failure it prevents, "
-            f"starting with {pitfall_clause}")
+            f"Test {pitfall_clause} first, then verify the "
+            f"result changes")
     else:
         decision = (
             f"Choose {concept.name} when {fact_clause}; "
             f"avoid {pitfall_clause}")
         boundary = (
-            f"Prove {concept.name} on the smallest case, starting "
-            f"with {pitfall_clause}")
+            f"Test {pitfall_clause} first, then verify the "
+            f"result changes")
     consequence = consequence_clause(pitfall).rstrip(".")
-    third = consequence if len(consequence.split()) >= 8 else avoid
+    third = consequence if len(consequence.split()) >= 8 and not \
+        point_fragment_reasons(consequence) else avoid
     points = [definition, fact, third, decision, boundary]
     # Comparison uses the same distinct order; the recap carries
     # both choose/when rules. Putting decision+avoid in points 2/3

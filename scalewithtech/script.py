@@ -90,7 +90,7 @@ NON_TECHNICAL_CATEGORIES = frozenset(
 
 _STAKES_RE = re.compile(
     r"(?:\d|\?|!|\b(?:silently|quietly|silent|breaks?|broken|wrong|trap|fail(?:s|ure)?|"
-    r"lose|lost|losing|skip(?:s|ped)?|duplicate|leak|crash|slow|expensive|"
+    r"lose|lost|losing|skip(?:s|ped)?|duplicate|leak\w*|crash|slow|expensive|"
     r"cost(?:s|ly)?|hidden|surpris\w*|reject\w*|stale|corrupt\w*|"
     r"vulnerab\w*|attack|stolen|breach|downtime|outage|race|deadlock|"
     r"budget|abuse|starve\w*|waste\w*|pitfall\w*|bug\w*|bites|"
@@ -177,6 +177,37 @@ def _similar(a: str, b: str) -> float:
     if not wa or not wb:
         return 0.0
     return len(wa & wb) / len(wa | wb)
+
+
+def _repeat_similarity(text: str, other: str) -> float:
+    """QA's repeated-sentence measure, per sentence pair.
+
+    teaching_qa flags near-duplicate sentences at content-word
+    Jaccard >= 0.75. Scene-level all-word _similar dilutes that
+    with the intro/lead words ("Hi precious viewers", "Three."),
+    so duration fitting happily swapped a consequence beat back
+    to the shorter hook-belief restatement (similarity 0.47
+    scene-level, 0.75+ sentence-level) and QA rejected the
+    script. Generation gates on this measure with margin.
+    """
+    best = 0.0
+    for sentence in _sentences(text):
+        if len(sentence.split()) < 6:
+            continue
+        words = content_words(sentence)
+        if len(words) < 4:
+            continue
+        for other_sentence in _sentences(other):
+            if len(other_sentence.split()) < 6:
+                continue
+            other_words = content_words(other_sentence)
+            if len(other_words) < 4:
+                continue
+            union = words | other_words
+            if union:
+                best = max(best,
+                           len(words & other_words) / len(union))
+    return best
 
 
 # Words that can never end a complete on-screen phrase. Clipping a
@@ -720,6 +751,58 @@ CANONICAL_LESSONS: tuple[CanonicalLesson, ...] = (
         "Spikes become a queue that drains, not a site that falls over.",
         "Queue age — how long the oldest job has waited — predicts user "
         "pain earlier than queue depth does.",
+    ),
+    _lesson(
+        "notification-system", "Notification System Design",
+        ("notification system design", "notification system",
+         "notification systems", "notification service",
+         "notification design"),
+        "One Slow Email Provider Should Never Stall Checkout",
+        "One slow email provider can stall checkout.",
+        "Checkout sends email synchronously, so a slow provider "
+        "holds the request open and couples payment success to a "
+        "flaky external service. Retries then duplicate receipts, "
+        "and one upstream bug can notify the same user repeatedly.",
+        ("Queue event first; workers pick push, email, or SMS.",
+         "Dedupe event IDs; cap sends per user.",
+         "Retry with backoff; park poison in DLQ."),
+        "Checkout queues order-42 and answers immediately. A "
+        "duplicate event is dropped by ID, the per-user cap delays "
+        "extra sends, a provider timeout retries with backoff, and "
+        "a permanently bad address parks in the dead-letter queue.",
+        "async function checkout(queue, order) {\n"
+        "  await saveOrder(order);\n"
+        "  await queue.publish(\"notifications\", {\n"
+        "    eventId: `order:${order.id}:receipt`,\n"
+        "    userId: order.userId, channel: \"email\",\n"
+        "  }); // return before any provider call\n"
+        "  return { status: \"confirmed\" };\n"
+        "}\n\n"
+        "async function deliver(job, store, providers) {\n"
+        "  if (await store.seen(job.eventId)) return; // dedupe\n"
+        "  if (!(await store.allow(job.userId, 5))) return; // cap\n"
+        "  try { await providers[job.channel].send(job); }\n"
+        "  catch { return retryOrDeadLetter(job); } // backoff/DLQ\n"
+        "  await store.markSeen(job.eventId);\n"
+        "}",
+        "javascript",
+        ("Checkout queues order-42 immediately.",
+         "Checkout only saves and queues the event, so provider "
+         "latency never reaches the payment response.",
+         "The worker checks the event ID and per-user cap before "
+         "sending, then retries transient failures or parks poison "
+         "jobs in the dead-letter queue."),
+        ("Sending notifications synchronously inside checkout, "
+         "coupling payment success to provider latency.",
+         "Retrying without an event ID or per-user cap, turning "
+         "one upstream bug into duplicate notification storms."),
+        ("Queueing every event first",
+         "Deduping by event ID",
+         "Capping sends per user",
+         "Retrying, then dead-lettering failures"),
+        "Check your queue before providers slow checkout.",
+        "At-least-once queues can redeliver, so the event ID is "
+        "the deduplication key that makes retries safe.",
     ),
     _lesson(
         "rate-limiting", "Rate Limiting",
@@ -2103,6 +2186,7 @@ BAD_CODE = {
     'testing-mocks': 'const db = mockDb(); const api = mockApi();\n// every boundary mocked: tests the mocks',
     'autoscaling-signals': 'const scaling = { metric: "cpu", target: 70 };\n// CPU 20%, queue 5000: no scale-out, ever',
     'load-balancing': 'const sessions = {}; // in-memory: dies on instance two',
+    'notification-system': 'await mailer.sendReceipt(order); // checkout waits on provider',
     'webhooks': 'app.post("/webhook", async (req, res) => {\n  await fulfil(req.body); // unverified, duplicates included\n  res.end();\n});',
     'debounce-throttle': 'input.oninput = e => fetchResults(e.target.value);\n// one request per keystroke',
     'microfrontends': 'import { cartStore } from "checkout/src/internal/store";\n// host coupled to remote internals',
@@ -2368,6 +2452,7 @@ _RUNTIME_CANONICAL_KEYS = frozenset({
     "retries-backoff", "n-plus-one", "connection-pooling",
     "event-loop", "sql-injection", "xss", "cors", "websockets",
     "transactions", "circuit-breaker", "http-caching",
+    "notification-system",
     "performance-test-types", "load-balancing", "webhooks",
     "microfrontends", "microservices",
     "nextjs-data-fetching-caching"})
@@ -2425,6 +2510,7 @@ def _checklist_labels(points, name: str, domain: str) -> list[str]:
         chip = _chip_label(point)
         if len(chip.split()) >= 3 \
                 and not label_fragment_reasons(chip) \
+                and not _teaching_qa.semantic_label_reasons(chip) \
                 and not re.match(
                     r"^(?:Prove|Name the exact|Choose)\b.*"
                     + re.escape(name), chip) \
@@ -2451,18 +2537,13 @@ def _checklist_labels(points, name: str, domain: str) -> list[str]:
             heading = _point_heading(point)
             # "Prove <Lesson> on..." / "Name the exact <Lesson>..."
             # chips name the lesson, not the takeaway.
-            if re.match(r"^Prove\b.*\bon the smallest case\b",
-                        point):
-                heading = "Prove on the smallest case"
-            elif re.match(r"^Prove\b.*\bunder the failure\b", point):
-                heading = "Prove under the failure"
-            elif re.match(r"^Name the exact\b", point):
-                heading = "Name the exact behaviour"
-            elif re.match(r"^Choose\b.*\bwhen\b", point):
+            if re.match(r"^Choose\b.*\bwhen\b", point):
                 tail = re.split(r"\bwhen\s+", point, maxsplit=1)[1]
                 heading = "Choose when " + _bullet(tail, 4)
             if (len(heading.split()) >= 3
-                    and not label_fragment_reasons(heading)):
+                    and not label_fragment_reasons(heading)
+                    and not _teaching_qa.semantic_label_reasons(
+                        heading)):
                 label = heading
         if label and label not in labels:
             labels.append(label)
@@ -2583,7 +2664,12 @@ def _lesson_for(topic: Topic) -> _Lesson:
             points = list(mechanism)
     points = points[:5]
     target_points = 4
-    if len(points) < target_points:
+    if canonical is not None and len(points) >= 3:
+        # Authored mechanism is complete; do not append a generic
+        # derived "Name the exact X behaviour" meta point that
+        # later becomes proof narration.
+        pass
+    elif len(points) < target_points:
         if domain == "compile-time":
             derived = [
                 f"Name the exact {name} shape your code depends on, "
@@ -2708,7 +2794,7 @@ def _lesson_for(topic: Topic) -> _Lesson:
                 "We need a type rule that prevents that before "
                 "JavaScript runs.")
             example = (
-                f"Picture the order on screen: {joined_labels}. "
+                f"Follow the mechanism step by step: {joined_labels}. "
                 "Check each resulting shape against the source type "
                 "before you trust it.")
             walkthrough = [
@@ -2723,7 +2809,7 @@ def _lesson_for(topic: Topic) -> _Lesson:
                 "We need a mechanism that prevents that when real "
                 "traffic arrives.")
             example = (
-                f"Picture the order on screen: {joined_labels}. "
+                f"Follow the mechanism step by step: {joined_labels}. "
                 "Watch each step happen before the next one starts.")
             walkthrough = [
                 f"Read the code in order, checking each line against this: {labels[0]}." if labels else
@@ -2736,7 +2822,7 @@ def _lesson_for(topic: Topic) -> _Lesson:
                 f"Here's the situation. {consequence} "
                 "We need a rule that prevents that in real code.")
             example = (
-                f"Picture the order on screen: {joined_labels}. "
+                f"Follow the mechanism step by step: {joined_labels}. "
                 "Each step earns its place before the next starts.")
             walkthrough = [
                 f"Read the code in order, checking each line against this: {labels[0]}." if labels else
@@ -2753,11 +2839,14 @@ def _lesson_for(topic: Topic) -> _Lesson:
             _similar(h, f) >= 0.65
             for h in _sentences(hook) for f in framing):
         hook = _sentence(canonical.hook)
-    deduped = [pt for pt in points
-               if pt.lower().startswith("avoid ")
-               or all(_similar(pt, f) < 0.65 for f in framing)]
-    if len(deduped) >= 3:
-        points = deduped
+    # Preserve the first three authored teaching points exactly;
+    # dedupe only extra decision/boundary material. Removing a
+    # real point promoted meta boundary text into beat 3
+    # (sample37).
+    extras = [pt for pt in points[3:]
+              if pt.lower().startswith("avoid ")
+              or all(_similar(pt, f) < 0.65 for f in framing)]
+    points = points[:3] + extras
     pitfalls = [pf for pf in pitfalls
                 if all(_similar(pf, pt) < 0.65 for pt in points)] or pitfalls
     if any(_similar(fact, pt) >= 0.65 for pt in points) and canonical:
@@ -3674,26 +3763,26 @@ def _coding_stakes_fallback(name: str, seed_text: str,
     if domain == "compile-time":
         return _pick((
             f"Get {short} wrong and invalid shapes compile silently.",
-            "That mistake lets invalid assignments pass type "
+            f"Wrong {short} lets invalid assignments pass type "
             "checking silently.",
-            "The compiler then silently checks a shape your code no "
-            "longer uses.",
+            f"Wrong {short} makes the compiler check a shape your "
+            "code no longer uses.",
             f"Wrong {short} shapes pass review and fail much later.",
         ), seed_text)
     if domain == "code-craft":
         return _pick((
             f"Get {short} wrong and reviewers inherit a hidden "
             f"assumption.",
-            "That mistake breaks real code silently and expensively.",
-            "The cost lands on the next reader, not on your demo.",
+            f"Wrong {short} breaks real code silently and expensively.",
+            f"Wrong {short} costs the next reader, not your demo.",
             f"Wrong {short} assumptions survive review unnoticed.",
         ), seed_text)
     return _pick((
         f"Get {short} wrong and production users feel it first.",
-        "That mistake silently reaches users before tests catch it.",
-        "In production, that assumption breaks quietly and "
+        f"Wrong {short} silently reaches users before tests catch it.",
+        f"In production, wrong {short} breaks quietly and "
         "expensively.",
-        "The cost lands on real users, not on your demo.",
+        f"Wrong {short} costs real users, not your demo.",
     ), seed_text)
 
 
@@ -4273,7 +4362,8 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
                         "tradeoffs. Understanding the device is a first "
                         "step toward writing software yourself."),
         Scene(kind="recap", heading="Simple checklist",
-              chapter="Checklist", bullets=tuple(lesson.checklist),
+              chapter="Checklist", bullets=tuple(_complete_phrase(item)
+                            for item in lesson.checklist),
               narration="Steal this checklist. "
                         + " ".join(
                             f"{i + 1}: {_complete_phrase(item)}."
@@ -4822,6 +4912,7 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
     """
     seen: list[set[str]] = []
     point_openings: list[set[str]] = []
+    code_sentences: list[str] = []
     for scene in scenes:
         if scene.kind == "point" and scene.narration:
             opening = _sentences(scene.narration)[0]
@@ -4831,6 +4922,8 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
             for sentence in _sentences(scene.narration):
                 if len(sentence.split()) >= 5:
                     seen.append(content_words(sentence))
+                    if scene.kind in ("code", "demo_code"):
+                        code_sentences.append(sentence)
         if scene.kind == "point" and scene.narration:
             opening = _sentences(scene.narration)[0]
             if len(opening.split()) >= 6:
@@ -4843,7 +4936,7 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
         return any(
             len(content & prev) / len(content | prev) >= 0.60
             or len(content & prev)
-            / max(1, min(len(content), len(prev))) >= 0.95
+            / max(1, min(len(content), len(prev))) >= 0.82
             for prev in seen if prev)
 
     for scene in scenes:
@@ -4868,6 +4961,10 @@ def _dedupe_scene_sentences(scenes: list[Scene]) -> None:
                 if len(sentence.split()) >= 5 and any(
                         _similar(sentence, kept_sent) >= 0.75
                         for kept_sent in kept):
+                    continue
+                if len(sentence.split()) >= 5 and any(
+                        _similar(sentence, code_sent) >= 0.45
+                        for code_sent in code_sentences):
                     continue
                 kept.append(sentence)
             if kept:
@@ -5853,7 +5950,8 @@ def _label_candidates(source: str) -> list[str]:
         candidate = candidate[:1].lower() + candidate[1:] \
             if candidate and not candidate[1:2].isupper() else candidate
         if candidate not in candidates \
-                and not label_fragment_reasons(candidate):
+                and not label_fragment_reasons(candidate) \
+                and not _teaching_qa.semantic_label_reasons(candidate):
             candidates.append(candidate)
 
     def finite_at(clean, start=1):
@@ -6051,13 +6149,14 @@ def _flagship_label(source: str, fallback: str = "",
     for i in range(len(words) - 1):
         candidate = f"{words[i]} {words[i + 1]}".lower()
         if candidate not in avoid and not label_fragment_reasons(
+                candidate) and not _teaching_qa.semantic_label_reasons(
                 candidate):
             return candidate
-    for candidate in ("mechanism step", "proof step", "loop step",
-                      "next step"):
+    for candidate in ("checking code", "watching results",
+                      "testing failure", "naming assumption"):
         if candidate not in avoid:
             return candidate
-    return "final step"
+    return "checking failure"
 
 
 def _flagship_comment_labels(topic: Topic, lesson: _Lesson,
@@ -6070,6 +6169,8 @@ def _flagship_comment_labels(topic: Topic, lesson: _Lesson,
             clean_label = " ".join(str(label).split()).strip(" .")
             if 2 <= len(clean_label.split()) <= 3 and \
                     not label_fragment_reasons(clean_label) and \
+                    not _teaching_qa.semantic_label_reasons(
+                        clean_label) and \
                     clean_label.lower() not in seen_board:
                 picked = clean_label
             else:
@@ -6092,8 +6193,8 @@ def _flagship_comment_labels(topic: Topic, lesson: _Lesson,
         labels.append(label)
         seen.add(label.lower())
     while len(labels) < 3:
-        label = ("the mechanism step", "the proof step",
-                 "the loop step")[len(labels)]
+        label = ("checking code", "watching results",
+                 "testing failure")[len(labels)]
         labels.append(label)
     return labels
 
@@ -6124,7 +6225,7 @@ def _flagship_short_hook(topic: Topic, lesson: _Lesson,
     curiosity = getattr(topic, "content_kind", "coding") == "curiosity"
     if board and board.get("hook_line"):
         hook = _sentence(str(board["hook_line"]))
-        if angle == "myth-busting" and curiosity:
+        if angle == "myth-busting":
             return "Actually, " + _lower_first(hook)
         return hook
     if curiosity:
@@ -6156,14 +6257,14 @@ def _flagship_short_hook(topic: Topic, lesson: _Lesson,
             text for _, text in _sentence_candidates(
                 lesson.hook, lesson.name)]
         for candidate in candidates:
-            if len(candidate.split()) <= 12 and \
+            if len(candidate.split()) <= 14 and \
                     re.search(
                         r"\d|\?|\b(?:stop|never|mistake|wrong|trap|"
                         r"costs?|breaks?|broken|fails?|failure|secret|"
                         r"warning|avoid|lose|losing|slow|slower|faster|"
                         r"hidden|nobody|everyone|most developers|"
                         r"interview|production|bug|crash|danger|risk|"
-                        r"before you|test|surpris\w*|actually|quietly|"
+                        r"before you|test|surpris\w*|actually|quietly|silently|"
                         r"silently|expensive|waste|painful|hard way|"
                         r"backwards|myth|lie|stale\w*|traps|leaks?|"
                         r"duplicate|corrupt|vulnerable|attack|stolen|"
@@ -6179,26 +6280,24 @@ def _flagship_short_hook(topic: Topic, lesson: _Lesson,
                         re.IGNORECASE):
                     return "Actually, " + _lower_first(candidate)
                 return candidate
-    if angle != "core":
-        compile_time = lesson.domain == "compile-time"
-        templates = {
-            "common-mistake":
-                f"Most developers get {name} backwards.",
-            "interview": f"Interviewers probe hidden {name} traps.",
-            "real-world": f"In production, {name} bites hard.",
-            "comparison": f"Choosing {name} wrong costs you.",
-            "myth-busting": None,  # belief + Wrong below
-            "performance": f"{name} quietly costs you performance.",
-            "security": f"{name} hides real security bugs.",
-            "career": f"Reviewers spot hidden {name} assumptions.",
-            "checklist": (
-                f"Check {name} before broken types merge."
-                if compile_time else
-                f"Check {name} before broken code ships."),
-        }
-        hook = templates.get(angle)
-        if hook:
-            return _sentence(hook[:1].upper() + hook[1:])
+    # Angle lead + lesson-specific belief/stakes; never a generic
+    # template hook ("Reviewers spot hidden X assumptions") that
+    # fits every lesson and teaches nothing.
+    angle_lead = {
+        "common-mistake": "Common mistake: ",
+        "interview": "Interview trap: ",
+        "real-world": "In production: ",
+        "comparison": "Choose carefully: ",
+        "checklist": "Before you ship: ",
+        "performance": "Performance trap: ",
+        "security": "Security trap: ",
+        "career": "In review: ",
+    }.get(angle, "")
+    def _angle_wrap(text: str) -> str:
+        if not angle_lead or text.lower().startswith(
+                angle_lead.strip().lower()):
+            return text
+        return angle_lead + _lower_first(text)
     belief = _false_belief(lesson)
     misconception = (lesson.misconception or "").lower()
     inverted = bool(re.search(
@@ -6215,7 +6314,7 @@ def _flagship_short_hook(topic: Topic, lesson: _Lesson,
         short = next((text for _, text in candidates
                       if len(text.split()) <= 9), belief)
         if len(short.split()) <= 11:
-            return short + " Wrong."
+            return _angle_wrap(short + " Wrong.")
     # Grounded stakes from authored material, never a template
     # belief the lesson does not actually teach against.
     stakes = _hook_stakes(
@@ -6237,7 +6336,7 @@ def _flagship_short_hook(topic: Topic, lesson: _Lesson,
         r"break|breaks|broken|fail|fails|failure|secret|warning|avoid|"
         r"lose|losing|slow|slower|faster|hidden|nobody|everyone|"
         r"most developers|interview|production|bug|crash|danger|risk|"
-        r"before you|test|surpris\w*|actually|quietly|silently|"
+        r"before you|test|surpris\w*|actually|quietly|silently|silently|"
         r"expensive|waste|painful|hard way|backwards|myth|lie|stale|"
         r"leak|leaks|duplicate|corrupt|vulnerable|attack|stolen|"
         r"breach|downtime|outage|race|deadlock|abuse)\b",
@@ -6247,14 +6346,14 @@ def _flagship_short_hook(topic: Topic, lesson: _Lesson,
                 and not re.search(r"\b(wrong|actually)\b",
                                   stakes, re.IGNORECASE):
             return "Actually, " + _lower_first(stakes)
-        return stakes
+        return _angle_wrap(stakes)
     fallback = _coding_stakes_fallback(
         lesson.name, topic.slug + angle, lesson.domain)
     if (angle == "myth-busting" or "myth" in title.lower()) \
             and not re.search(r"\b(wrong|actually)\b", fallback,
                               re.IGNORECASE):
         return "Actually, " + _lower_first(fallback)
-    return fallback
+    return _angle_wrap(fallback)
 
 _FILLER_ADVERBS = (
     "actually", "deliberately", "automatically", "exactly", "simply",
@@ -6263,7 +6362,8 @@ _FILLER_ADVERBS = (
     "properly", "safely", "cleanly", "instantly", "eventually",
     "perfectly", "genuinely", "already", "still", "also", "even",
     "only", "then", "now", "later", "earlier", "together",
-    "suddenly", "quietly", "gently", "slowly", "quickly",
+    "suddenly", "gently", "slowly", "quickly", "separately",
+    "expensively", "otherwise",
     "completely", "entirely", "totally", "mostly", "mainly",
     "largely", "nearly", "almost", "roughly", "exactly")
 _VAGUE_WORDS = frozenset({
@@ -6353,13 +6453,21 @@ def _agreement_reasons(text: str) -> list[str]:
         reasons.append(
             f"singular subject '{singular_base.group(1)}' with "
             f"base verb '{singular_base.group(2)}'")
-    if re.search(r"\b(?:signs|menus|photos|files|users|requests|"
-                 r"instances|workers|jobs|rows|keys|services|"
-                 r"devices|apps|pages|images|values|types|"
-                 r"properties|functions|components|options|"
-                 r"rules|steps|labels|words|letters|pixels|"
-                 r"frames|signals|points|beats|chapters) is\b",
-                 lowered):
+    # A gerund subject is singular: "Mixing actions and
+    # assertions is safe" / "Relying on cookies is safe" — the
+    # plural noun before "is" is the gerund's object, not the
+    # subject.
+    gerund_subject = bool(re.match(
+        r"^\s*\w+ing\b", text.strip(), re.IGNORECASE))
+    if not gerund_subject and re.search(
+            r"\b(?:signs|menus|photos|files|users|requests|"
+            r"instances|workers|jobs|rows|keys|services|"
+            r"devices|apps|pages|images|values|types|"
+            r"properties|functions|components|options|"
+            r"rules|steps|labels|words|letters|pixels|"
+            r"frames|signals|points|beats|chapters|cookies|"
+            r"assertions|actions|objects|details) is\b",
+            lowered):
         reasons.append("plural subject with 'is'")
     return reasons
 
@@ -6452,7 +6560,8 @@ def _beat_candidate_ok(text: str, heading: str = "",
                 "may", "might", "is", "are", "was", "were") \
                 and not first.endswith("s") \
                 and not (i >= 1 and first in (
-                    "clone", "use", "check", "load", "contract",
+                    "clone", "use", "check", "load", "contract", "test",
+                    "chain",
                     "input", "success", "hotspot", "trap", "cross")) \
                 and not (i == 2 and clean[0] in ("a", "an", "the")) \
                 and not ("," in text and second in ("are", "were")):
@@ -6568,8 +6677,13 @@ def _drop_filler(text: str, articles: bool = False) -> str:
     cleaned = re.sub(pattern, "", text, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bset of\s+", "", cleaned, flags=re.IGNORECASE)
     if articles:
+        # "but the cache keeps..." — the article after a contrast
+        # conjunction is grammar, not filler (sample17).
+        cleaned = re.sub(r"\bbut the\s+", "but \x00 ", cleaned,
+                         flags=re.IGNORECASE)
         cleaned = re.sub(r"\b(?:the|a|an)\s+", "", cleaned,
                          flags=re.IGNORECASE)
+        cleaned = cleaned.replace("\x00", "the")
     cleaned = re.sub(r"\s+([,.;:])", r"\1", cleaned)
     cleaned = " ".join(cleaned.split())
     return cleaned[:1].upper() + cleaned[1:] if cleaned else cleaned
@@ -6592,15 +6706,17 @@ def _drop_pp_variant(text: str) -> str:
         if clean[i] not in ("inside", "in", "on", "at", "from",
                             "under", "over", "through", "within",
                             "between", "behind", "beyond",
-                            "across"):
+                            "across", "with"):
             continue
-        end = i + 1
-        if end < len(clean) and clean[end] in (
-                "the", "a", "an", "your", "its", "their", "this",
-                "that"):
-            end += 1
-        end += 1  # PP object noun
-        if end < len(clean) and has_finite_verb([clean[end]]):
+        # PP object may be determiner + modifier + noun ("with a
+        # never check turns..."): try each object length and keep
+        # the first whose following word is the finite verb. A
+        # verb-homograph object ("on write prevents") only counts
+        # when a determiner marks it as a noun phrase, otherwise
+        # the homograph itself is the object.
+        for end in range(min(i + 4, len(clean) - 1), i + 1, -1):
+            if not has_finite_verb([clean[end]]):
+                continue
             kept = words[:i] + words[end:]
             if len(kept) >= 5:
                 return " ".join(kept) + "."
@@ -6622,6 +6738,49 @@ def _drop_trailing_pp(text: str) -> str:
                     _clean_words(" ".join(kept))):
                 return " ".join(kept) + "."
     return ""
+
+
+def _meaning_preserved(source: str, candidate: str) -> bool:
+    """Compression keeps both mechanism clauses and named channels."""
+    if not candidate:
+        return False
+    _semantic = _teaching_qa.semantic_completeness_reasons(
+        [{"kind": "point", "narration": candidate}])
+    if _clean_words(source)[:1] in (["it"], ["this"], ["that"],
+                                    ["they"]):
+        # Authored pronoun subject: antecedent is the hook /
+        # previous beat ("It blocks the app..."), not a fragment.
+        _semantic = [r for r in _semantic
+                     if "pronoun consequence" not in r]
+    if _semantic:
+        return False
+    if ";" in source and re.match(
+            r"^(?:queue|dedupe|cap|retry|park|check|watch|try|"
+            r"choose|avoid|set|use|keep|name|test)\b",
+            source.strip(), re.IGNORECASE):
+        tail_terms = content_words(source.split(";", 1)[1])
+        if tail_terms and len(
+                tail_terms & content_words(candidate)) < min(
+                2, len(tail_terms)):
+            return False
+    if " into " in f" {source.lower()} " and re.search(
+            r"\b(?:turn|turns|convert|converts|transform|"
+            r"transforms|put|puts|move|moves|send|sends|queue|"
+            r"queues|split|splits)\b[^.]*\binto\b",
+            source, re.IGNORECASE):
+        # Transformation result is the mechanism ("turns adding
+        # a state into compile errors"); a method tail ("build
+        # types by interpolating ... into a pattern") may drop.
+        tail_terms = content_words(source.lower().split(" into ", 1)[1])
+        if " into " not in f" {candidate.lower()} " or not (
+                tail_terms & content_words(candidate)):
+            return False
+    named = {w.lower() for w in re.findall(
+        r"\b(?:push|email|sms)\b", source, re.I)}
+    if len(named) >= 2 and not named.issubset(
+            set(_clean_words(candidate))):
+        return False
+    return True
 
 
 def _sentence_candidates(source: str, heading: str = "",
@@ -6656,7 +6815,7 @@ def _sentence_candidates(source: str, heading: str = "",
             # truncated from it ("...by structure rather") is a
             # fragment, not a beat.
             add(checklist, 1.0, full)
-    separators = ("; ", " — ", ", so ", ", because ", ", when ",
+    separators = ("; ", " — ", ", then ", ", so ", ", because ", ", when ",
                   ", which ", ", while ", ", but ", ", and ", ", ",
                   " before ", " without ", " instead of ", " if ",
                   " rather than ", ": ", " when ", " while ",
@@ -6753,7 +6912,26 @@ def _sentence_candidates(source: str, heading: str = "",
         if exemplified != text:
             add(exemplified, penalty + 1.0, src)
         purpose = re.sub(
-            r"\s+to\s+\w+(?:\s+\w+){0,3}\.?$", ".", text)
+            r"\s+to\s+(?:follow|keep|make|avoid|prevent|reduce|"
+            r"improve|protect|connect|reach|serve|handle|support|"
+            r"cancel|collect|store|send|show|hide|build|create|"
+            r"power|drive|let|allow|help|give|take|get|use|run|"
+            r"work|stay|become|turn|convert|move|put|add|remove|"
+            r"check|test|measure|find|see|read|write|load|save|"
+            r"share|track|identify|recognise|recognize|translate|"
+            r"detect|estimate|guess|belong|apply|count|gather|"
+            r"reserve|shift|reflect|suffer|preserve|blend|"
+            r"determine|define|control|smooth|permit|satisfy|"
+            r"travel|cross|bounce|scatter|absorb|emit|radiate|"
+            r"conduct|insulate|heat|cool|warm|freeze|melt|expand|"
+            r"contract|shrink|stretch|twist|vibrate|rotate|spin|"
+            r"orbit|pull|push|attract|repel|lift|sink|float|flow|"
+            r"leak|spill|pour|drip|spray|glow|shine|flash|flicker|"
+            r"fade|dim|brighten|darken|sharpen|soften|blur|zoom|"
+            r"magnify|listen|speak|talk|whisper|shout|ring|buzz|"
+            r"beep|chirp|hum|click|inflate|deflate|swell|generate|"
+            r"produce|pick|select|prefer)\b.*$", ".", text,
+            flags=re.IGNORECASE)
         if purpose != text and len(purpose.split()) >= 6:
             add(purpose, penalty + 1.2, src)
         # Progressive trailing-PP drop: each shorter form must
@@ -6787,6 +6965,109 @@ def _sentence_candidates(source: str, heading: str = "",
         trailing_instead = re.sub(r"\s+instead\.?$", ".", text)
         if trailing_instead != text:
             add(trailing_instead, penalty + 0.8, src)
+        # Into-phrase before a safety belief: "Mixing actions
+        # and assertions into one test is safe" -> belief alone.
+        into_belief = re.sub(
+            r"\s+into\s+[^.]*?(?=\s+is\s+(?:safe|fine)\.)",
+            "", text, flags=re.IGNORECASE)
+        if into_belief != text and len(into_belief.split()) >= 6:
+            add(into_belief, penalty + 1.2, src)
+            add(_drop_filler(into_belief, articles=True),
+                penalty + 1.8, src)
+        # Or-alternative adjective: "create training or
+        # evaluation examples" -> "create training examples".
+        or_adj = re.sub(r"\s+or\s+\w+(?=\s+\w+\.)", "", text)
+        if or_adj != text and len(or_adj.split()) >= 6:
+            add(or_adj, penalty + 1.4, src)
+        # Especially tail: "should end with error handling,
+        # especially fire and forget background operations" ->
+        # the rule alone.
+        especially = re.sub(r",?\s+especially\b.*$", ".", text)
+        if especially != text and len(especially.split()) >= 6:
+            add(especially, penalty + 1.0, src)
+        # Using-gerund method tail, like by-gerund below.
+        using_gerund = re.sub(r"\s+using\s+\w+ing\b.*$", ".", text)
+        if using_gerund != text and len(using_gerund.split()) >= 5:
+            add(using_gerund, penalty + 1.0, src)
+        # Which-is-why: tail stands alone, or head + so + tail
+        # core ("Most objects die young, so generational
+        # collection focuses effort").
+        why_match = re.match(
+            r"^(.+?),?\s+which is why\s+(.+)$",
+            text.rstrip("."), re.IGNORECASE)
+        if why_match:
+            tail = why_match.group(2).strip()
+            add(tail[:1].upper() + tail[1:] + ".",
+                penalty + 1.2, src)
+            add(f"{why_match.group(1)}, so {tail}.",
+                penalty + 1.0, src)
+            add(_drop_filler(f"{why_match.group(1)}, so {tail}.",
+                             articles=True), penalty + 1.6, src)
+        # Trailing by-gerund method tail: "build string union
+        # types by interpolating other literal types into a
+        # pattern" -> the mechanism clause alone.
+        by_gerund = re.sub(r"\s+by\s+\w+ing\b.*$", ".", text)
+        if by_gerund != text and len(by_gerund.split()) >= 5:
+            add(by_gerund, penalty + 1.0, src)
+        # Zero-relative modal tail: "...into systems many
+        # employees can search later" -> "...into systems".
+        zero_relative = re.sub(
+            r"\s+(?:many|most|some|few|several)\s+\w+\s+"
+            r"(?:can|could|will|would|may|might)\b.*$", ".", text)
+        if zero_relative != text and \
+                len(zero_relative.split()) >= 5:
+            add(zero_relative, penalty + 1.0, src)
+        # List item before a time adverb: "Test compressing
+        # images and videos first" -> "Test compressing images
+        # first" (joined list shortened, never cut mid-list).
+        and_noun = re.sub(
+            r"\s+and\s+\w+(?=\s+(?:first|then|before|after)\b)",
+            "", text)
+        if and_noun != text:
+            add(and_noun, penalty + 1.0, src)
+            add(_drop_filler(and_noun, articles=True),
+                penalty + 1.6, src)
+        # Colon gerund tail as its own clause: "Capture is by
+        # reference: mutating the variable later is visible
+        # inside every closure that captured it" -> "Mutating
+        # variable later is visible inside closures".
+        colon_tail = re.match(
+            r"^.+?:\s+(\w+ing)\s+(?:the|a|an)\s+(\w+)\s+"
+            r"(later|earlier|afterwards?)\s+(is|are)\s+(\w+)\s+"
+            r"inside\s+every\s+(\w+)\b.*$",
+            text.rstrip("."), re.IGNORECASE)
+        if colon_tail:
+            add(f"{colon_tail.group(1)[:1].upper()}"
+                f"{colon_tail.group(1)[1:]} {colon_tail.group(2)} "
+                f"{colon_tail.group(3)} {colon_tail.group(4)} "
+                f"{colon_tail.group(5)} inside "
+                f"{colon_tail.group(6)}s.", penalty + 1.0, src)
+        # "to each client type" -> "to client types".
+        each_plural = re.sub(
+            r"\beach\s+(\w+)\s+(\w+?)s?\b",
+            lambda m: f"{m.group(1)} {m.group(2)}s", text)
+        if each_plural != text:
+            add(each_plural, penalty + 1.0, src)
+            add(_drop_filler(each_plural, articles=True),
+                penalty + 1.6, src)
+        # "because they never keep X alive" -> "without keeping
+        # X alive".
+        never_keep = re.sub(
+            r"\bbecause\s+(?:they|it)\s+never\s+(\w+)\b",
+            lambda m: "without " + (
+                m.group(1)[:-1] + "ing"
+                if m.group(1).endswith("e")
+                and not m.group(1).endswith("ee")
+                else m.group(1) + "ing"), text,
+            flags=re.IGNORECASE)
+        if never_keep != text:
+            add(never_keep, penalty + 1.0, src)
+        # SameSite already names the site relation: "SameSite
+        # cookies limit cross site cookie sending" -> "...limit
+        # cookie sending".
+        if "samesite" in text.lower():
+            add(re.sub(r"\bcross site\s+", "", text,
+                       flags=re.IGNORECASE), penalty + 1.0, src)
         participle_tail = re.sub(
             r"\s+(?:used|made|built|designed|written|stored|"
             r"measured|calculated|generated)\s+(?:in|by|for|with)"
@@ -6826,7 +7107,7 @@ def _sentence_candidates(source: str, heading: str = "",
             r"\b(?:precise|unique|full|reusable|sensitive|distant|"
             r"several|modern|simple|complete|everyday|visual|"
             r"genuine|careful|quick|tall|outdoor|downloaded|"
-            r"magnetic|old|new|real|actual|specific|certain|"
+            r"magnetic|old|new|real|actual|specific|certain|unrelated|enormous|unstructured|unbounded|rotating|hidden|"
             r"particular|general|overall|total|entire|whole|"
             r"single|individual|separate|different|various|"
             r"multiple|numerous|countless|endless)\s+", "", text,
@@ -6859,6 +7140,13 @@ def _sentence_candidates(source: str, heading: str = "",
                                maxsplit=1)[0]
         if unlike_head != text and len(unlike_head.split()) >= 6:
             add(unlike_head.rstrip(",;:") + ".", penalty + 1.0, src)
+        everywhere_tail = re.sub(
+            r"\s+everywhere\b.*$", ".", text)
+        if everywhere_tail != text and \
+                len(everywhere_tail.split()) >= 6:
+            add(everywhere_tail, penalty + 1.0, src)
+            add(_drop_pp_variant(everywhere_tail),
+                penalty + 1.6, src)
         though_head = re.sub(r"\s+though\b.*$", ".", text)
         if though_head != text and len(though_head.split()) >= 6:
             add(though_head, penalty + 0.8, src)
@@ -7011,7 +7299,7 @@ def _sentence_candidates(source: str, heading: str = "",
             r"\b(?:precise|unique|full|reusable|sensitive|distant|"
             r"several|modern|simple|complete|everyday|visual|"
             r"genuine|careful|quick|tall|outdoor|downloaded|"
-            r"magnetic|old|new|real|actual|specific|certain|"
+            r"magnetic|old|new|real|actual|specific|certain|unrelated|enormous|unstructured|unbounded|"
             r"particular|general|overall|total|entire|whole|"
             r"single|individual|separate|different|various|"
             r"multiple|numerous|countless|endless|occasional|"
@@ -7040,6 +7328,21 @@ def _sentence_candidates(source: str, heading: str = "",
         # not, and stays rejected.
         if not _beat_candidate_ok(
                 text, heading, src, allow_pronoun=penalty < 4.0):
+            continue
+        if not _meaning_preserved(src, text):
+            continue
+        # Compression must not drop a whole mechanism clause:
+        # "Queue event first; workers pick push, email, or SMS"
+        # cannot become "...workers pick push".
+        if ";" in src:
+            tail = src.split(";", 1)[1]
+            tail_terms = content_words(tail)
+            if tail_terms and len(tail_terms & content_words(text)) < min(2, len(tail_terms)):
+                continue
+        named = {w.lower() for w in re.findall(
+            r"\b(?:push|email|sms)\b", src, re.I)}
+        if len(named) >= 2 and not named.issubset(
+                set(_clean_words(text))):
             continue
         words = text.split()
         length = len(words)
@@ -7297,7 +7600,9 @@ def _tradeoff_rule_candidates(part: str) -> list[tuple[float, str]]:
                 "cannot", "pause", "pauses"):
             return False
         text = " ".join(x + ["when"] + y)
-        return not _agreement_reasons(text)
+        return not _agreement_reasons(text) and not \
+            _teaching_qa.semantic_completeness_reasons(
+                [{"kind": "diagram", "narration": text + "."}])
 
     original = content_words(part)
     scored = []
@@ -7366,11 +7671,8 @@ def _proof_candidates(topic: Topic, lesson: _Lesson,
         sources.append(walk)
     sources.extend(lesson.points[3:])
     sources.extend(lesson.checklist)
-    sources.extend([lesson.fact, lesson.payoff, lesson.example])
-    for pitfall in lesson.pitfalls:
-        consequence = consequence_clause(pitfall)
-        if consequence:
-            sources.append(consequence)
+    sources.extend(_sentences(lesson.example))
+    sources.extend([lesson.fact, lesson.payoff])
     scored: list[tuple[float, str]] = []
     for source in sources:
         if not source or not str(source).strip():
@@ -7379,7 +7681,9 @@ def _proof_candidates(topic: Topic, lesson: _Lesson,
         if any(marker in text.lower() for marker in (
                 "read the code in order", "checking each line",
                 "watch the corrected code", "then verify the next",
-                "then watch the result")):
+                "then watch the result", "name the exact",
+                "prove it on", "picture the order",
+                "picture order")):
             continue
         variants = [text]
         variants.extend(
@@ -7389,7 +7693,7 @@ def _proof_candidates(topic: Topic, lesson: _Lesson,
             words = variant.split()
             if not 4 <= len(words) <= 11:
                 continue
-            if any(_similar(variant, said) >= 0.45
+            if any(_similar(variant, said) >= 0.35
                    for said in spoken if said):
                 continue
             # Containment: a proof that merely restates a beat
@@ -7398,7 +7702,7 @@ def _proof_candidates(topic: Topic, lesson: _Lesson,
             variant_words = content_words(variant)
             if variant_words and any(
                     len(variant_words & content_words(said))
-                    / len(variant_words) >= 0.8
+                    / len(variant_words) >= 0.65
                     for said in spoken if said):
                 continue
             if _clean_words(variant) and \
@@ -7406,6 +7710,9 @@ def _proof_candidates(topic: Topic, lesson: _Lesson,
                 continue
             if len(words) >= 6 and not _beat_candidate_ok(
                     variant, "", text):
+                continue
+            if _teaching_qa.semantic_completeness_reasons(
+                    [{"kind":"code","narration":variant}]):
                 continue
             if len(words) < 6 and label_fragment_reasons(
                     variant.rstrip(".!?")):
@@ -7554,6 +7861,13 @@ def _loop_candidates(topic: Topic, lesson: _Lesson,
             if candidate not in out:
                 out.append(candidate)
         return out or [_sentence(topic.bridge)]
+    application = str((board or {}).get("application_line") or "")
+    if application and angle == "comparison" and \
+            (board or {}).get("kind") == "notification_system":
+        return ["Choose queue when latency matters; choose sync "
+                "when harmless."]
+    if application:
+        return [_sentence(application)]
     if angle == "comparison":
         # Decision criteria from the lesson's own checklist
         # labels, naming both title options when offered.
@@ -7571,7 +7885,7 @@ def _loop_candidates(topic: Topic, lesson: _Lesson,
         labels = [_flagship_label(item)
                   for item in lesson.checklist[:2]]
         while len(labels) < 2:
-            labels.append("the mechanism step")
+            labels.append("checking code")
         def condition(label: str) -> str:
             if label.split()[0].lower().endswith("ing"):
                 return label
@@ -7683,6 +7997,81 @@ def _ensure_named_api_in_code(script: Script, topic: Topic,
     return script
 
 
+def _name_pronoun_subject(beat: str, topic: Topic,
+                          scenes: list) -> str:
+    """Replace a pronoun beat subject with its named antecedent.
+
+    "It aligns those frames..." -> "The phone aligns those
+    frames..." (previous beat subject); "It limits background
+    refresh..." -> "Battery saver limits..." (title subject).
+    Pronoun points are natural only with a named subject on
+    screen; QA rightly rejects a stranded pronoun.
+    """
+    if not re.match(r"^(?:It|This|That)\s+\w+(?:s|es)\b", beat):
+        return beat
+    subject = ""
+    for scene in reversed(scenes):
+        if scene.kind != "point":
+            continue
+        text = re.sub(r"^(?:One|Two|Three)\.\s+", "",
+                      scene.narration)
+        match = re.match(
+            r"^((?:The|Your|This|That)\s+\w+(?:\s+\w+)?)\s+"
+            r"(?:\w+(?:s|es)|is|are|was|were|has|have|can|"
+            r"could|will|would)\b",
+            text)
+        if match and match.group(1).lower() not in (
+                "this", "that"):
+            subject = match.group(1)
+            break
+    if not subject:
+        title = re.sub(r"\s*[#?].*$", "", topic.title or "")
+        match = re.search(
+            r"\b(?:does|do|is|are|did)\s+(.+?)\s+"
+            r"(?:actually\s+)?(?:do|work|turn|stick|look|sound|"
+            r"feel|happen|mean|matter|fail|break|change|stay|"
+            r"keep|show|send|use|make|hold|store|read|write|"
+            r"check|track|limit|block|align|merge|add|turn|"
+            r"create|decide|protect|bend|reflect|connect|"
+            r"follow|serve|run|get|go|come|take|give|need|"
+            r"want|know|see|hear|find|lose|save|spend|pay|"
+            r"charge|offer|sell|buy|receive|seem|become|"
+            r"remain|grow|fall|rise|drop|climb|focus|capture|"
+            r"record|play|stream|buffer|cache|evict|persist|"
+            r"survive|restart|recover|succeed|pass|miss|hit|"
+            r"reach|arrive|enter|exit|open|close|start|stop|"
+            r"begin|end|continue|pause|resume|wait|sleep|"
+            r"wake|lock|unlock|share|isolate|separate|combine|"
+            r"attach|detach|mount|register|subscribe|publish|"
+            r"emit|listen|trigger|invoke|return|throw|raise|"
+            r"retry|abort|cancel|schedule|queue|drain|flush|"
+            r"commit|crop|estimate|guess|belong|apply|count|"
+            r"gather|reserve|shift|suffer|preserve|blend|"
+            r"convert|trap|transfer|align|wash|flip|reverse|"
+            r"notice|contain|include|consist|describe|explain|"
+            r"indicate|represent|govern|determine|define|"
+            r"control|smooth|permit|satisfy|move|travel|cross|"
+            r"bounce|scatter|absorb|radiate|conduct|insulate|"
+            r"heat|cool|warm|freeze|melt|expand|contract|"
+            r"shrink|stretch|twist|vibrate|rotate|spin|orbit|"
+            r"pull|push|attract|repel|lift|sink|float|flow|"
+            r"leak|spill|pour|drip|spray|glow|shine|flash|"
+            r"flicker|fade|dim|brighten|darken|sharpen|soften|"
+            r"blur|zoom|magnify|talk|whisper|shout|ring|buzz|"
+            r"beep|chirp|hum|click|inflate|deflate|swell|"
+            r"generate|produce|build|pick|select|prefer)\b",
+            title, re.IGNORECASE)
+        if match:
+            subject = " ".join(match.group(1).split()[-3:])
+            subject = subject[:1].upper() + subject[1:]
+        elif re.search(r"\bask app not to track\b", title,
+                       re.IGNORECASE):
+            subject = "The prompt"
+    if not subject or len(subject.split()) > 3:
+        return beat
+    return re.sub(r"^(?:It|This|That)\b", subject, beat, count=1)
+
+
 def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
     lesson = _lesson_for(topic)
     board = _storyboard.storyboard_for(topic)
@@ -7730,10 +8119,17 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                       if len(_spoken_natural(text).split()) >= 6] \
                 or candidates
             within = [text for text in usable
-                      if 6 <= len(text.split()) <= 8]
-            if within:
-                beat = min(within,
-                           key=lambda text: len(text.split()))
+                      if 6 <= len(text.split()) <= 10]
+            # A beat restating the hook belief (QA repeated-
+            # sentence measure) teaches nothing new: prefer the
+            # next complete candidate (consequence form).
+            fresh = [text for text in within
+                     if _repeat_similarity(
+                         text, scenes[0].narration) < 0.65]
+            if fresh:
+                beat = fresh[0]
+            elif within:
+                beat = within[0]
             else:
                 # No concise candidate: shortest complete one
                 # wins over a longer ranked full sentence, because
@@ -7743,6 +8139,7 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                            key=lambda text: len(text.split()))
         else:
             beat = _sentence(point)
+        beat = _name_pronoun_subject(beat, topic, scenes)
         # Heading/on-screen label follows the spoken beat so
         # grounding QA and captions never describe a dropped
         # clause instead of the mechanism actually taught.
@@ -7753,8 +8150,60 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             body=_bullet(heading, 7),
             narration=leads[i] + beat,
             bullets=(f"{i + 1} / 3",)))
+    # A beat that repeats the hook belief teaches nothing new:
+    # replace it with the consequence/checklist form.
+    for i, scene in enumerate(scenes[1:4], start=0):
+        if _similar(scene.narration, scenes[0].narration) >= 0.35 \
+                or _repeat_similarity(
+                    scene.narration, scenes[0].narration) >= 0.65:
+            replacements = []
+            for pitfall in lesson.pitfalls:
+                consequence = consequence_clause(pitfall)
+                if consequence:
+                    replacements.append(consequence)
+            replacements.extend(lesson.points[3:])
+            replacements.extend(lesson.checklist[3:])
+            replacements.extend(
+                [lesson.fact, lesson.payoff, lesson.example,
+                 lesson.problem])
+            replacements.extend(lesson.checklist)
+            for replacement in replacements:
+                if not replacement:
+                    continue
+                candidates = [text for _, text in _sentence_candidates(
+                    replacement, _point_heading(replacement))]
+                candidate = next((c for c in candidates
+                                  if 6 <= len(c.split()) <= 11
+                                  and _similar(c, replacement) >= 0.5
+                                  and _repeat_similarity(
+                                      c, scenes[0].narration) < 0.65
+                                  and all(_repeat_similarity(
+                                              c, other.narration) < 0.65
+                                          for other in scenes[1:4]
+                                          if other is not scene)), "")
+                if candidate:
+                    scene.narration = leads[i] + candidate
+                    heading = _chip_label(candidate)
+                    scene.heading = f"{i + 1}. {heading}"
+                    scene.chapter = scene.heading
+                    scene.body = _bullet(heading, 7)
+                    break
     spoken = tuple(sc.narration for sc in scenes)
-    scenes.append(_flagship_proof_scene(topic, lesson, board, spoken))
+    proof_scene = _flagship_proof_scene(topic, lesson, board, spoken)
+    if any(_similar(proof_scene.narration, said) >= 0.55
+           for said in spoken):
+        for candidate in _proof_candidates(topic, lesson, spoken):
+            narration = candidate
+            if proof_scene.kind == "code":
+                body = candidate.rstrip(".")
+                body = body[:1].lower() + body[1:] \
+                    if body and not body[1:2].isupper() else body
+                narration = f"Fix: {body}."
+            if all(_similar(narration, said) < 0.45
+                   for said in spoken):
+                proof_scene.narration = narration
+                break
+    scenes.append(proof_scene)
     causal_elsewhere = bool(re.search(
         r"\b(because|so|therefore|before|after|first|makes|"
         r"causes)\b|that(?:'s| is) why",
@@ -7783,6 +8232,12 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
     loop = min(loop_pool, key=lambda c: len(c.split())) \
         if loop_pool else _flagship_loop_sentence(
             topic, lesson, board, script.angle)
+    if re.search(r"\bwhy\b", title, re.IGNORECASE) and not \
+            causal_elsewhere and not re.search(
+                r"\b(?:because|so|therefore|before|after|first|"
+                r"makes|causes)\b|that(?:'s| is) why", loop,
+                re.IGNORECASE):
+        loop = "That's why " + _lower_first(loop)
     scenes.append(Scene(
         kind="recap", heading="Loop", chapter="Loop",
         body=_bullet(loop, 7), bullets=(), narration=loop))
@@ -7801,6 +8256,11 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     lesson_format=script.lesson_format,
                     duration_tier=script.duration_tier)
     result = _ensure_named_api_in_code(result, topic, lesson)
+    # Naturalise before fitting: breathable splitting / spoken
+    # forms change the prosody estimate, so fitting the raw form
+    # could land <=44.85s and then naturalise over the 45s band.
+    result = _naturalise_script_narration(result)
+    scenes = result.scenes
     # Fit 30-45s by choosing shorter COMPLETE candidates for
     # proof/loop/beats/labels, longest scene first. Never truncate
     # a sentence, drop a beat/proof/loop, or rush the voice: if no
@@ -7814,16 +8274,20 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             for i, label in enumerate(new_labels))
 
     guard = 0
-    while result.estimated_seconds() > 44.4 and guard < 48:
+    while result.estimated_seconds() > 44.85 and guard < 48:
         guard += 1
         progressed = False
         # Shorter complete comment labels (2 words where possible).
         shorter = []
         seen: set[str] = set()
+        board_labels = {str(x).lower() for x in
+                        ((board or {}).get("comment_labels") or [])}
         for label in labels:
-            options = [c for c in _label_candidates(label)
-                       if len(c.split()) < len(label.split())
-                       and c.lower() not in seen]
+            options = [] if label.lower() in board_labels else [
+                c for c in _label_candidates(label)
+                if len(c.split()) < len(label.split())
+                and c.lower() not in seen
+                and not _teaching_qa.semantic_label_reasons(c)]
             chosen = options[0] if options else label
             shorter.append(chosen)
             seen.add(chosen.lower())
@@ -7831,7 +8295,7 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             labels = shorter
             set_cta(labels)
             progressed = True
-            if result.estimated_seconds() <= 44.4:
+            if result.estimated_seconds() <= 44.85:
                 break
         # Proof: shorter tradeoff pair / proof candidate.
         proof = scenes[-3]
@@ -7860,31 +8324,26 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                                 candidate.split()):
                             candidate = short
                 if len(candidate.split()) < proof.words and \
-                        candidate.lower().count("choose") >= 2:
+                        candidate.lower().count("choose") >= 2 and \
+                        not _teaching_qa.semantic_completeness_reasons(
+                            [{"kind": "diagram",
+                              "narration": candidate}]):
                     proof.narration = candidate
                     progressed = True
                     break
-            if proof.words > 8 and proof.narration.lower().count(
-                    "choose ") >= 2:
-                candidate = re.sub(
-                    r"\bwhen \w+ (urgent|matters|available|"
-                    r"possible|needed)\b", r"when \1",
-                    proof.narration, flags=re.IGNORECASE)
-                if len(candidate.split()) < proof.words:
-                    proof.narration = candidate
-                    progressed = True
         elif proof.kind in ("diagram", "fact", "chapter") \
                 and proof.words > 6:
-            low = proof.narration.lower()
-            if low.startswith("prove"):
-                proof.narration = "Prove it on smallest case."
-                progressed = True
-            elif low.startswith("name"):
-                proof.narration = "Name exact behaviour code needs."
-                progressed = True
-            elif low.startswith("picture"):
-                proof.narration = "Picture order on screen."
-                progressed = True
+            # Never replace proof with meta narration ("Picture
+            # order on screen"); only a shorter complete authored
+            # candidate may fit the band.
+            for candidate in _proof_candidates(
+                    topic, lesson, spoken):
+                if len(candidate.split()) < proof.words and not \
+                        _teaching_qa.semantic_completeness_reasons(
+                            [{"kind":proof.kind,"narration":candidate}]):
+                    proof.narration = candidate
+                    progressed = True
+                    break
         elif proof.kind == "code":
             for candidate in _proof_candidates(
                     topic, lesson, spoken):
@@ -7892,20 +8351,34 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                 body = body[:1].lower() + body[1:] \
                     if body and not body[1:2].isupper() else body
                 narration = f"Fix: {body}."
-                if len(narration.split()) < proof.words:
+                if len(narration.split()) < proof.words and all(
+                        _similar(narration, other.narration) < 0.55
+                        and _repeat_similarity(
+                            narration, other.narration) < 0.65
+                        for other in scenes if other is not proof):
                     proof.narration = narration
                     progressed = True
                     break
-            if proof.words > 3:
-                proof.narration = "Fix: watch code."
-                progressed = True
-        if result.estimated_seconds() <= 44.4:
+            # No meta fallback: keeping a complete proof over
+            # band beats "Fix: watch code" inside it.
+        if result.estimated_seconds() <= 44.85:
             break
         # Hook: article/filler compression of the question only,
         # exact precious intro preserved.
         hook_scene = scenes[0]
-        hook_compressed = _drop_filler(
-            hook_scene.narration, articles=True)
+        hook_compressed = re.sub(
+            r"^(Hi precious viewers\. )(?:Common mistake|Interview "
+            r"trap|In production|Choose carefully|Before you ship|"
+            r"Performance trap|Security trap|In review):\s+",
+            r"\1", hook_scene.narration)
+        if hook_compressed != hook_scene.narration:
+            hook_compressed = hook_compressed[:len(
+                "Hi precious viewers. ")] + hook_compressed[
+                len("Hi precious viewers. "):][:1].upper() + \
+                hook_compressed[len("Hi precious viewers. ") + 1:]
+        else:
+            hook_compressed = _drop_filler(
+                hook_scene.narration, articles=True)
         if script.angle != "myth-busting" and \
                 "myth" not in title.lower():
             hook_compressed = re.sub(
@@ -7926,24 +8399,112 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             if len(without_head.split()) >= 6:
                 hook_compressed = without_head + "?"
         if len(hook_compressed.split()) < hook_scene.words and \
-                hook_compressed.rstrip().endswith((".", "?", "!")):
+                hook_compressed.rstrip().endswith((".", "?", "!")) and \
+                not (_STAKES_RE.search(hook_scene.narration)
+                     and not _STAKES_RE.search(hook_compressed)) and \
+                not ("actually" in hook_scene.narration.lower()
+                     and "actually" not in hook_compressed.lower()
+                     and "wrong" not in hook_compressed.lower()):
             hook_scene.narration = hook_compressed
             progressed = True
-            if result.estimated_seconds() <= 44.4:
+            if result.estimated_seconds() <= 44.85:
                 break
+        # Hook belief: shorter complete candidate form of the
+        # belief/stakes sentence itself (PP/adjective/list
+        # compression), exact intro and "Wrong." preserved, and
+        # never a restatement of a beat.
+        if result.estimated_seconds() > 44.85:
+            parts = _sentences(hook_scene.narration)
+            if len(parts) >= 2:
+                belief = parts[1]
+                tail = " ".join(parts[2:])
+                belief_pool = [text for _, text in
+                               _sentence_candidates(
+                                   belief, lesson.name)]
+                belief_pool += [
+                    _drop_pp_variant(belief),
+                    _drop_filler(belief, articles=True),
+                    re.sub(r"\s+(?:quietly|silently|expensively|"
+                           r"separately)(?:\s+and\s+\w+ly)?(?=\.)",
+                           "", belief, flags=re.IGNORECASE),
+                    # "Exposing nested queries that let clients
+                    # request enormous graphs is safe" -> belief
+                    # without the relative clause.
+                    re.sub(r"\s+that\b.*?(?=\s+is\s+"
+                           r"(?:safe|fine)\.)", "", belief,
+                           flags=re.IGNORECASE),
+                    re.sub(r",\s+\w+ing\b.*?(?=\s+is\s+"
+                           r"(?:safe|fine)\.)", "", belief,
+                           flags=re.IGNORECASE),
+                    re.sub(r"\s+and continues(?=\s+is\s+"
+                           r"(?:safe|fine)\.)", "", belief,
+                           flags=re.IGNORECASE),
+                    re.sub(r"\s+and production users feel it "
+                           r"first\.", " in production.", belief,
+                           flags=re.IGNORECASE),
+                    # "can't hold or serve your data" -> "can't
+                    # serve data": one verb of an or-pair suffices.
+                    re.sub(r"\b\w+\s+or\s+(?=\w+\s+(?:your|the|a|"
+                           r"an|this|that)\b)", "", belief,
+                           flags=re.IGNORECASE),
+                    re.sub(r"\b(?:more|most|very|really|just|"
+                           r"also|even|still|already|often|"
+                           r"usually|typically|generally|simply|"
+                           r"actually|its|their|our)\s+", "",
+                           belief, flags=re.IGNORECASE),
+                ]
+                _negation = re.search(
+                    r"\b(?:never|not|no|actually|wrong)\b",
+                    belief, re.IGNORECASE)
+                _stakes = _STAKES_RE.search(belief)
+                shorter_beliefs = [
+                    c for c in belief_pool
+                    if c and 5 <= len(c.split())
+                    < len(belief.split())
+                    and c.rstrip().endswith((".", "?", "!"))
+                    and _similar(c, belief) >= 0.4
+                    and not _agreement_reasons(c)
+                    and (not _negation or re.search(
+                        r"\b(?:never|not|no|actually|wrong)\b",
+                        c, re.IGNORECASE))
+                    and (not _stakes or _STAKES_RE.search(
+                        c + " " + tail))
+                    and (not belief.lower().startswith("actually")
+                         or c.lower().startswith("actually")
+                         or "wrong" in tail.lower())
+                    and (not re.search(r"\bbut\b", belief,
+                                       re.IGNORECASE)
+                         or re.search(r"\bbut\b", c,
+                                      re.IGNORECASE))
+                    and not _teaching_qa.point_fragment_reasons(c)
+                    and not _teaching_qa.
+                    semantic_completeness_reasons(
+                        [{"kind": "hook", "narration": c}])
+                    and all(_repeat_similarity(
+                                c, other.narration) < 0.65
+                            for other in scenes[1:4])]
+                if shorter_beliefs:
+                    chosen = min(shorter_beliefs,
+                                 key=lambda c: len(c.split()))
+                    hook_scene.narration = (
+                        "Hi precious viewers. " + chosen
+                        + (f" {tail}" if tail else ""))
+                    progressed = True
+                    if result.estimated_seconds() <= 44.85:
+                        break
         # Hook tail: a short sentence after the hook question can
         # go when the exact outro needs the seconds; the question
         # itself carries the pain/curiosity hook.
-        if result.estimated_seconds() > 44.4:
+        if result.estimated_seconds() > 44.85:
             m = re.match(
                 r"^(Hi precious viewers\. [^?]+\?)\s+"
                 r"[^.!?]{1,30}[.!]$", hook_scene.narration)
             if m and len(m.group(1).split()) >= 7:
                 hook_scene.narration = m.group(1)
                 progressed = True
-                if result.estimated_seconds() <= 44.4:
+                if result.estimated_seconds() <= 44.85:
                     break
-        if result.estimated_seconds() > 44.4:
+        if result.estimated_seconds() > 44.85:
             parts = _sentences(hook_scene.narration)
             if len(parts) >= 3 and len(parts[-1].split()) <= 4 \
                     and script.angle != "myth-busting" \
@@ -7954,9 +8515,9 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                 if len(kept.split()) >= 7:
                     hook_scene.narration = kept
                     progressed = True
-                    if result.estimated_seconds() <= 44.4:
+                    if result.estimated_seconds() <= 44.85:
                         break
-        if result.estimated_seconds() > 44.4:
+        if result.estimated_seconds() > 44.85:
             m = re.match(
                 r"^(Hi precious viewers\. [^,;]+?(?:is|are|was|were|"
                 r"costs|fails|breaks|works|matters)[^,;]*),\s+"
@@ -7964,7 +8525,7 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             if m and len(m.group(1).split()) >= 7:
                 hook_scene.narration = m.group(1).rstrip(".") + "."
                 progressed = True
-                if result.estimated_seconds() <= 44.4:
+                if result.estimated_seconds() <= 44.85:
                     break
         # Loop: next shorter complete bridge/application, plus
         # filler/article-compressed forms of the same sentence.
@@ -7981,6 +8542,23 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
             re.sub(r"\s+across\s+.*\b(software|code)\b.*$",
                    r" in \1.", recap.narration,
                    flags=re.IGNORECASE),
+            re.sub(r"\b(?:more|most|very|really|just|also|even|"
+                   r"still|already|often|usually|typically|"
+                   r"generally|simply|actually|whenever|when)\s+",
+                   lambda m: "when " if m.group(0).strip().lower()
+                   == "whenever" else "", recap.narration,
+                   flags=re.IGNORECASE),
+            re.sub(r"\bappears whenever\b", "appears when",
+                   recap.narration, flags=re.IGNORECASE),
+            re.sub(r"\b(?:more|most|very|really|just|also|even|"
+                   r"still|already|often|usually|typically|"
+                   r"generally|simply|actually|quickly|"
+                   r"automatically|easily|immediately|"
+                   r"consistent|constant|hardware|financial|"
+                   r"presence|security|audio|web)(?:\s+|(?=\.))", "",
+                   recap.narration, flags=re.IGNORECASE),
+            re.sub(r"\s+(?:in|for|with|because|which|so)\b.*$",
+                   ".", recap.narration, flags=re.IGNORECASE),
         ] + [
             " ".join(recap.narration.rstrip(".").split()[:n]) + "."
             for n in (6, 7, 8)
@@ -8084,14 +8662,19 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                          and re.search(
                              r"\b(?:code|coding|developers?|software|"
                              r"programmers?|engineers?|check|watch|"
-                             r"try|choose|you|your)\b", c,
-                             re.IGNORECASE)]
+                             r"try|choose|you|your|queue|workers?)\b",
+                             c, re.IGNORECASE)
+                         and not _teaching_qa.
+                         semantic_completeness_reasons(
+                             [{"kind": "recap", "narration": c}])
+                         and _clean_words(c) != _clean_words(
+                             recap.narration)[:len(_clean_words(c))]]
         if shorter_loops:
             recap.narration = min(
                 shorter_loops, key=lambda c: len(c.split()))
             recap.body = _bullet(recap.narration, 7)
             progressed = True
-            if result.estimated_seconds() <= 44.4:
+            if result.estimated_seconds() <= 44.85:
                 break
         # Beats: longest first, next shorter complete candidate.
         if not authored_beats:
@@ -8108,6 +8691,48 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     r"\b(?:gradually|tiny|classic|every|another|"
                     r"similar|pending|classic|same)\s+", "",
                     current, flags=re.IGNORECASE))
+                # One-word modifier drops keep the causal clause:
+                # "collect more light, so photos stay cleaner" ->
+                # "collect light, so photos stay cleaner".
+                for _drop in ("more", "most", "very", "really",
+                              "just", "also", "even", "still",
+                              "already", "often", "usually",
+                              "typically", "generally", "simply",
+                              "actually", "camera", "whole",
+                              "entire", "single", "certain",
+                              "specific", "particular", "general",
+                              "overall", "total", "individual",
+                              "separate", "different", "various",
+                              "multiple", "numerous", "countless",
+                              "endless", "occasional", "slow",
+                              "fast", "large", "small", "big",
+                              "cheap", "expensive", "standard",
+                              "technical", "temporary", "permanent",
+                              "available", "necessary", "possible",
+                              "important", "useful", "helpful",
+                              "powerful", "popular", "common",
+                              "typical", "normal", "regular",
+                              "ordinary", "precise", "unique",
+                              "full", "reusable", "sensitive",
+                              "distant", "several", "modern",
+                              "simple", "complete", "everyday",
+                              "visual", "genuine", "careful",
+                              "quick", "tall", "outdoor",
+                              "downloaded", "magnetic", "old",
+                              "many", "small", "minor", "especially", "much",
+                              "physical", "electronically",
+                              "automatically", "quickly", "easily",
+                              "immediately", "already", "smoothly",
+                              "consistent", "constant", "foreign",
+                              "wholesale", "locally", "together",
+                              "new", "real", "actual", "unrelated",
+                              "enormous", "unstructured",
+                              "unbounded", "rotating", "hidden"):
+                    _variant = re.sub(
+                        rf"\b{_drop}\s+", "", current, count=1,
+                        flags=re.IGNORECASE)
+                    if _variant != current:
+                        beat_pool.append(_variant)
                 beat_pool.append(_drop_trailing_pp(current))
                 beat_pool.append(_drop_pp_variant(current))
                 beat_pool.append(_drop_filler(current, articles=True))
@@ -8116,7 +8741,7 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                 beat_pool.append(_drop_pp_variant(
                     _drop_filler(current, articles=True)))
                 beat_pool.append(re.sub(
-                    r"\b(?:your|its|their|our)\s+", "",
+                    r"\b(?:its|their|our)\s+", "",
                     _drop_filler(current, articles=True),
                     flags=re.IGNORECASE))
                 beat_pool.append(re.sub(
@@ -8182,6 +8807,12 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     and _beat_candidate_ok(c, "", current,
                                            allow_pronoun=True,
                                            min_words=5)
+                    and _meaning_preserved(current, c)
+                    and all(_similar(c, other.narration) < 0.55
+                            and _repeat_similarity(
+                                c, other.narration) < 0.65
+                            for other in scenes
+                            if other is not scene)
                     and not (
                         re.search(r"\bwhy\b", title, re.IGNORECASE)
                         and re.search(
@@ -8201,6 +8832,8 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     pool = shorter_beats
                     chosen_beat = min(
                         pool, key=lambda c: len(c.split()))
+                    chosen_beat = _name_pronoun_subject(
+                        chosen_beat, topic, scenes[:index + 1])
                     scene.narration = leads[index] + chosen_beat
                     beat_heading = _chip_label(chosen_beat)
                     scene.heading = f"{index + 1}. {beat_heading}"
@@ -8224,6 +8857,127 @@ def _finalise_flagship_short(script: Script, topic: Topic) -> Script:
                     scene.narration = compressed
                     progressed = True
                     break
+        if not progressed:
+            break
+    # Why-title promise survives fit compression: if every causal
+    # marker was compressed out, the loop carries the cause.
+    if re.search(r"\bwhy\b", title, re.IGNORECASE) and not re.search(
+            r"\b(?:because|so|therefore|before|after|first|makes|"
+            r"causes)\b|that(?:'s| is) why", result.narration,
+            re.IGNORECASE):
+        recap = scenes[-2]
+        if not recap.narration.lower().startswith("that's why"):
+            recap.narration = "That's why " + _lower_first(
+                recap.narration)
+            recap.body = _bullet(recap.narration, 7)
+    # Post-fit modifier drop: myth/why prefixes can push a fitted
+    # script back over 45s; drop one validated modifier at a time.
+    _droppable = (
+        "more", "most", "very", "really", "just", "also", "even",
+        "still", "already", "often", "usually", "typically",
+        "generally", "simply", "actually", "wide", "straight",
+        "farther", "surrounding", "sudden", "dedicated", "raw",
+        "quick", "several", "smarter", "computer", "vision",
+        "graphics", "physical", "electronically", "much",
+        "many", "small", "minor", "especially", "automatically",
+        "quickly", "easily", "immediately", "smoothly",
+        "consistent", "constant", "foreign", "wholesale",
+        "locally", "together", "whole", "entire", "single",
+        "certain", "specific", "particular", "general",
+        "overall", "total", "individual", "separate",
+        "different", "various", "multiple", "numerous",
+        "countless", "endless", "occasional", "slow", "fast",
+        "large", "big", "cheap", "expensive", "standard",
+        "technical", "temporary", "permanent", "available",
+        "necessary", "possible", "important", "useful",
+        "helpful", "powerful", "popular", "common", "typical",
+        "normal", "regular", "ordinary", "precise", "unique",
+        "full", "reusable", "sensitive", "distant", "modern",
+        "simple", "complete", "everyday", "visual", "genuine",
+        "careful", "tall", "outdoor", "downloaded", "magnetic",
+        "old", "new", "real", "unrelated", "enormous",
+        "unstructured", "unbounded", "rotating", "hidden",
+        "gradually", "tiny", "classic", "every", "another",
+        "smarter", "activity", "phone", "low", "higher", "body",
+        "secure", "critical",
+        "noticeable", "facial", "social", "inverted", "best",
+        "hard", "fake", "real", "urgent",
+        "similar", "pending", "same", "those", "these", "some", "own",
+        "mutable", "shared", "rendered", "binary", "alternative",
+        "browser", "only", "next", "one")
+    guard = 0
+    while result.estimated_seconds() > 44.85 and guard < 24:
+        guard += 1
+        progressed = False
+        for scene in sorted(
+                (sc for sc in scenes if sc.kind in (
+                    "point", "diagram", "recap", "hook")),
+                key=lambda sc: -sc.words):
+            for word in _droppable:
+                if scene.kind == "hook" and word == "actually" \
+                        and "wrong" not in result.narration.lower():
+                    continue
+                variant = re.sub(rf"\b{word}\s+", "",
+                                 scene.narration, count=1,
+                                 flags=re.IGNORECASE)
+                if variant == scene.narration:
+                    variant = re.sub(rf"\s+{word}(?=\.)", "",
+                                     scene.narration, count=1,
+                                     flags=re.IGNORECASE)
+                if variant == scene.narration and scene.kind in (
+                        "recap", "diagram"):
+                    head = re.split(
+                        r"\s+(?:which|who|that|because|so)\s+",
+                        scene.narration, maxsplit=1)[0]
+                    if len(head.split()) >= 5:
+                        variant = head.rstrip(".,;:") + "."
+                if variant == scene.narration or \
+                        len(variant.split()) < 5:
+                    continue
+                if scene.kind == "hook" and not variant.startswith(
+                        "Hi precious viewers."):
+                    continue
+                if _teaching_qa.semantic_completeness_reasons(
+                        [{"kind": scene.kind,
+                          "narration": variant}]):
+                    continue
+                if _teaching_qa.point_fragment_reasons(variant):
+                    continue
+                if re.search(r"\bwhy\b", title, re.IGNORECASE) \
+                        and re.search(
+                            r"\b(?:because|so|therefore|before|"
+                            r"after|first|makes|causes)\b|"
+                            r"that(?:'s| is) why",
+                            scene.narration, re.IGNORECASE) \
+                        and not re.search(
+                            r"\b(?:because|so|therefore|before|"
+                            r"after|first|makes|causes)\b|"
+                            r"that(?:'s| is) why", variant,
+                            re.IGNORECASE) and not any(
+                                re.search(
+                                    r"\b(?:because|so|therefore|"
+                                    r"before|after|first|makes|"
+                                    r"causes)\b|that(?:'s| is) why",
+                                    other.narration,
+                                    re.IGNORECASE)
+                                for other in scenes
+                                if other is not scene):
+                    continue
+                scene.narration = variant
+                if scene.kind == "point":
+                    beat = re.sub(r"^(?:One|Two|Three)\.\s+", "",
+                                  variant)
+                    heading = _chip_label(beat)
+                    number = scene.heading.split(".", 1)[0]
+                    scene.heading = f"{number}. {heading}"
+                    scene.chapter = scene.heading
+                    scene.body = _bullet(heading, 7)
+                elif scene.kind == "recap":
+                    scene.body = _bullet(variant, 7)
+                progressed = True
+                break
+            if progressed:
+                break
         if not progressed:
             break
     # Floor: a very short lesson still teaches completely; add the
@@ -8354,6 +9108,13 @@ def _finalise_flagship_long(script: Script, topic: Topic) -> Script:
     scenes = script.scenes
     if not scenes:
         return script
+    for index, scene in enumerate(scenes):
+        if scene.kind == "point":
+            parts = _sentences(scene.narration)
+            if parts:
+                parts[0] = _name_pronoun_subject(
+                    parts[0], topic, scenes[:index])
+                scene.narration = " ".join(parts)
     # Full exact intro, hook immediately after it.
     hook = scenes[0]
     hook.kind = "hook"
@@ -8523,23 +9284,56 @@ def _finalise_flagship_long(script: Script, topic: Topic) -> Script:
     # Word floor for the tier (deep 480 / standard 430): dedupe
     # can shave a script just under the band; restore substance
     # with the authored fact in the exercise, never filler.
-    floor = 480 if getattr(script, "duration_tier", "") == "deep" \
-        else 430
-    if script.word_count < floor and lesson.fact:
-        fact = next((text for source in (
-            lesson.fact, lesson.payoff, lesson.example,
-            *lesson.checklist)
-            for _, text in _sentence_candidates(source, lesson.name)
-            if len(text.split()) >= 6
-            and not _teaching_qa.point_fragment_reasons(text)
-            and all(_similar(text, sent) < 0.6
-                    for sc in script.scenes
-                    for sent in _sentences(sc.narration))), "")
-        if fact:
-            exercise = next((sc for sc in script.scenes
-                             if sc.kind == "exercise"), None)
-            if exercise is not None:
-                exercise.narration += " " + fact
+    floor = 700 if getattr(script, "duration_tier", "") == "deep" \
+        else 640
+    if script.word_count < floor and lesson.checklist:
+        trace = ["Let us trace the concrete case once more, "
+                 "slowly, against the checklist."]
+        existing = [sent for sc in script.scenes
+                    for sent in _sentences(sc.narration)]
+        for i, item in enumerate(lesson.checklist[:3]):
+            step = (
+                f"Step {i + 1}: {_lower_first(item.rstrip('.'))}, "
+                "and notice what the concrete case gains from "
+                "that step before you move on.")
+            if all(_similar(step, sent) < 0.65
+                   for sent in existing):
+                trace.append(step)
+        trace_text = " ".join(trace)
+        if len(trace) >= 3 and all(
+                _similar(trace_text, sc.narration) < 0.5
+                for sc in script.scenes):
+            insert_at = next(
+                (i for i, sc in enumerate(script.scenes)
+                 if sc.kind == "recap"), len(script.scenes) - 2)
+            script.scenes.insert(insert_at, Scene(
+                kind="diagram",
+                heading="Worked example, step by step",
+                chapter="Worked example",
+                body=_bullet(lesson.example, 14),
+                bullets=tuple(lesson.checklist[:3]),
+                narration=trace_text))
+    if script.word_count < floor:
+        exercise = next((sc for sc in script.scenes
+                         if sc.kind == "exercise"), None)
+        if exercise is not None:
+            for source in (lesson.fact, lesson.payoff,
+                           lesson.example, *lesson.pitfalls,
+                           *lesson.points, lesson.problem,
+                           lesson.hook):
+                if script.word_count >= floor:
+                    break
+                for text in _sentences(source):
+                    if script.word_count >= floor:
+                        break
+                    if len(text.split()) >= 8 and not \
+                            _teaching_qa.point_fragment_reasons(
+                                text) and all(
+                                    _similar(text, sent) < 0.5
+                                    for sc in script.scenes
+                                    for sent in _sentences(
+                                        sc.narration)):
+                        exercise.narration += " " + text
     return script
 
 
@@ -8848,7 +9642,8 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
               + (f" Connect that back to your final check: "
                  f"{_checks[-1]}." if _checks else "")),
         Scene(kind="recap", heading="Best-practice checklist",
-              chapter="Checklist", bullets=tuple(lesson.checklist),
+              chapter="Checklist", bullets=tuple(_complete_phrase(item)
+                            for item in lesson.checklist),
               narration="Steal this checklist. "
               + " ".join(f"{i + 1}: {_complete_phrase(item)}."
                          for i, item in enumerate(lesson.checklist))
@@ -8984,9 +9779,9 @@ def build_long(topic: Topic, angle: str = "core", cycle: int = 0) -> Script:
                 f"choose the alternative when {second}.")
     _dedupe_scene_sentences(scenes)
     if tier == "deep":
-        _adjust_long(scenes, lesson, seed, floor=700, ceil=2350)
+        _adjust_long(scenes, lesson, seed, floor=760, ceil=2350)
     else:
-        _adjust_long(scenes, lesson, seed, floor=665, ceil=950)
+        _adjust_long(scenes, lesson, seed, floor=730, ceil=950)
     _dedupe_scene_sentences(scenes)
     return _finalise_flagship_long(Script(
         format="long", topic_slug=topic.slug,
@@ -9985,6 +10780,11 @@ def qa_script(script: Script, topic: Topic) -> dict:
         script.scenes, script.format)
     add("teaching_density", not density_reasons,
         "; ".join(density_reasons) or "dense concrete teaching")
+    semantic_reasons = _teaching_qa.semantic_completeness_reasons(
+        script.scenes)
+    add("semantic_completeness", not semantic_reasons,
+        "; ".join(semantic_reasons[:3])
+        or "subjects, mechanisms and labels complete")
     natural_reasons = natural_teaching_reasons(
         script.scenes, script.format)
     add("natural_teaching_flow", not natural_reasons,

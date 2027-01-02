@@ -2163,7 +2163,7 @@ _UI_MOCK_KEYWORDS = (
     ("browser", ("browser", "search", "google", "website", "url",
                  "http", "dns", "captcha", "loading", "web page",
                  "webpage", "internet")),
-    ("chat", ("chat", "message", "notification", "comment", "email",
+    ("chat", ("chat", "message", "comment", "email",
               "social", "inbox", "reply")),
     ("settings", ("settings", "toggle", "permission", "privacy",
                   "dark mode", "option", "enable", "disable",
@@ -2175,7 +2175,8 @@ _UI_MOCK_KEYWORDS = (
                "instagram", "photo", "video")),
 )
 
-UI_MOCK_KINDS = ("camera_ocr", "spam_filter", "physical",
+UI_MOCK_KINDS = ("camera_ocr", "spam_filter",
+                 "notification_system", "physical",
                  "autoscale", "cache",
                  "diagram", "transform", "timer",
                  "debounce", "test", "signup", "database", "browser",
@@ -2300,9 +2301,9 @@ def ui_mock_kind(scene, topic=None) -> str:
     # families (face/GPS/battery/camera...) storyboard likewise.
     board = storyboard.storyboard_for(topic) if topic is not None \
         else None
-    if board is not None and board["kind"] in ("camera_ocr",
-                                               "spam_filter",
-                                               "physical"):
+    if board is not None and board["kind"] in (
+            "camera_ocr", "spam_filter", "notification_system",
+            "physical"):
         return board["kind"]
     if topic is None and storyboard.is_spam_filter(
             {"title": scene_text, "tags": (), "diagram": ()}):
@@ -2310,6 +2311,9 @@ def ui_mock_kind(scene, topic=None) -> str:
     if topic is None and storyboard.is_camera_ocr(
             {"title": scene_text, "tags": (), "diagram": ()}):
         return "camera_ocr"
+    if topic is None and storyboard.is_notification_system(
+            {"title": scene_text, "tags": (), "diagram": ()}):
+        return "notification_system"
     # Autoscaling mechanism wins over timer/chart/phone: a cooldown
     # scene mentions delay, CPU % satisfies chart eligibility, and
     # queue/instances matched nothing (fake Tests/App, 4.5/10).
@@ -5073,8 +5077,93 @@ def _spam_cover_mechanism(draw, box, scale, colors):
 
 
 
+def _mock_notification_system(draw, box, p, t, scale, colors, labels,
+                              stage, scene_text=""):
+    """Event -> queue -> channel -> dedupe/cap -> retry -> DLQ.
+
+    Sample37 mechanism: checkout queues one event and returns;
+    workers pick push/email/SMS; duplicate event IDs drop; the
+    per-user cap holds excess; provider failure retries with
+    backoff; poison parks in the dead-letter queue. Never a
+    generic chat/dashboard mock.
+    """
+    del labels, scene_text
+    x0, y0, x1, y1 = (float(v) for v in box)
+    pad = int(14 * scale)
+    ix0, iy0, ix1, iy1 = x0 + pad, y0 + pad, x1 - pad, y1 - pad
+    width, height = ix1 - ix0, iy1 - iy0
+    lo, hi = {1: (0.0, 0.36), 2: (0.34, 0.68),
+              3: (0.66, 1.0)}.get(stage, (0.0, 1.0))
+    q = lo + (hi - lo) * clamp01(p)
+    nodes = [
+        ("EVENT", "order-42", colors["cyan"], 0.02),
+        ("QUEUE", "publish once", colors["amber"], 0.16),
+        ("WORKER", "push · email · SMS", colors["violet"], 0.32),
+        ("DEDUPE", "duplicate dropped", colors["green"], 0.48),
+        ("RATE CAP", "5 / user", colors["amber"], 0.62),
+        ("RETRY", "backoff", colors["cyan"], 0.76),
+        ("DLQ", "poison parked", colors["red"], 0.90),
+    ]
+    cols = 4 if width > height else 2
+    rows = (len(nodes) + cols - 1) // cols
+    gap = int(18 * scale)
+    cell_w = (width - gap * (cols - 1)) / cols
+    cell_h = (height - gap * (rows - 1)) / rows
+    centres = []
+    for i in range(len(nodes)):
+        row, col = divmod(i, cols)
+        if row % 2:
+            col = cols - 1 - col
+        centres.append((ix0 + col * (cell_w + gap) + cell_w / 2,
+                        iy0 + row * (cell_h + gap) + cell_h / 2))
+    for i in range(len(centres)-1):
+        at = nodes[i+1][3]
+        grow = clamp01((q-at+0.08)/0.10)
+        if grow <= 0:
+            continue
+        ax, ay = centres[i]; bx, by = centres[i+1]
+        ex, ey = ax+(bx-ax)*grow, ay+(by-ay)*grow
+        draw.line([(ax,ay),(ex,ey)],
+                  fill=_rgba(colors["amber"],220),
+                  width=max(int(6*scale),2))
+        dot = (t*0.45+i*0.17) % 1.0
+        dx, dy = ax+(bx-ax)*dot, ay+(by-ay)*dot
+        r = max(int(8*scale),3)
+        draw.ellipse([dx-r,dy-r,dx+r,dy+r],
+                     fill=_rgba(colors["cyan"],255))
+    centres = []
+    for i, (title, sub, color, at) in enumerate(nodes):
+        row, col = divmod(i, cols)
+        if row % 2:
+            col = cols - 1 - col
+        cx = ix0 + col * (cell_w + gap) + cell_w / 2
+        cy = iy0 + row * (cell_h + gap) + cell_h / 2
+        appear = ease_out_back(clamp01((q - at) / 0.10))
+        if appear <= 0:
+            continue
+        pulse = 0.5 + 0.5 * math.sin(t * 3.0 + i)
+        bw, bh = cell_w * appear, cell_h * 0.82 * appear
+        _rounded(draw, [cx-bw/2, cy-bh/2, cx+bw/2, cy+bh/2],
+                 int(20*scale), fill=(18,20,32,int(238*appear)),
+                 outline=_rgba(color, int(180+70*pulse)),
+                 width=max(int(4*scale),2))
+        title_font = font("bold", max(int(30*scale),12))
+        sub_font = font("regular", max(int(24*scale),10))
+        draw.text((cx, cy-bh*0.16), title, font=title_font,
+                  fill=_rgba(color,255), anchor="mm")
+        draw.text((cx, cy+bh*0.20), sub, font=sub_font,
+                  fill=_rgba(colors["ink"],235), anchor="mm")
+        if title == "DEDUPE" and q > 0.54:
+            draw.line([(cx-bw*0.18,cy+bh*0.30),
+                       (cx+bw*0.18,cy-bh*0.30)],
+                      fill=_rgba(colors["red"],235),
+                      width=max(int(6*scale),2))
+
+
+
 _MOCK_DRAWERS = {
     "camera_ocr": _mock_camera_ocr, "spam_filter": _mock_spam_filter,
+    "notification_system": _mock_notification_system,
     "physical": _mock_physical,
     "autoscale": _mock_autoscale, "cache": _mock_cache,
     "diagram": _mock_diagram,
@@ -5105,7 +5194,8 @@ def draw_ui_mock(img, box, kind, t, duration, scale, variant,
     bob = math.sin(t * 1.5) * 3 * scale
     drawer = _MOCK_DRAWERS.get(kind, _mock_diagram)
     draw = ImageDraw.Draw(img, "RGBA")
-    if kind in ("camera_ocr", "spam_filter", "physical",
+    if kind in ("camera_ocr", "spam_filter", "notification_system",
+                "physical",
                 "autoscale", "cache",
                 "database", "diagram", "chart",
                 "transform", "timer", "debounce", "test"):
@@ -6999,7 +7089,8 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     hook = cover_title(title, max_words=5)
     board = storyboard.storyboard_for(topic)
     mech_kind = board["kind"] if board and board["kind"] in (
-        "camera_ocr", "spam_filter", "physical") else ""
+        "camera_ocr", "spam_filter",
+        "notification_system", "physical") else ""
 
     # Measure the stack first, then centre it in the key box.
     logo_h = int(64 * scale)
@@ -7122,7 +7213,8 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
     hook = cover_title(title, max_words=5)
     board = storyboard.storyboard_for(topic)
     mech_kind = board["kind"] if board and board["kind"] in (
-        "camera_ocr", "spam_filter", "physical") else ""
+        "camera_ocr", "spam_filter",
+        "notification_system", "physical") else ""
     # Spam mechanism takes the larger right half so the envelope,
     # 92% meter and Junk split read at thumbnail size; the hook
     # stays bold in the remaining left column.

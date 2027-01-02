@@ -126,7 +126,7 @@ GENERIC_CODE_PATTERNS = (
 )
 
 _VERBS = frozenset("""
-adapt adapts reflect reflects accumulate accumulates decide decides
+adapt adapts reflect reflects distinguish distinguishes mirror mirrors layer layers compensate compensates accumulate accumulates decide decides
 design designs timestamp timestamps profile profiles manage manages
 overwhelm overwhelms demand demands negotiate negotiates authenticate
 authenticates classify classifies reserve reserves declare declares
@@ -323,7 +323,14 @@ def has_finite_verb(words) -> bool:
     """True when a word list carries a finite/base verb form."""
     for raw in words or ():
         word = str(raw).strip(".,;:!?()[]\"'").lower()
-        if word in _VERBS or word in _AUX_VERBS:
+        if word in _VERBS or word in _AUX_VERBS or word in (
+                "defeats", "defeat", "lacks", "lack", "describes",
+                "describe", "contains", "contain", "represents",
+                "represent", "infers", "infer", "converts", "convert",
+                "synchronises", "synchronise", "synchronizes",
+                "synchronize", "recycles", "recycle", "guarantees",
+                "guarantee", "demonstrates", "demonstrate",
+                "loads", "load", "encapsulates", "encapsulate"):
             return True
         # Regular inflections of known base verbs not listed above
         # in every form (collects/collecting is participle, not
@@ -418,6 +425,8 @@ def point_fragment_reasons(text: str,
     # modifier leads to the real finite verb.
     subject_phrase = len(clean_words) >= 3 and (
         clean_words[1] in ("that", "and", "or")
+        or (clean_words[1] in ("with", "for", "from", "in", "on")
+            and has_finite_verb(clean_words[2:]))
         or (clean_words[1].endswith("ed")
             and has_finite_verb(clean_words[2:])))
     if len(clean_words) >= 2 and clean_words[0] in _VERBS \
@@ -461,7 +470,9 @@ def point_fragment_reasons(text: str,
                               "rate", "fast", "genuinely", "helps",
                               "still", "not", "already", "now",
                               "share", "shares", "full", "modulo",
-                              "quick", "ordinary"}) \
+                              "quick", "ordinary", "manual",
+                              "unnecessary", "asynchronous",
+                              "become", "becomes"}) \
             and not ("," in sentence and clean_words[-1] in (
                 "caching", "tooling", "networking", "shopping",
                 "styling", "posting", "saving", "waiting",
@@ -992,7 +1003,247 @@ def comment_choice_reasons(scenes: list) -> list[str]:
                 reasons.append(
                     f"comment choice '{label}' is a fragment: "
                     f"{label_fragment_reasons(raw_labels[labels.index(label)])[0]}")
+            for reason in semantic_label_reasons(label, allow_one_word=True):
+                reasons.append(f"comment choice {reason}")
+    return list(dict.fromkeys(reasons))
+
+
+_GENERIC_HOOK_PATTERNS = (
+    r"\breviewers spot hidden\b.*\bassumptions?\b",
+    r"\binterviewers probe hidden\b.*\btraps?\b",
+    r"\bmost developers get\b.*\bbackwards\b",
+    r"\bin production,\s+.+\bbites hard\b",
+    r"\bchoosing\b.+\bwrong costs you\b",
+    r"\bquietly costs you performance\b",
+    r"\bhides real security bugs\b",
+    r"\bthat mistake (?:silently reaches users|breaks real code)\b",
+    r"\bthe cost lands on (?:real users|the next reader)\b",
+)
+
+_VAGUE_LABEL_NOUNS = frozenset({
+    "events", "actions", "channels", "storms", "things", "stuff",
+    "systems", "mechanism", "mechanisms", "failure", "failures",
+    "choices", "options", "assumptions", "traps", "bugs"})
+
+
+def semantic_label_reasons(label: str, *, allow_one_word: bool = False) -> list[str]:
+    """A comment/recap label must name a concrete action or thing.
+
+    Sample37 labels "systems events", "rate storms" and
+    "that couples" are compression noun-piles / pronoun fragments:
+    grammatically label-shaped, semantically meaningless. A valid
+    label is a gerund+object ("queueing events"), an adjective+noun
+    ("offline pack"), a singular-modifier noun phrase ("queue
+    depth") or a named mechanism ("dead-letter queue").
+    """
+    text = " ".join(str(label or "").split()).strip(" .")
+    text = re.sub(r"^\d+\s*[·.)]\s*", "", text)
+    words = [w.strip(".,;:!?()[]").lower() for w in text.split()
+             if w.strip(".,;:!?()[]")]
+    if len(words) < 2:
+        if allow_one_word and words and words[0] not in \
+                _GENERIC_COMMENT_LABELS:
+            return []
+        return [f"label '{text}' is not a concrete meaning"]
+    reasons: list[str] = []
+    if words[0] in ("that", "this", "it", "they", "them", "which",
+                    "who", "whose", "what", "when", "where"):
+        reasons.append(
+            f"label '{text}' starts with a pronoun fragment")
+    if words[0] in _GENERIC_COMMENT_LABELS and not words[0].endswith(
+            "ing") and all(w in _GENERIC_COMMENT_LABELS
+                           or w in _VAGUE_LABEL_NOUNS for w in words):
+        # "name collisions" is concrete: a generic modifier with a
+        # concrete head noun is a meaning, not a generic label.
+        reasons.append(f"label '{text}' is generic")
+    # Plural noun + plural noun is a noun pile, not a modifier
+    # phrase ("systems events"); singular modifiers stay legal
+    # ("queue depth", "event queue", "OCR boxes" via acronym).
+    def _plural(word: str) -> bool:
+        return (len(word) > 3 and word.endswith("s")
+                and not word.endswith(("ss", "us", "is"))
+                and word not in ("this", "status", "process",
+                                 "access", "business", "series"))
+    if _plural(words[0]) and _plural(words[-1]) \
+            and not words[0].isupper():
+        reasons.append(
+            f"label '{text}' is a plural noun pile, not a meaning")
+    if words[-1] in _VAGUE_LABEL_NOUNS and not words[0].endswith(
+            "ing") and words[0] not in (
+                "queue", "event", "dead-letter", "offline",
+                "push", "email", "sms"):
+        reasons.append(
+            f"label '{text}' ends on a vague noun, not a mechanism")
+    if len(words) > 3 and words[-1] in (
+            "send", "handle", "queue", "retry", "cap",
+                      "dedupe", "park", "pick", "choose"):
+        reasons.append(
+            f"label '{text}' ends on a transitive verb")
+    if words[-1] in ("what", "quietly", "separately", "directly",
+                      "automatically", "silently"):
+        reasons.append(f"label '{text}' ends on a stranded modifier")
+    if words[-1] in ("first", "entire", "occur", "occurs",
+                      "placed", "discarding", "without"):
+        reasons.append(
+            f"label '{text}' ends on a stranded modifier/verb")
+    if len(words) == 2 and words[0].endswith("ing") and \
+            words[1].endswith("ing"):
+        reasons.append(
+            f"label '{text}' stacks two gerunds with no object")
+    if len(words) == 2 and words[1] in _VERBS \
+            and words[1].endswith(("s", "es")) \
+            and not words[0].endswith(("ing", "ed")) \
+            and words[1] not in ("names", "values", "types",
+                                 "keys", "fields", "records"):
+        reasons.append(
+            f"label '{text}' is a stranded subject+verb fragment")
     return reasons
+
+
+def semantic_completeness_reasons(scenes: list) -> list[str]:
+    """Meaning/grammar completeness beyond surface fragments.
+
+    Sample37 passed fragment QA while saying almost nothing:
+    generic career hook, points compressed until their objects and
+    conditions vanished, "Picture order route events...", loop
+    "Watch systems events..." and comment "that couples". Every
+    spoken sentence must keep an explicit subject, a finite verb
+    and a concrete object/complement; hooks must name this
+    lesson's actual pain; diagram/loop lines must describe the
+    mechanism, not the act of picturing/watching a noun pile.
+    """
+    scene_list = list(scenes or [])
+    reasons: list[str] = []
+    for scene in scene_list:
+        kind = str(_field(scene, "kind", "") or "")
+        narration = str(_field(scene, "narration", "") or "")
+        body = str(_field(scene, "body", "") or "")
+        heading = str(_field(scene, "heading", "") or "")
+        for text in (narration, body, heading):
+            lowered = " ".join(str(text or "").lower().split())
+            if not lowered:
+                continue
+            if kind == "hook":
+                for sentence in _sentences(text):
+                    sentence_lower = sentence.lower()
+                    if "welcome to scalewithtech" in sentence_lower:
+                        continue
+                    if any(re.search(pattern, sentence_lower)
+                           for pattern in _GENERIC_HOOK_PATTERNS):
+                        reasons.append(
+                            "generic angle hook with no lesson "
+                            f"mechanism: '{sentence.strip()[:80]}'")
+                        break
+            if re.search(r"\bpicture order\b", lowered) or \
+                    re.search(r"\bpicture the order on screen\b",
+                              lowered):
+                reasons.append(
+                    "diagram line describes picturing, not the "
+                    f"mechanism: '{text.strip()[:80]}'")
+            if re.search(
+                    r"\bwatch (?:systems events|rate storms|"
+                    r"that couples)\b", lowered):
+                reasons.append(
+                    "loop watches a noun pile, not a concrete "
+                    f"result: '{text.strip()[:80]}'")
+            if re.search(
+                    r"\bprove\b.+\bunder (?:the )?failure it "
+                    r"prevents\b", lowered):
+                reasons.append(
+                    "meta proof point names no failure or test: "
+                    f"'{text.strip()[:80]}'")
+            # Gerund + adverb + bare noun with the preposition
+            # compressed out: "Sending notifications
+            # synchronously requests, coupling core actions."
+            if re.search(
+                    r"^\s*(?:hi precious viewers\.\s*|fix:\s*)?"
+                    r"\w+ing\s+(?:\w+\s+){0,3}\w+ly\s+"
+                    r"(?:requests|users|actions|events|channels|"
+                    r"messages|jobs|rows|keys)\b",
+                    lowered):
+                reasons.append(
+                    "compressed gerund clause lost its "
+                    f"preposition/object: '{text.strip()[:80]}'")
+            if text == narration and re.search(
+                    r"\bbefore \w+s (?:checkout|deploy|merge|ship)\b",
+                    lowered):
+                reasons.append(
+                    "compressed clause dropped its verb: "
+                    f"'{text.strip()[:80]}'")
+            if text == narration and re.search(
+                    r"\bwhen (?:matter|matters|is|are|was|were|invariants|stateless)\s*(?:;|\.|$)",
+                         lowered):
+                reasons.append(
+                    "choose/when condition lost its subject: "
+                    f"'{text.strip()[:80]}'")
+            if text == narration and kind in (
+                    "recap", "code", "diagram", "point") and any(
+                    re.search(
+                        r"\b(?:handle|queue|send|"
+                        r"retry|cap|dedupe|park|pick|choose)\s*[.!?]$",
+                        sentence.lower())
+                    and len(sentence.split()) <= 12
+                    for sentence in _sentences(text)):
+                reasons.append(
+                    "sentence ends on a transitive verb with no "
+                    f"object: '{text.strip()[:80]}'")
+            if kind == "code" and re.match(
+                    r"^(?:fix:\s*)?\w+ing\b", lowered) and \
+                    len(lowered.split()) <= 12:
+                reasons.append(
+                    "proof narration is a gerund label, not a "
+                    f"complete sentence: '{text.strip()[:80]}'")
+            if text == narration and any(re.search(
+                    r"\b(?:is|are|was|were)\s+\w+ed\s+"
+                    r"(?:parks|drops|keeps|makes|turns|leaves)\b",
+                    sentence.lower())
+                    for sentence in _sentences(text)):
+                reasons.append(
+                    "spliced clauses with two finite verbs: "
+                    f"'{text.strip()[:80]}'")
+            if re.search(r",\s+(?:coupling|causing|leaving|making|"
+                         r"turning|blocking|flooding)\s+"
+                         r"(?:core\s+)?\w+\s*[.!?]?$", lowered) \
+                    and kind in ("hook", "point", "diagram",
+                                 "recap"):
+                reasons.append(
+                    "sentence ends on a stranded participle "
+                    f"consequence: '{text.strip()[:80]}'")
+        if kind == "point":
+            opening = _strip_lead(narration)
+            opening = _sentences(opening)[0] if _sentences(
+                opening) else opening
+            lowered = opening.lower()
+            if re.match(r"^(?:that|this|it)\s+\w+(?:s|es)\b",
+                        lowered):
+                reasons.append(
+                    "point starts with a pronoun consequence "
+                    f"and no subject: '{opening.strip()[:80]}'")
+            if re.search(r"\broute events through channels\b",
+                         lowered) and not re.search(
+                    r"\b(?:push|email|sms|queue|worker|channel "
+                    r"preference)\b", lowered):
+                reasons.append(
+                    "point routes through unnamed channels; name "
+                    f"the channel/mechanism: '{opening.strip()[:80]}'")
+            if re.search(r"\bprevent\w*\s+\w+\s+storms\b",
+                         lowered) and not re.search(
+                    r"\b(?:duplicate|dedupe|rate cap|per user|"
+                    r"upstream|retry)\b", lowered):
+                reasons.append(
+                    "point prevents an unnamed storm; name the "
+                    f"cause and cap: '{opening.strip()[:80]}'")
+        if kind in ("cta", "recap"):
+            for bullet in (_field(scene, "bullets", ()) or ()):
+                if not re.match(r"^\d+\s*[·.)]", str(bullet).strip()):
+                    continue  # end-screen/nav labels, not choices
+                label = re.sub(r"^\d+\s*[·.)]\s*", "",
+                               str(bullet).strip())
+                if re.fullmatch(r"\d+\s*/\s*\d+", label):
+                    continue
+                reasons += semantic_label_reasons(label, allow_one_word=True)
+    reasons += comment_choice_reasons(scene_list)
+    return list(dict.fromkeys(reasons))
 
 
 def _field(scene, name: str, default=""):
@@ -1557,6 +1808,7 @@ def teaching_density_reasons(scenes: list, fmt: str = "short", *,
                             f"truncated recap label '{bullet}': {reason}")
     reasons += stretched_point_reasons(scenes)
     reasons += comment_choice_reasons(scenes)
+    reasons += semantic_completeness_reasons(scenes)
     # Trap/recap must teach, not restate a checklist template.
     for scene in scenes:
         kind = str(_field(scene, "kind", ""))
@@ -1652,6 +1904,24 @@ def consequence_clause(pitfall: str) -> str:
     text = " ".join((pitfall or "").split()).rstrip(".")
     if not text:
         return ""
+    # Explicit subject: the mistake itself, never a bare "That"
+    # whose antecedent compression later strands ("That couples"
+    # became a comment label in sample37).
+    subject = re.split(r",|\s+and\s+(?:accidentally\s+)?\w+ing\b",
+                       text, maxsplit=1)[0].strip()
+    if 3 <= len(subject.split()) and \
+            subject.split()[0].lower().endswith("ing"):
+        words = subject.split()
+        cut = len(words)
+        for i, word in enumerate(words[2:], start=2):
+            if word.lower() in ("inside", "with", "under", "for",
+                                "to", "into", "across", "through",
+                                "without", "before", "after"):
+                cut = i
+                break
+        subject = " ".join(words[:min(cut, 5)])
+    else:
+        subject = "That mistake"
     # Relative / subordinate consequence clause.
     match = re.search(
         r",\s+(?:which|when|causing|resulting in|allowing|"
@@ -1660,12 +1930,12 @@ def consequence_clause(pitfall: str) -> str:
         tail = match.group(1).strip()
         first = tail.split()[0].lower() if tail.split() else ""
         if first in _ING_TO_THIRD:
-            tail = "That " + _ING_TO_THIRD[first] + tail[len(first):]
+            tail = subject + " " + _ING_TO_THIRD[first] + tail[len(first):]
         elif first.endswith("ing"):
             stem = first[:-3]
             if len(stem) >= 2 and stem[-1] == stem[-2] and stem[-1] not in "aeiou":
                 stem = stem[:-1]
-            tail = "That " + stem + "s" + tail[len(first):]
+            tail = subject + " " + stem + "s" + tail[len(first):]
         if len(tail.split()) >= 5:
             return tail[:1].upper() + tail[1:] + "."
     match = re.search(
@@ -1687,7 +1957,7 @@ def consequence_clause(pitfall: str) -> str:
         rest = re.sub(r"\s+(?:then|accidentally|instead)$", "",
                       match.group(2).strip(), flags=re.IGNORECASE)
         if verb and len(rest.split()) >= 3:
-            return f"That {verb} {rest}."
+            return f"{subject} {verb} {rest}."
     match = re.search(r"\s+whose\s+(.+)$", text, re.IGNORECASE)
     if match and len(match.group(1).split()) >= 4:
         tail = match.group(1).strip()
@@ -1700,7 +1970,7 @@ def consequence_clause(pitfall: str) -> str:
         rest = re.sub(r"\s+(?:then|accidentally|instead)$", "",
                       match.group(2).strip(), flags=re.IGNORECASE)
         if verb and len(rest.split()) >= 3:
-            return f"That {verb} {rest}."
+            return f"{subject} {verb} {rest}."
     match = re.search(r"\s+so\s+(.+)$", text, re.IGNORECASE)
     if match and len(match.group(1).split()) >= 5:
         tail = match.group(1).strip()

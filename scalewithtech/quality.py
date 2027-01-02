@@ -47,6 +47,7 @@ from .teaching_qa import (checklist_voice_screen_reasons,
                           points_order_reasons,
                           recap_repeat_reasons,
                           repeated_label_reasons,
+                          semantic_completeness_reasons,
                           teaching_density_reasons,
                           title_promise_reasons,
                           wrong_domain_reasons)
@@ -472,6 +473,11 @@ def qa_script_content(script=None, *, script_text: str | None = None,
         checks.append(_check(
             "teaching_density", not density,
             "; ".join(density) or "dense concrete teaching"))
+        semantic = semantic_completeness_reasons(scene_list)
+        checks.append(_check(
+            "semantic_completeness", not semantic,
+            "; ".join(semantic[:3])
+            or "subjects, mechanisms and labels complete"))
         repeated_labels = repeated_label_reasons(scene_list)
         checks.append(_check(
             "no_repeated_labels", not repeated_labels,

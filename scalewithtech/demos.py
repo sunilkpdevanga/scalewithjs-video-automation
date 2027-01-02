@@ -541,7 +541,8 @@ console.log("wrong password:",
         ),
         edges=(
             _e("Tampered hash never verifies", """
-const tampered = ada.slice(0, -2) + "00";
+const tampered = ada.slice(0, -1) +
+  (ada.endsWith("0") ? "1" : "0");
 console.log("tampered hash:",
   verifyPassword("hunter2-is-a-meme", tampered));""",
                ("tampered hash: false",),
@@ -2200,7 +2201,7 @@ function placeOrder(id, amount) {
                "transaction, or not at all. Publishing to a broker "
                "after the database write is a dual write: crash "
                "between them and the event is lost."),
-            _b("Relay publishes, consumers dedupe", """
+            _b("Relay publishes events, consumers dedupe duplicates", """
 const processed = new Set();
 function onOrderPlaced(event) {
   if (processed.has(event.eventId)) {

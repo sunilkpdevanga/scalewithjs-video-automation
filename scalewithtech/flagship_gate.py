@@ -637,6 +637,7 @@ def evaluate_flagship_gate(*, fmt: str | None = None, script=None,
     filler_reasons = _failed(qa_checks, [
         "no_generic_filler", "no_banned_phrases", "no_junk_text",
         "no_repeated_sentences", "teaching_density",
+        "semantic_completeness",
         "natural_teaching_flow", "title_promise_delivered",
         "complete_numbered_points", "points_in_order",
         "no_wrong_domain_claims", "no_wrong_domain_filler",
@@ -654,6 +655,8 @@ def evaluate_flagship_gate(*, fmt: str | None = None, script=None,
 
     fake_reasons = _failed(qa_checks, ["no_fake_metrics"])
     if scenes:
+        filler_reasons += teaching_qa.semantic_completeness_reasons(
+            scenes)
         fake_reasons += teaching_qa.fake_metric_reasons(scenes)
     gate.reasons(
         "zero_fake_metrics", 4, "Zero fake/invented metrics",

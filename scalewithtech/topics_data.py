@@ -2021,7 +2021,7 @@ console.log(weeklyPlan.length + " steps, repeated weekly");""",
         "hook": "Brendan Eich built the first version of JavaScript in roughly ten days in 1995, and it now runs everywhere.",
         "points": [
             "JavaScript was created at Netscape in 1995 for adding interactivity to web pages.",
-            "It was first called Mocha, then LiveScript, before becoming JavaScript.",
+            "JavaScript was first called Mocha, then LiveScript, before its final name.",
             "Despite the name, JavaScript is a different language from Java.",
             "ECMAScript is the standard that defines the language JavaScript implements.",
         ],
