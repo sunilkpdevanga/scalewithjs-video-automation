@@ -473,7 +473,7 @@ class TestUploadBinaryRegression(unittest.TestCase):
     def test_many_chunks_no_offset_in_success(self):
         calls=self._run([{"success":True}]*10)
         self.assertEqual([c[0] for c in calls],list(range(0,1000,100)))
-        self.assertTrue(all(c[2]=="100" for c in calls))
+        self.assertTrue(all(c[2] is None for c in calls))  # no explicit Content-Length
 
     def test_string_server_offset_resumes(self):
         calls=self._run([{"offset":"250"}])
@@ -576,7 +576,8 @@ class TestTransientRetry(unittest.TestCase):
             "message": "bad param", "code": 100}})})
         result = self.publish(fake)
         self.assertEqual(result["status"], "failed")
-        self.assertEqual(fake.routes().count("create_container"), 1)
+        # 400 triggers exactly one minimal/single-shot fallback attempt
+        self.assertEqual(fake.routes().count("create_container"), 2)
         self.assertEqual(self.sleeps, [])
 
     def test_5xx_and_429_retried(self):
@@ -653,3 +654,70 @@ class TestTransientRetry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRupload400Fallback(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.video = Path(self.tmp.name) / "video.mp4"
+        self.video.write_bytes(b"\0" * 1000)
+        self.caption = "Hook\n\n— " + MARKER
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_headers_match_meta_curl_and_no_share_to_feed(self):
+        fake = FakeGraph()
+        result = instagram.publish_reel(
+            self.video, self.caption, MARKER, env=ENV, opener=fake,
+            chunk_size=400, poll_interval=0, sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "published", result)
+        create = urllib.parse.parse_qs(fake.calls[3]["data"].decode())
+        self.assertNotIn("share_to_feed", create)
+        for call in fake.calls:
+            if FakeGraph._route(call["method"], call["url"]) == "upload":
+                self.assertEqual(set(call["headers"]),
+                                 {"Authorization", "offset", "file_size"})
+
+    def test_upload_400_falls_back_single_shot_minimal_caption(self):
+        class FailFirstUpload(FakeGraph):
+            def __call__(self, method, url, headers, data, timeout):
+                if (self._route(method, url) == "upload"
+                        and not getattr(self, "failed", False)):
+                    self.failed = True
+                    self.calls.append({"method": method, "url": url,
+                                       "headers": dict(headers),
+                                       "data": data})
+                    return 400, json.dumps({"error": {
+                        "message": "unknown", "fbtrace_id": "trace-1"}}).encode(), {"x-fb-trace-id": "trace-1"}
+                return super().__call__(method, url, headers, data, timeout)
+        fake = FailFirstUpload()
+        result = instagram.publish_reel(
+            self.video, self.caption, MARKER, env=ENV, opener=fake,
+            chunk_size=400, poll_interval=0, sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "published", result)
+        creates = [c for c in fake.calls
+                   if FakeGraph._route(c["method"], c["url"]) == "create_container"]
+        self.assertEqual(len(creates), 2)
+        second = urllib.parse.parse_qs(creates[1]["data"].decode())
+        self.assertIn(MARKER, second["caption"][0])
+        self.assertNotIn("Hook", second["caption"][0])
+        uploads = [c for c in fake.calls
+                   if FakeGraph._route(c["method"], c["url"]) == "upload"]
+        # failed chunk, then one single-shot POST of the whole file
+        self.assertEqual(len(uploads[-1]["data"]), 1000)
+        self.assertEqual(uploads[-1]["headers"]["offset"], "0")
+
+    def test_400_diagnostics_carry_fbtrace_and_raw(self):
+        fake = FakeGraph(error_on={"create_container": (400, {"error": {
+            "message": "bad param", "error_user_title": "Invalid",
+            "error_user_msg": "fix it", "fbtrace_id": "trace-9"}})})
+        # both attempts 400 -> failed with diagnostics
+        result = instagram.publish_reel(
+            self.video, self.caption, MARKER, env=ENV, opener=fake,
+            poll_interval=0, sleeper=lambda _s: None)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("fbtrace_id=trace-9", result["reason"])
+        self.assertEqual(result["diagnostics"]["fbtrace_id"], "trace-9")
+        self.assertEqual(result["diagnostics"]["error_user_title"], "Invalid")
+        self.assertIn("bad param", result["diagnostics"]["raw_excerpt"])

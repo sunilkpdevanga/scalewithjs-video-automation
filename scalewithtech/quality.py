@@ -31,7 +31,7 @@ from .config import (INSTAGRAM_MAX_FILE_MB,
                      INSTAGRAM_MAX_WIDTH, INSTAGRAM_REEL_SIZE,
                      THUMBNAIL_HARD_MAX_BYTES, THUMBNAIL_SIZES,
                      THUMBNAIL_TARGET_MAX_BYTES, FormatSpec)
-from . import visual_plan
+from . import storyboard, visual_plan
 from .teaching_qa import (checklist_voice_screen_reasons,
                           code_relevance_reasons, code_syntax_reasons,
                           content_words, cta_reasons, fake_metric_reasons,
@@ -470,6 +470,17 @@ def qa_script_content(script=None, *, script_text: str | None = None,
             or "face-to-face example, causal points, application"))
         # Flagship cinematic default: mechanism animation in every
         # scene, beat cadence + motion density, no text slides.
+        board_reasons = storyboard.storyboard_reasons(
+            topic, scene_list) if topic is not None else []
+        board = storyboard.storyboard_for(topic) \
+            if topic is not None else None
+        checks.append(_check(
+            "mechanism_storyboard", not board_reasons,
+            "; ".join(board_reasons[:3]) or
+            (f"{board['kind']} storyboard, "
+             f"{len(board['steps'])} step-by-step beats"
+             if board else
+             "no physical mechanism storyboard needed")))
         flagship = visual_plan.flagship_visual_reasons(scene_list, fmt)
         summary = visual_plan.flagship_visual_summary(scene_list, fmt)
         checks.append(_check(

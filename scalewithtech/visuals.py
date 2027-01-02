@@ -53,7 +53,7 @@ from .config import (BRAND_HANDLE, BRAND_NAME, CAPTION_BOTTOM_FRACTIONS,
                      REVEAL_SPAN_BY_FORMAT, THUMBNAIL_SIZES,
                      INSTAGRAM_HANDLE, REVEAL_SPAN_FRACTION, FormatSpec,
                      Variant, cover_key_box, transition_direction)
-from . import scene3d, visual_plan
+from . import scene3d, storyboard, visual_plan
 from .models import Scene, Topic
 
 _ACTIVE_VARIANT: Variant = DEFAULT_VARIANT
@@ -2175,7 +2175,8 @@ _UI_MOCK_KEYWORDS = (
                "instagram", "photo", "video")),
 )
 
-UI_MOCK_KINDS = ("autoscale", "cache", "diagram", "transform", "timer",
+UI_MOCK_KINDS = ("camera_ocr", "physical", "autoscale", "cache",
+                 "diagram", "transform", "timer",
                  "debounce", "test", "signup", "database", "browser",
                  "chart", "chat", "settings", "phone")
 
@@ -2292,6 +2293,18 @@ def ui_mock_kind(scene, topic=None) -> str:
     full_text = " ".join([
         scene_text, getattr(scene, "narration", "") or "", topic_text,
     ]).lower()
+    # Physical mechanism storyboard wins over every generic mock:
+    # camera translation shows phone+sign+OCR boxes+morph, never
+    # the "Today 99%" dashboard (4/10 review). Named physical
+    # families (face/GPS/battery/camera...) storyboard likewise.
+    board = storyboard.storyboard_for(topic) if topic is not None \
+        else None
+    if board is not None and board["kind"] in ("camera_ocr",
+                                               "physical"):
+        return board["kind"]
+    if topic is None and storyboard.is_camera_ocr(
+            {"title": scene_text, "tags": (), "diagram": ()}):
+        return "camera_ocr"
     # Autoscaling mechanism wins over timer/chart/phone: a cooldown
     # scene mentions delay, CPU % satisfies chart eligibility, and
     # queue/instances matched nothing (fake Tests/App, 4.5/10).
@@ -4069,7 +4082,249 @@ def _mock_diagram(draw, box, p, t, scale, colors, labels, stage,
               width=max(int(7 * scale), 3))
 
 
+def _mock_camera_ocr(draw, box, p, t, scale, colors, labels, stage,
+                     scene_text=""):
+    """Camera translation, step by step in real time (4/10 review).
+
+    Phone camera scans a foreign sign -> OCR boxes lock onto each
+    word -> letter shapes become characters -> meaning translates
+    -> English morphs over the sign in place -> offline pack pill.
+    Stage 1/2/3 (point scenes) emphasises its pair of steps; stage
+    0 (hook/diagram) plays the whole chain. Never a dashboard."""
+    inner = _mock_panel(draw, box, scale, colors,
+                        "Camera · OCR → translate",
+                        accent=colors["cyan"])
+    ix0, iy0, ix1, iy1 = inner
+    width, height = ix1 - ix0, iy1 - iy0
+    # Story progress: point stages start part-way through the chain
+    # so point 3 opens near the morph/offline beats.
+    base = {1: 0.0, 2: 0.38, 3: 0.68}.get(stage, 0.0)
+    q = clamp01(base + p * (1.0 - base))
+    if p >= 0.98:  # settled hold: keep cycling the scan/morph
+        q = clamp01(0.25 + 0.75 * ((t * 0.14) % 1.0))
+    compact = height < 460 * scale
+    # Phone frame (left) holding the sign; step rail (right).
+    phone_w = min(width * (0.60 if compact else 0.56), 460 * scale)
+    px0, py0, px1, py1 = ix0, iy0, ix0 + phone_w, iy1
+    _rounded(draw, [px0, py0, px1, py1], int(36 * scale),
+             fill=(18, 20, 28, 255),
+             outline=_rgba(colors["muted"], 200),
+             width=max(int(3 * scale), 2))
+    # Camera notch + REC-style scan dot.
+    _mock_text(draw, ((px0 + px1) / 2, py0 + int(30 * scale)),
+               "● CAMERA", phone_w - int(40 * scale),
+               int(26 * scale), scale, colors["red"], anchor="mm")
+    # The foreign sign inside the phone viewfinder.
+    sx0 = px0 + int((18 if compact else 28) * scale)
+    sy0 = py0 + int((52 if compact else 74) * scale)
+    sx1 = px1 - int((18 if compact else 28) * scale)
+    sy1 = py1 - int((72 if compact else 96) * scale)
+    _rounded(draw, [sx0, sy0, sx1, sy1], int(18 * scale),
+             fill=(245, 240, 224, 255),
+             outline=_rgba(colors["amber"], 255),
+             width=max(int(4 * scale), 2))
+    words = [("SALIDA", "EXIT"), ("CAFÉ", "COFFEE"),
+             ("ABIERTO", "OPEN")]
+    row_h = (sy1 - sy0) / 3
+    morph = clamp01((q - 0.62) / 0.22)  # translation morph beat
+    for i, (foreign, english) in enumerate(words):
+        cy = sy0 + row_h * (i + 0.5)
+        # OCR box locks on, one word at a time.
+        lock = clamp01((q - 0.16 - i * 0.11) / 0.10)
+        bw = (sx1 - sx0) * 0.78
+        bx0, bx1 = (sx0 + sx1 - bw) / 2, (sx0 + sx1 + bw) / 2
+        by0, by1 = cy - row_h * 0.36, cy + row_h * 0.36
+        if lock > 0:
+            shrink = (1 - ease_out_cubic(lock)) * int(26 * scale)
+            pulse = 0.5 + 0.5 * math.sin(t * 4.4 + i * 1.7)
+            _rounded(draw, [bx0 - shrink, by0 - shrink,
+                            bx1 + shrink, by1 + shrink],
+                     int(12 * scale),
+                     outline=_rgba(colors["cyan"],
+                                   int(150 + 105 * pulse)),
+                     width=max(int(4 * scale), 2))
+            # Corner ticks = detected text box.
+            tick = int(18 * scale)
+            for cx_, cy_, dx, dy in (
+                    (bx0 - shrink, by0 - shrink, 1, 1),
+                    (bx1 + shrink, by0 - shrink, -1, 1),
+                    (bx0 - shrink, by1 + shrink, 1, -1),
+                    (bx1 + shrink, by1 + shrink, -1, -1)):
+                draw.line([(cx_, cy_), (cx_ + dx * tick, cy_)],
+                          fill=_rgba(colors["green"], 255),
+                          width=max(int(5 * scale), 2))
+                draw.line([(cx_, cy_), (cx_, cy_ + dy * tick)],
+                          fill=_rgba(colors["green"], 255),
+                          width=max(int(5 * scale), 2))
+        # Foreign word crossfades/morphs into English in place.
+        size = int(min(56 * scale, row_h * 0.64))
+        if morph < 0.35:
+            _mock_text(draw, ((sx0 + sx1) / 2, cy), foreign,
+                       bw - int(20 * scale), size, scale,
+                       (30, 30, 36), anchor="mm")
+        if morph > 0:
+            lift = (1 - ease_out_cubic(morph)) * int(16 * scale)
+            _rounded(draw, [sx0 + int(14 * scale),
+                            by0 + int(6 * scale),
+                            sx1 - int(14 * scale),
+                            by1 - int(6 * scale)],
+                     int(10 * scale),
+                     fill=(16, 22, 30, int(235 * morph)))
+            _mock_text(draw, ((sx0 + sx1) / 2, cy - lift), english,
+                       bw - int(28 * scale), size, scale,
+                       colors["amber"], anchor="mm")
+    # Scan line sweeping the sign (real-time scanning beat).
+    scan_p = (t * 0.30) % 1.0
+    scan_y = sy0 + (sy1 - sy0) * scan_p
+    draw.line([(sx0 + int(10 * scale), scan_y),
+               (sx1 - int(10 * scale), scan_y)],
+              fill=_rgba(colors["cyan"], 200),
+              width=max(int(5 * scale), 2))
+    band_y1 = min(scan_y + int(46 * scale), sy1)
+    if band_y1 > scan_y:
+        draw.rectangle([sx0 + int(10 * scale), scan_y,
+                        sx1 - int(10 * scale), band_y1],
+                       fill=_rgba(colors["cyan"], 36))
+    # Offline pack pill lands as the final beat.
+    off = clamp01((q - 0.86) / 0.12)
+    pill_y0 = py1 - int((60 if compact else 78) * scale)
+    if off > 0:
+        _mock_pill(draw, [px0 + int(24 * scale), pill_y0,
+                          px1 - int(24 * scale),
+                          pill_y0 + int((46 if compact else 54)
+                                        * scale)],
+                   "OFFLINE PACK ✓", scale,
+                   colors["green"], (8, 18, 12))
+    else:
+        _mock_text(draw, ((px0 + px1) / 2,
+                          pill_y0 + int(27 * scale)),
+                   "scanning sign…", phone_w - int(48 * scale),
+                   int(27 * scale), scale, colors["muted"],
+                   anchor="mm", kind="regular")
+    # Step rail: six storyboard beats light up in order.
+    rail_x0 = px1 + int(30 * scale)
+    if ix1 - rail_x0 < 190 * scale:
+        return
+    steps = [label for _sid, label, _kw
+             in storyboard.CAMERA_OCR_STEPS]
+    short_steps = ("1 Scan sign", "2 OCR boxes", "3 Read letters",
+                   "4 Translate", "5 Morph in place",
+                   "6 Offline pack")
+    row_h = height / len(steps)
+    active = min(int(q * len(steps)), len(steps) - 1)
+    for i, label in enumerate(short_steps):
+        ry0 = iy0 + i * row_h
+        done = i < active or q >= 0.98
+        is_active = i == active
+        color = colors["green"] if done else (
+            colors["cyan"] if is_active else colors["muted"])
+        pulse = 0.5 + 0.5 * math.sin(t * 4.6) if is_active else 0
+        _rounded(draw, [rail_x0, ry0 + int(6 * scale), ix1,
+                        ry0 + row_h - int(6 * scale)],
+                 int(16 * scale),
+                 fill=(24, 26, 36, 245),
+                 outline=_rgba(color, int(120 + 135 * pulse)
+                               if is_active else 200),
+                 width=max(int(3 * scale), 2))
+        _mock_label(draw, (rail_x0 + int(22 * scale),
+                           ry0 + row_h / 2), label,
+                    (ix1 - rail_x0) - int(40 * scale), row_h,
+                    int(min(30 * scale, row_h * 0.42)), scale,
+                    colors["ink"] if (done or is_active)
+                    else colors["muted"])
+
+
+def _mock_physical(draw, box, p, t, scale, colors, labels, stage,
+                   scene_text=""):
+    """Physical mechanism storyboard: real input -> steps -> result.
+
+    A device/object card on the left feeds the authored diagram
+    chain on the right, each step lighting in order with travelling
+    flow dots. Replaces the generic App/dashboard mock for face
+    unlock, GPS, battery, camera, radio and similar mechanisms."""
+    inner = _mock_panel(draw, box, scale, colors,
+                        "Mechanism · step by step",
+                        accent=colors["cyan"])
+    ix0, iy0, ix1, iy1 = inner
+    width, height = ix1 - ix0, iy1 - iy0
+    rows = _mock_labels(labels, ("Input arrives", "Mechanism runs",
+                                 "Result lands"), 3)
+    # Device/object card with a live sensing pulse.
+    dev_w = min(width * 0.34, 300 * scale)
+    dx0, dy0, dx1, dy1 = ix0, iy0, ix0 + dev_w, iy1
+    _rounded(draw, [dx0, dy0, dx1, dy1], int(30 * scale),
+             fill=(20, 22, 32, 255),
+             outline=_rgba(colors["cyan"], 220),
+             width=max(int(3 * scale), 2))
+    cx, cy = (dx0 + dx1) / 2, (dy0 + dy1) / 2
+    for ring in range(3):
+        rp = ((t * 0.45 + ring / 3) % 1.0)
+        r = (0.12 + 0.34 * rp) * min(dev_w, height)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r],
+                     outline=_rgba(colors["cyan"],
+                                   int(190 * (1 - rp))),
+                     width=max(int(4 * scale), 2))
+    core_r = min(int(34 * scale), dev_w * 0.16)
+    pulse = 0.5 + 0.5 * math.sin(t * 4.4)
+    draw.ellipse([cx - core_r, cy - core_r, cx + core_r, cy + core_r],
+                 fill=_rgba(colors["amber"],
+                            int(190 + 65 * pulse)))
+    _mock_text(draw, (cx, dy0 + int(42 * scale)), "REAL INPUT",
+               dev_w - int(32 * scale), int(28 * scale), scale,
+               colors["ink"], anchor="mm")
+    _mock_text(draw, (cx, dy1 - int(42 * scale)),
+               rows[0], dev_w - int(32 * scale), int(26 * scale),
+               scale, colors["muted"], anchor="mm", kind="regular")
+    # Ordered step cards with flow arrows from the device.
+    rail_x0 = dx1 + int(64 * scale)
+    if ix1 - rail_x0 < 200 * scale:
+        return
+    row_h = height / len(rows)
+    active = min(int(clamp01(p) * len(rows)), len(rows) - 1)
+    if stage in (1, 2, 3):
+        active = stage - 1
+    accents = (colors["cyan"], colors["violet"], colors["green"])
+    for i, label in enumerate(rows):
+        ry0 = iy0 + i * row_h
+        alpha, slide = _row_reveal(p, i, len(rows))
+        if alpha <= 0:
+            continue
+        is_active = i == active
+        glow = 0.5 + 0.5 * math.sin(t * 4.4 + i) if is_active else 0
+        _rounded(draw, [rail_x0 + slide * 30 * scale,
+                        ry0 + int(8 * scale), ix1,
+                        ry0 + row_h - int(8 * scale)],
+                 int(20 * scale),
+                 fill=(24, 26, 36, int(245 * alpha)),
+                 outline=_rgba(accents[i % 3],
+                               int((150 + 105 * glow) * alpha)),
+                 width=max(int(3 * scale), 2))
+        badge_r = min(int(28 * scale), row_h * 0.30)
+        bcx = rail_x0 + int(52 * scale)
+        bcy = ry0 + row_h / 2
+        draw.ellipse([bcx - badge_r, bcy - badge_r,
+                      bcx + badge_r, bcy + badge_r],
+                     fill=_rgba(accents[i % 3], int(255 * alpha)))
+        draw.text((bcx, bcy), str(i + 1),
+                  font=font("bold", int(badge_r * 1.05)),
+                  fill=(10, 12, 14, 255), anchor="mm")
+        _mock_label(draw, (rail_x0 + int(104 * scale), bcy), label,
+                    (ix1 - rail_x0) - int(130 * scale), row_h,
+                    int(min(31 * scale, row_h * 0.40)), scale,
+                    colors["ink"])
+        # Flow dot device -> active step.
+        if is_active:
+            travel = (t * 0.6) % 1.0
+            fx = dx1 + (rail_x0 - dx1) * travel
+            fy = cy + (bcy - cy) * travel
+            r = max(int(9 * scale), 3)
+            draw.ellipse([fx - r, fy - r, fx + r, fy + r],
+                         fill=_rgba(colors["amber"], 245))
+
+
+
 _MOCK_DRAWERS = {
+    "camera_ocr": _mock_camera_ocr, "physical": _mock_physical,
     "autoscale": _mock_autoscale, "cache": _mock_cache,
     "diagram": _mock_diagram,
     "transform": _mock_transform, "timer": _mock_timer,
@@ -4099,7 +4354,8 @@ def draw_ui_mock(img, box, kind, t, duration, scale, variant,
     bob = math.sin(t * 1.5) * 3 * scale
     drawer = _MOCK_DRAWERS.get(kind, _mock_diagram)
     draw = ImageDraw.Draw(img, "RGBA")
-    if kind in ("autoscale", "cache", "database", "diagram", "chart",
+    if kind in ("camera_ocr", "physical", "autoscale", "cache",
+                "database", "diagram", "chart",
                 "transform", "timer", "debounce", "test"):
         drawer(draw, (x0, y0 + bob, x1, y1 + bob), p, t, scale, colors,
                labels, stage, scene_text=scene_text)
@@ -5895,10 +6151,10 @@ class SceneAnimator:
             fn(img, t)
         draw_foreground(img, spec, self.variant, t)
         draw_cinematic_beat(img, spec, self.variant, t)
-        if caption_text and not (
-                spec.is_short
-                and caption_duplicates_card(caption_text, self.scene,
-                                            self._visible_extra())):
+        # Burned captions ALWAYS show (Camera Translation review:
+        # "no captions visible"). De-dup applies to on-screen body
+        # text, never to the caption pill viewers read along with.
+        if caption_text:
             draw_caption_animated(img, spec, caption_text, caption_progress,
                                   self.scale, self.variant, age=caption_age)
         if progress is not None:
@@ -5989,18 +6245,23 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     key_w = kx1 - kx0
 
     hook = cover_title(title, max_words=5)
+    board = storyboard.storyboard_for(topic)
+    mech_kind = board["kind"] if board and board["kind"] in (
+        "camera_ocr", "physical") else ""
 
     # Measure the stack first, then centre it in the key box.
     logo_h = int(64 * scale)
     gap_logo = int(40 * scale)
     bar_h = int(12 * scale)
     gap_bar = int(36 * scale)
-    title_max_h = int((ky1 - ky0) * 0.66)
+    title_max_h = int((ky1 - ky0) * (0.34 if mech_kind else 0.66))
+    mech_h = int((ky1 - ky0) * 0.46) if mech_kind else 0
     fit = _fit_hook(hook, key_w, title_max_h, int(216 * scale),
                     int(54 * scale), max_lines=5)
     gap_chip = int(44 * scale)
     chip_h = int(74 * scale)
     stack_h = (logo_h + gap_logo + bar_h + gap_bar + fit["height"]
+               + (gap_chip + mech_h if mech_kind else 0)
                + gap_chip + chip_h)
     y = ky0 + max((ky1 - ky0 - stack_h) // 2, 0)
 
@@ -6039,6 +6300,15 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
             x += _text_w(word, fit["font"]) + space
             word_no += 1
         y += fit["line_h"]
+    if mech_kind:
+        # Thumbnail shows the mechanism itself (phone scanning the
+        # sign, OCR boxes, morph), never a dashboard (4/10 review).
+        y += gap_chip
+        draw_ui_mock(img, (kx0, y, kx1, y + mech_h), mech_kind,
+                     5.6, 8.0, scale, v,
+                     labels=tuple(topic.diagram or ()),
+                     scene_text=topic.title)
+        y += mech_h
     y += gap_chip
 
     chip = _chip_sprite(topic.category.upper(), key_w, chip_h, scale, v,
@@ -6048,7 +6318,9 @@ def _render_short_cover(topic: Topic, title: str, v: Variant) -> Image.Image:
     img.info["cover_words"] = len(hook.split())
     img.info["cover_font_size"] = fit["size"]
     img.info["cover_elements"] = ("brand", "accent_bar", "hook",
-                                  "category_chip")
+                                  "category_chip") + (
+        ("mechanism:" + mech_kind,) if mech_kind else ())
+    img.info["cover_mechanism"] = mech_kind
     return img
 
 
@@ -6078,9 +6350,13 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
     img.paste(header, (0, 0), header)
     draw = ImageDraw.Draw(img, "RGBA")
     hook = cover_title(title, max_words=5)
+    board = storyboard.storyboard_for(topic)
+    mech_kind = board["kind"] if board and board["kind"] in (
+        "camera_ocr", "physical") else ""
     box_top = int(height * 0.22)
     box_bottom = int(height * 0.86)
-    fit = _fit_hook(hook, width - margin * 2, box_bottom - box_top,
+    hook_w = int(width * 0.50) if mech_kind else width - margin * 2
+    fit = _fit_hook(hook, hook_w, box_bottom - box_top,
                     int(196 * scale), int(54 * scale), max_lines=4)
     y = box_top + max((box_bottom - box_top - fit["height"]) // 2, 0)
     bar = accent_bar_sprite(int(250 * scale), scale, v)
@@ -6101,8 +6377,16 @@ def render_thumbnail(topic: Topic, spec: FormatSpec, title: str,
             x += _text_w(word, fit["font"]) + space
             word_no += 1
         y += fit["line_h"]
+    if mech_kind:
+        draw_ui_mock(
+            img, (int(width * 0.56), box_top, width - margin,
+                  box_bottom), mech_kind, 5.6, 8.0, scale, v,
+            labels=tuple(topic.diagram or ()),
+            scene_text=topic.title)
     img.info["cover_hook"] = hook
     img.info["cover_words"] = len(hook.split())
     img.info["cover_font_size"] = fit["size"]
-    img.info["cover_elements"] = ("header", "accent_bar", "hook")
+    img.info["cover_elements"] = ("header", "accent_bar", "hook") + (
+        ("mechanism:" + mech_kind,) if mech_kind else ())
+    img.info["cover_mechanism"] = mech_kind
     return img

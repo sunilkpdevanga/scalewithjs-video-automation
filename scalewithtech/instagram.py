@@ -371,22 +371,55 @@ def _urllib_opener(method: str, url: str, headers: dict,
                                      method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, response.read()
+            return response.status, response.read(), dict(response.headers)
     except urllib.error.HTTPError as exc:  # Graph errors arrive as 4xx JSON
-        return exc.code, exc.read()
+        return exc.code, exc.read(), dict(exc.headers or {})
 
 
 class _GraphError(Exception):
     """Parsed Graph API error; message is token-free by construction."""
 
-    def __init__(self, status: int, payload: dict, context: str):
+    def __init__(self, status: int, payload: dict, context: str,
+                 headers: dict | None = None, raw: bytes = b""):
         error = payload.get("error") or {}
+        # rupload sometimes returns a flat/non-Graph error shape.
+        if not error and payload:
+            error = payload
         self.status = status
+        self.context = context
         self.code = error.get("code")
         self.subcode = error.get("error_subcode")
-        message = str(error.get("message") or "unknown Graph API error")
-        super().__init__(f"{context}: HTTP {status} "
-                         f"code={self.code} subcode={self.subcode}: {message}")
+        self.error_type = error.get("type")
+        self.fbtrace_id = (error.get("fbtrace_id")
+                           or (headers or {}).get("x-fb-trace-id")
+                           or (headers or {}).get("X-Fb-Trace-Id"))
+        self.user_title = error.get("error_user_title")
+        self.user_message = error.get("error_user_msg")
+        message = str(error.get("message") or self.user_message
+                      or "unknown Graph API error")
+        # Sanitised raw excerpt: Meta 400s with code=None are otherwise
+        # undiagnosable. Never include credentials if echoed back.
+        excerpt = raw[:600].decode("utf-8", "replace").strip()
+        for marker in ("access_token", "OAuth "):
+            if marker in excerpt:
+                excerpt = excerpt.split(marker)[0] + marker + "<redacted>"
+        self.raw_excerpt = excerpt
+        detail = (f"{context}: HTTP {status} code={self.code} "
+                  f"subcode={self.subcode} type={self.error_type} "
+                  f"fbtrace_id={self.fbtrace_id}: {message}")
+        if self.user_title:
+            detail += f" [{self.user_title}]"
+        if excerpt and message not in excerpt:
+            detail += f" raw={excerpt!r}"
+        super().__init__(detail)
+
+    def diagnostics(self) -> dict:
+        return {"context": self.context, "http_status": self.status,
+                "code": self.code, "subcode": self.subcode,
+                "type": self.error_type, "fbtrace_id": self.fbtrace_id,
+                "error_user_title": self.user_title,
+                "error_user_msg": self.user_message,
+                "raw_excerpt": self.raw_excerpt}
 
     @property
     def token_expired(self) -> bool:
@@ -447,15 +480,16 @@ def _call(opener, method: str, url: str, *, headers: dict | None = None,
     while True:
         attempt += 1
         try:
-            status, body = opener(method, url, headers or {}, data,
-                                  HTTP_TIMEOUT)
+            reply = opener(method, url, headers or {}, data, HTTP_TIMEOUT)
+            status, body = reply[0], reply[1]
+            resp_headers = reply[2] if len(reply) > 2 else {}
             try:
                 payload = (json.loads(body.decode("utf-8", "replace"))
                            if body else {})
             except (ValueError, UnicodeDecodeError):
                 payload = {}
             if status >= 400 or "error" in payload:
-                raise _GraphError(status, payload, context)
+                raise _GraphError(status, payload, context, resp_headers, body)
             return payload if isinstance(payload, dict) else {}
         except Exception as exc:
             if attempt > retries or not _is_transient(exc):
@@ -511,7 +545,15 @@ def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
                    chunk_size: int, sleeper=time.sleep) -> None:
     """Resumable rupload: 8MiB POSTs with offset/file_size headers.
 
-    Meta normally replies {"success": true} with NO offset — that means
+    Headers match Meta's documented curl exactly (Authorization,
+    offset, file_size only): an explicit Content-Type:
+    application/octet-stream / Content-Length added 2027-01-01 is the
+    prime suspect for the HTTP 400 code=None rupload rejection that
+    followed, since chunk uploads succeeded before those headers and
+    the 1080x1920 derivative itself is in spec (41MB, 68s, H.264
+    High/yuv420p/30fps, AAC 48kHz, moov-first). urllib sets
+    Content-Length itself. Meta normally replies {"success": true}
+    with NO offset — that means
     the chunk was accepted, so advance locally. (Treating a missing
     offset as a stall falsely aborted every file after 4 chunks =
     32MiB.) An explicit server offset resumes from there; an explicit
@@ -533,8 +575,6 @@ def _upload_binary(opener, upload_uri: str, token: str, video_path: Path,
                 "Authorization": f"OAuth {token}",
                 "offset": str(offset),
                 "file_size": str(size),
-                "Content-Type": "application/octet-stream",
-                "Content-Length": str(len(chunk)),
             }
             try:
                 payload = _call(opener, "POST", upload_uri, headers=headers,
@@ -623,28 +663,66 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
                 media_id=duplicate.get("id"),
                 permalink=duplicate.get("permalink"), duplicate=True))
 
-        fields = {"media_type": "REELS", "upload_type": "resumable",
-                  "caption": caption, "share_to_feed": "true",
-                  "access_token": token}
-        if cover_url and cover_url.startswith("https://"):
-            fields["cover_url"] = cover_url
-        elif cover_url:
-            log.warning("IG cover_url ignored (not public HTTPS): %s",
-                        cover_url[:80])
-        headers, data = _form(fields)
-        created = _call(opener, "POST",
-                        _graph_url(version, f"{user_id}/media"),
-                        headers=headers, data=data,
-                        context="create Reel container", sleeper=sleeper)
-        container_id = created.get("id")
-        if not container_id:
-            return finish(_result(
-                "failed", "Graph API returned no container id for the Reel"))
-        upload_uri = created.get("uri") or \
-            f"{RUPLOAD_BASE}/{version}/{container_id}"
-
-        _upload_binary(opener, upload_uri, token, video_path, chunk_size,
-                       sleeper=sleeper)
+        # share_to_feed is NOT in Meta's supported parameter list for
+        # resumable-upload Reel containers; sending unsupported params
+        # is a known 400 source, so send only documented fields.
+        # Fallback ladder on HTTP 400 (code=None rupload rejections):
+        # attempt 2 = fresh container, minimal caption (marker only,
+        # so duplicate guard still works), no cover, and the whole
+        # file in ONE POST exactly like Meta's documented curl
+        # (offset 0, file_size N, --data-binary). No video_url
+        # fallback: that needs a public HTTPS host for the file,
+        # which this zero-cost pipeline does not have; YouTube URLs
+        # are not fetchable media URLs for Meta.
+        attempts = [(caption, cover_url, chunk_size),
+                    (f"ScaleWithTech Daily\n\n— {marker}" if marker
+                     else "ScaleWithTech Daily", None,
+                     max(video_path.stat().st_size, 1))]
+        last_error = None
+        for attempt_no, (cap, cover, chunk) in enumerate(attempts, 1):
+            fields = {"media_type": "REELS", "upload_type": "resumable",
+                      "caption": cap, "access_token": token}
+            if cover and cover.startswith("https://"):
+                fields["cover_url"] = cover
+            elif cover:
+                log.warning("IG cover_url ignored (not public HTTPS): %s",
+                            cover[:80])
+            headers, data = _form(fields)
+            try:
+                created = _call(opener, "POST",
+                                _graph_url(version, f"{user_id}/media"),
+                                headers=headers, data=data,
+                                context="create Reel container",
+                                sleeper=sleeper)
+                container_id = created.get("id")
+                if not container_id:
+                    return finish(_result(
+                        "failed",
+                        "Graph API returned no container id for the Reel"))
+                upload_uri = created.get("uri") or \
+                    f"{RUPLOAD_BASE}/{version}/{container_id}"
+                _upload_binary(opener, upload_uri, token, video_path,
+                               chunk, sleeper=sleeper)
+                break
+            except _GraphError as exc:
+                last_error = exc
+                if exc.status != 400 or attempt_no == len(attempts):
+                    raise
+                log.warning("IG attempt %s rejected (%s); retrying with "
+                            "fresh container, minimal caption, "
+                            "single-shot upload", attempt_no, exc)
+                already = find_duplicate(opener, version, user_id, token,
+                                         marker, sleeper=sleeper)
+                if already:
+                    return finish(_result(
+                        "skipped",
+                        "duplicate guard: Reel already live after 400 "
+                        f"retry check (media {already.get('id')})",
+                        media_id=already.get("id"),
+                        permalink=already.get("permalink"),
+                        duplicate=True))
+        else:  # pragma: no cover - loop always breaks or raises
+            raise last_error
 
         status_code = ""
         for attempt in range(max(poll_attempts, 1)):
@@ -740,7 +818,8 @@ def publish_reel(video_path: Path, caption: str, marker: str = "", *,
         else:
             reason = f"Instagram Graph API error: {exc}"
         log.error("Instagram publish failed: %s", reason)
-        return finish(_result("failed", reason, container_id=container_id))
+        return finish(_result("failed", reason, container_id=container_id,
+                              diagnostics=exc.diagnostics()))
     except Exception as exc:  # noqa: BLE001 - never raise into pipeline
         reason = f"Instagram publish failed ({type(exc).__name__}: {exc})"
         log.error("%s", reason)

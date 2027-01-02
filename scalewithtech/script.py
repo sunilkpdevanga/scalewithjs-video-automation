@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from . import storyboard as _storyboard
 from . import teaching_qa as _teaching_qa
 from . import visual_plan as _visual_plan
 from .config import ANGLE_IDS, FORMATS, series_for
@@ -157,14 +158,10 @@ def _cap_words(text: str, limit: int) -> str:
 
 
 def _lower_first(text: str) -> str:
-    if not text:
-        return text
-    first = text.split(None, 1)[0].strip(".,;:!?()[]")
-    # Keep acronyms / camelCase names intact mid-sentence:
-    # CDN, ETags, useEffect must not become cDN / eTags / useeffect.
-    if len(first) > 1 and (first.isupper() or first[1:2].isupper()):
-        return text
-    return text[:1].lower() + text[1:]
+    text = text.strip()
+    if len(text) > 1 and text[1].isupper():
+        return text  # acronym (OCR, GPS, API) stays intact
+    return text[:1].lower() + text[1:] if text else text
 
 
 def _words(text: str) -> set[str]:
@@ -396,7 +393,7 @@ def _one_word_label(label: str, used: set[str]) -> str:
         best[:1].lower() + best[1:]
 
 
-def _short_cta(chips) -> str:
+def _short_cta(chips, question: str = "") -> str:
     """Natural Short outro (<=24 words, face-to-face).
 
     "Thank you, precious viewers. Which one matches your "
@@ -409,8 +406,10 @@ def _short_cta(chips) -> str:
               for label in _chip_labels(chips)[:3]]
     while len(labels) < 3:
         labels.append(_one_word_label("the next beat", used))
-    return ("Thank you, precious viewers. Which one matches your "
-            f"experience? Comment 1 {labels[0]}, 2 {labels[1]}, "
+    ask = question.strip() or \
+        "Which one matches your experience?"
+    return ("Thank you, precious viewers. " + ask + " "
+            f"Comment 1 {labels[0]}, 2 {labels[1]}, "
             f"3 {labels[2]}. Subscribe on YouTube.")
 
 
@@ -3334,7 +3333,18 @@ def _brief_bridge(text: str, cap: int = 12,
             candidates.append(candidate)
     if candidates:
         return min(candidates, key=lambda c: len(c.split()))
-    return _complete_point_sentence(sentence, cap)
+    trimmed = _complete_point_sentence(sentence, cap)
+    # A cap-trim ending on a bare adjective/preposition is a
+    # truncated sentence ("...into one seamless." — Camera
+    # Translation review, in narration AND description). The
+    # complete authored sentence wins over the word cap.
+    tail = trimmed.rstrip(".!?").split()
+    if tail and tail[-1].lower() in (
+            "seamless", "single", "simple", "real", "whole",
+            "everyday", "daily", "instant", "automatic", "digital",
+            "into", "onto", "with", "for", "from", "than", "one"):
+        return sentence
+    return trimmed
 
 
 # Sample23 hook order: the hook is greeting + question/myth + stakes
@@ -3727,6 +3737,12 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
         stakes_short = _short_fallback
     lead = {"common-mistake": "Common mistake. ",
             "real-world": "Real life. "}.get(angle, "")
+    board = _storyboard.storyboard_for(topic)
+    if board and board.get("hook_line"):
+        # Strong mechanism hook: show the demo in words the
+        # storyboard then animates (sign rewrites itself).
+        stakes = board["hook_line"]
+        stakes_short = board["hook_line"]
     scenes: list[Scene] = [Scene(
         kind="hook", heading=_curiosity_hook_word(topic),
         body=angle_title(topic, angle, fmt="short"),
@@ -3777,7 +3793,9 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
     scenes.append(Scene(
         kind="cta", heading="Subscribe on YouTube",
         body=f"{WEBSITE} · Instagram: scalewithtech.daily", bullets=chips,
-        narration=_short_cta(chips)))
+        narration=_short_cta(
+            chips,
+            question=(board or {}).get("comment_question", ""))))
     script = Script(format="short", topic_slug=topic.slug,
                     title=angle_title(topic, angle, fmt="short"), scenes=scenes,
                     source="curated", angle=angle, cycle=cycle)
@@ -3959,6 +3977,22 @@ def build_curiosity_short(topic: Topic, angle: str = "core",
                         ("code", "coding", "developer", "software",
                          "programmer", "programming"))):
             recap.narration = candidate
+    # Storyboard lines survive word-band trims: the strong demo
+    # hook, complete bridge sentence and comment question are the
+    # lesson, not filler to cut (Camera Translation 4/10).
+    if board and board.get("hook_line"):
+        scenes[0].narration = (
+            f"{WARM_INTRO}{lead}{topic.title} "
+            f"{board['hook_line']}")
+    if board and board.get("comment_question"):
+        cta = next(sc for sc in scenes if sc.kind == "cta")
+        cta.narration = _short_cta(
+            chips, question=board["comment_question"])
+    recap = next((sc for sc in scenes if sc.kind == "recap"), None)
+    if recap is not None and re.search(
+            r"\b(?:seamless|single|simple|real|whole|into|with|"
+            r"for|from|than|one)\.$", recap.narration.strip()):
+        recap.narration = _sentence(topic.bridge)
     if ("why" in topic.title.lower() and not re.search(
             r"\b(?:because|therefore|so|makes|causes|before|after|"
             r"first)\b|that is why", script.narration.lower())
@@ -4027,7 +4061,7 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
               chapter="See it simply",
               body=" → ".join(labels), bullets=tuple(labels),
               narration=f"Picture it in three steps. First, "
-                        f"{labels[0][:1].lower()}{labels[0][1:]}. "
+                        f"{_lower_first(labels[0])}. "
                         f"Then {labels[1][:1].lower()}{labels[1][1:]}. "
                         f"Finally, {labels[2][:1].lower()}{labels[2][1:]}. "
                         "Keep that chain in mind while the details "
@@ -4089,9 +4123,9 @@ def build_curiosity_long(topic: Topic, angle: str = "core",
               body=" → ".join(labels), bullets=tuple(labels),
               narration=f"Run the chain once more, slowly. "
                         f"{labels[0]} leads to "
-                        f"{labels[1][:1].lower()}{labels[1][1:]}, and "
+                        f"{_lower_first(labels[1])}, and "
                         f"that produces "
-                        f"{labels[2][:1].lower()}{labels[2][1:]}. "
+                        f"{_lower_first(labels[2])}. "
                         "Now change one condition: a harder "
                         "environment or an older device. The chain "
                         "still holds, but the weakest step moves. "
@@ -4815,7 +4849,11 @@ def _naturalise_script_narration(script: Script) -> Script:
         sentences: list[str] = []
         for sentence in _sentences(scene.narration):
             sentences.extend(_split_breathable(sentence, limit))
-        scene.narration = _spoken_natural(" ".join(sentences))
+        # Restore acronyms a label-lowering step mangled (oCR).
+        scene.narration = re.sub(
+            r"\b([a-z])([A-Z]{2,})\b",
+            lambda m: m.group(1).upper() + m.group(2),
+            _spoken_natural(" ".join(sentences)))
     return script
 
 
@@ -4897,7 +4935,7 @@ def _application_sentence(topic: Topic, lesson: _Lesson,
     spoken = []
     for label in labels[:3]:
         short = _bullet(label, 7)
-        spoken.append(short[:1].lower() + short[1:])
+        spoken.append(_lower_first(short))
     joined = "; ".join(spoken)
     if getattr(topic, "content_kind", "coding") == "curiosity":
         return f"Next time, notice the order: {joined}."
@@ -4973,7 +5011,11 @@ def _expand_short_naturally(script: Script, topic: Topic) -> Script:
 
     # 2. Face-to-face signpost after the hook stakes.
     hook = scenes[0] if scenes else None
-    if hook is not None and not re.search(
+    _board = _storyboard.storyboard_for(topic)
+    if hook is not None and not (_board and _board.get("hook_line")
+                                 and _board["hook_line"]
+                                 in hook.narration) \
+            and not re.search(
             r"\blet's\b|\bstay with me\b|\bwatch the order\b",
             hook.narration, re.IGNORECASE):
         opener = angle_spec(script.angle).get("opener") or ""
@@ -7189,6 +7231,14 @@ def qa_script(script: Script, topic: Topic) -> dict:
         script.scenes, script.format)
     flagship_summary = _visual_plan.flagship_visual_summary(
         script.scenes, script.format)
+    board_reasons = _storyboard.storyboard_reasons(
+        topic, script.scenes)
+    board = _storyboard.storyboard_for(topic)
+    add("mechanism_storyboard", not board_reasons,
+        "; ".join(board_reasons[:3]) or
+        (f"{board['kind']} storyboard, "
+         f"{len(board['steps'])} step-by-step beats"
+         if board else "no physical mechanism storyboard needed"))
     add("flagship_visual_motion", not flagship_reasons,
         "; ".join(flagship_reasons[:3]) or
         f"{flagship_summary['scenes']} scenes mechanism-animated, "

@@ -17,6 +17,7 @@ from datetime import date
 
 from .config import (BRAND_HANDLE, BRAND_NAME, BRAND_WEBSITE,
                      BRAND_WEBSITE_URL, INSTAGRAM_HANDLE, series_for)
+from . import storyboard
 from .models import Script, Topic
 from .script import canonical_for_text, rewrite_channel_title
 from .topics import clean_lesson_text, is_first_person_title
@@ -151,6 +152,9 @@ _THUMBNAIL_TEXT = {
 
 def thumbnail_text(script: Script, topic: Topic) -> str:
     """<=5 words, distinct from the title, stakes-first."""
+    board = storyboard.storyboard_for(topic)
+    if board and board.get("thumbnail_text"):
+        return board["thumbnail_text"]
     from .demos import get_demo
     demo = get_demo(topic.slug)
     if demo is not None and demo.thumbnail:
@@ -199,8 +203,15 @@ def build_description(script: Script, topic: Topic,
         for sentence in re.split(r"(?<=[.!?])\s+",
                                  payoff_scene.narration):
             candidate = sentence.strip().rstrip(".")
+            tail = candidate.split()[-1].lower() if candidate \
+                else ""
             if len(candidate.split()) >= 6 and not re.match(
-                    r"^\d+[:.)]", candidate):
+                    r"^\d+[:.)]", candidate) and tail not in (
+                    "seamless", "single", "simple", "real",
+                    "whole", "everyday", "daily", "instant",
+                    "automatic", "digital", "into", "onto",
+                    "with", "for", "from", "than", "one",
+                    "the", "a", "an", "and", "or", "to", "of"):
                 payoff = candidate + "."
                 break
     if not payoff:
@@ -255,7 +266,14 @@ def build_description(script: Script, topic: Topic,
     if category_tag not in hashtags:
         hashtags.append(category_tag)
     lines += ["", " ".join(hashtags[:5])]  # hashtags max 5
-    return "\n".join(lines)[:4900]
+    text = "\n".join(lines)
+    if len(text) > 4900:
+        # Cut at a line/sentence boundary, never mid-sentence.
+        cut = text[:4900]
+        boundary = max(cut.rfind("\n"), cut.rfind(". "))
+        text = cut[:boundary + 1].rstrip() if boundary > 0 \
+            else cut.rstrip()
+    return text
 
 
 def build_tags(script: Script, topic: Topic, on: date, slot: int = 0) -> list[str]:
@@ -389,7 +407,10 @@ def instagram_caption(script: Script, topic: Topic,
         lines += ["", f"— {marker}"]
     caption = "\n".join(lines)
     if len(caption) > 2200:  # Instagram caption hard limit
-        caption = caption[:2200]
+        cut = caption[:2200]
+        boundary = max(cut.rfind("\n"), cut.rfind(". "))
+        caption = cut[:boundary + 1].rstrip() \
+            if boundary > 0 else cut.rstrip()
         if marker and marker not in caption:
             tail = f"\n— {marker}"
             caption = caption[:2200 - len(tail)].rstrip() + tail

@@ -613,7 +613,7 @@ def run(fmt: str, on: date, out_dir: Path, topic_slug: str | None = None,
         _canonical is not None and _canonical.code.strip())
     content_qa = quality.qa_script_content(
         script, fmt=fmt, technical=technical,
-        lesson_has_code=lesson_has_code)
+        lesson_has_code=lesson_has_code, topic=topic)
     script_qa = {**script_qa,
                  "checks": script_qa["checks"] + content_qa["checks"],
                  "passed": script_qa["passed"] and content_qa["passed"],

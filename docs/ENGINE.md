@@ -867,3 +867,32 @@ braces/parens/brackets, closed strings/comments, parser-checked
 where available), checklist voice count must match the on-screen
 checklist count, and intro/outro are the exact standard in both
 formats.
+
+- Instagram rupload headers match Meta's documented curl exactly
+  (Authorization, offset, file_size only — no explicit Content-Type /
+  Content-Length), resumable containers send only documented fields
+  (no share_to_feed), HTTP 400 falls back once to a fresh container
+  with minimal marker caption + single-shot whole-file POST, and
+  failures carry fbtrace_id/error_user_*/raw diagnostics. The
+  1080x1920 derivative spec itself (<=300MB, H.264 yuv420p, AAC
+  48kHz, moov-first) was verified in-spec for the 68s/41MB
+  curiosity Short that hit HTTP 400 code=None; no video_url fallback
+  exists without a public HTTPS media host.
+
+## Mechanism storyboards (invariant — curiosity + coding)
+
+Physical/real-world mechanisms animate step by step in real time
+(`scalewithtech/storyboard.py`, QA `mechanism_storyboard` in script
+and content QA). Camera translation is the reference: phone camera
+scans a foreign sign -> OCR boxes lock onto words -> letter shapes
+become characters -> meaning translates -> English morphs over the
+sign in place -> downloaded language pack works offline, with the
+comment question naming those steps. Named physical families
+(camera, face/biometric, GPS, radio, battery, audio, display,
+device, home, vehicle, body) storyboard from their authored diagram
+chain; generic dashboard/App mocks ("Today 99%") are QA-rejected for
+them. Thumbnails/first frames show the mechanism itself, never a
+dashboard. Burned captions always show — de-duplication applies to
+on-screen body text, never to the caption pill. Description/recap
+sentences are never cap-trimmed into fragments ("...into one
+seamless."); the complete authored sentence wins over a word cap.
